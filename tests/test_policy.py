@@ -1,0 +1,164 @@
+import difflib
+import os
+import shutil
+import stat
+from pathlib import Path
+
+import pytest
+from ruamel.yaml import YAML
+
+from openappsec_ui.policy import MODES, PolicyConflict, PolicyException, PolicyFile, PolicyInvalid
+
+FIXTURE = Path(__file__).parent / "fixtures" / "local_policy.yaml"
+
+
+@pytest.fixture
+def pf(tmp_path):
+    d = tmp_path / "appsec"
+    d.mkdir()
+    shutil.copy(FIXTURE, d / "local_policy.yaml")
+    return PolicyFile(str(d / "local_policy.yaml"), str(tmp_path / "backups"))
+
+
+def changed_lines(old: str, new: str) -> list[str]:
+    return [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+            if l[:1] in "+-" and l[:3] not in ("+++", "---")]
+
+
+def exc(name="ui-test", action="accept", **conditions):
+    return PolicyException(name=name, action=action, comment="false positive",
+                           conditions=conditions or {"url": ["^/search$"]}, hosts=[])
+
+
+def test_modes_labels():
+    assert MODES == {"prevent-learn": "Prevent + learn", "detect-learn": "Detect + learn",
+                     "prevent": "Prevent", "detect": "Detect", "inactive": "Inactive"}
+
+
+def test_roundtrip_identity(pf):
+    assert pf.render(pf.load_document()) == FIXTURE.read_text()
+
+
+def test_rules_include_default_first(pf):
+    s = pf.read()
+    assert s.rules[0].host == "Any" and s.rules[0].mode == "detect-learn"
+    assert [r.host for r in s.rules][1:] == ["app.example.com", "shop.example.com", "intern.example.com"]
+    assert len(s.sha256) == 64 and s.exceptions == []
+
+
+def test_change_touches_only_target_lines(pf):
+    old = Path(pf.path).read_text()
+    pf.set_mode("shop.example.com", "prevent-learn", pf.read().sha256)
+    new = Path(pf.path).read_text()
+    assert changed_lines(old, new) == ["-      mode: detect-learn", "+      mode: prevent-learn"]
+    assert new.splitlines()[old.splitlines().index('    - host: "shop.example.com"') + 1] == "      mode: prevent-learn"
+    assert {r.host: r.mode for r in pf.read().rules}["shop.example.com"] == "prevent-learn"
+
+
+def test_set_default_mode(pf):
+    pf.set_mode("Any", "prevent", pf.read().sha256)
+    assert pf.read().rules[0].mode == "prevent"
+
+
+def test_conflict(pf):
+    with pytest.raises(PolicyConflict):
+        pf.set_mode("app.example.com", "detect", "0" * 64)
+
+
+def test_invalid_mode_and_host(pf):
+    with pytest.raises(PolicyInvalid):
+        pf.set_mode("app.example.com", "block", pf.read().sha256)
+    with pytest.raises(PolicyInvalid):
+        pf.set_mode("nope.example.com", "detect", pf.read().sha256)
+
+
+def test_add_and_remove_exception(pf):
+    old = Path(pf.path).read_text()
+    pf.add_exception("shop.example.com", exc(), pf.read().sha256)
+    s = pf.read()
+    assert [(e.name, e.action, e.comment, e.conditions, e.hosts) for e in s.exceptions] == [
+        ("ui-test", "accept", "false positive", {"url": ["^/search$"]}, ["shop.example.com"])]
+    assert {r.host: r.exceptions for r in s.rules}["shop.example.com"] == ["ui-test"]
+    new = Path(pf.path).read_text()
+    # only additions, and the comment before the next rule stays in place
+    assert all(l.startswith("+") for l in changed_lines(old, new))
+    lines = new.splitlines()
+    i = lines.index("      exceptions: [ui-test]")
+    assert lines[i - 1] == "      custom-response: appsec-default-web-user-response"
+    assert lines[i + 1 : i + 4] == ["", "    # --- internal only ---", '    - host: "intern.example.com"']
+    doc = YAML(typ="safe").load(new)
+    assert doc["exceptions"] == [{"name": "ui-test", "action": "accept", "comment": "false positive",
+                                  "url": ["^/search$"]}]
+
+    pf.remove_exception("ui-test", pf.read().sha256)
+    assert Path(pf.path).read_text() == old
+
+
+def test_add_exception_to_default_for_any(pf):
+    pf.add_exception("Any", exc(name="ui-any"), pf.read().sha256)
+    assert pf.read().rules[0].exceptions == ["ui-any"]
+    assert YAML(typ="safe").load(Path(pf.path).read_text())["policies"]["default"]["exceptions"] == ["ui-any"]
+
+
+def test_second_exception_same_host(pf):
+    pf.add_exception("app.example.com", exc(name="ui-a"), pf.read().sha256)
+    pf.add_exception("app.example.com", exc(name="ui-b", paramName=["^id$"]), pf.read().sha256)
+    assert {r.host: r.exceptions for r in pf.read().rules}["app.example.com"] == ["ui-a", "ui-b"]
+
+
+def test_duplicate_name_and_bad_action(pf):
+    pf.add_exception("app.example.com", exc(name="ui-a"), pf.read().sha256)
+    with pytest.raises(PolicyInvalid):
+        pf.add_exception("shop.example.com", exc(name="ui-a"), pf.read().sha256)
+    with pytest.raises(PolicyInvalid):
+        pf.add_exception("shop.example.com", exc(name="ui-b", action="allow"), pf.read().sha256)
+    with pytest.raises(PolicyInvalid):
+        pf.add_exception("shop.example.com", PolicyException("ui-c", "accept", "", {}, []), pf.read().sha256)
+
+
+def test_remove_unknown(pf):
+    with pytest.raises(PolicyInvalid):
+        pf.remove_exception("missing", pf.read().sha256)
+
+
+def test_handwritten_exception_listed(pf):
+    text = Path(pf.path).read_text().replace(
+        "      custom-response: appsec-default-web-user-response\n\n    # --- internal",
+        "      custom-response: appsec-default-web-user-response\n      exceptions:\n        - manual-1\n\n    # --- internal")
+    text += "\nexceptions:\n  - name: manual-1\n    action: skip\n    sourceIp: 192.0.2.5\n"
+    Path(pf.path).write_text(text)
+    e = pf.read().exceptions[0]
+    assert (e.name, e.action, e.conditions, e.hosts) == ("manual-1", "skip", {"sourceIp": ["192.0.2.5"]}, ["shop.example.com"])
+    pf.remove_exception("manual-1", pf.read().sha256)
+    assert "manual-1" not in Path(pf.path).read_text()
+
+
+def test_backup_rotation(pf, tmp_path):
+    for i in range(32):
+        pf.set_mode("app.example.com", "detect" if i % 2 else "prevent", pf.read().sha256)
+    backups = sorted(os.listdir(tmp_path / "backups"))
+    assert len(backups) == 30 and all(b.startswith("local_policy.yaml.") for b in backups)
+    assert not any(n.startswith(".") for n in os.listdir(Path(pf.path).parent))
+
+
+def test_backup_holds_previous_content(pf, tmp_path):
+    before = Path(pf.path).read_text()
+    pf.set_mode("app.example.com", "prevent", pf.read().sha256)
+    (backup,) = os.listdir(tmp_path / "backups")
+    assert (tmp_path / "backups" / backup).read_text() == before
+
+
+def test_file_mode_0644(pf):
+    os.chmod(pf.path, 0o600)
+    pf.set_mode("app.example.com", "prevent", pf.read().sha256)
+    assert stat.S_IMODE(os.stat(pf.path).st_mode) == 0o644
+
+
+def test_restore_backup(pf, tmp_path):
+    before = Path(pf.path).read_text()
+    pf.set_mode("app.example.com", "prevent", pf.read().sha256)
+    (name,) = pf.backups()
+    pf.restore(name, pf.read().sha256)
+    assert Path(pf.path).read_text() == before
+    with pytest.raises(PolicyInvalid):
+        pf.restore("../etc/passwd", pf.read().sha256)
