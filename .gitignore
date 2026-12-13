@@ -10,3 +10,4 @@ data/
 *.db
 *.sqlite3
 *.egg-info/
+dev/policy/

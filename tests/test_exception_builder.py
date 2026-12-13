@@ -1,0 +1,126 @@
+import re
+from dataclasses import replace
+from datetime import datetime
+
+import pytest
+
+from openappsec_ui.events import Event
+from openappsec_ui.exception_builder import FIELDS, REGEX_KEYS, build_exception, regex_literal
+
+NOW = datetime(2026, 12, 14, 9, 12, 0)
+
+
+@pytest.fixture
+def ev():
+    return Event(
+        ref_id="11111111-2222-3333-4444-555555555555",
+        event_time="2026-12-13T21:44:34.718",
+        host="app.example.com",
+        http_host="app.example.com",
+        method="GET",
+        path="/search.php",
+        query="q=test&id=1%27%20OR%201=1--",
+        source_ip="192.0.2.7",
+        incident_type="SQL Injection",
+        severity="Critical",
+        action="Prevent",
+        confidence="Very High",
+        matched_location="url parameter",
+        matched_parameter="id",
+        matched_sample="1' or 1=1--",
+        raw="{}",
+    )
+
+
+def _value(ev, key):
+    getter = {k: g for k, _label, g in FIELDS}[key]
+    return getter(ev)
+
+
+def test_fields_order_and_labels():
+    assert [(k, label) for k, label, _ in FIELDS] == [
+        ("hostName", "Host"),
+        ("url", "URL"),
+        ("paramName", "Parameter"),
+        ("paramValue", "Value"),
+        ("sourceIp", "Source IP"),
+    ]
+
+
+def test_build_selected_only(ev):
+    x = build_exception(ev, {"hostName", "url", "paramName"}, "accept", "FP search", NOW)
+    assert set(x.conditions) == {"hostName", "url", "paramName"}
+    assert x.hosts == ["app.example.com"]
+    assert x.action == "accept"
+    assert x.comment == "FP search"
+
+
+def test_regex_keys_escaped(ev):
+    keys = {k for k, _l, _g in FIELDS}
+    x = build_exception(ev, keys, "accept", "", NOW)
+    for k in REGEX_KEYS:
+        v = _value(ev, k)
+        assert x.conditions[k] == ["^" + regex_literal(v) + "$"]
+        assert re.fullmatch(x.conditions[k][0], v)
+
+
+def test_non_regex_keys_verbatim(ev):
+    keys = {k for k, _l, _g in FIELDS} - REGEX_KEYS
+    x = build_exception(ev, keys, "accept", "", NOW)
+    for k in keys:
+        assert x.conditions[k] == [_value(ev, k)]
+
+
+def test_regex_literal_escapes_only_metacharacters():
+    assert regex_literal("/search.php") == r"/search\.php"
+    assert regex_literal("a+b*(c)?[d]{e}|f^g$h\\i") == r"a\+b\*\(c\)\?\[d\]\{e\}\|f\^g\$h\\i"
+    # characters the agent takes literally stay as they are
+    assert regex_literal("1' or 1=1--") == "1' or 1=1--"
+
+
+def test_name_slug(ev):
+    x = build_exception(ev, {"url"}, "accept", "", NOW)
+    assert x.name == "ui-20261214-091200-sql-injection"
+
+
+def test_name_is_limited(ev):
+    ev = replace(ev, incident_type="Cross Site Scripting / Very Long <Type> Name With Many Words Here")
+    x = build_exception(ev, {"url"}, "accept", "", NOW)
+    assert len(x.name) <= 60
+    assert re.fullmatch(r"[a-z0-9-]+", x.name)
+    assert not x.name.endswith("-")
+
+
+def test_name_without_incident(ev):
+    ev = replace(ev, incident_type="")
+    x = build_exception(ev, {"url"}, "accept", "", NOW)
+    assert x.name == "ui-20261214-091200-event"
+
+
+def test_any_host(ev):
+    ev = replace(ev, host="")
+    x = build_exception(ev, {"url"}, "accept", "", NOW)
+    assert x.hosts == ["Any"]
+
+
+def test_empty_values_skipped(ev):
+    ev = replace(ev, matched_parameter="", matched_sample="")
+    x = build_exception(ev, {"url", "paramName", "paramValue"}, "accept", "", NOW)
+    assert set(x.conditions) == {"url"}
+
+
+def test_unknown_key_rejected(ev):
+    with pytest.raises(ValueError):
+        build_exception(ev, {"url", "countryCode"}, "accept", "", NOW)
+
+
+def test_action_must_be_offered(ev):
+    for bad in ("skip", "drop", "bogus"):
+        with pytest.raises(ValueError):
+            build_exception(ev, {"url"}, bad, "", NOW)
+    assert build_exception(ev, {"url"}, "suppressLog", "", NOW).action == "suppressLog"
+
+
+def test_nothing_selected_rejected(ev):
+    with pytest.raises(ValueError):
+        build_exception(ev, set(), "accept", "", NOW)
