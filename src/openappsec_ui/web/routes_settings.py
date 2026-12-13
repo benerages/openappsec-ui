@@ -7,9 +7,9 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..access import effective_allow, is_allowed, normalize_network
 from ..csrf import verify_csrf
-from ..policy import PolicyConflict, PolicyInvalid
+from ..policy import PolicyConflict, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
-from .routes_hosts import CONFLICT, mark_written
+from .routes_hosts import CONFLICT, mark_written, write_error
 
 router = APIRouter()
 
@@ -120,5 +120,7 @@ def restore_backup(request: Request, name: str = Form(""), sha256: str = Form(""
         return _backups_page(request, CONFLICT, 409)
     except PolicyInvalid as exc:
         return _backups_page(request, f"Not restored: {exc}", 400)
+    except PolicyWriteError as exc:
+        return _backups_page(request, write_error(exc), 500)
     mark_written(request)
     return RedirectResponse("/settings/backups", status_code=303)

@@ -4,7 +4,7 @@
 {%- elif policy.state == 'waiting' -%}
 <span class="dot"></span>Waiting for agent …
 {%- elif policy.state == 'unconfirmed' -%}
-<span class="dot bad"></span>The agent has not confirmed the policy. <a href="/settings/backups">Restore a backup?</a>
+<span class="dot bad"></span><span title="The agent reloads the file only when its content changes, and can miss a change that arrives while it is loading the previous one. Restarting the agent loads the current file.">The agent has not confirmed the policy. Run <code>docker restart {{ agent_container }}</code> or <a href="/settings/backups">restore a backup</a>.</span>
 {%- else -%}
 <span class="dot"></span>No policy load seen yet
 {%- endif -%}

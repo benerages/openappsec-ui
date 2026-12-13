@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import difflib
 import hashlib
 import io
@@ -15,6 +16,8 @@ from typing import Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.error import CommentMark
+from ruamel.yaml.tokens import CommentToken
 
 MODES: dict[str, str] = {
     "prevent-learn": "Prevent + learn",
@@ -37,6 +40,10 @@ class PolicyConflict(Exception):
 
 class PolicyInvalid(Exception):
     """The requested change is not valid."""
+
+
+class PolicyWriteError(Exception):
+    """The policy file could not be written (permissions, disk full, read-only mount)."""
 
 
 @dataclass
@@ -74,28 +81,111 @@ def _as_list(value: Any) -> list[str]:
     return [str(value)]
 
 
-def _move_trailing_comment(mapping: CommentedMap, from_key: Any, to_key: Any) -> None:
-    """Move the comment that follows from_key's value (e.g. blank lines and the next block's
-    heading comment) so it follows to_key instead."""
-    items = mapping.ca.items
-    if from_key in items and len(items[from_key]) > 2 and items[from_key][2] is not None:
-        entry = items.setdefault(to_key, [None, None, None, None])
-        entry[2] = items[from_key][2]
-        items[from_key][2] = None
+def _is_block(value: Any) -> bool:
+    return isinstance(value, (CommentedMap, CommentedSeq)) and len(value) > 0 and not value.fa.flow_style()
+
+
+# A comment slot holds the end-of-line comment of a line plus all comment lines that follow it,
+# e.g. "# eol\n\n    # --- next block ---\n". The part up to the first newline belongs to the
+# line itself; the rest belongs to whatever comes next and must move when lines are added or
+# removed around it.
+Slot = tuple[dict, Any, int]
+
+
+def _key_slot(mapping: CommentedMap, key: Any) -> Slot:
+    value = mapping[key]
+    return _tail_slot(value) if _is_block(value) else (mapping.ca.items, key, 2)
+
+
+def _item_slot(seq: CommentedSeq, index: int) -> Slot:
+    value = seq[index]
+    return _tail_slot(value) if _is_block(value) else (seq.ca.items, index, 0)
+
+
+def _tail_slot(node: Any) -> Slot | None:
+    """The slot holding the comments after the last line of `node`."""
+    if isinstance(node, CommentedMap) and len(node):
+        return _key_slot(node, list(node.keys())[-1])
+    if isinstance(node, CommentedSeq) and len(node):
+        return _item_slot(node, len(node) - 1)
+    return None
+
+
+def _take_rest(slot: Slot | None) -> tuple[str, Any]:
+    """Detach the comment lines after the slot's line; its own end-of-line comment stays."""
+    if slot is None:
+        return "", None
+    items, key, idx = slot
+    entry = items.get(key)
+    token = entry[idx] if entry and len(entry) > idx else None
+    if token is None:
+        return "", None
+    value = token.value
+    cut = value.find("\n")
+    own, rest = (value, "") if cut < 0 else (value[: cut + 1], value[cut + 1:])
+    if own.strip():
+        token.value = own
+    else:
+        entry[idx] = None
+    return rest, token
+
+
+def _put_rest(slot: Slot | None, rest: str, template: Any) -> None:
+    """Append comment lines after the slot's line."""
+    if slot is None or not rest:
+        return
+    items, key, idx = slot
+    entry = items.setdefault(key, [None, None, None, None])
+    while len(entry) <= idx:
+        entry.append(None)
+    if entry[idx] is None:
+        token = copy.copy(template)
+        token.value = "\n" + rest
+        entry[idx] = token
+    else:
+        entry[idx].value = entry[idx].value + rest
 
 
 def _append_key(mapping: CommentedMap, key: str, value: Any) -> None:
-    last = list(mapping.keys())[-1] if mapping else None
+    rest, token = _take_rest(_tail_slot(mapping))
     mapping[key] = value
-    if last is not None:
-        _move_trailing_comment(mapping, last, key)
+    _put_rest(_tail_slot(mapping), rest, token)
 
 
-def _delete_key(mapping: CommentedMap, key: str) -> None:
+def _delete_key(mapping: CommentedMap, key: str, extra: tuple[str, Any] = ("", None)) -> None:
+    """Delete `key`; comment lines that followed it (and `extra`) move to the previous key."""
     keys = list(mapping.keys())
-    if key == keys[-1] and len(keys) > 1:
-        _move_trailing_comment(mapping, key, keys[-2])
+    rest, token = _take_rest(_key_slot(mapping, key))
+    rest += extra[0]
+    token = token or extra[1]
     del mapping[key]
+    position = keys.index(key)
+    if position > 0:
+        _put_rest(_key_slot(mapping, keys[position - 1]), rest, token)
+
+
+def _seq_append(seq: CommentedSeq, item: Any) -> None:
+    rest, token = _take_rest(_tail_slot(seq))
+    seq.append(item)
+    _put_rest(_tail_slot(seq), rest, token)
+
+
+def _seq_delete(seq: CommentedSeq, index: int) -> tuple[str, Any]:
+    """Delete an item; comment lines after it move to the previous item. Returns what could
+    not be placed (the list is now empty, or the first item was removed)."""
+    rest, token = _take_rest(_item_slot(seq, index))
+    del seq[index]
+    if index > 0:
+        _put_rest(_item_slot(seq, index - 1), rest, token)
+        return "", None
+    if len(seq) and rest:
+        # heading of the item that is now first: keep it as a comment before the list's first item
+        lines = [CommentToken(line.lstrip(" "), CommentMark(len(line) - len(line.lstrip(" "))), None)
+                 for line in rest.splitlines(keepends=True)]
+        before = seq.ca.comment[1] if seq.ca.comment and len(seq.ca.comment) > 1 and seq.ca.comment[1] else []
+        seq.ca.comment = [seq.ca.comment[0] if seq.ca.comment else None, [*before, *lines]]
+        return "", None
+    return rest, token
 
 
 def _flow_seq(values: list[str]) -> CommentedSeq:
@@ -104,11 +194,52 @@ def _flow_seq(values: list[str]) -> CommentedSeq:
     return seq
 
 
+_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_for(path: str) -> threading.Lock:
+    """One lock per policy file, shared by every PolicyFile instance in this process."""
+    key = os.path.realpath(path)
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(key, threading.Lock())
+
+
+_BLOCK_KEY_RE = re.compile(r"^( *)[^\s#-][^#]*:\s*(#.*)?$")
+
+
+def _guess_indent(text: str) -> tuple[int, int, int]:
+    """(mapping, sequence, offset) indentation as ruamel.yaml expects it, read from the file."""
+    mapping = sequence = offset = None
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    lines = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    for current, following in zip(lines, lines[1:]):
+        match = _BLOCK_KEY_RE.match(current)
+        if not match:
+            continue
+        base = len(match.group(1))
+        indent = len(following) - len(following.lstrip(" "))
+        stripped = following.lstrip(" ")
+        if stripped.startswith("- ") or stripped == "-":
+            if offset is None and indent >= base:
+                after = following[indent + 1:]
+                offset = indent - base
+                sequence = offset + 1 + (len(after) - len(after.lstrip(" ")))
+        elif indent > base and mapping is None:
+            mapping = indent - base
+        if mapping is not None and offset is not None:
+            break
+    if offset is None:
+        offset, sequence = 2, 4
+    return mapping or 2, max(sequence, offset + 2), offset
+
+
 class PolicyFile:
     def __init__(self, path: str, backup_dir: str) -> None:
         self.path = path
         self.backup_dir = backup_dir
-        self._lock = threading.Lock()
+        self._lock = _lock_for(path)
+        self._newline = "\n"
         self._yaml = YAML(typ="rt")
         self._yaml.preserve_quotes = True
         self._yaml.width = 4096
@@ -116,7 +247,7 @@ class PolicyFile:
 
     # --- reading -------------------------------------------------------------------------
     def _text(self) -> str:
-        with open(self.path, encoding="utf-8") as fh:
+        with open(self.path, encoding="utf-8", newline="") as fh:
             return fh.read()
 
     def sha256(self) -> str:
@@ -124,13 +255,19 @@ class PolicyFile:
         return _sha256(self._text())
 
     def load_document(self, text: str | None = None) -> CommentedMap:
-        doc = self._yaml.load(self._text() if text is None else text)
+        """Parse the policy; the file's indentation and line endings are kept for render()."""
+        text = self._text() if text is None else text
+        mapping, sequence, offset = _guess_indent(text)
+        self._yaml.indent(mapping=mapping, sequence=sequence, offset=offset)
+        self._newline = "\r\n" if "\r\n" in text else "\n"
+        doc = self._yaml.load(text)
         return doc if doc is not None else CommentedMap()
 
     def render(self, doc: CommentedMap) -> str:
         buf = io.StringIO()
         self._yaml.dump(doc, buf)
-        return buf.getvalue()
+        out = buf.getvalue()
+        return out.replace("\n", "\r\n") if self._newline == "\r\n" else out
 
     @staticmethod
     def _policies(doc: CommentedMap) -> CommentedMap:
@@ -188,32 +325,40 @@ class PolicyFile:
                 raise PolicyInvalid(f"{rule.host} references unknown exceptions: {', '.join(missing)}")
 
     # --- writing -------------------------------------------------------------------------
-    def _backup(self, text: str) -> None:
+    def _backup(self, text: str) -> str:
         os.makedirs(self.backup_dir, exist_ok=True)
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         name, n = f"{_BACKUP_PREFIX}{stamp}", 0
         while os.path.exists(os.path.join(self.backup_dir, name)):
             n += 1
             name = f"{_BACKUP_PREFIX}{stamp}-{n}"
-        with open(os.path.join(self.backup_dir, name), "w", encoding="utf-8") as fh:
+        path = os.path.join(self.backup_dir, name)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
         for old in self.backups()[KEEP_BACKUPS:]:
             os.remove(os.path.join(self.backup_dir, old))
+        return path
 
     def _write(self, new_text: str, old_text: str) -> str:
+        """Validate, write a temporary file next to the policy, back up the old text, replace."""
         self._validate(new_text)
-        self._backup(old_text)
         directory = os.path.dirname(os.path.abspath(self.path))
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".local_policy.yaml.")
+        tmp = backup = None
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd, tmp = tempfile.mkstemp(dir=directory, prefix=".local_policy.yaml.")
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
                 fh.write(new_text)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.chmod(tmp, 0o644)
+            backup = self._backup(old_text)
             os.replace(tmp, self.path)
-        except BaseException:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-            raise
+        except OSError as exc:
+            for leftover in (tmp, backup):
+                if leftover and os.path.exists(leftover):
+                    os.remove(leftover)
+            reason = exc.strerror or str(exc)
+            raise PolicyWriteError(f"{reason} ({exc.filename or directory})") from exc
         return _sha256(new_text)
 
     def _change(self, expected_sha256: str, mutate) -> str:
@@ -265,7 +410,9 @@ class PolicyFile:
                 item["comment"] = exc.comment
             for key, values in conditions.items():
                 item[key] = CommentedSeq(values)
-            if isinstance(existing, list):
+            if isinstance(existing, CommentedSeq):
+                _seq_append(existing, item)
+            elif isinstance(existing, list):
                 existing.append(item)
             else:
                 _append_key(doc, "exceptions", CommentedSeq([item]))
@@ -298,9 +445,11 @@ class PolicyFile:
                           if isinstance(item, dict) and str(item.get("name")) == name), None)
             if index is None:
                 raise PolicyInvalid(f"no exception named '{name}'")
-            del items[index]
+            leftover = _seq_delete(items, index) if isinstance(items, CommentedSeq) else ("", None)
+            if not isinstance(items, CommentedSeq):
+                del items[index]
             if not items:
-                _delete_key(doc, "exceptions")
+                _delete_key(doc, "exceptions", leftover)
             for _, rule in self._rule_maps(doc):
                 refs = rule.get("exceptions")
                 if isinstance(refs, list) and name in [str(r) for r in refs]:

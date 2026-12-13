@@ -14,12 +14,21 @@ def test_trusted_peer_uses_header():
     assert str(client_ip("172.18.0.1", {"x-real-ip": "2001:db8::50"}, ["172.18.0.1/32"])) == "2001:db8::50"
 
 
-def test_trusted_peer_without_header_uses_peer():
-    assert str(client_ip("172.18.0.1", {}, ["172.18.0.0/16"])) == "172.18.0.1"
+def test_trusted_peer_without_header_is_rejected():
+    # the proxy's own address must never become the client's identity
+    with pytest.raises(ValueError):
+        client_ip("172.18.0.1", {}, ["172.18.0.0/16"])
 
 
-def test_trusted_peer_invalid_header_uses_peer():
-    assert str(client_ip("172.18.0.1", {"x-real-ip": "nonsense"}, ["172.18.0.0/16"])) == "172.18.0.1"
+@pytest.mark.parametrize("value", ["nonsense", "[2001:db8::1]", "192.0.2.1, 198.51.100.1"])
+def test_trusted_peer_invalid_header_is_rejected(value):
+    with pytest.raises(ValueError):
+        client_ip("172.18.0.1", {"x-real-ip": value}, ["172.18.0.0/16"])
+
+
+def test_direct_connection_from_trusted_proxy_denied(make_client):
+    c = make_client("172.18.0.1", trusted_proxies=("172.18.0.1/32",), admin_allow=("172.18.0.1", "192.0.2.0/24"))
+    assert c.get("/settings").status_code == 403
 
 
 def test_invalid_peer_raises():

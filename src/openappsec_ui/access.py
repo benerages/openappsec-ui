@@ -37,19 +37,18 @@ def _networks(entries: Sequence[str]) -> list[ipaddress.IPv4Network | ipaddress.
 
 
 def client_ip(peer: str, headers: Mapping[str, str], trusted: Sequence[str]) -> IPAddress:
-    """The client's address: X-Real-IP only when the peer is a trusted proxy.
+    """The client's address: X-Real-IP when the peer is a trusted proxy, else the peer.
 
-    Raises ValueError when the peer is not an IP address.
+    Raises ValueError when the peer is not an IP address, and when a trusted proxy sends no
+    valid X-Real-IP: the proxy's own address must never stand in for the client.
     """
     peer_ip = _parse_ip(peer)
-    if is_allowed(peer_ip, trusted):
-        forwarded = headers.get("x-real-ip")
-        if forwarded:
-            try:
-                return _parse_ip(forwarded)
-            except ValueError:
-                pass
-    return peer_ip
+    if not is_allowed(peer_ip, trusted):
+        return peer_ip
+    forwarded = headers.get("x-real-ip", "")
+    if not forwarded:
+        raise ValueError("trusted proxy sent no X-Real-IP")
+    return _parse_ip(forwarded)
 
 
 def is_allowed(ip: IPAddress, networks: Sequence[str]) -> bool:

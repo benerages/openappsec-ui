@@ -12,9 +12,9 @@ from fastapi.responses import RedirectResponse, Response
 from ..csrf import verify_csrf
 from ..events import Event
 from ..exception_builder import FIELDS, build_exception
-from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid
+from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
-from .routes_hosts import CONFLICT, mark_written
+from .routes_hosts import CONFLICT, mark_written, write_error
 
 router = APIRouter()
 
@@ -100,6 +100,8 @@ def create(request: Request, event: int = Form(...), fields: list[str] = Form(de
         return _form(request, ev, **kept, message=CONFLICT, status_code=409)
     except (ValueError, PolicyInvalid) as err:
         return _form(request, ev, **kept, message=f"Not saved: {err}", status_code=400)
+    except PolicyWriteError as err:
+        return _form(request, ev, **kept, message=write_error(err), status_code=500)
     mark_written(request)
     return RedirectResponse("/exceptions", status_code=303)
 
@@ -134,6 +136,8 @@ def delete(request: Request, name: str = Form(""), sha256: str = Form(""), csrf:
         return _list(request, message=CONFLICT, status_code=409)
     except PolicyInvalid as err:
         return _list(request, message=f"Not deleted: {err}", status_code=400)
+    except PolicyWriteError as err:
+        return _list(request, message=write_error(err), status_code=500)
     mark_written(request)
     return RedirectResponse("/exceptions", status_code=303)
 

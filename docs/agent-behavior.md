@@ -62,3 +62,22 @@ no event for it.
 - `suppressLog` does not unblock a request; it only stops the logging. The UI
   labels it "Stop logging only".
 - The first requests after the agent starts may pass while the WAF warms up.
+
+## Policy reload
+
+With `autoPolicyLoad=true` the agent computes a checksum of `local_policy.yaml`
+every 30 seconds and loads the file when the checksum has changed
+(`DeclarativePolicyUtils::periodicPolicyLoad` in the agent source). It reacts to
+content, not to the inode, so replacing the file by rename (as the UI does) works
+the same as writing it in place. In the test, 9 of 10 successive changes were
+loaded 29–42 seconds after the write.
+
+One change was not loaded at all. It was written right after the agent had
+reported loading the previous one. The agent had already taken the new checksum,
+then cleared its "apply" flag when the previous load finished, and the file did
+not change again. `open-appsec-ctl --apply-policy` does not help in that state
+("Policy didn't change"). Restarting the agent container loads the current file.
+
+The UI therefore waits up to 90 seconds for "Web AppSec Policy Loaded
+Successfully" after a write. After that it says the agent has not confirmed the
+policy and suggests restarting the agent or restoring a backup.

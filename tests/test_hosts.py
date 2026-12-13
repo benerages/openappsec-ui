@@ -145,12 +145,20 @@ def test_status_waiting_then_loaded(client):
     assert "hx-trigger" not in r.text
 
 
+def test_status_still_waiting_at_75_seconds(client):
+    now = datetime.now(UTC)
+    _set(client, policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
+         policy_written_at=to_agent_ts(now - timedelta(seconds=75)))
+    assert "Waiting for agent" in client.get("/_status").text
+
+
 def test_status_timeout_warning(client):
     now = datetime.now(UTC)
     _set(client, policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
-         policy_written_at=to_agent_ts(now - timedelta(seconds=90)))
+         policy_written_at=to_agent_ts(now - timedelta(seconds=120)))
     r = client.get("/_status")
     assert "The agent has not confirmed the policy." in r.text
+    assert "docker restart openappsec-agent" in r.text
     assert 'href="/settings/backups"' in r.text
     assert "hx-trigger" not in r.text
 
@@ -179,3 +187,17 @@ def test_restore_backup(client, policy):
 def test_restore_unknown_backup(client, policy):
     r = csrf_post(client, "/settings/backups/restore", {"name": "../../etc/passwd", "sha256": sha(policy)})
     assert r.status_code == 400
+
+
+def test_write_error_shows_reason(client, policy):
+    import os
+
+    with_tuning(client, stats_handler)
+    os.chmod(policy.parent, 0o555)
+    try:
+        r = csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
+    finally:
+        os.chmod(policy.parent, 0o755)
+    assert r.status_code == 500
+    assert "Could not write the policy" in r.text and "Permission denied" in r.text
+    assert "UID 10001" in r.text

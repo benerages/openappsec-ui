@@ -9,13 +9,18 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
-from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid
+from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError
 from ..timefmt import to_agent_ts
 from .common import policy_file, render
 
 router = APIRouter()
 
 CONFLICT = "The policy was changed in the meantime. Reload the page."
+
+
+def write_error(exc: PolicyWriteError) -> str:
+    return (f"Could not write the policy: {exc}. Check that UID 10001 can create files in the "
+            "policy directory.")
 
 
 def mark_written(request: Request) -> None:
@@ -74,6 +79,8 @@ async def set_mode(request: Request, host: str = Form(""), mode: str = Form(""),
         return await _page(request, CONFLICT, 409)
     except PolicyInvalid as exc:
         return await _page(request, f"Not saved: {exc}", 400)
+    except PolicyWriteError as exc:
+        return await _page(request, write_error(exc), 500)
     mark_written(request)
     return RedirectResponse("/", status_code=303)
 

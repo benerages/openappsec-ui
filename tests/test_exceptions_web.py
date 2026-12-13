@@ -197,3 +197,17 @@ def test_confirm_text_is_not_inline_script(client, policy):
     html = client.get("/exceptions").text
     assert "onsubmit" not in html
     assert 'data-confirm="Delete the exception allow-office?' in html
+
+
+def test_create_write_error_shows_reason(client, policy):
+    import os
+
+    eid = add_event(client)
+    os.chmod(policy.parent, 0o555)
+    try:
+        r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
+                                              "sha256": sha(policy)})
+    finally:
+        os.chmod(policy.parent, 0o755)
+    assert r.status_code == 500
+    assert "Could not write the policy" in r.text

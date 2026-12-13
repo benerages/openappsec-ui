@@ -28,7 +28,7 @@ The first requests after the agent starts may pass while the WAF warms up.
 To run the UI against this stack:
 
 ```sh
-BASE_URL=http://127.0.0.1:8090 DOCKER_HOST=tcp://127.0.0.1:12375 \
+BASE_URL=http://127.0.0.1:8090 ADMIN_ALLOW=127.0.0.1 DOCKER_HOST=tcp://127.0.0.1:12375 \
 POLICY_PATH=dev/policy/local_policy.yaml DATA_DIR=data \
 .venv/bin/uvicorn openappsec_ui.web.app:create_app --factory --port 8090
 ```

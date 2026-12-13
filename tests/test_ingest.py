@@ -127,3 +127,24 @@ def test_docker_host_tcp_to_http():
 
     assert docker_base_url("tcp://socket-proxy:2375") == "http://socket-proxy:2375"
     assert docker_base_url("http://h:1") == "http://h:1"
+
+
+def test_unexpected_error_marks_disconnected(store, monkeypatch):
+    import sqlite3
+
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(store, "insert_event", broken)
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    status = store.get_state("ingest_status")
+    assert status.startswith("disconnected") and "disk is full" in status
+
+
+def test_unexpected_inspect_body_marks_disconnected(store):
+    def handler(request):
+        return httpx.Response(200, json=["not", "a", "dict"])
+
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once())
+    assert store.get_state("ingest_status").startswith("disconnected")

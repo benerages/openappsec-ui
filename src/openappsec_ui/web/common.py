@@ -27,7 +27,7 @@ NAV = [
 ]
 
 
-CONFIRM_TIMEOUT_SECONDS = 60
+CONFIRM_TIMEOUT_SECONDS = 90  # the agent checks the file every 30 s; loads took up to 42 s
 
 
 def policy_status(store, now: datetime | None = None) -> dict[str, str]:
@@ -59,6 +59,7 @@ def header_context(request: Request) -> dict[str, Any]:
         "ingest_ok": status == "connected",
         "ingest_status": status,
         "client_ip": str(getattr(request.state, "client_ip", "")),
+        "agent_container": request.app.state.settings.agent_container,
     }
 
 

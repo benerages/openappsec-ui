@@ -135,6 +135,14 @@ class LogFollower:
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             log.warning("log follower: %s", exc)
             self._status(f"disconnected: {exc.__class__.__name__}: {exc}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the follower must never die silently
+            log.exception("log follower failed")
+            try:
+                self._status(f"disconnected: {exc.__class__.__name__}: {exc}")
+            except Exception:  # noqa: BLE001 - e.g. the database itself is broken
+                log.exception("could not record the ingest status")
 
     async def _heartbeat(self) -> None:
         while True:
