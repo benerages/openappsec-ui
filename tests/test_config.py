@@ -1,0 +1,35 @@
+import pytest
+
+from openappsec_ui.config import Settings
+
+
+def test_defaults():
+    s = Settings.from_env({"BASE_URL": "https://appsec.example.com"})
+    assert s.policy_path == "/ext/appsec/local_policy.yaml" and s.retention_days == 90
+    assert s.tuning_url == "http://appsec-tuning-svc" and s.admin_allow == ()
+    assert s.agent_container == "openappsec-agent" and s.docker_host == "tcp://socket-proxy:2375"
+    assert s.data_dir == "/data" and s.tz == "Europe/Zurich" and s.crowdsec_lapi_url == ""
+
+
+def test_lists_split():
+    s = Settings.from_env({"BASE_URL": "https://a.example.com", "ADMIN_ALLOW": " 192.0.2.1, 2001:db8::/64 "})
+    assert s.admin_allow == ("192.0.2.1", "2001:db8::/64")
+
+
+def test_empty_list_items_dropped():
+    s = Settings.from_env({"BASE_URL": "https://a.example.com", "TRUSTED_PROXIES": "172.18.0.1/32,, "})
+    assert s.trusted_proxies == ("172.18.0.1/32",)
+
+
+def test_base_url_required():
+    with pytest.raises(ValueError):
+        Settings.from_env({})
+
+
+def test_base_url_trailing_slash_removed():
+    assert Settings.from_env({"BASE_URL": "https://a.example.com/"}).base_url == "https://a.example.com"
+
+
+def test_retention_must_be_int():
+    with pytest.raises(ValueError):
+        Settings.from_env({"BASE_URL": "https://a.example.com", "RETENTION_DAYS": "x"})
