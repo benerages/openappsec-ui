@@ -1,0 +1,76 @@
+"""Parse open-appsec agent log lines (JSON on the agent's stdout)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+WEB_REQUEST = "Web Request"
+POLICY_LOADED = "Web AppSec Policy Loaded Successfully"
+
+
+@dataclass
+class Event:
+    ref_id: str
+    event_time: str
+    host: str
+    http_host: str
+    method: str
+    path: str
+    query: str
+    source_ip: str
+    incident_type: str
+    severity: str
+    action: str
+    confidence: str
+    matched_location: str
+    matched_parameter: str
+    matched_sample: str
+    raw: str
+
+
+@dataclass
+class PolicyLoaded:
+    event_time: str
+
+
+def _s(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def parse_line(line: str) -> Event | PolicyLoaded | None:
+    """Return an Event, a PolicyLoaded marker or None. Never raises."""
+    try:
+        doc = json.loads(line)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(doc, dict) or doc.get("eventAudience") != "Security":
+        return None
+    name = doc.get("eventName")
+    if name == POLICY_LOADED:
+        return PolicyLoaded(event_time=_s(doc.get("eventTime")))
+    if name != WEB_REQUEST:
+        return None
+    data = doc.get("eventData")
+    if not isinstance(data, dict):
+        data = {}
+    http_host = _s(data.get("httpHostName"))
+    return Event(
+        ref_id=_s(data.get("eventReferenceId")),
+        event_time=_s(doc.get("eventTime")),
+        host=_s(data.get("assetId")) or http_host,
+        http_host=http_host,
+        method=_s(data.get("httpMethod")),
+        path=_s(data.get("httpUriPath")),
+        query=_s(data.get("httpUriQuery")),
+        source_ip=_s(data.get("sourceIP")),
+        incident_type=_s(data.get("waapIncidentType")),
+        severity=_s(doc.get("eventSeverity")),
+        action=_s(data.get("securityAction")),
+        confidence=_s(data.get("eventConfidence")),
+        matched_location=_s(data.get("matchedLocation")),
+        matched_parameter=_s(data.get("matchedParameter")),
+        matched_sample=_s(data.get("matchedSample")),
+        raw=line,
+    )
