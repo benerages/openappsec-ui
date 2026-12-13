@@ -1,0 +1,129 @@
+import asyncio
+import hashlib
+import json
+import struct
+
+import httpx
+import pytest
+
+from openappsec_ui.config import Settings
+from openappsec_ui.db import EventFilter, Store
+from openappsec_ui.ingest import LogFollower, decode_stream, split_ts
+
+WEB = json.dumps({"eventAudience": "Security", "eventName": "Web Request", "eventTime": "2026-12-13T21:44:34.718",
+                  "eventData": {"assetId": "app.example.com", "securityAction": "Prevent"}})
+WEB2 = WEB.replace("21:44:34.718", "21:45:00.000")
+LOADED = json.dumps({"eventAudience": "Security", "eventName": "Web AppSec Policy Loaded Successfully",
+                     "eventTime": "2026-12-13T21:43:40.075"})
+
+
+def frame(payload: bytes, stream: int = 1) -> bytes:
+    return struct.pack(">BxxxL", stream, len(payload)) + payload
+
+
+def log_body(*lines: str) -> bytes:
+    return b"".join(frame((line + "\n").encode()) for line in lines)
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = Store(str(tmp_path / "t.db"))
+    yield s
+    s.close()
+
+
+def settings():
+    return Settings(base_url="https://appsec.example.com", docker_host="tcp://socket-proxy:2375")
+
+
+class FakeDocker:
+    def __init__(self, container_id="cid1", body=b"", tty=False, created="2026-12-13T21:40:00.123456789Z"):
+        self.container_id, self.body, self.tty, self.created = container_id, body, tty, created
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.url.path == "/containers/openappsec-agent/json":
+            return httpx.Response(200, json={"Id": self.container_id, "Created": self.created, "Config": {"Tty": self.tty}})
+        if request.url.path == f"/containers/{self.container_id}/logs":
+            return httpx.Response(200, content=self.body)
+        return httpx.Response(404, json={"message": "no such container"})
+
+
+def test_decode_multiplex_across_chunks():
+    data = frame(b"line one\nline two\n") + frame(b"tail", 2) + frame(b"ed\n")
+    chunks = [data[:5], data[5:13], data[13:30], data[30:]]
+    assert list(decode_stream(chunks, tty=False)) == ["line one", "line two", "tailed"]
+
+
+def test_decode_tty_raw():
+    assert list(decode_stream([b"a\nb", b"c\n"], tty=True)) == ["a", "bc"]
+
+
+def test_split_ts():
+    assert split_ts("2026-12-13T21:44:34.718000000Z {\"x\": 1}") == ("2026-12-13T21:44:34.718000000Z", '{"x": 1}')
+    assert split_ts("no-space") == ("", "no-space")
+
+
+def test_ingests_and_dedupes(store):
+    body = log_body(
+        f"2026-12-13T21:43:40.100000000Z {LOADED}",
+        f"2026-12-13T21:44:34.800000000Z {WEB}",
+        f"2026-12-13T21:45:00.100000001Z {WEB2}",
+        "2026-12-13T21:45:01.000000000Z not json",
+    )
+    docker = FakeDocker(body=body)
+    follower = LogFollower(settings(), store, transport=httpx.MockTransport(docker))
+    asyncio.run(follower.run_once())
+    rows, total = store.query_events(EventFilter(None, None))
+    assert total == 2 and rows[0].action == "Prevent"
+    assert store.get_state("policy_loaded_at") == "2026-12-13T21:43:40.075"
+    assert store.get_state("agent_container_id") == "cid1"
+    expected = hashlib.sha256(f"2026-12-13T21:44:34.800000000Z {WEB}".encode()).hexdigest()
+    assert store.insert_event("x", expected, rows[1]) is False
+
+    asyncio.run(follower.run_once())
+    assert store.query_events(EventFilter(None, None))[1] == 2
+    logs_requests = [r for r in docker.requests if r.url.path.endswith("/logs")]
+    assert logs_requests[0].url.params["since"] == "0"
+    assert logs_requests[1].url.params["since"] == str(1797198300) + ".100000001"
+    assert logs_requests[1].url.params["follow"] == "1" and logs_requests[1].url.params["timestamps"] == "1"
+
+
+def test_switches_to_new_container(store):
+    store.set_state("agent_container_id", "old")
+    store.set_state("last_seen_at", "2026-12-13T21:30:00.000")
+    docker = FakeDocker(container_id="new", created="2026-12-13T21:40:00.123456789Z")
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    from datetime import UTC, datetime
+    assert store.gaps(datetime(2026, 12, 1, tzinfo=UTC)) == [("2026-12-13T21:30:00.000", "2026-12-13T21:40:00.123")]
+    assert store.get_state("agent_container_id") == "new"
+
+
+def test_no_gap_on_first_start(store):
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(FakeDocker())).run_once())
+    from datetime import UTC, datetime
+    assert store.gaps(datetime(2026, 1, 1, tzinfo=UTC)) == []
+
+
+def test_follow_retries_when_proxy_down(store):
+    def boom(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(boom)).run_once())
+    assert store.get_state("ingest_status").startswith("disconnected")
+
+
+def test_missing_container_sets_status(store):
+    docker = FakeDocker()
+    follower = LogFollower(Settings(base_url="https://a.example.com", agent_container="nope"), store,
+                           transport=httpx.MockTransport(docker))
+    asyncio.run(follower.run_once())
+    assert store.get_state("ingest_status").startswith("disconnected")
+
+
+def test_docker_host_tcp_to_http():
+    from openappsec_ui.ingest import docker_base_url
+
+    assert docker_base_url("tcp://socket-proxy:2375") == "http://socket-proxy:2375"
+    assert docker_base_url("http://h:1") == "http://h:1"
