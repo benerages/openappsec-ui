@@ -1,0 +1,159 @@
+"""SQLite storage for events, ingest state, gaps and the admin allow list."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from dataclasses import dataclass, fields
+from datetime import UTC, datetime, timedelta
+
+from .events import Event
+from .timefmt import to_agent_ts
+
+_EVENT_COLUMNS = [f.name for f in fields(Event)]
+
+_SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    docker_ts TEXT NOT NULL,
+    line_hash TEXT NOT NULL UNIQUE,
+    {", ".join(f"{c} TEXT NOT NULL DEFAULT ''" for c in _EVENT_COLUMNS)}
+);
+CREATE INDEX IF NOT EXISTS events_time ON events(event_time);
+CREATE INDEX IF NOT EXISTS events_host ON events(host, event_time);
+CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, start TEXT NOT NULL, end TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_allow (pos INTEGER PRIMARY KEY, network TEXT NOT NULL, label TEXT NOT NULL);
+"""
+
+
+@dataclass
+class StoredEvent(Event):
+    id: int = 0
+    docker_ts: str = ""
+
+
+@dataclass
+class EventFilter:
+    since: datetime | None
+    until: datetime | None
+    host: str = ""
+    source_ip: str = ""
+    incident: str = ""
+    severity: str = ""
+    action: str = ""
+
+
+class Store:
+    def __init__(self, path: str) -> None:
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.executescript(_SCHEMA)
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    def _q(self, sql: str, params: tuple | list = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._db.execute(sql, params).fetchall()
+
+    # events
+    def insert_event(self, docker_ts: str, line_hash: str, e: Event) -> bool:
+        cols = ["docker_ts", "line_hash", *_EVENT_COLUMNS]
+        values = [docker_ts, line_hash, *(getattr(e, c) for c in _EVENT_COLUMNS)]
+        with self._lock:
+            cur = self._db.execute(
+                f"INSERT OR IGNORE INTO events ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                values,
+            )
+            return cur.rowcount == 1
+
+    @staticmethod
+    def _row(row: sqlite3.Row) -> StoredEvent:
+        return StoredEvent(**{c: row[c] for c in _EVENT_COLUMNS}, id=row["id"], docker_ts=row["docker_ts"])
+
+    def query_events(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[StoredEvent], int]:
+        where, params = [], []
+        if f.since:
+            where.append("event_time >= ?")
+            params.append(to_agent_ts(f.since))
+        if f.until:
+            where.append("event_time <= ?")
+            params.append(to_agent_ts(f.until))
+        for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity), ("action", f.action)):
+            if value:
+                where.append(f"{col} = ?")
+                params.append(value)
+        if f.incident:
+            where.append("instr(lower(incident_type), lower(?)) > 0")
+            params.append(f.incident)
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        total = self._q(f"SELECT count(*) FROM events {clause}", params)[0][0]
+        page = max(page, 1)
+        rows = self._q(
+            f"SELECT * FROM events {clause} ORDER BY event_time DESC, id DESC LIMIT ? OFFSET ?",
+            [*params, per_page, (page - 1) * per_page],
+        )
+        return [self._row(r) for r in rows], total
+
+    def get_event(self, event_id: int) -> StoredEvent | None:
+        rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
+        return self._row(rows[0]) if rows else None
+
+    def counts_by_host(self, since: datetime) -> dict[str, tuple[int, int]]:
+        rows = self._q(
+            "SELECT host, count(*), sum(action = 'Prevent') FROM events WHERE event_time >= ? GROUP BY host",
+            (to_agent_ts(since),),
+        )
+        return {r[0]: (r[1], r[2] or 0) for r in rows}
+
+    def last_docker_ts(self) -> str | None:
+        rows = self._q("SELECT max(docker_ts) FROM events")
+        return rows[0][0]
+
+    def purge_older_than(self, days: int, now: datetime | None = None) -> int:
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        with self._lock:
+            return self._db.execute("DELETE FROM events WHERE event_time < ?", (cutoff,)).rowcount
+
+    # state
+    def set_state(self, key: str, value: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
+    def get_state(self, key: str) -> str | None:
+        rows = self._q("SELECT value FROM state WHERE key = ?", (key,))
+        return rows[0][0] if rows else None
+
+    # gaps
+    def add_gap(self, start: str, end: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO gaps (start, end) VALUES (?, ?)", (start, end))
+
+    def gaps(self, since: datetime) -> list[tuple[str, str]]:
+        rows = self._q("SELECT start, end FROM gaps WHERE end >= ? ORDER BY start DESC", (to_agent_ts(since),))
+        return [(r[0], r[1]) for r in rows]
+
+    # admin allow list
+    def admin_list(self) -> list[tuple[str, str]]:
+        return [(r[0], r[1]) for r in self._q("SELECT network, label FROM admin_allow ORDER BY pos")]
+
+    def replace_admin_list(self, items: list[tuple[str, str]]) -> None:
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.execute("DELETE FROM admin_allow")
+                self._db.executemany(
+                    "INSERT INTO admin_allow (pos, network, label) VALUES (?, ?, ?)",
+                    [(i, n, label) for i, (n, label) in enumerate(items)],
+                )
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise

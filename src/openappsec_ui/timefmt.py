@@ -18,3 +18,31 @@ def fmt_agent_time(value: str, tz: str) -> str:
     if dt is None:
         return value
     return dt.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y %H:%M:%S")
+
+
+_AGENT_FMT = "%Y-%m-%dT%H:%M:%S.%f"
+
+
+def to_agent_ts(dt: datetime) -> str:
+    """Format an aware datetime like the agent's eventTime (UTC, milliseconds)."""
+    return dt.astimezone(UTC).strftime(_AGENT_FMT)[:-3]
+
+
+def normalize_ts(value: str) -> str:
+    """Convert an RFC 3339 timestamp (any precision/offset) to agent format, '' if invalid."""
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    head, sep, rest = text.partition(".")
+    if sep:
+        digits = ""
+        while rest and rest[0].isdigit():
+            digits, rest = digits + rest[0], rest[1:]
+        text = f"{head}.{(digits + '000000')[:6]}{rest}"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return to_agent_ts(dt)
