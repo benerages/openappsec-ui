@@ -153,3 +153,12 @@ dl.fields dt { color: var(--muted); }
 dl.fields dd { margin: 0; }
 pre.raw { background: var(--surface); border: 1px solid var(--rule); padding: 1rem; overflow-x: auto; font: 0.85rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 640px) { dl.fields { grid-template-columns: 1fr; } dl.fields dd { margin-bottom: 0.5rem; } }
+
+/* exception form */
+fieldset { border: 1px solid var(--rule); background: var(--surface); margin: 0 0 1rem; padding: 0.75rem 1rem; }
+legend { font-weight: 600; padding: 0 0.3rem; }
+fieldset table { background: transparent; }
+label.check { flex-direction: row; align-items: center; gap: 0.5rem; color: var(--ink); font-size: 1rem; margin: 0.2rem 0; }
+.actions { margin: 1rem 0; }
+pre.diff span.add { color: var(--ok); font-weight: 600; }
+pre.diff span.del { color: var(--prevent); }

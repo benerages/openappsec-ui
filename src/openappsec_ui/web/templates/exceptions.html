@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Exceptions{% endblock %}
+{% block content %}
+<h1>Exceptions</h1>
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+
+<form class="row filters" method="get" action="/exceptions">
+  <label>Host
+    <select name="host">
+      <option value="">All</option>
+      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="quiet">Show</button>
+</form>
+
+{% if exceptions %}
+<div class="scroll">
+<table>
+  <thead><tr><th>Name</th><th>Applies to</th><th>Conditions</th><th>Effect</th><th>Comment</th><th></th></tr></thead>
+  <tbody>
+  {% for e in exceptions %}
+  <tr>
+    <td><code>{{ e.name }}</code></td>
+    <td>{% for h in e.hosts %}{{ 'Default rule' if h == 'Any' else h }}{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">not attached to a rule</span>{% endfor %}</td>
+    <td>{% for key, values in e.conditions.items() %}<div>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endfor %}</td>
+    <td>{{ labels.get(e.action, e.action) }}</td>
+    <td>{{ e.comment }}</td>
+    <td>
+      <form method="post" action="/exceptions/delete" data-confirm="Delete the exception {{ e.name }}? It is removed from every rule.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="sha256" value="{{ sha256 }}">
+        <input type="hidden" name="name" value="{{ e.name }}">
+        <button type="submit" class="danger quiet">Delete</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">No exceptions yet{% if host %} for this host{% endif %}. Open an event and choose “Create exception” to add one.</p>
+{% endif %}
+{% endblock %}

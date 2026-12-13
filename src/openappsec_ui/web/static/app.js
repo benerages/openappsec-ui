@@ -20,3 +20,11 @@ document.addEventListener("change", function (event) {
     select.value = select.dataset.current;
   }
 });
+
+// Forms with data-confirm ask before they are sent.
+document.addEventListener("submit", function (event) {
+  var form = event.target;
+  if (form.dataset && form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+    event.preventDefault();
+  }
+});

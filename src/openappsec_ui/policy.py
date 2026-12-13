@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import io
 import os
@@ -243,7 +244,7 @@ class PolicyFile:
 
         return self._change(expected_sha256, mutate)
 
-    def add_exception(self, host: str, exc: PolicyException, expected_sha256: str) -> str:
+    def _exception_mutation(self, host: str, exc: PolicyException):
         if exc.action not in ACTIONS:
             raise PolicyInvalid(f"invalid action '{exc.action}'")
         conditions = {k: v for k, v in exc.conditions.items() if v}
@@ -274,7 +275,21 @@ class PolicyFile:
             else:
                 _append_key(rule, "exceptions", _flow_seq([exc.name]))
 
-        return self._change(expected_sha256, mutate)
+        return mutate
+
+    def add_exception(self, host: str, exc: PolicyException, expected_sha256: str) -> str:
+        return self._change(expected_sha256, self._exception_mutation(host, exc))
+
+    def preview_exception(self, host: str, exc: PolicyException) -> str:
+        """Unified diff of what add_exception would change; writes nothing."""
+        mutate = self._exception_mutation(host, exc)
+        old_text = self._text()
+        doc = self.load_document(old_text)
+        mutate(doc)
+        new_text = self.render(doc)
+        self._validate(new_text)
+        return "\n".join(difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
+                                               "local_policy.yaml", "local_policy.yaml", n=2, lineterm=""))
 
     def remove_exception(self, name: str, expected_sha256: str) -> str:
         def mutate(doc: CommentedMap) -> None:

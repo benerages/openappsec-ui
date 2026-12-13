@@ -171,3 +171,20 @@ def test_sha256_matches_read_and_works_on_broken_yaml(pf):
     with pytest.raises(Exception):
         pf.read()
     assert len(pf.sha256()) == 64
+
+
+def test_preview_exception_is_a_diff_and_writes_nothing(pf):
+    before = Path(pf.path).read_text(encoding="utf-8")
+    x = exc("ui-preview", url=["^/search$"])
+    diff = pf.preview_exception("app.example.com", x)
+    assert Path(pf.path).read_text(encoding="utf-8") == before
+    assert pf.backups() == []
+    added = [line for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    assert "+  - name: ui-preview" in added
+    assert any("exceptions: [ui-preview]" in line for line in added)
+    assert not any(line.startswith("-") and not line.startswith("---") for line in diff.splitlines())
+
+
+def test_preview_exception_validates(pf):
+    with pytest.raises(PolicyInvalid):
+        pf.preview_exception("nope.example.com", exc("ui-x", url=["/"]))
