@@ -135,3 +135,21 @@ tr.host.m-detect-learn > td:first-child, tr.host.m-detect > td:first-child { bor
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* events */
+.filters { margin-bottom: 1rem; }
+.pager { margin-top: 1rem; gap: 1rem; }
+a.button {
+  display: inline-block;
+  color: #fff;
+  background: var(--link);
+  border-radius: var(--radius);
+  padding: 0.35rem 0.8rem;
+  font-weight: 550;
+  text-decoration: none;
+}
+dl.fields { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1.25rem; background: var(--surface); padding: 1rem; margin: 0; }
+dl.fields dt { color: var(--muted); }
+dl.fields dd { margin: 0; }
+pre.raw { background: var(--surface); border: 1px solid var(--rule); padding: 1rem; overflow-x: auto; font: 0.85rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) { dl.fields { grid-template-columns: 1fr; } dl.fields dd { margin-bottom: 0.5rem; } }
