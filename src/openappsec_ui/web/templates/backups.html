@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Policy backups{% endblock %}
+{% block content %}
+<h1>Policy backups</h1>
+<p><a href="/settings">Back to settings</a></p>
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+
+<p>Each change made here first saves a copy of the policy file. Restoring a copy replaces the
+current file; the current file is saved as a new copy first. The last 30 copies are kept.</p>
+
+{% if backups %}
+<table>
+  <thead><tr><th>Saved</th><th>File</th><th></th></tr></thead>
+  <tbody>
+  {% for name in backups %}
+  {% set stamp = name[18:] %}
+  <tr>
+    <td>{{ stamp[6:8] }}.{{ stamp[4:6] }}.{{ stamp[0:4] }} {{ stamp[9:11] }}:{{ stamp[11:13] }}:{{ stamp[13:15] }} UTC</td>
+    <td><code>{{ name }}</code></td>
+    <td>
+      <form method="post" action="/settings/backups/restore" onsubmit="return window.confirm('Restore {{ name }}? The current policy is replaced.')">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="sha256" value="{{ sha256 }}">
+        <input type="hidden" name="name" value="{{ name }}">
+        <button type="submit" class="quiet">Restore</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No backups yet. One is saved before every change made here.</p>
+{% endif %}
+{% endblock %}

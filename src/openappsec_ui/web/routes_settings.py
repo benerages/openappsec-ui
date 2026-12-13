@@ -7,7 +7,9 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..access import effective_allow, is_allowed, normalize_network
 from ..csrf import verify_csrf
-from .common import render
+from ..policy import PolicyConflict, PolicyInvalid
+from .common import policy_file, render
+from .routes_hosts import CONFLICT, mark_written
 
 router = APIRouter()
 
@@ -90,3 +92,33 @@ def delete_entry(request: Request, network: str = Form(""), csrf: str | None = F
     if not any(n == network for n, _l in items):
         return _page(request, f"{network} is not in the list.", 404)
     return _save(request, [(n, lab) for n, lab in items if n != network])
+
+
+def _backups_page(request: Request, message: str = "", status_code: int = 200) -> Response:
+    pf = policy_file(request)
+    try:
+        sha256 = pf.sha256()
+    except OSError as exc:
+        sha256, message = "", message or f"Policy file could not be read: {exc}"
+    return render(request, "backups.html", {"backups": pf.backups(), "sha256": sha256,
+                                            "message": message},
+                  status_code=status_code)
+
+
+@router.get("/settings/backups")
+def backups_page(request: Request) -> Response:
+    return _backups_page(request)
+
+
+@router.post("/settings/backups/restore")
+def restore_backup(request: Request, name: str = Form(""), sha256: str = Form(""),
+                   csrf: str | None = Form(None)) -> Response:
+    verify_csrf(request, csrf)
+    try:
+        policy_file(request).restore(name, sha256)
+    except PolicyConflict:
+        return _backups_page(request, CONFLICT, 409)
+    except PolicyInvalid as exc:
+        return _backups_page(request, f"Not restored: {exc}", 400)
+    mark_written(request)
+    return RedirectResponse("/settings/backups", status_code=303)

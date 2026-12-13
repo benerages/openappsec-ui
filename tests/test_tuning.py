@@ -1,15 +1,11 @@
 import asyncio
 import json
-import shutil
-from pathlib import Path
 
 import httpx
 import pytest
 
 from conftest import csrf_post
 from openappsec_ui.tuning import TuningClient, TuningUnavailable
-
-FIXTURES = Path(__file__).parent / "fixtures"
 
 STATS = {"status": "Ready", "totalRequests": 1200, "readinessDisplayName": "Kindergarten",
          "recommendationDisplayName": "Keep learning", "mitigationMode": "Learning"}
@@ -146,14 +142,6 @@ def test_unavailable(settings, handler):
 
 
 # --- page -----------------------------------------------------------------
-
-@pytest.fixture
-def policy(settings):
-    path = Path(settings.policy_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(FIXTURES / "local_policy.yaml", path)
-    return path
-
 
 def with_tuning(client, handler):
     client.app.state.tuning = TuningClient(client.app.state.settings, transport=httpx.MockTransport(handler))

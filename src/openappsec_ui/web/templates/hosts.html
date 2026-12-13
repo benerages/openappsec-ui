@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Hosts{% endblock %}
+{% block content %}
+<h1>Hosts</h1>
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+{% if policy_error %}<div class="note error" role="alert">{{ policy_error }}</div>{% endif %}
+
+{% if rows %}
+<table>
+  <thead>
+    <tr><th>Host</th><th>Mode</th><th>Learning level</th><th>Recommendation</th><th class="num">Events 24 h</th><th class="num">Exceptions</th></tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+  {% set label = 'Default (all other hosts)' if r.host == 'Any' else r.host %}
+  <tr class="host m-{{ r.mode }}" data-host="{{ r.host }}">
+    <td>{% if r.host == 'Any' %}{{ label }}{% else %}<code>{{ r.host }}</code>{% endif %}</td>
+    <td>
+      <form method="post" action="/hosts/mode" class="mode-form" data-label="{{ label }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="host" value="{{ r.host }}">
+        <input type="hidden" name="sha256" value="{{ sha256 }}">
+        <select name="mode" aria-label="Mode for {{ label }}" data-current="{{ r.mode }}">
+          {% if r.mode not in modes %}<option value="{{ r.mode }}" selected>{{ r.mode or 'not set' }}</option>{% endif %}
+          {% for value, text in modes.items() %}<option value="{{ value }}"{% if value == r.mode %} selected{% endif %}>{{ text }}</option>{% endfor %}
+        </select>
+        <noscript><button type="submit" class="quiet">Apply</button></noscript>
+      </form>
+    </td>
+    {% if r.stats_error %}
+    <td title="Tuning service unreachable">–</td><td>–</td>
+    {% elif r.stats %}
+    <td><span class="learn" title="{{ r.stats.readinessToolTip or '' }}">{{ r.stats.readinessDisplayName or r.stats.readiness or '–' }}</span></td>
+    <td title="{{ r.stats.recommendationToolTip or '' }}">{{ r.stats.recommendationDisplayName or r.stats.recommendation or '–' }}</td>
+    {% else %}
+    <td class="muted">No data yet</td><td class="muted">–</td>
+    {% endif %}
+    <td class="num"><a href="/events?host={{ r.host|urlencode }}">{% if r.events %}{{ r.events }} ({{ r.blocked }} blocked){% else %}0{% endif %}</a></td>
+    <td class="num"><a href="/exceptions?host={{ r.host|urlencode }}">{{ r.exceptions }}</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="muted">Modes with “learn” feed the tuning service. Changes are written to the policy file and
+picked up by the agent within about 30 seconds.</p>
+{% endif %}
+{% endblock %}

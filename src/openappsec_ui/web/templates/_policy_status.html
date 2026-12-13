@@ -1,0 +1,11 @@
+<span id="policy-status"{% if policy.state == 'waiting' %} hx-get="/_status" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+{%- if policy.state == 'loaded' -%}
+<span class="dot ok"></span>Policy loaded {{ policy.loaded_at|agenttime }} ✓
+{%- elif policy.state == 'waiting' -%}
+<span class="dot"></span>Waiting for agent …
+{%- elif policy.state == 'unconfirmed' -%}
+<span class="dot bad"></span>The agent has not confirmed the policy. <a href="/settings/backups">Restore a backup?</a>
+{%- else -%}
+<span class="dot"></span>No policy load seen yet
+{%- endif -%}
+</span>

@@ -162,3 +162,12 @@ def test_restore_backup(pf, tmp_path):
     assert Path(pf.path).read_text() == before
     with pytest.raises(PolicyInvalid):
         pf.restore("../etc/passwd", pf.read().sha256)
+
+
+def test_sha256_matches_read_and_works_on_broken_yaml(pf):
+    assert pf.sha256() == pf.read().sha256
+    with open(pf.path, "a", encoding="utf-8") as fh:
+        fh.write("broken: [unclosed\n")
+    with pytest.raises(Exception):
+        pf.read()
+    assert len(pf.sha256()) == 64

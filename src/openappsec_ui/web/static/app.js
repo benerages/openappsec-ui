@@ -5,3 +5,18 @@ document.addEventListener("htmx:configRequest", function (event) {
     event.detail.headers["X-CSRF-Token"] = meta.content;
   }
 });
+
+// Changing a host's mode asks for confirmation, then submits the form.
+document.addEventListener("change", function (event) {
+  var select = event.target;
+  var form = select.closest && select.closest("form.mode-form");
+  if (!form || select.name !== "mode") {
+    return;
+  }
+  var label = select.options[select.selectedIndex].text;
+  if (window.confirm("Set the mode for " + form.dataset.label + " to " + label + "?")) {
+    form.submit();
+  } else {
+    select.value = select.dataset.current;
+  }
+});

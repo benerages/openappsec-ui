@@ -17,7 +17,7 @@ from ..config import Settings
 from ..db import Store
 from ..ingest import LogFollower
 from ..tuning import TuningClient
-from . import routes_settings, routes_tuning
+from . import routes_hosts, routes_settings, routes_tuning
 from .common import STATIC_DIR, make_templates
 
 log = logging.getLogger(__name__)
@@ -64,6 +64,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.add_middleware(AccessMiddleware)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.state.tuning = TuningClient(settings)
+    app.include_router(routes_hosts.router)
     app.include_router(routes_settings.router)
     app.include_router(routes_tuning.router)
 

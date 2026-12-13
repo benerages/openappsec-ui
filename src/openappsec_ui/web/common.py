@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ from starlette.responses import Response
 
 from ..csrf import csrf_token, set_csrf_cookie
 from ..policy import DEFAULT_HOST, PolicyFile
-from ..timefmt import fmt_agent_time
+from ..timefmt import fmt_agent_time, parse_agent_time
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
@@ -26,6 +27,22 @@ NAV = [
 ]
 
 
+CONFIRM_TIMEOUT_SECONDS = 60
+
+
+def policy_status(store, now: datetime | None = None) -> dict[str, str]:
+    """State of the last policy write: loaded, waiting, unconfirmed or unknown."""
+    loaded = store.get_state("policy_loaded_at") or ""
+    written = store.get_state("policy_written_at") or ""
+    if written and (not loaded or loaded < written):
+        written_dt = parse_agent_time(written)
+        age = ((now or datetime.now(UTC)) - written_dt).total_seconds() if written_dt else 0
+        state = "waiting" if age <= CONFIRM_TIMEOUT_SECONDS else "unconfirmed"
+    else:
+        state = "loaded" if loaded else "unknown"
+    return {"state": state, "loaded_at": loaded, "written_at": written}
+
+
 def make_templates(tz: str) -> Jinja2Templates:
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
     templates.env.filters["agenttime"] = lambda value: fmt_agent_time(value, tz)
@@ -37,10 +54,10 @@ def header_context(request: Request) -> dict[str, Any]:
     status = store.get_state("ingest_status") or "not started"
     return {
         "nav": NAV,
-        "active": request.url.path,
+        "active": "/hosts" if request.url.path == "/" else request.url.path,
+        "policy": policy_status(store),
         "ingest_ok": status == "connected",
         "ingest_status": status,
-        "policy_loaded_at": store.get_state("policy_loaded_at") or "",
         "client_ip": str(getattr(request.state, "client_ip", "")),
     }
 

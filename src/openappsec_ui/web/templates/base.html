@@ -18,9 +18,7 @@
     {% endfor %}
   </nav>
   <div class="status">
-    {% block policy_status %}
-    {% if policy_loaded_at %}<span title="Last policy load reported by the agent">Policy loaded {{ policy_loaded_at|agenttime }}</span>{% endif %}
-    {% endblock %}
+    {% include "_policy_status.html" %}
     <span title="{{ ingest_status }}"><span class="dot {{ 'ok' if ingest_ok else 'bad' }}"></span>{{ 'Collecting events' if ingest_ok else 'Event collection disconnected' }}</span>
   </div>
 </header>

@@ -1,4 +1,6 @@
+import shutil
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,6 +9,7 @@ from openappsec_ui.config import Settings
 
 BASE_URL = "https://appsec.example.com"
 ADMIN_IP = "192.0.2.10"
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture
@@ -47,3 +50,12 @@ def csrf_post(client, url, data=None, **kwargs):
     data["csrf"] = client.cookies.get("csrf")
     headers = {"Origin": BASE_URL, **kwargs.pop("headers", {})}
     return client.post(url, data=data, headers=headers, follow_redirects=False, **kwargs)
+
+
+@pytest.fixture
+def policy(settings):
+    """The generic policy fixture copied to settings.policy_path."""
+    path = Path(settings.policy_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(FIXTURES / "local_policy.yaml", path)
+    return path

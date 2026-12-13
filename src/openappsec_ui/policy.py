@@ -118,6 +118,10 @@ class PolicyFile:
         with open(self.path, encoding="utf-8") as fh:
             return fh.read()
 
+    def sha256(self) -> str:
+        """Hash of the current file content, also when it is not valid YAML."""
+        return _sha256(self._text())
+
     def load_document(self, text: str | None = None) -> CommentedMap:
         doc = self._yaml.load(self._text() if text is None else text)
         return doc if doc is not None else CommentedMap()

@@ -52,6 +52,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; overflow-wrap: anywher
 }
 .bar nav a:hover { color: #fff; }
 .bar nav a[aria-current="page"] { color: #fff; background: rgba(255, 255, 255, 0.12); }
+.bar .status a { color: #fff; }
 .bar .status { margin-left: auto; display: flex; gap: 1rem; font-size: 0.85rem; color: #c9d0d9; }
 .dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; margin-right: 0.35rem; background: var(--inactive); }
 .dot.ok { background: #5fb878; }
