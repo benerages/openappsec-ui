@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf }}">
+<title>{% block title %}open-appsec{% endblock %} · open-appsec</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="name" href="/hosts">open-appsec</a>
+  <nav aria-label="Main">
+    {% for href, label in nav %}
+    <a href="{{ href }}"{% if active == href or active.startswith(href ~ '/') %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="status">
+    {% block policy_status %}
+    {% if policy_loaded_at %}<span title="Last policy load reported by the agent">Policy loaded {{ policy_loaded_at|agenttime }}</span>{% endif %}
+    {% endblock %}
+    <span title="{{ ingest_status }}"><span class="dot {{ 'ok' if ingest_ok else 'bad' }}"></span>{{ 'Collecting events' if ingest_ok else 'Event collection disconnected' }}</span>
+  </div>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

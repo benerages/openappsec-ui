@@ -1,0 +1,121 @@
+from conftest import BASE_URL, csrf_post
+
+
+def _list(client):
+    return client.app.state.store.admin_list()
+
+
+def test_csrf_cookie_flags(client):
+    r = client.get("/settings")
+    cookie = r.headers["set-cookie"]
+    assert cookie.startswith("csrf=")
+    for flag in ("HttpOnly", "Secure", "SameSite=strict"):
+        assert flag.lower() in cookie.lower()
+    token = client.cookies.get("csrf")
+    assert len(token) >= 43
+    assert f'<meta name="csrf" content="{token}">' in r.text
+
+
+def test_add_entry(client):
+    r = csrf_post(client, "/settings/admin", {"network": "2001:db8:99::4", "label": "laptop"})
+    assert r.status_code == 303
+    assert ("2001:db8:99::4", "laptop") in _list(client)
+
+
+def test_add_invalid_rejected(client):
+    r = csrf_post(client, "/settings/admin", {"network": "not-an-ip", "label": "x"})
+    assert r.status_code == 400
+    assert "Invalid address or network" in r.text
+    assert _list(client) == [("192.0.2.0/24", "from ADMIN_ALLOW")]
+
+
+def test_add_duplicate_rejected(client):
+    r = csrf_post(client, "/settings/admin", {"network": "192.0.2.0/24", "label": "again"})
+    assert r.status_code == 400
+    assert "already in the list" in r.text
+
+
+def test_post_without_csrf_rejected(client):
+    client.get("/settings")
+    r = client.post("/settings/admin", data={"network": "198.51.100.0/24", "label": "x"},
+                    headers={"Origin": BASE_URL})
+    assert r.status_code == 403
+    assert len(_list(client)) == 1
+
+
+def test_post_wrong_csrf_rejected(client):
+    client.get("/settings")
+    r = client.post("/settings/admin", data={"network": "198.51.100.0/24", "label": "x", "csrf": "x" * 43},
+                    headers={"Origin": BASE_URL})
+    assert r.status_code == 403
+
+
+def test_csrf_header_accepted(client):
+    client.get("/settings")
+    r = client.post("/settings/admin", data={"network": "198.51.100.0/24", "label": "x"},
+                    headers={"Origin": BASE_URL, "X-CSRF-Token": client.cookies.get("csrf")},
+                    follow_redirects=False)
+    assert r.status_code == 303
+
+
+def test_post_wrong_origin_rejected(client):
+    for origin in ("https://evil.example.net", "https://appsec.example.com.evil.example.net", "http://appsec.example.com"):
+        r = csrf_post(client, "/settings/admin", {"network": "198.51.100.0/24", "label": "x"},
+                      headers={"Origin": origin})
+        assert r.status_code == 403, origin
+    assert len(_list(client)) == 1
+
+
+def test_referer_fallback(client):
+    client.get("/settings")
+    data = {"network": "198.51.100.0/24", "label": "x", "csrf": client.cookies.get("csrf")}
+    r = client.post("/settings/admin", data=data, headers={"Referer": BASE_URL + "/settings"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    r = client.post("/settings/admin", data=data, follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_lockout_prevented(client):
+    r = csrf_post(client, "/settings/admin/delete", {"network": "192.0.2.0/24"})
+    assert r.status_code == 400
+    assert "This would lock you out" in r.text
+    assert _list(client) == [("192.0.2.0/24", "from ADMIN_ALLOW")]
+
+
+def test_delete_entry(client):
+    csrf_post(client, "/settings/admin", {"network": "198.51.100.0/24", "label": "x"})
+    r = csrf_post(client, "/settings/admin/delete", {"network": "198.51.100.0/24"})
+    assert r.status_code == 303
+    assert _list(client) == [("192.0.2.0/24", "from ADMIN_ALLOW")]
+
+
+def test_update_entry(client):
+    r = csrf_post(client, "/settings/admin/update",
+                  {"network": "192.0.2.0/24", "new_network": "192.0.2.0/25", "label": "admin LAN"})
+    assert r.status_code == 303
+    assert _list(client) == [("192.0.2.0/25", "admin LAN")]
+
+
+def test_update_lockout_prevented(client):
+    r = csrf_post(client, "/settings/admin/update",
+                  {"network": "192.0.2.0/24", "new_network": "192.0.2.128/25", "label": "x"})
+    assert r.status_code == 400
+    assert "This would lock you out" in r.text
+
+
+def test_override_readonly(make_client):
+    c = make_client(admin_allow_override=("192.0.2.10",))
+    r = c.get("/settings")
+    assert "ADMIN_ALLOW_OVERRIDE is active" in r.text
+    assert 'action="/settings/admin"' not in r.text
+    r = csrf_post(c, "/settings/admin", {"network": "198.51.100.0/24", "label": "x"})
+    assert r.status_code == 409
+    assert c.app.state.store.admin_list() == [("192.0.2.0/24", "from ADMIN_ALLOW")]
+
+
+def test_settings_page_escapes_label(client):
+    csrf_post(client, "/settings/admin", {"network": "198.51.100.0/24", "label": "<script>x</script>"})
+    r = client.get("/settings")
+    assert "<script>x</script>" not in r.text
+    assert "&lt;script&gt;" in r.text

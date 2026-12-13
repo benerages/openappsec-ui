@@ -1,0 +1,92 @@
+"""Settings page: the admin allow list."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import RedirectResponse, Response
+
+from ..access import effective_allow, is_allowed, normalize_network
+from ..csrf import verify_csrf
+from .common import render
+
+router = APIRouter()
+
+LOCKOUT = "This would lock you out: your address {ip} would no longer be allowed."
+OVERRIDE = "ADMIN_ALLOW_OVERRIDE is active; the stored list cannot be changed here."
+
+
+def _page(request: Request, message: str = "", status_code: int = 200) -> Response:
+    store = request.app.state.store
+    allowed, override = effective_allow(request.app.state.settings, store)
+    return render(request, "settings.html", {
+        "stored": store.admin_list(),
+        "override": override,
+        "override_list": allowed if override else [],
+        "message": message,
+    }, status_code=status_code)
+
+
+def _save(request: Request, items: list[tuple[str, str]]) -> Response:
+    """Store `items` unless the current client would lose access."""
+    if effective_allow(request.app.state.settings, request.app.state.store)[1]:
+        return _page(request, OVERRIDE, 409)
+    ip = request.state.client_ip
+    if not is_allowed(ip, [network for network, _label in items]):
+        return _page(request, LOCKOUT.format(ip=ip), 400)
+    request.app.state.store.replace_admin_list(items)
+    return RedirectResponse("/settings", status_code=303)
+
+
+def _checked(request: Request, csrf: str | None) -> tuple[list[tuple[str, str]], Response | None]:
+    verify_csrf(request, csrf)
+    if effective_allow(request.app.state.settings, request.app.state.store)[1]:
+        return [], _page(request, OVERRIDE, 409)
+    return request.app.state.store.admin_list(), None
+
+
+@router.get("/settings")
+def settings_page(request: Request) -> Response:
+    return _page(request)
+
+
+@router.post("/settings/admin")
+def add_entry(request: Request, network: str = Form(""), label: str = Form(""),
+              csrf: str | None = Form(None)) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    try:
+        network = normalize_network(network)
+    except ValueError:
+        return _page(request, f"Invalid address or network: {network}", 400)
+    if any(n == network for n, _l in items):
+        return _page(request, f"{network} is already in the list.", 400)
+    return _save(request, [*items, (network, label.strip())])
+
+
+@router.post("/settings/admin/update")
+def update_entry(request: Request, network: str = Form(""), new_network: str = Form(""),
+                 label: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    if not any(n == network for n, _l in items):
+        return _page(request, f"{network} is not in the list.", 404)
+    try:
+        new = normalize_network(new_network)
+    except ValueError:
+        return _page(request, f"Invalid address or network: {new_network}", 400)
+    if new != network and any(n == new for n, _l in items):
+        return _page(request, f"{new} is already in the list.", 400)
+    updated = [(new, label.strip()) if n == network else (n, lab) for n, lab in items]
+    return _save(request, updated)
+
+
+@router.post("/settings/admin/delete")
+def delete_entry(request: Request, network: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    if not any(n == network for n, _l in items):
+        return _page(request, f"{network} is not in the list.", 404)
+    return _save(request, [(n, lab) for n, lab in items if n != network])

@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+
+<h2>Admin access</h2>
+<p>Only these addresses and networks can open this interface. Your address is
+<code>{{ client_ip }}</code>; a change that would remove it is refused.</p>
+
+{% if override %}
+<div class="note warn">ADMIN_ALLOW_OVERRIDE is active. These addresses apply until the variable is removed;
+the stored list below is read-only.</div>
+<table>
+  <thead><tr><th>Address or network (override)</th></tr></thead>
+  <tbody>
+  {% for network in override_list %}<tr><td><code>{{ network }}</code></td></tr>{% endfor %}
+  </tbody>
+</table>
+<h2>Stored list</h2>
+<table>
+  <thead><tr><th>Address or network</th><th>Label</th></tr></thead>
+  <tbody>
+  {% for network, label in stored %}<tr><td><code>{{ network }}</code></td><td>{{ label }}</td></tr>
+  {% else %}<tr><td colspan="2" class="muted">Empty.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% else %}
+<table>
+  <thead><tr><th>Address or network</th><th>Label</th><th></th></tr></thead>
+  <tbody>
+  {% for network, label in stored %}
+  <tr>
+    <td colspan="2">
+      <form class="row" method="post" action="/settings/admin/update">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="network" value="{{ network }}">
+        <input name="new_network" value="{{ network }}" aria-label="Address or network" class="mono" size="28">
+        <input name="label" value="{{ label }}" aria-label="Label" size="24">
+        <button type="submit" class="quiet">Save</button>
+      </form>
+    </td>
+    <td>
+      <form class="inline" method="post" action="/settings/admin/delete">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="network" value="{{ network }}">
+        <button type="submit" class="danger quiet">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="3" class="muted">No entries yet. Add your own address first.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Add an address</h2>
+<form class="row" method="post" action="/settings/admin">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Address or network <input name="network" class="mono" placeholder="192.0.2.10 or 2001:db8::/48" size="28" required></label>
+  <label>Label <input name="label" placeholder="Office laptop" size="24"></label>
+  <button type="submit">Add address</button>
+</form>
+{% endif %}
+{% endblock %}
