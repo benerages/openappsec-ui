@@ -10,6 +10,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from ..csrf import csrf_token, set_csrf_cookie
+from ..policy import DEFAULT_HOST, PolicyFile
 from ..timefmt import fmt_agent_time
 
 HERE = Path(__file__).resolve().parent
@@ -52,3 +53,17 @@ def render(request: Request, name: str, context: dict[str, Any] | None = None,
     response = request.app.state.templates.TemplateResponse(request, name, ctx, status_code=status_code)
     set_csrf_cookie(request, response)
     return response
+
+
+def policy_file(request: Request) -> PolicyFile:
+    settings = request.app.state.settings
+    return PolicyFile(settings.policy_path, str(Path(settings.data_dir) / "policy-backups"))
+
+
+def policy_hosts(request: Request) -> tuple[list[str], str]:
+    """Hosts from the policy (default rule "Any" included) and an error text, if any."""
+    try:
+        hosts = [rule.host for rule in policy_file(request).read().rules]
+    except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
+        return [DEFAULT_HOST], f"Policy file could not be read: {exc}"
+    return hosts or [DEFAULT_HOST], ""

@@ -16,7 +16,8 @@ from ..access import AccessMiddleware
 from ..config import Settings
 from ..db import Store
 from ..ingest import LogFollower
-from . import routes_settings
+from ..tuning import TuningClient
+from . import routes_settings, routes_tuning
 from .common import STATIC_DIR, make_templates
 
 log = logging.getLogger(__name__)
@@ -62,7 +63,9 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.templates = make_templates(settings.tz)
     app.add_middleware(AccessMiddleware)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.state.tuning = TuningClient(settings)
     app.include_router(routes_settings.router)
+    app.include_router(routes_tuning.router)
 
     @app.get("/healthz", response_class=PlainTextResponse)
     def healthz() -> str:

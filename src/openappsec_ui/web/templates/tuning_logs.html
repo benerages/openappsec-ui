@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Tuning requests{% endblock %}
+{% block content %}
+<h1>Requests behind a suggestion</h1>
+<p><a href="/tuning?host={{ host|urlencode }}">Back to tuning for {{ 'the default rule' if host == 'Any' else host }}</a></p>
+
+{% if error %}
+<div class="note error" role="alert">{{ error }}</div>
+{% elif rows %}
+<div class="scroll">
+<table>
+  <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for r in rows %}<tr>{% for c in columns %}<td class="mono">{{ r[c] }}</td>{% endfor %}</tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">The tuning service has no requests stored for this suggestion.</p>
+{% endif %}
+{% endblock %}

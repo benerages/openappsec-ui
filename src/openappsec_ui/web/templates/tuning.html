@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Tuning{% endblock %}
+{% block content %}
+<h1>Tuning</h1>
+
+<form class="row" method="get" action="/tuning">
+  <label>Host
+    <select name="host">
+      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="quiet">Show</button>
+</form>
+
+{% if policy_error %}<div class="note warn">{{ policy_error }}</div>{% endif %}
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+
+{% if error %}
+<div class="note error" role="alert">{{ error }}</div>
+{% else %}
+
+<h2>Learning status</h2>
+{% if stats %}
+<table>
+  <tbody>
+    <tr><th scope="row">Status</th><td>{{ stats.status or '–' }}</td></tr>
+    <tr><th scope="row">Learning level</th><td><span class="learn" title="{{ stats.readinessToolTip or '' }}">{{ stats.readinessDisplayName or stats.readiness or '–' }}</span></td></tr>
+    <tr><th scope="row">Recommendation</th><td title="{{ stats.recommendationToolTip or '' }}">{{ stats.recommendationDisplayName or stats.recommendation or '–' }}</td></tr>
+    <tr><th scope="row">Requests analysed</th><td class="mono">{{ stats.totalRequests if stats.totalRequests is not none else '–' }}</td></tr>
+    {% if stats.elapsedTime %}<tr><th scope="row">Learning for</th><td>{{ stats.elapsedTime }}</td></tr>{% endif %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No learning data yet for this host.</p>
+{% endif %}
+
+<h2>Open suggestions</h2>
+{% if suggestions %}
+<table>
+  <thead><tr><th>Suggestion</th><th>Type</th><th>Severity</th><th>Seen</th><th>Attack types</th><th>Decision</th></tr></thead>
+  <tbody>
+  {% for s in suggestions %}
+  <tr>
+    <td><code>{{ s.eventTitle }}</code><br><a href="/tuning/logs?host={{ host|urlencode }}&amp;id={{ s.id|urlencode }}">Requests</a></td>
+    <td>{{ s.eventType }}</td>
+    <td>{{ s.severity }}</td>
+    <td>{% for m in s.metrics or [] %}{{ m.count }} {{ m.metric }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+    <td>{{ (s.attackTypes or [])|join(', ') }}</td>
+    <td>
+      <form class="row" method="post" action="/tuning/decide">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="host" value="{{ host }}">
+        <input type="hidden" name="id" value="{{ s.id }}">
+        <button type="submit" name="decision" value="benign" title="Legitimate traffic: stop treating it as an attack">Benign</button>
+        <button type="submit" name="decision" value="malicious" class="danger" title="Confirmed attack">Malicious</button>
+        <button type="submit" name="decision" value="dismiss" class="quiet" title="Hide this suggestion">Dismiss</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No suggestions yet. The tuning service evaluates traffic once a day.</p>
+{% endif %}
+
+<h2>Decisions made</h2>
+{% if reviewed %}
+<table>
+  <thead><tr><th>Suggestion</th><th>Type</th><th>Severity</th><th>Decision</th></tr></thead>
+  <tbody>
+  {% for s in reviewed %}
+  <tr>
+    <td><code>{{ s.eventTitle }}</code></td>
+    <td>{{ s.eventType }}</td>
+    <td>{{ s.severity }}</td>
+    <td>{{ labels.get(s.decision, s.decision) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No decisions yet.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
