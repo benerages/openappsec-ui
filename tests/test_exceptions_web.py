@@ -637,3 +637,51 @@ def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert "Only the newest 1 groups were checked for exceptions" in html
     assert html.count('<div class="grp') == 1
+
+
+def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, path="/old1", event_time="2026-12-07T10:00:00.000")
+    add_event(client, path="/old2", event_time="2026-12-08T10:00:00.000")
+    add_event(client, path="/new", event_time="2026-12-13T12:00:00.000")
+    add_event(client, path="/b", host="shop.example.com", http_host="shop.example.com",
+              event_time="2026-12-13T11:59:00.000")
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 3)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert "/b</code>" in html and "/old1" not in html
+    assert html.index("/new</code>") < html.index("/old2</code>") < html.index("/b</code>")
+
+
+def test_view_switch_keeps_open_filter(client, policy):
+    add_event(client)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&open=1").text
+    grouped = html_unescape(re.search(r'<a href="([^"]*)"[^>]*>Grouped</a>', html).group(1))
+    assert "open=1" in grouped
+
+
+def test_open_filter_says_when_policy_unreadable(client, policy):
+    add_event(client)
+    policy.write_text("policies: [unclosed\n")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert "the filter “Only without exception” was not applied" in html
+
+
+def test_grouped_row_names_site_when_rule_differs(client, policy):
+    add_event(client, host="Any", http_host="blog.example.org")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "Default rule (Any)" in html and '<span class="site">blog.example.org</span>' in html
+
+
+def test_new_form_defaults_skip_for_value_only(client, policy):
+    eid = add_event(client)
+    from openappsec_ui.exception_builder import default_action
+    event = client.app.state.store.get_event(eid)
+    assert default_action(event, {"url", "paramValue"}) == "skip"
+
+
+def test_edit_skip_text_names_the_exception_parameter(client, policy):
+    name = created(client, policy)
+    html = client.get(f"/exceptions/edit?name={name}").text
+    assert "the parameter named in the exception is not inspected" in html
+    assert "the checked parameter" not in html

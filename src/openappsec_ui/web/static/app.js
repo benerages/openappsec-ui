@@ -38,8 +38,8 @@ document.addEventListener("input", function (event) {
   }
 });
 
-// New exception: the suggested effect follows the parameter checkbox (Skip with a parameter,
-// Allow without one) until the user picks an effect themselves.
+// New exception: the suggested effect follows the Parameter and Value checkboxes (Skip with
+// either, Allow without) until the user picks an effect themselves.
 document.addEventListener("change", function (event) {
   var target = event.target;
   var form = target.closest && target.closest("#exception-form");
@@ -51,8 +51,9 @@ document.addEventListener("change", function (event) {
     effect.removeAttribute("data-auto");
     return;
   }
-  if (target.name === "fields" && target.value === "paramName") {
-    var choice = effect.querySelector('input[name="action"][value="' + (target.checked ? "skip" : "accept") + '"]');
+  if (target.name === "fields" && (target.value === "paramName" || target.value === "paramValue")) {
+    var named = form.querySelector('input[name="fields"][value="paramName"]:checked, input[name="fields"][value="paramValue"]:checked');
+    var choice = effect.querySelector('input[name="action"][value="' + (named ? "skip" : "accept") + '"]');
     if (choice) {
       choice.checked = true;
     }

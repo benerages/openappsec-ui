@@ -51,6 +51,11 @@ ACTION_CHOICES = {
     "suppressLog": "Stop logging only: the request is still blocked, but no longer logged",
     "drop": "Drop: matching requests are always blocked, also harmless ones",
 }
+EDIT_ACTION_CHOICES = {
+    **ACTION_CHOICES,
+    "skip": "Skip inspection: the parameter named in the exception is not inspected, the rest of the request "
+            "still is. Without a parameter, nothing in the request is inspected. Still logged.",
+}
 NEED_FIELD = "Select at least one field."
 
 
@@ -254,7 +259,7 @@ def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: s
     return render(request, "exception_edit.html", {
         "exc": exc, "sha256": sha256, "action": exc.action if action is None else action,
         "comment": exc.comment if comment is None else comment, "actions": actions, "labels": ACTION_LABELS,
-        "choices": ACTION_CHOICES, "broad": allows_whole_request(exc),
+        "choices": EDIT_ACTION_CHOICES, "broad": allows_whole_request(exc),
         "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
         "extra": extra, "multiline": _multiline(exc), "message": message,
     }, status_code=status_code)

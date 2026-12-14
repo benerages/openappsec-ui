@@ -92,9 +92,11 @@ def build_exception(
 
 
 def default_action(e: Event, selected: Collection[str]) -> str:
-    """Skip when the exception names the event's parameter, so only that parameter goes
-    uninspected; Allow otherwise, since there is no parameter to skip."""
-    return "skip" if "paramName" in selected and e.matched_parameter else "accept"
+    """Skip when the exception names the event's parameter or its value, so only that
+    parameter goes uninspected; Allow otherwise, since there is no parameter to skip."""
+    names_parameter = ("paramName" in selected and e.matched_parameter) or \
+        ("paramValue" in selected and e.matched_sample)
+    return "skip" if names_parameter else "accept"
 
 
 def allows_whole_request(exc: PolicyException) -> bool:

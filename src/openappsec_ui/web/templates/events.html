@@ -46,7 +46,7 @@
 </form>
 {% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions. Narrow the dates or filters to check the rest.</div>{% endif %}
 
-{% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions: {{ policy_unread }}</div>{% endif %}
+{% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and the filter “Only without exception” was not applied{% endif %}: {{ policy_unread }}</div>{% endif %}
 {% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
 
 {% for start, end in gaps %}
@@ -88,6 +88,7 @@
     <div class="what">
       <a class="path" href="{{ group_url(g) }}" title="{{ g.path }} (show these events)"><code>{{ g.path|short_path }}</code></a>
       <div class="meta">
+        {% if g.http_host and g.http_host != g.host %}<span class="site">{{ g.http_host }}</span>{% endif %}
         {% if g.matched_parameter %}<code class="param">{{ g.matched_parameter }}</code>{% else %}<span class="muted">no parameter</span>{% endif %}
         {% for t in types[:2] %}<span class="tag">{{ t }}</span>{% endfor %}
         {% if types|length > 2 %}<span class="tag more" title="{{ types[2:]|join(', ') }}">+{{ types|length - 2 }} more</span>{% endif %}

@@ -79,9 +79,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
     }
     view = "list" if q.get("view") == "list" else "groups"
-    only_open = view != "list" and q.get("open") == "1"
-    if only_open:
-        filters["open"] = "1"
+    if q.get("open") == "1":
+        filters["open"] = "1"  # kept in every link, so the grouped view gets it back
+    only_open = view != "list" and "open" in filters
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
     exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype"), "asset": q.get("asset")}
     store = request.app.state.store
@@ -99,12 +99,13 @@ async def events_page(request: Request, page: int = 1) -> Response:
     if view == "list":
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
     elif only_open and exceptions is not None:
-        scanned, scanned_total = await in_thread(store.query_groups, event_filter, 1, OPEN_SCAN_LIMIT)
+        # the newest groups, whatever their host; then the usual order: hosts together
+        scanned, scanned_total = await in_thread(store.query_groups, event_filter, 1, OPEN_SCAN_LIMIT, "recent")
         scan_capped = scanned_total > len(scanned)
         latest = await in_thread(store.get_events, [g.latest_id for g in scanned])
         checked = [latest[g.latest_id] for g in scanned if g.latest_id in latest]
-        covered_all, incomplete = await in_thread(_covered, checked, exceptions, MatchBudget(OPEN_BUDGET_SECONDS))
-        open_groups = [g for g in scanned if not covered_all.get(g.latest_id)]
+        covered_all, incomplete = await in_thread(_covered, checked, exceptions, OPEN_BUDGET_SECONDS)
+        open_groups = _by_host([g for g in scanned if not covered_all.get(g.latest_id)])
         open_scan = (covered_all, incomplete)
         total = len(open_groups)
         groups = open_groups[(page - 1) * per_page:page * per_page]
@@ -186,6 +187,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "covered": covered,
         "match_incomplete": match_incomplete,
         "only_open": only_open,
+        "open_not_applied": only_open and exceptions is None,
         "scan_capped": scan_capped,
         "open_scan_limit": OPEN_SCAN_LIMIT,
         "policy_unread": policy_unread,
@@ -216,11 +218,22 @@ def host_label(host: str) -> str:
     return host or "No rule"
 
 
+def _by_host(groups: list) -> list:
+    """Groups in the grouped view's order: the host with the newest group first, the groups of
+    a host together, the most recently seen first. Expects groups newest first."""
+    host_last: dict[str, str] = {}
+    for g in groups:
+        host_last.setdefault(g.host, g.last_seen)
+    rank = {host: i for i, host in enumerate(host_last)}
+    return sorted(groups, key=lambda g: rank[g.host])  # stable: keeps newest first per host
+
+
 def _covered(events, exceptions: list[PolicyException],
-             budget: MatchBudget | None = None) -> tuple[dict[int, list[dict[str, str]]], bool]:
+             seconds: float | None = None) -> tuple[dict[int, list[dict[str, str]]], bool]:
     """Event id -> the exceptions that match it, with action and scope; and whether some
-    match could not be decided (a pattern took too long, or the page's budget ran out)."""
-    budget = budget or MatchBudget()
+    match could not be decided (a pattern took too long, or the budget ran out). The budget
+    starts here, in the worker thread, not while the call waits for one."""
+    budget = MatchBudget() if seconds is None else MatchBudget(seconds)
     covered = {}
     for e in events:
         if budget.exhausted:

@@ -225,3 +225,13 @@ def test_host_totals_counts_groups_and_events_under_filter(store):
     assert store.host_totals(EventFilter(since=None, until=None)) == {
         "a.example.com": (2, 3), "b.example.com": (2, 2)}
     assert store.host_totals(EventFilter(since=None, until=None, action="Prevent")) == {"b.example.com": (1, 1)}
+
+
+def test_groups_recent_order_ignores_hosts(store):
+    fill(store,
+         gev("2026-12-07T10:00:00.000", host="a.example.com", path="/old1"),
+         gev("2026-12-08T10:00:00.000", host="a.example.com", path="/old2"),
+         gev("2026-12-13T12:00:00.000", host="a.example.com", path="/new"),
+         gev("2026-12-13T11:59:00.000", host="b.example.com", path="/b"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None), 1, 3, order="recent")
+    assert total == 4 and [g.path for g in groups] == ["/new", "/b", "/old2"]
