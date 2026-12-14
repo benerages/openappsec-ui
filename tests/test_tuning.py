@@ -323,3 +323,15 @@ def test_tuning_overview_stays_when_selected_host_details_fail(client, policy):
     html = client.get("/tuning?host=app.example.com").text
     assert "Tuning service unreachable" in html
     assert '<ul class="overview">' in html
+
+
+def test_tuning_empty_overview_says_not_every_host_checked(client, policy):
+    def handler(request):
+        if "/intern.example.com/" in request.url.path:
+            raise httpx.ConnectError("refused")
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=intern.example.com").text
+    assert "Tuning service unreachable" in html
+    assert "No open suggestions on any host that could be checked." in html

@@ -12,7 +12,14 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
 from ..events import Event
-from ..exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, covering, validate_conditions
+from ..exception_builder import (
+    FIELDS,
+    OFFERED_ACTIONS,
+    MatchBudget,
+    build_exception,
+    covering,
+    validate_conditions,
+)
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
 from .routes_hosts import CONFLICT, mark_written, write_error
@@ -46,9 +53,10 @@ def describe(exc: PolicyException) -> dict[str, str]:
             "effect": ACTION_EFFECTS.get(exc.action, ""), "scope": scope}
 
 
-def covering_details(event: Event, exceptions: list[PolicyException]) -> list[dict[str, str]]:
+def covering_details(event: Event, exceptions: list[PolicyException],
+                     budget: MatchBudget | None = None) -> list[dict[str, str]]:
     by_name = {e.name: e for e in exceptions}
-    return [describe(by_name[name]) for name in covering(event, exceptions)]
+    return [describe(by_name[name]) for name in covering(event, exceptions, budget)]
 EDIT_CONFLICT = ("The policy was changed in the meantime. This is the exception as it is now; "
                  "make your changes again.")
 EVENTS = "/events"

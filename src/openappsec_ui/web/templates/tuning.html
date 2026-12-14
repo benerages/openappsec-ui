@@ -11,7 +11,7 @@
   {% for h in pending %}<li><a href="/tuning?host={{ h|urlencode }}"{% if h == host %} aria-current="page"{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}<span class="count">{{ counts[h] }}</span></a></li>{% endfor %}
 </ul>
 {% else %}
-<p class="muted">No open suggestions on any host{{ ' that could be checked' if overview_error }}.</p>
+<p class="muted">No open suggestions on any host{{ ' that could be checked' if partial }}.</p>
 {% endif %}
 {% endif %}
 

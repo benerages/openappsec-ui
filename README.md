@@ -97,7 +97,7 @@ Copy the services `socket-proxy` and `openappsec-ui`, the volume `openappsec-ui-
 - `AGENT_CONTAINER`: the agent's container name, as `docker ps` shows it.
 - `TUNING_URL`: `http://<tuning service name>`, on a network the UI shares with it (`appsec-backend` in the example).
 - The policy directory: the host directory that the agent mounts at `/ext/appsec`, writable for UID 10001.
-- Settings you used before: carry over `RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS` and `TUNING_TENANT` from your old environment. The UI deletes records older than the retention period on start, so a shorter value loses data for good.
+- Settings you used before: carry over every variable from your old environment that differs from the default, in particular `DATA_DIR`, `RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS` and `TUNING_TENANT`. With a different `DATA_DIR` the UI starts with an empty database and session key and seeds the admin list again; the old data is still there, but out of view. The UI deletes records older than the retention period on start, so a shorter value loses data for good.
 - The login file: the service expects `AUTH_FILE=/auth/htpasswd` in the mounted `./auth` directory. Create it before the first start, as in step 4 of the [new installation](#new-installation); without it the UI does not start.
 - The reverse proxy in a container: attach that service to the `ui` network as well (`networks: [..., ui]`), as `appsec-nginx` is in the example. Without a shared network it cannot reach `openappsec-ui`. `TRUSTED_PROXIES` stays the `ui` subnet.
 - The reverse proxy on the host: publish the port instead (`ports: ["127.0.0.1:8090:8090"]`, which needs a non-internal network) and set `TRUSTED_PROXIES` to that network's gateway (`docker network inspect <project>_<network>`), not `127.0.0.1`.
@@ -105,8 +105,10 @@ Copy the services `socket-proxy` and `openappsec-ui`, the volume `openappsec-ui-
 
 The reverse proxy must pass the client address in `X-Real-IP`; the UI trusts this header only from `TRUSTED_PROXIES`. In a container, let NGINX ask Docker's DNS at request time, so that it follows the UI to a new address after an update:
 
+Reverse proxy in a container on the `ui` network:
+
 ```nginx
-resolver 127.0.0.11 valid=10s ipv6=off;     # in a container; not needed with 127.0.0.1:8090
+resolver 127.0.0.11 valid=10s ipv6=off;
 set $openappsec_ui http://openappsec-ui:8090;
 
 location / {
@@ -116,7 +118,17 @@ location / {
 }
 ```
 
-A plain `proxy_pass http://openappsec-ui:8090;` resolves the name once when NGINX starts; then reload NGINX after every update of the UI.
+Reverse proxy on the host, with the published port:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8090;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+```
+
+In a container, a plain `proxy_pass http://openappsec-ui:8090;` resolves the name only once, when NGINX starts; reload NGINX after every update of the UI then.
 
 ### CrowdSec
 

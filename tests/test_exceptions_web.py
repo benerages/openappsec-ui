@@ -478,3 +478,22 @@ def test_marker_and_warning_name_action_and_scope(client, policy):
     assert "the request is still blocked" in html
     form = client.get(f"/exceptions/new?event={eid}").text
     assert "Stop logging only" in form and "app.example.com" in form
+
+
+def test_events_page_matching_is_bounded(client, policy):
+    import time
+
+    for i in range(50):
+        add_event(client, path="/" + "a" * 60 + f"!{i}", event_time=f"2026-12-14T08:{i:02d}:00.000",
+                  source_ip=f"192.0.2.{i + 1}")
+    alternatives = "\n".join(f"      - ^/(a|aa{'a' * i})+$" for i in range(10))
+    policy.write_text(policy.read_text().replace(
+        '      custom-response: appsec-default-web-user-response\n    - host: "shop',
+        '      custom-response: appsec-default-web-user-response\n'
+        '      exceptions: [slow]\n    - host: "shop', 1)
+        + f"\nexceptions:\n  - name: slow\n    action: accept\n    url:\n{alternatives}\n")
+    started = time.monotonic()
+    r = client.get("/events?from=2026-12-01&to=2026-12-31&view=list")
+    assert r.status_code == 200
+    assert time.monotonic() - started < 3
+    assert "Not every event on this page was checked against the exceptions" in r.text

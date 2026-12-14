@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from ..db import EventFilter
+from ..exception_builder import MatchBudget
 from ..policy import PolicyException
 from ..timefmt import parse_agent_time
 from .common import in_thread, policy_exceptions, policy_hosts, render, render_async
@@ -128,7 +129,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     else:
         checked = events
     # policy patterns run against logged request data: keep that work off the event loop
-    covered = await in_thread(_covered, checked, exceptions)
+    covered, match_incomplete = await in_thread(_covered, checked, exceptions)
     back = safe_back(f"/events?{request.url.query}")
     return await render_async(request, "events.html", {
         "back_q": back_param(back),
@@ -136,6 +137,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "events": events,
         "groups": groups,
         "covered": covered,
+        "match_incomplete": match_incomplete,
         "view": view,
         "exact": exact,
         "group_url": group_url,
@@ -157,9 +159,16 @@ async def events_page(request: Request, page: int = 1) -> Response:
     })
 
 
-def _covered(events, exceptions: list[PolicyException]) -> dict[int, list[dict[str, str]]]:
-    """Event id -> the exceptions that match it, with action and scope."""
-    return {e.id: covering_details(e, exceptions) for e in events}
+def _covered(events, exceptions: list[PolicyException]) -> tuple[dict[int, list[dict[str, str]]], bool]:
+    """Event id -> the exceptions that match it, with action and scope; and whether the
+    page's matching budget ran out (later events are then left unmarked)."""
+    budget = MatchBudget()
+    covered = {}
+    for e in events:
+        if budget.exhausted:
+            break
+        covered[e.id] = covering_details(e, exceptions, budget)
+    return covered, budget.exhausted
 
 
 @router.get("/events/{event_id}")

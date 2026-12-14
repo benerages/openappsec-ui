@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import ipaddress
 import re
+import time
 
 import regex
 from collections.abc import Callable, Collection, Iterable
@@ -122,7 +123,23 @@ def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]
 
 # Matching only marks events as covered, so it must stay cheap whatever a policy pattern
 # looks like: a pattern such as ^(a|aa)+$ against a crafted path backtracks for ages in re.
+# A page shares one budget across all its events, so that many costly patterns cannot add up.
 MATCH_TIMEOUT_SECONDS = 0.05
+PAGE_MATCH_BUDGET_SECONDS = 0.5
+
+
+class MatchBudget:
+    """Total time that all matching for one page (or one form) may take."""
+
+    def __init__(self, seconds: float = PAGE_MATCH_BUDGET_SECONDS) -> None:
+        self._deadline = time.monotonic() + seconds
+
+    def remaining(self) -> float:
+        return self._deadline - time.monotonic()
+
+    @property
+    def exhausted(self) -> bool:
+        return self.remaining() <= 0
 
 
 @functools.lru_cache(maxsize=512)
@@ -133,22 +150,23 @@ def _compiled(pattern: str) -> regex.Pattern | None:
         return None
 
 
-def _value_matches(key: str, pattern: str, value: str) -> bool:
+def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> bool:
     if key == "sourceIp":
         try:
             return ipaddress.ip_address(value.strip()) in ipaddress.ip_network(pattern.strip(), strict=False)
         except ValueError:
             return pattern.strip() == value.strip()
     compiled = _compiled(pattern)
-    if compiled is None:
+    timeout = min(MATCH_TIMEOUT_SECONDS, budget.remaining())
+    if compiled is None or timeout <= 0:
         return False
     try:
-        return compiled.fullmatch(value, timeout=MATCH_TIMEOUT_SECONDS) is not None
+        return compiled.fullmatch(value, timeout=timeout) is not None
     except TimeoutError:
         return False  # too costly to tell: show the event as open rather than covered
 
 
-def matches(e: Event, exc: PolicyException) -> bool:
+def matches(e: Event, exc: PolicyException, budget: MatchBudget | None = None) -> bool:
     """Whether the agent would apply the exception to this event, as far as the UI can tell.
 
     The exception must be attached to the event's rule or to the default rule, and every
@@ -160,6 +178,7 @@ def matches(e: Event, exc: PolicyException) -> bool:
         return False
     if not exc.conditions:
         return False
+    budget = budget or MatchBudget()
     getters = {key: getter for key, _label, getter in FIELDS}
     getters["hostName"] = lambda ev: ev.http_host or ev.host
     for key, patterns in exc.conditions.items():
@@ -167,11 +186,19 @@ def matches(e: Event, exc: PolicyException) -> bool:
         if getter is None:
             return False
         value = getter(e)
-        if not any(_value_matches(key, p, value) for p in patterns):
+        if not any(_value_matches(key, p, value, budget) for p in patterns):
             return False
     return True
 
 
-def covering(e: Event, exceptions: Iterable[PolicyException]) -> list[str]:
-    """Names of the exceptions that match the event."""
-    return [exc.name for exc in exceptions if matches(e, exc)]
+def covering(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudget | None = None) -> list[str]:
+    """Names of the exceptions that match the event. Once the budget is spent, nothing more
+    is checked: the event then shows as open rather than covered."""
+    budget = budget or MatchBudget()
+    names = []
+    for exc in exceptions:
+        if budget.exhausted:
+            break
+        if matches(e, exc, budget):
+            names.append(exc.name)
+    return names

@@ -225,3 +225,21 @@ def test_matching_time_is_bounded(ev):
     started = time.monotonic()
     assert not matches(slow, _exc({"url": ["^/(a|aa)+$"]}))
     assert time.monotonic() - started < 2
+
+
+def test_budget_bounds_total_matching(ev):
+    import time
+
+    from openappsec_ui.exception_builder import MatchBudget
+
+    slow = replace(ev, path="/" + "a" * 60 + "!")
+    costly = [_exc({"url": [f"^/(a|aa{'a' * i})+$" for i in range(10)]})]
+    budget = MatchBudget(0.2)
+    started = time.monotonic()
+    for _ in range(50):
+        covering(slow, costly, budget)
+    assert time.monotonic() - started < 1
+    assert budget.exhausted
+    # once the budget is spent nothing more is checked, so nothing is marked
+    assert covering(ev, [_exc({"url": [r"^/search\.php$"]})], budget) == []
+    assert covering(ev, [_exc({"url": [r"^/search\.php$"]})], MatchBudget(1)) == ["x"]

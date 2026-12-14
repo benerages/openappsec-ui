@@ -44,6 +44,8 @@
   <button type="submit">Filter</button>
 </form>
 
+{% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
+
 {% for start, end in gaps %}
 <div class="note warn">Gap in event collection {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>
 {% endfor %}
