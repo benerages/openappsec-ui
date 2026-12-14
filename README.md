@@ -3,9 +3,9 @@
 Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.io/) (Docker, without the SaaS portal):
 
 - see security events: what was blocked, or what would have been blocked in detect mode, grouped by host, path, attack type and parameter
-- create exceptions in `local_policy.yaml` straight from an event or a group, with a preview of the change, and edit them later
+- create exceptions in `local_policy.yaml` straight from an event or a group, with a preview of the change, and edit them later; events an exception already matches are marked
 - switch the mode per host (prevent or detect, with or without learning, inactive)
-- review the local tuning service's suggestions and decide on them
+- review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
 - see whether the agent has loaded the policy after a change, and restore earlier versions
 - check that the agent is running: every line it logs is kept for 30 days on the Agent tab
 
@@ -24,57 +24,91 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
 
 ## Requirements
 
-- open-appsec agent with local policy management (`local_policy.yaml` in a directory mounted at `/ext/appsec`), tested with 1.1.38
-- the local tuning service (`smartsync-tuning`) for the tuning page; everything else works without it
-- a Docker socket proxy that allows reading containers and their logs, for example `lscr.io/linuxserver/socket-proxy` with `CONTAINERS=1`, `ALLOW_LOGS=1`, `INFO=1`, `POST=0`
-- a reverse proxy with TLS in front of the UI
+- Docker with Compose v2 on Linux
+- a host name for the UI and a TLS certificate for it (the UI sets secure cookies, so it works only over HTTPS)
+- for an existing installation: open-appsec with local policy management (`local_policy.yaml` in the directory mounted at `/ext/appsec`), tested with agent 1.1.38; the local tuning service (`smartsync-tuning`) is needed for the Tuning page only
 
 ## Installation
 
-Add the service to the compose project that runs the agent:
+[deploy/](deploy/) holds a complete stack: the open-appsec agent with the NGINX attachment, the local learning and tuning services, a read-only Docker socket proxy and the UI. Use it for a new installation, or take the two UI services from it for an existing one (see [below](#add-the-ui-to-an-existing-open-appsec-stack)).
 
-```yaml
-services:
-  openappsec-ui:
-    image: ghcr.io/benerages/openappsec-ui:latest
-    restart: unless-stopped
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    env_file: .env
-    volumes:
-      - /srv/openappsec/localconfig:/ext/appsec   # the agent's policy directory, writable
-      - openappsec-ui-data:/data
-    networks: [ui, appsec-backend, docker-api]
-    ports:
-      - "127.0.0.1:8090:8090"                      # only the local reverse proxy connects
+| File | Purpose |
+|---|---|
+| [deploy/compose.yaml](deploy/compose.yaml) | all services |
+| [deploy/.env.example](deploy/.env.example) | settings to copy to `.env` |
+| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | NGINX with the attachment module, HTTP redirects to HTTPS |
+| [deploy/nginx/conf.d/openappsec-ui.conf](deploy/nginx/conf.d/openappsec-ui.conf) | the UI's server block, and a commented one for an application |
+| [deploy/local_policy.yaml.example](deploy/local_policy.yaml.example) | starting policy in detect-learn mode |
 
-  socket-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
-    read_only: true
-    tmpfs: [/run]
-    environment: {CONTAINERS: 1, ALLOW_LOGS: 1, INFO: 1, VERSION: 1, PING: 1, EVENTS: 1, POST: 0}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: [docker-api]
+### New installation
 
-volumes:
-  openappsec-ui-data:
+1. Copy the files to the server and create the directories:
 
-networks:
-  ui: {}                       # needed to publish the port; internal networks cannot
-  appsec-backend: {internal: true}
-  docker-api: {internal: true}
-```
+   ```sh
+   git clone https://github.com/benerages/openappsec-ui.git
+   cp -r openappsec-ui/deploy /opt/openappsec && cd /opt/openappsec
+   mkdir -p appsec/localconfig auth nginx/certs
+   cp local_policy.yaml.example appsec/localconfig/local_policy.yaml
+   cp .env.example .env
+   ```
 
-The container runs as UID 10001. It must be able to create files in the policy directory (the new policy is written to a temporary file there and then renamed), for example:
+2. Edit `.env`: `BASE_URL` (the address as typed in the browser), `ADMIN_ALLOW` (your admin addresses or network) and `POSTGRES_PASSWORD`.
+
+3. Let the UI (UID 10001) write the policy. It writes a temporary file next to the policy and renames it, so it needs the directory:
+
+   ```sh
+   chown -R 10001 appsec/localconfig
+   ```
+
+4. Create the user for the login page (bcrypt), readable by the UI:
+
+   ```sh
+   htpasswd -cB auth/htpasswd admin        # package apache2-utils or httpd-tools
+   chown 10001 auth/htpasswd && chmod 600 auth/htpasswd
+   ```
+
+5. Put the certificate into `nginx/certs/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` in `nginx/conf.d/openappsec-ui.conf` with your host name.
+
+6. Start:
+
+   ```sh
+   docker compose up -d
+   docker compose ps          # all services running, the agent healthy
+   ```
+
+7. Open `BASE_URL` and sign in. The status in the top bar shows "Collecting events" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
+
+Then add your applications: a server block per host in `nginx/conf.d/` (an example is in `openappsec-ui.conf`), `docker compose exec appsec-nginx nginx -s reload`, and a rule per host in the policy to give it its own mode and learning statistics. Hosts without a rule use the default rule.
+
+The UI is protected by the WAF as well. While a host is in a prevent mode, the WAF may block a form of the UI that contains code-like text, such as a regular expression in an exception. If that happens, give the UI's host its own rule in `detect-learn` mode.
+
+### Updating
 
 ```sh
-chown 10001 /srv/openappsec/localconfig
+docker compose pull && docker compose up -d
 ```
 
-Copy [.env.example](.env.example) to `.env` and adjust it.
+`OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database and policy backups in the `openappsec-ui-data` volume.
+
+### Add the UI to an existing open-appsec stack
+
+Copy the services `socket-proxy` and `openappsec-ui`, the volume `openappsec-ui-data` and the networks `ui` and `docker-api` from [deploy/compose.yaml](deploy/compose.yaml) into the compose project that runs the agent, and adjust:
+
+- `AGENT_CONTAINER`: the agent's container name, as `docker ps` shows it.
+- `TUNING_URL`: `http://<tuning service name>`, on a network the UI shares with it (`appsec-backend` in the example).
+- The policy directory: the host directory that the agent mounts at `/ext/appsec`, writable for UID 10001.
+- The reverse proxy: if it runs on the host instead of in the project, publish the port (`ports: ["127.0.0.1:8090:8090"]`, which needs a non-internal network) and set `TRUSTED_PROXIES` to that network's gateway (`docker network inspect <project>_<network>`), not `127.0.0.1`.
+- Basic authentication on the reverse proxy is not needed with the login page and would ask twice; keep an address restriction there if you like.
+
+The reverse proxy must pass the client address in `X-Real-IP`; the UI trusts this header only from `TRUSTED_PROXIES`:
+
+```nginx
+location / {
+    proxy_pass http://openappsec-ui:8090;   # or http://127.0.0.1:8090
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+```
 
 ### Environment variables
 
@@ -99,43 +133,9 @@ Copy [.env.example](.env.example) to `.env` and adjust it.
 
 ### Login
 
-Create an htpasswd file with bcrypt entries, readable by UID 10001, and mount its directory read-only:
+`AUTH_FILE` points to an htpasswd file with bcrypt entries (`htpasswd -B`). Mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. Without `AUTH_FILE` the UI has no login and relies on the admin list alone.
 
-```sh
-mkdir -p ./auth
-htpasswd -cB ./auth/htpasswd admin
-chgrp 10001 ./auth/htpasswd && chmod 640 ./auth/htpasswd
-```
-
-```yaml
-    volumes:
-      - ./auth:/auth:ro
-    environment:
-      AUTH_FILE: /auth/htpasswd
-```
-
-Mount the directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does.
-
-The UI keeps its session key in `DATA_DIR/session.key`. Basic authentication on the reverse proxy is no longer needed with the login page; keep the address restriction there.
-
-### Reverse proxy
-
-The UI takes the client address from `X-Real-IP`, but only when the connection comes from an address in `TRUSTED_PROXIES`. With a published port, that is the gateway of the container's Docker network (`docker network inspect <project>_ui`), not `127.0.0.1`.
-
-```nginx
-server {
-    listen 443 ssl;
-    http2 on;
-    server_name appsec.example.com;
-    # ssl_certificate ...
-
-    location / {
-        proxy_pass http://127.0.0.1:8090;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-}
-```
+The UI keeps its session key in `DATA_DIR/session.key`.
 
 ## Security
 

@@ -1,0 +1,183 @@
+# open-appsec, managed locally (no SaaS portal), with NGINX, the local tuning
+# service and openappsec-ui. See README.md, section "Installation".
+#
+#   cp .env.example .env              # then edit it
+#   docker compose up -d
+#
+# Directories next to this file (created on first start unless noted):
+#   appsec/localconfig/local_policy.yaml   policy, create it before the first start
+#   appsec/{config,data,logs,smartsync,db} agent and tuning state
+#   nginx/nginx.conf, nginx/conf.d/        NGINX configuration, nginx/certs/ for TLS
+#   auth/htpasswd                          users of the UI, create it before the first start
+name: openappsec
+
+services:
+  # --- open-appsec --------------------------------------------------------
+
+  appsec-agent:
+    container_name: openappsec-agent # the UI reads this container's logs (AGENT_CONTAINER)
+    image: ghcr.io/openappsec/agent:${APPSEC_VERSION:-1.1.38}
+    restart: unless-stopped
+    ipc: shareable # NGINX joins it for the attachment
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+      autoPolicyLoad: "true" # loads local_policy.yaml within about 30 s after a change
+      registered_server: NGINX
+      # without this the tuning service gets no logs (v1beta1 has no key for it)
+      LOCAL_TUNING_ENABLED: "true"
+      SHARED_STORAGE_HOST: appsec-shared-storage
+      LEARNING_HOST: appsec-smartsync
+      TUNING_HOST: appsec-tuning-svc
+    volumes:
+      - shm:/dev/shm/check-point
+      - ./appsec/config:/etc/cp/conf
+      - ./appsec/data:/etc/cp/data
+      - ./appsec/logs:/var/log/nano_agent
+      - ./appsec/localconfig:/ext/appsec
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /dev/shm/check-point/cp-nano-attachment-registration"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    depends_on: [appsec-smartsync, appsec-tuning-svc]
+    # security events go to stdout only; keep the log from filling the disk
+    logging:
+      driver: json-file
+      options: {max-size: "50m", max-file: "5"}
+    networks: [default, appsec-backend]
+
+  appsec-nginx:
+    image: ghcr.io/openappsec/nginx-attachment:${APPSEC_VERSION:-1.1.38}
+    restart: unless-stopped
+    ipc: "service:appsec-agent"
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      appsec-agent: {condition: service_healthy}
+    volumes:
+      - shm:/dev/shm/check-point
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    ports:
+      - "80:80"
+      - "443:443"
+    networks: [default, ui]
+
+  appsec-smartsync:
+    image: ghcr.io/openappsec/smartsync:${APPSEC_VERSION:-1.1.38}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+      SHARED_STORAGE_HOST: appsec-shared-storage
+    depends_on: [appsec-shared-storage]
+    networks: [appsec-backend]
+
+  appsec-shared-storage:
+    image: ghcr.io/openappsec/smartsync-shared-files:${APPSEC_VERSION:-1.1.38}
+    restart: unless-stopped
+    ipc: host # as in the official compose file
+    user: root # as in the official compose file
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+    volumes:
+      - ./appsec/smartsync:/db
+    networks: [appsec-backend]
+
+  appsec-tuning-svc:
+    image: ghcr.io/openappsec/smartsync-tuning:${APPSEC_VERSION:-1.1.38}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+      SHARED_STORAGE_HOST: appsec-shared-storage
+      QUERY_DB_HOST: appsec-db
+      QUERY_DB_USER: postgres
+      QUERY_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./appsec/config:/etc/cp/conf
+    depends_on:
+      appsec-shared-storage: {condition: service_started}
+      appsec-db: {condition: service_healthy}
+    networks: [appsec-backend]
+
+  appsec-db:
+    image: docker.io/library/postgres:18
+    restart: unless-stopped
+    shm_size: 128mb
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./appsec/db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [appsec-backend]
+
+  # --- openappsec-ui ------------------------------------------------------
+
+  # Read-only access to container logs; the UI never gets the Docker socket.
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/run]
+    security_opt: ["no-new-privileges:true"]
+    environment: {CONTAINERS: 1, ALLOW_LOGS: 1, POST: 0} # the UI only reads /containers/.../json and /logs
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-api]
+
+  openappsec-ui:
+    image: ghcr.io/benerages/openappsec-ui:${OPENAPPSEC_UI_VERSION:-latest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [socket-proxy]
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+      BASE_URL: ${BASE_URL:?set BASE_URL in .env}
+      ADMIN_ALLOW: ${ADMIN_ALLOW:?set ADMIN_ALLOW in .env}
+      ADMIN_ALLOW_OVERRIDE: ${ADMIN_ALLOW_OVERRIDE:-}
+      # only NGINX shares this network, so its X-Real-IP header can be trusted
+      TRUSTED_PROXIES: ${UI_SUBNET:-172.30.80.0/24}
+      AUTH_FILE: /auth/htpasswd
+      POLICY_PATH: /ext/appsec/local_policy.yaml
+      AGENT_CONTAINER: openappsec-agent
+      DOCKER_HOST: tcp://socket-proxy:2375
+      TUNING_URL: http://appsec-tuning-svc
+      RETENTION_DAYS: ${RETENTION_DAYS:-90}
+      CROWDSEC_LAPI_URL: ${CROWDSEC_LAPI_URL:-}
+      CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:-}
+    volumes:
+      - ./appsec/localconfig:/ext/appsec # the policy directory, writable for UID 10001
+      - ./auth:/auth:ro # the directory, so that a replaced htpasswd file is seen
+      - openappsec-ui-data:/data
+    networks: [ui, appsec-backend, docker-api]
+
+volumes:
+  shm:
+    driver: local
+    driver_opts: {type: tmpfs, device: tmpfs}
+  openappsec-ui-data:
+
+networks:
+  ui:
+    internal: true # NGINX <-> UI
+    ipam:
+      config:
+        - subnet: ${UI_SUBNET:-172.30.80.0/24}
+  appsec-backend:
+    internal: true # smartsync, storage, tuning and database without internet access
+  docker-api:
+    internal: true # UI <-> socket proxy
