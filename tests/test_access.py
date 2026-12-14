@@ -7,27 +7,27 @@ from openappsec_ui.db import Store
 
 
 def test_untrusted_peer_ignores_header():
-    assert str(client_ip("198.51.100.9", {"x-real-ip": "192.0.2.10"}, ["172.18.0.1/32"])) == "198.51.100.9"
+    assert str(client_ip("198.51.100.9", {"x-real-ip": "192.0.2.10"}, ["203.0.113.1/32"])) == "198.51.100.9"
 
 
 def test_trusted_peer_uses_header():
-    assert str(client_ip("172.18.0.1", {"x-real-ip": "2001:db8::50"}, ["172.18.0.1/32"])) == "2001:db8::50"
+    assert str(client_ip("203.0.113.1", {"x-real-ip": "2001:db8::50"}, ["203.0.113.1/32"])) == "2001:db8::50"
 
 
 def test_trusted_peer_without_header_is_rejected():
     # the proxy's own address must never become the client's identity
     with pytest.raises(ValueError):
-        client_ip("172.18.0.1", {}, ["172.18.0.0/16"])
+        client_ip("203.0.113.1", {}, ["203.0.113.0/24"])
 
 
 @pytest.mark.parametrize("value", ["nonsense", "[2001:db8::1]", "192.0.2.1, 198.51.100.1"])
 def test_trusted_peer_invalid_header_is_rejected(value):
     with pytest.raises(ValueError):
-        client_ip("172.18.0.1", {"x-real-ip": value}, ["172.18.0.0/16"])
+        client_ip("203.0.113.1", {"x-real-ip": value}, ["203.0.113.0/24"])
 
 
 def test_direct_connection_from_trusted_proxy_denied(make_client):
-    c = make_client("172.18.0.1", trusted_proxies=("172.18.0.1/32",), admin_allow=("172.18.0.1", "192.0.2.0/24"))
+    c = make_client("203.0.113.1", trusted_proxies=("203.0.113.1/32",), admin_allow=("203.0.113.1", "192.0.2.0/24"))
     assert c.get("/settings").status_code == 403
 
 
@@ -41,7 +41,7 @@ def test_ipv4_mapped_matches_v4_entry():
 
 
 def test_ipv4_mapped_header():
-    assert str(client_ip("172.18.0.1", {"x-real-ip": "::ffff:192.0.2.10"}, ["172.18.0.1"])) == "192.0.2.10"
+    assert str(client_ip("203.0.113.1", {"x-real-ip": "::ffff:192.0.2.10"}, ["203.0.113.1"])) == "192.0.2.10"
 
 
 def test_empty_list_denies():
@@ -114,6 +114,6 @@ def test_admin_reaches_settings(client):
 
 
 def test_proxy_header_through_trusted_proxy(make_client):
-    c = make_client("172.18.0.1", trusted_proxies=("172.18.0.1/32",))
+    c = make_client("203.0.113.1", trusted_proxies=("203.0.113.1/32",))
     assert c.get("/settings", headers={"X-Real-IP": "192.0.2.10"}).status_code == 200
     assert c.get("/settings", headers={"X-Real-IP": "198.51.100.9"}).status_code == 403

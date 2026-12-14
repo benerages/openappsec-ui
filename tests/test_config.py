@@ -17,8 +17,8 @@ def test_lists_split():
 
 
 def test_empty_list_items_dropped():
-    s = Settings.from_env({"BASE_URL": "https://a.example.com", "TRUSTED_PROXIES": "172.18.0.1/32,, "})
-    assert s.trusted_proxies == ("172.18.0.1/32",)
+    s = Settings.from_env({"BASE_URL": "https://a.example.com", "TRUSTED_PROXIES": "203.0.113.1/32,, "})
+    assert s.trusted_proxies == ("203.0.113.1/32",)
 
 
 def test_base_url_required():

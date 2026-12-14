@@ -91,7 +91,7 @@ Copy [.env.example](.env.example) to `.env` and adjust it.
 | `DATA_DIR` | `/data` | Database and policy backups. |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
-| `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). |
+| `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times. |
 
 ### Reverse proxy
