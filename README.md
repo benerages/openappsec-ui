@@ -187,10 +187,13 @@ docker compose stop openappsec-ui &&
   docker compose run --rm --no-deps --entrypoint sh openappsec-ui -c '
     set -e
     if [ ! "$AUTH_FILE" -ef /data/htpasswd ]; then    # skip if it is that file already
-      cp "$AUTH_FILE" /data/.htpasswd-new && chmod 600 /data/.htpasswd-new && sync
+      cp "$AUTH_FILE" /data/.htpasswd-new
+      chmod 600 /data/.htpasswd-new
+      sync
       mv /data/.htpasswd-new /data/htpasswd
     fi
-    chmod 600 /data/htpasswd && sync'
+    chmod 600 /data/htpasswd
+    sync'
 ```
 
 The copy is synced to disk and then renamed into place, so a crash leaves either the complete file or none, and the original stays untouched until you are done.
