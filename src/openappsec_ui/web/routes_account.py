@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..csrf import verify_csrf
-from ..users import UserError, UserFile
+from ..users import UserError, UserFile, UsersChanged
 from .common import render
 from .routes_auth import LOCKED
 
@@ -37,6 +37,7 @@ def _page(request: Request, message: str = "", status_code: int = 200, done: str
     return render(request, "account.html", {
         "external": users is None,
         "names": users.names() if users else [],
+        "version": users.version() if users else "",
         "message": message,
         "done": DONE.get(done, ""),
     }, status_code=status_code)
@@ -134,7 +135,7 @@ def add_user(request: Request, current: str = Form(""), name: str = Form(""), ne
 
 @router.post("/account/users/remove")
 @_serialized
-def remove_user(request: Request, current: str = Form(""), name: str = Form(""),
+def remove_user(request: Request, current: str = Form(""), name: str = Form(""), version: str = Form(""),
                 csrf: str | None = Form(None)) -> Response:
     users, refused = _authorize(request, csrf, current)
     if refused:
@@ -142,7 +143,9 @@ def remove_user(request: Request, current: str = Form(""), name: str = Form(""),
     if name == request.state.user:
         return _page(request, SELF, 400)
     try:
-        users.remove(name)
+        users.remove(name, version)
+    except UsersChanged as exc:
+        return _page(request, str(exc), 409)
     except UserError as exc:
         return _page(request, str(exc), 400)
     return _done(request, "removed")

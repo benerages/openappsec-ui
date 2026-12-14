@@ -173,7 +173,7 @@ Forgotten password, for the UI's own users (`AUTH_FILE` not set): stop the UI, d
 ```sh
 docker compose stop openappsec-ui
 docker run --rm -v openappsec_openappsec-ui-data:/data alpine rm /data/htpasswd
-docker compose start openappsec-ui
+docker compose up -d --wait openappsec-ui                              # returns once it is healthy
 docker compose logs openappsec-ui | grep -A4 "first start" | tail -5    # the newest one
 ```
 

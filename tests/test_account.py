@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,10 @@ NEW_PASSWORD = "another-pass-2?"
 
 def post(client, url, **data):
     return csrf_post(client, url, {"current": TEST_PASSWORD, **data})
+
+
+def page_version(client):
+    return re.search(r'name="version" value="([0-9a-f]+)"', client.get("/account").text).group(1)
 
 
 def users(settings):
@@ -97,10 +102,11 @@ def test_add_and_remove_user(client, settings):
     assert users(settings) == [TEST_USER, "bob"]
     assert post(client, "/account/users/add", name="bob", new=NEW_PASSWORD,
                 confirm=NEW_PASSWORD).status_code == 400
-    r = post(client, "/account/users/remove", name="bob")
+    r = post(client, "/account/users/remove", name="bob", version=page_version(client))
     assert r.status_code == 303 and r.headers["location"] == "/account?done=removed"
     assert users(settings) == [TEST_USER]
-    r = post(client, "/account/users/remove", name=TEST_USER)
+    current = UserFile(str(Path(settings.data_dir) / "htpasswd")).version()
+    r = post(client, "/account/users/remove", name=TEST_USER, version=current)
     assert r.status_code == 400 and "You cannot remove yourself." in r.text
 
 
@@ -156,3 +162,25 @@ def test_wrong_current_password_locks_login_too(client):
 def test_auth_file_does_not_create_builtin_users(make_client, settings, tmp_path):
     make_client(auth_file=str(write_htpasswd(tmp_path / "external")))
     assert not (Path(settings.data_dir) / "htpasswd").exists()
+
+
+def test_remove_refuses_when_users_changed_meanwhile(client, settings):
+    import re as _re
+
+    post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    version = _re.search(r'name="version" value="([0-9a-f]+)"', client.get("/account").text).group(1)
+    store = UserFile(str(Path(settings.data_dir) / "htpasswd"))
+    store.remove("bob")
+    store.add("bob", "other-password-3#")  # the name now belongs to another account
+    r = post(client, "/account/users/remove", name="bob", version=version)
+    assert r.status_code == 409 and "changed in the meantime" in r.text
+    assert "bob" in users(settings)
+
+
+def test_remove_with_current_version(client, settings):
+    import re as _re
+
+    post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    version = _re.search(r'name="version" value="([0-9a-f]+)"', client.get("/account").text).group(1)
+    assert post(client, "/account/users/remove", name="bob", version=version).status_code == 303
+    assert users(settings) == [TEST_USER]

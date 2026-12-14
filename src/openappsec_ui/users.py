@@ -4,6 +4,7 @@ creates on first start and changes from the account page."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import re
 import secrets
@@ -26,6 +27,10 @@ _NAME_CHARS = string.ascii_lowercase + string.digits
 
 class UserError(Exception):
     """A change to the users that was refused; the message is shown to the user."""
+
+
+class UsersChanged(UserError):
+    """The users changed since the page was loaded."""
 
 
 def generate_username() -> str:
@@ -189,8 +194,21 @@ class UserFile:
             users[user] = hash_password(password)
             self._write(users)
 
-    def remove(self, user: str) -> None:
+    def _version(self) -> str:
+        with open(self.path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()[:16]
+
+    def version(self) -> str:
+        """Identifies the users as they are now, for changes made from a page loaded earlier."""
         with self._lock:
+            return self._version()
+
+    def remove(self, user: str, version: str | None = None) -> None:
+        """Remove `user`; with `version`, only if nothing changed since it was taken, so a
+        name freed and given to another account meanwhile does not remove that account."""
+        with self._lock:
+            if version is not None and version != self._version():
+                raise UsersChanged("The users were changed in the meantime; check the list and try again.")
             users = self._read()
             self._known(users, user)
             if len(users) == 1:
