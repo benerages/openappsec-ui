@@ -43,3 +43,22 @@ def test_retention_must_be_positive(value):
 
 def test_retention_one_day_allowed():
     assert Settings.from_env({"BASE_URL": "https://a.example.com", "RETENTION_DAYS": "1"}).retention_days == 1
+
+
+def test_auth_file_and_agent_retention_from_env():
+    s = Settings.from_env({"BASE_URL": "https://a.example.com", "AUTH_FILE": "/auth/htpasswd",
+                           "AGENT_LOG_RETENTION_DAYS": "14"})
+    assert s.auth_file == "/auth/htpasswd"
+    assert s.agent_log_retention_days == 14
+
+
+def test_agent_retention_defaults_to_30():
+    s = Settings.from_env({"BASE_URL": "https://a.example.com"})
+    assert s.agent_log_retention_days == 30
+    assert s.auth_file == ""
+
+
+@pytest.mark.parametrize("value", ["0", "x"])
+def test_agent_retention_must_be_positive(value):
+    with pytest.raises(ValueError, match="AGENT_LOG_RETENTION_DAYS"):
+        Settings.from_env({"BASE_URL": "https://a.example.com", "AGENT_LOG_RETENTION_DAYS": value})

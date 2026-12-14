@@ -20,6 +20,8 @@ class Settings:
     tuning_tenant: str = ""
     data_dir: str = "/data"
     retention_days: int = 90
+    agent_log_retention_days: int = 30
+    auth_file: str = ""
     admin_allow: tuple[str, ...] = ()
     admin_allow_override: tuple[str, ...] = ()
     trusted_proxies: tuple[str, ...] = ()
@@ -37,12 +39,17 @@ class Settings:
         def get(name: str, default: str) -> str:
             return env.get(name, "").strip() or default
 
-        try:
-            retention = int(get("RETENTION_DAYS", str(defaults.retention_days)))
-        except ValueError as exc:
-            raise ValueError("RETENTION_DAYS must be an integer") from exc
-        if retention < 1:
-            raise ValueError("RETENTION_DAYS must be at least 1")
+        def days(name: str, default: int) -> int:
+            try:
+                value = int(get(name, str(default)))
+            except ValueError as exc:
+                raise ValueError(f"{name} must be an integer") from exc
+            if value < 1:
+                raise ValueError(f"{name} must be at least 1")
+            return value
+
+        retention = days("RETENTION_DAYS", defaults.retention_days)
+        agent_retention = days("AGENT_LOG_RETENTION_DAYS", defaults.agent_log_retention_days)
 
         return cls(
             base_url=base_url,
@@ -53,6 +60,8 @@ class Settings:
             tuning_tenant=get("TUNING_TENANT", ""),
             data_dir=get("DATA_DIR", defaults.data_dir),
             retention_days=retention,
+            agent_log_retention_days=agent_retention,
+            auth_file=get("AUTH_FILE", ""),
             admin_allow=_split(env.get("ADMIN_ALLOW", "")),
             admin_allow_override=_split(env.get("ADMIN_ALLOW_OVERRIDE", "")),
             trusted_proxies=_split(env.get("TRUSTED_PROXIES", "")),

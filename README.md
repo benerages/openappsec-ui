@@ -90,6 +90,8 @@ Copy [.env.example](.env.example) to `.env` and adjust it.
 | `TUNING_TENANT` | empty | Sent as `X-Tenant-Id` when set. |
 | `DATA_DIR` | `/data` | Database and policy backups. |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
+| `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent tab, in days (at least 1). |
+| `AUTH_FILE` | empty | htpasswd file with bcrypt entries. When set, the UI asks for a user name and password on its own login page. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times. |
