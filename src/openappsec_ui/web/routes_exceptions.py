@@ -68,7 +68,7 @@ def _build(request: Request, event: Event, fields: list[str], action: str, comme
 
 
 def _form(request: Request, event: Event, *, fields: list[str] | None = None, action: str = "accept",
-          comment: str = "", back: str = "", message: str = "", status_code: int = 200) -> Response:
+          comment: str = "", back: str = "", n: int = 0, message: str = "", status_code: int = 200) -> Response:
     selected = set(PRESELECTED if fields is None else fields)
     rows = [{"key": key, "label": label, "value": getter(event), "checked": key in selected and bool(getter(event))}
             for key, label, getter in FIELDS]
@@ -81,13 +81,13 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
     target = event.host if event.host in hosts else DEFAULT_HOST
     return render(request, "exception_new.html", {
         "event": event, "rows": rows, "action": action, "comment": comment, "sha256": sha256,
-        "target": target, "message": message, "back": safe_back(back), "back_q": back_param(safe_back(back)),
+        "target": target, "message": message, "n": n, "back": safe_back(back), "back_q": back_param(safe_back(back)),
     }, status_code=status_code)
 
 
 @router.get("/exceptions/new")
-def new_exception(request: Request, event: int, back: str = "") -> Response:
-    return _form(request, _event(request, event), back=back)
+def new_exception(request: Request, event: int, back: str = "", n: int = 0) -> Response:
+    return _form(request, _event(request, event), back=back, n=n)
 
 
 @router.post("/exceptions/preview")
@@ -106,10 +106,10 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
 @router.post("/exceptions")
 def create(request: Request, event: int = Form(...), fields: list[str] = Form(default=[]),
            action: str = Form("accept"), comment: str = Form(""), sha256: str = Form(""),
-           back: str = Form(""), csrf: str | None = Form(None)) -> Response:
+           back: str = Form(""), n: int = Form(0), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     ev = _event(request, event)
-    kept = {"fields": fields, "action": action, "comment": comment, "back": back}
+    kept = {"fields": fields, "action": action, "comment": comment, "back": back, "n": n}
     if not fields:
         return _form(request, ev, **kept, message=NEED_FIELD, status_code=400)
     try:

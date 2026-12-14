@@ -72,12 +72,20 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "severity": q.get("severity", "") if q.get("severity", "") in SEVERITIES else "",
         "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
     }
+    view = "list" if q.get("view") == "list" else "groups"
+    exact = {"path": q.get("path"), "param": q.get("param")}  # None: no filter; "" is a value
     store = request.app.state.store
     page = max(page, 1)
     event_filter = EventFilter(
         since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
-        severity=filters["severity"], action=ACTIONS.get(filters["action"], ""))
-    events, total = await in_thread(store.query_events, event_filter, page, PER_PAGE)
+        severity=filters["severity"], action=ACTIONS.get(filters["action"], ""),
+        path=exact["path"], param=exact["param"])
+    per_page = PER_PAGE
+    events, groups = [], []
+    if view == "list":
+        events, total = await in_thread(store.query_events, event_filter, page, per_page)
+    else:
+        groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
 
     gaps = []
     for start, end in await in_thread(store.gaps, since):
@@ -87,14 +95,23 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
     crowdsec = request.app.state.crowdsec
     bans: dict[str, bool | None] = {}
-    if crowdsec.configured:
+    if crowdsec.configured and events:
         ips = sorted({e.source_ip for e in events if e.source_ip})
         bans = dict(zip(ips, await asyncio.gather(*(crowdsec.is_banned(ip) for ip in ips)), strict=True))
 
+    base = [(k, v) for k, v in filters.items() if v]
+    narrowed = [(k, v) for k, v in exact.items() if v is not None]
+
+    def url(params: list[tuple[str, str]]) -> str:
+        return "/events?" + urlencode(params) if params else "/events"
+
+    view_param = [("view", "list")] if view == "list" else []
+
     def page_url(n: int) -> str:
-        params = {k: v for k, v in filters.items() if v}
-        params["page"] = str(n)
-        return "/events?" + urlencode(params)
+        return url([*view_param, *base, *narrowed, ("page", str(n))])
+
+    def group_url(g) -> str:
+        return url([("view", "list"), *base, ("path", g.path), ("param", g.matched_parameter)])
 
     hosts, _err = await in_thread(policy_hosts, request)
     back = safe_back(f"/events?{request.url.query}")
@@ -102,6 +119,12 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "back_q": back_param(back),
         "saved": q.get("saved", ""),
         "events": events,
+        "groups": groups,
+        "view": view,
+        "exact": exact,
+        "group_url": group_url,
+        "grouped_url": url([*base, *narrowed]),
+        "list_url": url([("view", "list"), *base, *narrowed]),
         "total": total,
         "page": page,
         "pages": max(1, -(-total // PER_PAGE)),
@@ -111,7 +134,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "hosts": hosts,
         "severities": SEVERITIES,
         "gaps": gaps,
-        "show_bans": crowdsec.configured,
+        "show_bans": crowdsec.configured and view == "list",
         "bans": bans,
         "action_label": action_label,
     })

@@ -5,6 +5,7 @@
 <h1>Exception for {{ event.incident_type or 'an event' }}</h1>
 <p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}. Attached to
 {{ 'the default rule (all hosts without their own rule)' if target == 'Any' else 'the rule for ' ~ target }}.</p>
+{% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
@@ -13,6 +14,7 @@
   <input type="hidden" name="event" value="{{ event.id }}">
   <input type="hidden" name="sha256" value="{{ sha256 }}">
   <input type="hidden" name="back" value="{{ back }}">
+  <input type="hidden" name="n" value="{{ n }}">
 
   <fieldset>
     <legend>Apply only when all checked fields match</legend>

@@ -173,3 +173,11 @@ pre.diff span.del { color: var(--prevent); }
 /* edit exception */
 .conditions { display: grid; gap: 0.6rem; }
 .conditions textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+
+/* grouped events */
+.viewbar { align-items: center; gap: 1rem; margin: 0 0 0.5rem; }
+.toggle { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; }
+.toggle a { padding: 0.25rem 0.75rem; text-decoration: none; }
+.toggle a[aria-current="page"] { background: var(--link); color: #fff; }
+td.links { white-space: nowrap; }
+td.links a + a { margin-left: 0.75rem; }
