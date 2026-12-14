@@ -2,11 +2,12 @@
 
 Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.io/) (Docker, without the SaaS portal):
 
-- see security events: what was blocked, or what would have been blocked in detect mode
-- create exceptions in `local_policy.yaml` straight from an event, with a preview of the change
+- see security events: what was blocked, or what would have been blocked in detect mode, grouped by host, path, attack type and parameter
+- create exceptions in `local_policy.yaml` straight from an event or a group, with a preview of the change, and edit them later
 - switch the mode per host (prevent or detect, with or without learning, inactive)
 - review the local tuning service's suggestions and decide on them
 - see whether the agent has loaded the policy after a change, and restore earlier versions
+- check that the agent is running: every line it logs is kept for 30 days on the Agent tab
 
 This project is not affiliated with Check Point Software Technologies or the open-appsec project. "open-appsec" is a trademark of its respective owners.
 
@@ -14,7 +15,7 @@ This project is not affiliated with Check Point Software Technologies or the ope
 
 The UI is a single container (Python, FastAPI, SQLite).
 
-- **Events:** it follows the agent container's log output (security events are JSON lines on stdout) through a read-only Docker socket proxy and keeps them in SQLite for `RETENTION_DAYS`.
+- **Events:** it follows the agent container's log output (security events are JSON lines on stdout) through a read-only Docker socket proxy and keeps them in SQLite for `RETENTION_DAYS`. Every other line the agent logs (policy loads, service starts, plain text) is kept for `AGENT_LOG_RETENTION_DAYS`; on the first start after an upgrade the UI reads that far back once.
 - **Policy:** it edits `local_policy.yaml` (schema v1beta1) in place. Comments, order and formatting are kept; only the changed lines differ. Before each write it checks that the file has not changed since the page was loaded, saves a backup (the last 30 are kept), validates the result and replaces the file atomically. The agent picks up the change by itself (`autoPolicyLoad`).
 - **Tuning:** it talks to the `smartsync-tuning` service over HTTP.
 - **CrowdSec (optional):** with a bouncer key it shows whether an event's source address is banned.

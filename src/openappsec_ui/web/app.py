@@ -19,7 +19,7 @@ from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
 from ..tuning import TuningClient
-from . import routes_auth, routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
+from . import routes_agent, routes_auth, routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
 from .common import STATIC_DIR, make_templates
 
 log = logging.getLogger(__name__)
@@ -79,6 +79,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_exceptions.router)
     app.include_router(routes_settings.router)
     app.include_router(routes_tuning.router)
+    app.include_router(routes_agent.router)
 
     @app.get("/healthz", response_class=PlainTextResponse)
     def healthz() -> str:

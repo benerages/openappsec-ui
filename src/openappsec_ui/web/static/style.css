@@ -181,3 +181,9 @@ pre.diff span.del { color: var(--prevent); }
 .toggle a[aria-current="page"] { background: var(--link); color: #fff; }
 td.links { white-space: nowrap; }
 td.links a + a { margin-left: 0.75rem; }
+
+/* agent tab */
+.agent-status { margin-bottom: 1.5rem; }
+.agent-line details pre.raw { margin: 0.5rem 0 0; }
+.agent-line summary { cursor: pointer; }
+.agent-line.k-text summary code { color: var(--muted); }

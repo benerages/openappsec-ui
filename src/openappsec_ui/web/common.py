@@ -27,6 +27,7 @@ NAV = [
     ("/events", "Events"),
     ("/exceptions", "Exceptions"),
     ("/tuning", "Tuning"),
+    ("/agent", "Agent"),
     ("/settings", "Settings"),
 ]
 

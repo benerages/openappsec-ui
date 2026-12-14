@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Agent{% endblock %}
+{% block content %}
+<h1>Agent</h1>
+
+<dl class="fields agent-status">
+  <dt>Log stream</dt>
+  <dd><span class="dot {{ 'ok' if status.ingest == 'connected' else 'bad' }}"></span>{{ 'Connected' if status.ingest == 'connected' else status.ingest }}</dd>
+  <dt>Last line</dt>
+  <dd>{% if status.last_line %}{{ status.last_line|agenttime }}{% else %}<span class="muted">–</span>{% endif %}</dd>
+  <dt>Last policy load</dt>
+  <dd>{% if status.policy_loaded_at %}{{ status.policy_loaded_at|agenttime }}{% else %}<span class="muted">–</span>{% endif %}</dd>
+  <dt>Container</dt>
+  <dd>{% if status.container %}<code>{{ status.container }}</code>{% else %}<span class="muted">–</span>{% endif %}</dd>
+  <dt>Lines in the last 24 hours</dt>
+  <dd>{{ status.last_24h }}</dd>
+</dl>
+
+<form class="row filters" method="get" action="/agent">
+  <label>Kind
+    <select name="kind">
+      <option value="">All</option>
+      {% for key, label in kinds.items() %}<option value="{{ key }}"{% if key == kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="quiet">Show</button>
+</form>
+
+<p class="muted">{{ total }} line{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.
+Every line the agent writes is kept for {{ request.app.state.settings.agent_log_retention_days }} days.</p>
+
+{% if lines %}
+<div class="scroll">
+<table>
+  <thead><tr><th>Time</th><th>Kind</th><th>Event</th><th>Severity</th></tr></thead>
+  <tbody>
+  {% for l, pretty in lines %}
+  <tr class="agent-line k-{{ l.kind }}">
+    <td>{{ l.log_time|agenttime }}</td>
+    <td>{{ kinds.get(l.kind, l.kind) }}</td>
+    <td>
+      <details>
+        <summary>{% if l.name %}{{ l.name }}{% else %}<code>{{ l.raw|truncate(120) }}</code>{% endif %}</summary>
+        <pre class="raw">{{ pretty }}</pre>
+      </details>
+    </td>
+    <td>{{ l.severity }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">No lines from the agent yet. They appear here once the log stream is connected.</p>
+{% endif %}
+
+{% if prev_url or next_url %}
+<nav class="row pager" aria-label="Pages">
+  {% if prev_url %}<a href="{{ prev_url }}">Newer</a>{% endif %}
+  {% if next_url %}<a href="{{ next_url }}">Older</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}
