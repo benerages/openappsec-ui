@@ -156,7 +156,11 @@ services:
       AGENT_CONTAINER: openappsec-agent
       DOCKER_HOST: tcp://socket-proxy:2375
       TUNING_URL: http://appsec-tuning-svc
+      TUNING_TENANT: ${TUNING_TENANT:-}
       RETENTION_DAYS: ${RETENTION_DAYS:-90}
+      AGENT_LOG_RETENTION_DAYS: ${AGENT_LOG_RETENTION_DAYS:-30}
+      # All networks of the UI are internal. For a CrowdSec LAPI outside this project, also
+      # attach the UI to a network that reaches it (see README, "CrowdSec").
       CROWDSEC_LAPI_URL: ${CROWDSEC_LAPI_URL:-}
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:-}
     volumes:
