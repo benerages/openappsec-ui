@@ -42,6 +42,49 @@ class EventFilter:
     incident: str = ""
     severity: str = ""
     action: str = ""
+    path: str | None = None  # None: no filter; "" matches only events without a path
+    param: str | None = None  # matched parameter, same rule
+
+
+@dataclass
+class EventGroup:
+    """Events with the same host, path, attack type and matched parameter."""
+    host: str
+    http_host: str
+    path: str
+    incident_type: str
+    matched_parameter: str
+    count: int
+    first_seen: str
+    last_seen: str
+    source_ips: int
+    last_action: str
+    latest_id: int
+
+
+_GROUP_KEY = "host, path, incident_type, matched_parameter"
+
+
+def _where(f: EventFilter) -> tuple[str, list]:
+    where, params = [], []
+    if f.since:
+        where.append("event_time >= ?")
+        params.append(to_agent_ts(f.since))
+    if f.until:
+        where.append("event_time <= ?")
+        params.append(to_agent_ts(f.until))
+    for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity), ("action", f.action)):
+        if value:
+            where.append(f"{col} = ?")
+            params.append(value)
+    for col, exact in (("path", f.path), ("matched_parameter", f.param)):
+        if exact is not None:
+            where.append(f"{col} = ?")
+            params.append(exact)
+    if f.incident:
+        where.append("instr(lower(incident_type), lower(?)) > 0")
+        params.append(f.incident)
+    return (f"WHERE {' AND '.join(where)}" if where else ""), params
 
 
 class Store:
@@ -76,21 +119,7 @@ class Store:
         return StoredEvent(**{c: row[c] for c in _EVENT_COLUMNS}, id=row["id"], docker_ts=row["docker_ts"])
 
     def query_events(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[StoredEvent], int]:
-        where, params = [], []
-        if f.since:
-            where.append("event_time >= ?")
-            params.append(to_agent_ts(f.since))
-        if f.until:
-            where.append("event_time <= ?")
-            params.append(to_agent_ts(f.until))
-        for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity), ("action", f.action)):
-            if value:
-                where.append(f"{col} = ?")
-                params.append(value)
-        if f.incident:
-            where.append("instr(lower(incident_type), lower(?)) > 0")
-            params.append(f.incident)
-        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        clause, params = _where(f)
         total = self._q(f"SELECT count(*) FROM events {clause}", params)[0][0]
         page = max(page, 1)
         rows = self._q(
@@ -98,6 +127,28 @@ class Store:
             [*params, per_page, (page - 1) * per_page],
         )
         return [self._row(r) for r in rows], total
+
+    def query_groups(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[EventGroup], int]:
+        """Groups of matching events, the most recently seen first, and the number of groups."""
+        clause, params = _where(f)
+        total = self._q(f"SELECT count(*) FROM (SELECT 1 FROM events {clause} GROUP BY {_GROUP_KEY})", params)[0][0]
+        page = max(page, 1)
+        rows = self._q(f"""
+            WITH matching AS (SELECT * FROM events {clause}),
+            ranked AS (
+                SELECT *, row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS rn,
+                       count(*) OVER (PARTITION BY {_GROUP_KEY}) AS n,
+                       min(event_time) OVER (PARTITION BY {_GROUP_KEY}) AS first_seen
+                FROM matching
+            ),
+            ips AS (SELECT {_GROUP_KEY}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {_GROUP_KEY})
+            SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
+                   event_time AS last_seen, source_ips, action, id
+            FROM ranked JOIN ips USING ({_GROUP_KEY})
+            WHERE rn = 1
+            ORDER BY last_seen DESC, id DESC
+            LIMIT ? OFFSET ?""", [*params, per_page, (page - 1) * per_page])
+        return [EventGroup(*r) for r in rows], total
 
     def get_event(self, event_id: int) -> StoredEvent | None:
         rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))

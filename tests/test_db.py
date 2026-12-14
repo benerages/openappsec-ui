@@ -112,3 +112,58 @@ def test_persists_across_instances(tmp_path):
     second = Store(str(tmp_path / "p.db"))
     assert second.query_events(EventFilter(None, None))[1] == 1
     second.close()
+
+
+# --- groups -----------------------------------------------------------------------------------
+def gev(t, path="/search", param="id", ip="192.0.2.7", host="a.example.com", action="Detect"):
+    from dataclasses import replace
+
+    return replace(ev(host=host, t=t, ip=ip, action=action), path=path, matched_parameter=param)
+
+
+def fill(store, *events):
+    for i, e in enumerate(events):
+        store.insert_event(f"t{i}", f"h{i}", e)
+
+
+def test_groups_count_and_latest(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", ip="192.0.2.7"),
+         gev("2026-12-13T12:00:00.000", ip="192.0.2.8", action="Prevent"),
+         gev("2026-12-13T11:00:00.000", ip="192.0.2.7"),
+         gev("2026-12-13T09:00:00.000", path="/other"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None))
+    assert total == 2
+    first, second = groups
+    assert (first.path, first.count, first.source_ips) == ("/search", 3, 2)
+    assert (first.first_seen, first.last_seen) == ("2026-12-13T10:00:00.000", "2026-12-13T12:00:00.000")
+    assert first.latest_id == 2 and first.last_action == "Prevent"
+    assert first.http_host == "a.example.com" and first.incident_type == "SQL Injection"
+    assert (second.path, second.count, second.latest_id) == ("/other", 1, 4)
+
+
+def test_groups_respect_filters(store):
+    fill(store, gev("2026-12-13T10:00:00.000"), gev("2026-12-13T10:00:00.000", host="b.example.com"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None, host="b.example.com"))
+    assert total == 1 and groups[0].host == "b.example.com"
+
+
+def test_groups_pagination(store):
+    fill(store, gev("2026-12-13T10:00:00.000"), gev("2026-12-13T11:00:00.000", path="/b"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None), page=2, per_page=1)
+    assert total == 2 and [g.path for g in groups] == ["/search"]
+
+
+def test_path_param_filters(store):
+    fill(store, gev("2026-12-13T10:00:00.000"), gev("2026-12-13T10:00:01.000", path="/b"),
+         gev("2026-12-13T10:00:02.000", param="q"))
+    events, total = store.query_events(EventFilter(since=None, until=None, path="/search", param="id"))
+    assert total == 1 and events[0].path == "/search" and events[0].matched_parameter == "id"
+
+
+def test_param_filter_empty_matches_only_empty(store):
+    fill(store, gev("2026-12-13T10:00:00.000", param=""), gev("2026-12-13T10:00:01.000", param="id"))
+    events, total = store.query_events(EventFilter(since=None, until=None, param=""))
+    assert total == 1 and events[0].matched_parameter == ""
+    _events, total_all = store.query_events(EventFilter(since=None, until=None))
+    assert total_all == 2
