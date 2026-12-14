@@ -88,7 +88,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 form.inline { display: inline; }
 .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; }
 label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.85rem; color: var(--muted); }
-input[type="text"], input:not([type]), select, textarea {
+input[type="text"], input[type="password"], input[type="search"], input[type="email"],
+input[type="number"], input[type="date"], input:not([type]), select, textarea {
   font: inherit;
   color: var(--ink);
   background: var(--surface);
@@ -125,10 +126,27 @@ tr.host.m-detect-learn > td:first-child, tr.host.m-detect > td:first-child { bor
 
 /* forbidden and login pages */
 .alone { max-width: 34rem; margin: 15vh auto; padding: 1.5rem; }
-.signin { max-width: 22rem; }
-.signin form { display: flex; flex-direction: column; gap: 0.9rem; }
-.signin input { font-size: 1rem; }
-.signin button { align-self: flex-start; }
+
+/* login page: a card that carries the app's top bar */
+.signin { min-height: 100vh; display: grid; place-items: center; padding: 1.5rem; }
+.signin-card {
+  width: min(100%, 23rem);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.signin-card .brand { margin: 0; padding: 0.7rem 1.4rem; background: var(--ink); color: #f3f4f1;
+  font-weight: 650; letter-spacing: -0.01em; }
+.signin-card .body { padding: 1.4rem 1.4rem 1.6rem; }
+.signin h1 { font-size: 1.3rem; margin: 0 0 1.1rem; }
+.signin form { display: flex; flex-direction: column; gap: 1rem; }
+.signin label { color: var(--ink); font-size: 0.9rem; font-weight: 550; gap: 0.35rem; }
+.signin input { width: 100%; font-size: 1rem; padding: 0.55rem 0.7rem; }
+.signin input:focus { border-color: var(--link); }
+.signin button { width: 100%; margin-top: 0.3rem; padding: 0.6rem; font-size: 1rem; }
+.signin button:hover { filter: brightness(1.1); }
+.signin .note { margin-bottom: 1.1rem; }
 .bar .signout { display: inline-flex; gap: 0.5rem; align-items: center; }
 .bar .signout button { color: #fff; background: transparent; border-color: rgba(255, 255, 255, 0.45);
   padding: 0.05rem 0.5rem; font-size: 0.85rem; }

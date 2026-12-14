@@ -140,3 +140,11 @@ def test_non_ascii_session_cookie_redirects_to_login(auth_client):
              "client": ("192.0.2.10", 50000), "server": ("appsec.example.com", 443)}
     asyncio.run(auth_client.app(scope, receive, send))
     assert sent[0]["status"] == 303
+
+
+def test_password_field_is_styled_like_other_inputs(auth_client):
+    css = auth_client.get("/static/style.css").text
+    selector = next(block for block in css.split("}") if "font: inherit;" in block and "input" in block)
+    assert 'input[type="password"]' in selector.split("{")[0]
+    html = auth_client.get("/login").text
+    assert '<div class="signin-card">' in html and '<p class="brand">open-appsec</p>' in html
