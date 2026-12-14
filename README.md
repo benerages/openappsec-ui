@@ -66,8 +66,7 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
 5. Start:
 
    ```sh
-   docker compose up -d
-   docker compose ps          # all services running, the agent healthy
+   docker compose up -d --wait   # returns once every service is running and healthy
    ```
 
 6. Read the first user name and password. The UI creates a user with a random name and password on its first start and prints them once, to its log only:
@@ -87,7 +86,7 @@ NGINX starts once the agent's attachment is ready, which does not mean the polic
 ### Updating
 
 ```sh
-docker compose pull && docker compose up -d
+docker compose pull && docker compose up -d --wait
 ```
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
@@ -171,9 +170,9 @@ The Account page (your user name in the top bar) changes your password and your 
 Forgotten password, for the UI's own users (`AUTH_FILE` not set): stop the UI, delete `DATA_DIR/htpasswd` and start the UI again; it creates a new user and prints it to the log. Stop it first, so that no change on the Account page can write the old users back. With the example compose file:
 
 ```sh
-docker compose stop openappsec-ui
-docker run --rm -v openappsec_openappsec-ui-data:/data alpine rm /data/htpasswd
-docker compose up -d --wait openappsec-ui &&    # returns once it is healthy
+docker compose stop openappsec-ui &&
+  docker run --rm -v openappsec_openappsec-ui-data:/data alpine rm /data/htpasswd &&
+  docker compose up -d --wait openappsec-ui &&    # returns once it is healthy
   docker compose logs openappsec-ui | grep -A4 "first start" | tail -5    # the newest one
 ```
 

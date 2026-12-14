@@ -7,7 +7,7 @@ from collections.abc import Callable
 from functools import wraps
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..csrf import verify_csrf
@@ -24,6 +24,7 @@ EXTERNAL = "Users are managed in the file set by AUTH_FILE; change them there."
 WRONG_CURRENT = "Current password is wrong."
 MISMATCH = "The new passwords do not match."
 SELF = "You cannot remove yourself."
+SIGN_IN_AGAIN = "Your account changed meanwhile. Sign in again."
 DONE = {
     "password": "Password changed.",
     "name": "User name changed.",
@@ -34,10 +35,11 @@ DONE = {
 
 def _page(request: Request, message: str = "", status_code: int = 200, done: str = "") -> Response:
     users: UserFile | None = request.app.state.users
+    names, version = users.snapshot() if users else ([], "")
     return render(request, "account.html", {
         "external": users is None,
-        "names": users.names() if users else [],
-        "version": users.version() if users else "",
+        "names": names,
+        "version": version,  # of the same read as the names offered for removal
         "message": message,
         "done": DONE.get(done, ""),
     }, status_code=status_code)
@@ -58,6 +60,9 @@ def _authorize(request: Request, csrf: str | None, current: str) -> tuple[UserFi
     if users is None:
         return None, _page(request, EXTERNAL, 409)
     auth = request.app.state.auth
+    # checked again under the lock: the account may have been replaced since the sign-in check
+    if auth.verify(request.cookies.get(SESSION_COOKIE, "")) != request.state.user:
+        return None, PlainTextResponse(SIGN_IN_AGAIN, status_code=401)
     ip = str(request.state.client_ip)
     if auth.limiter.locked(ip):
         return None, _page(request, LOCKED, 429)

@@ -214,3 +214,9 @@ def test_duplicate_name_keeps_the_entry_the_login_uses(user_file):
     users_.remove("bob")
     assert entries(user_file) == {"alice": alice}
     assert users_.names() == ["alice"]
+
+
+def test_snapshot_names_and_version_from_one_read(user_file):
+    users_ = UserFile(str(user_file))
+    names, version = users_.snapshot()
+    assert names == users_.names() and version == users_.version()

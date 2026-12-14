@@ -184,3 +184,23 @@ def test_remove_with_current_version(client, settings):
     version = _re.search(r'name="version" value="([0-9a-f]+)"', client.get("/account").text).group(1)
     assert post(client, "/account/users/remove", name="bob", version=version).status_code == 303
     assert users(settings) == [TEST_USER]
+
+
+def test_change_refused_when_account_replaced_after_sign_in_check(client, settings, monkeypatch):
+    from openappsec_ui.users import hash_password
+    from openappsec_ui.web import routes_account
+
+    path = Path(settings.data_dir) / "htpasswd"
+
+    class ReplaceOnEnter:
+        """The account is replaced (same name, same password) between the middleware's check
+        and the route's lock."""
+        def __enter__(self):
+            path.write_text(f"{TEST_USER}:{hash_password(TEST_PASSWORD)}\n")
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(routes_account, "_LOCK", ReplaceOnEnter())
+    r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    assert r.status_code == 401
+    assert login(client, password=NEW_PASSWORD, user=TEST_USER).status_code == 401

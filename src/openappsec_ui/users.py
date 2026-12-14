@@ -113,21 +113,25 @@ class UserFile:
         self._lock = threading.Lock()
 
     def _read(self) -> dict[str, str]:
+        with open(self.path, "rb") as fh:
+            return self._parse(fh.read())
+
+    @staticmethod
+    def _parse(data: bytes) -> dict[str, str]:
         """Every name once, also ones the login cannot use (they are kept on rewrite). A name
         listed twice resolves as the login does: its last bcrypt entry wins over any other."""
         users: dict[str, str] = {}
-        with open(self.path, encoding="utf-8") as fh:
-            for line in fh.read().splitlines():
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                user, sep, hashed = line.partition(":")
-                if not (sep and user and hashed):
-                    continue
-                known = users.get(user, "")
-                if known.startswith(BCRYPT_PREFIXES) and not hashed.startswith(BCRYPT_PREFIXES):
-                    continue
-                users[user] = hashed
+        for line in data.decode("utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            user, sep, hashed = line.partition(":")
+            if not (sep and user and hashed):
+                continue
+            known = users.get(user, "")
+            if known.startswith(BCRYPT_PREFIXES) and not hashed.startswith(BCRYPT_PREFIXES):
+                continue
+            users[user] = hashed
         return users
 
     def _write(self, users: dict[str, str]) -> None:
@@ -197,6 +201,14 @@ class UserFile:
     def _version(self) -> str:
         with open(self.path, "rb") as fh:
             return hashlib.sha256(fh.read()).hexdigest()[:16]
+
+    def snapshot(self) -> tuple[list[str], str]:
+        """names() and version() of one and the same read of the file."""
+        with self._lock:
+            with open(self.path, "rb") as fh:
+                data = fh.read()
+        names = [user for user, hashed in self._parse(data).items() if hashed.startswith(BCRYPT_PREFIXES)]
+        return names, hashlib.sha256(data).hexdigest()[:16]
 
     def version(self) -> str:
         """Identifies the users as they are now, for changes made from a page loaded earlier."""
