@@ -48,7 +48,7 @@ ACTION_CHOICES = {
     "skip": "Skip inspection: the checked parameter is not inspected, the rest of the request still is. "
             "Without a parameter, nothing in the request is inspected. Still logged.",
     "accept": "Allow: the whole request passes, even an attack in another parameter. Still logged.",
-    "suppressLog": "Stop logging only: the request is still blocked, but no longer logged",
+    "suppressLog": "Stop logging only: the request is no longer logged; whether it is blocked does not change",
     "drop": "Drop: matching requests are always blocked, also harmless ones",
 }
 EDIT_ACTION_CHOICES = {
@@ -69,8 +69,7 @@ def describe(exc: PolicyException) -> dict[str, str]:
     effect = ACTION_EFFECTS.get(exc.action, "")
     if exc.action == "skip" and any(key in PARAM_KEYS for key in exc.conditions):
         effect = SKIP_PARAMETER_EFFECT
-    return {"name": exc.name, "action": exc.action, "label": label, "effect": effect, "scope": scope,
-            "broad": allows_whole_request(exc)}
+    return {"name": exc.name, "action": exc.action, "label": label, "effect": effect, "scope": scope}
 
 
 def covering_details(event: Event, exceptions: list[PolicyException],
@@ -258,7 +257,7 @@ def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: s
     actions = list(OFFERED_ACTIONS) + ([exc.action] if exc.action not in OFFERED_ACTIONS else [])
     return render(request, "exception_edit.html", {
         "exc": exc, "sha256": sha256, "action": exc.action if action is None else action,
-        "comment": exc.comment if comment is None else comment, "actions": actions, "labels": ACTION_LABELS,
+        "comment": exc.comment if comment is None else comment, "actions": actions,
         "choices": EDIT_ACTION_CHOICES, "broad": allows_whole_request(exc),
         "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
         "extra": extra, "multiline": _multiline(exc), "message": message,

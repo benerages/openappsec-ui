@@ -84,6 +84,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
     only_open = view != "list" and "open" in filters
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
     exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype"), "asset": q.get("asset")}
+    if filters["host"]:
+        exact["asset"] = None  # a host picked in the filter form wins over "events without a rule"
     store = request.app.state.store
     page = max(page, 1)
     event_filter = EventFilter(
@@ -108,6 +110,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
         open_groups = _by_host([g for g in scanned if not covered_all.get(g.latest_id)])
         open_scan = (covered_all, incomplete)
         total = len(open_groups)
+        # saving an exception from the last page can leave that page empty: show the last one
+        page = min(page, max(1, -(-total // per_page)))
         groups = open_groups[(page - 1) * per_page:page * per_page]
         totals = {}
         for g in open_groups:

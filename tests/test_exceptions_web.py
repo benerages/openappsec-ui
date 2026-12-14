@@ -685,3 +685,43 @@ def test_edit_skip_text_names_the_exception_parameter(client, policy):
     html = client.get(f"/exceptions/edit?name={name}").text
     assert "the parameter named in the exception is not inspected" in html
     assert "the checked parameter" not in html
+
+
+def test_open_filter_clamps_page_after_groups_shrink(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, path="/a", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/b", event_time="2026-12-14T08:12:00.000")
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1&page=5").text
+    assert html.count('<div class="grp') == 1 and "/b</code>" in html and "page 2 of 2" in html
+
+
+def test_group_without_path_still_links(client, policy):
+    add_event(client, path="")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert re.search(r'<a class="path" href="/events\?view=list[^"]*"[^>]*><span class="muted">\(no path\)</span></a>', html)
+
+
+def test_host_filter_overrides_empty_asset(client, policy):
+    add_event(client)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&asset=&host=app.example.com").text
+    assert html.count('<tr class="event') == 1
+    assert "Only path" not in html
+
+
+def test_narrowed_banner_names_only_set_filters(client, policy):
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&asset=").text
+    assert "rule (none)" in html and "path <code>any</code>" not in html
+
+
+def test_list_filter_form_keeps_open(client, policy):
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&open=1").text
+    assert '<input type="hidden" name="open" value="1">' in html
+
+
+def test_edit_unoffered_action_keeps_its_own_radio(client, policy):
+    handwritten(policy)
+    policy.write_text(policy.read_text().replace("    action: skip\n", "    action: block-it\n", 1))
+    html = client.get("/exceptions/edit?name=allow-office").text
+    assert 'value="block-it" checked' in html and "block-it (set in the policy file)" in html
