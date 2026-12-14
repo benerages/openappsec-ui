@@ -9,6 +9,7 @@
   {% if view == 'list' %}<input type="hidden" name="view" value="list">{% endif %}
   {% if exact.path is not none %}<input type="hidden" name="path" value="{{ exact.path }}">{% endif %}
   {% if exact.param is not none %}<input type="hidden" name="param" value="{{ exact.param }}">{% endif %}
+  {% if exact.itype is not none %}<input type="hidden" name="itype" value="{{ exact.itype }}">{% endif %}
   <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
   <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
   <label>Host
@@ -45,9 +46,11 @@
     <a href="{{ grouped_url }}"{% if view != 'list' %} aria-current="page"{% endif %}>Grouped</a>
     <a href="{{ list_url }}"{% if view == 'list' %} aria-current="page"{% endif %}>Single events</a>
   </nav>
-  {% if exact.path is not none or exact.param is not none %}
+  {% if exact.path is not none or exact.param is not none or exact.itype is not none %}
   <span class="muted">Only path <code>{{ exact.path if exact.path is not none else 'any' }}</code>,
-  parameter <code>{{ (exact.param or '(none)') if exact.param is not none else 'any' }}</code>.</span>
+  parameter <code>{{ (exact.param or '(none)') if exact.param is not none else 'any' }}</code>{% if exact.itype is not none %},
+  attack type {{ exact.itype or '(none)' }}{% endif %}.</span>
+  <a href="{{ clear_url }}">Show all paths</a>
   {% endif %}
 </div>
 

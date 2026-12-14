@@ -157,3 +157,37 @@ def test_limiter_success_clears():
     limiter.success("192.0.2.1")
     limiter.fail("192.0.2.1")
     assert not limiter.locked("192.0.2.1")
+
+
+def test_unknown_user_checked_against_a_real_hash(htpasswd, key, monkeypatch):
+    auth = make(htpasswd, key)
+    seen = []
+    real = bcrypt.checkpw
+    monkeypatch.setattr(bcrypt, "checkpw", lambda pw, hashed: seen.append(hashed) or real(pw, hashed))
+    assert not auth.check_password("nobody", "secret-pw")
+    stored = htpasswd.read_text().split("admin:")[1].strip().encode()
+    assert seen == [stored]  # same cost as a known user, so the time does not reveal names
+
+
+def test_long_password_uses_first_72_bytes_like_htpasswd(tmp_path, key):
+    password = "x" * 100
+    path = tmp_path / "pw"
+    write(path, f"admin:{hash_pw(password[:72])}\n")
+    auth = make(path, key)
+    assert auth.check_password("admin", password)
+    assert not auth.check_password("admin", "y" * 100)
+
+
+def test_non_ascii_token_is_none(htpasswd, key):
+    assert make(htpasswd, key).verify("a.b.c.é") is None
+
+
+def test_file_replaced_with_same_mtime_is_reloaded(htpasswd, key, tmp_path):
+    auth = make(htpasswd, key)
+    token = auth.issue("admin")
+    mtime = os.stat(htpasswd).st_mtime_ns
+    new = tmp_path / "htpasswd.new"
+    write(new, f"admin:{hash_pw('other-pw')}\n", mtime=mtime)
+    os.replace(new, htpasswd)
+    assert auth.verify(token) is None
+    assert auth.check_password("admin", "other-pw")

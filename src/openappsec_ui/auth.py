@@ -21,8 +21,8 @@ log = logging.getLogger(__name__)
 SESSION_COOKIE = "session"
 SESSION_SECONDS = 12 * 3600
 _BCRYPT_PREFIXES = ("$2y$", "$2b$", "$2a$")
-# compared against for unknown users, so the answer takes as long as for a known one
-_DUMMY_HASH = bcrypt.hashpw(b"not-a-password", bcrypt.gensalt()).decode()
+# htpasswd and crypt() use only the first 72 bytes of a password; bcrypt 5 refuses longer ones
+_BCRYPT_MAX_BYTES = 72
 
 
 class AuthError(Exception):
@@ -125,11 +125,13 @@ class Authenticator:
         self._key = _load_key(key_path)
         self.limiter = LoginLimiter()
 
-    def _stat(self) -> int | None:
+    def _stat(self) -> tuple[int, int, int] | None:
+        """Identity of the file's current version; a file replaced by rename gets a new inode."""
         try:
-            return os.stat(self.path).st_mtime_ns
+            st = os.stat(self.path)
         except OSError:
             return None
+        return st.st_ino, st.st_size, st.st_mtime_ns
 
     def _current_users(self) -> dict[str, str]:
         """Users from the file, re-read when it changed. A broken file locks everyone out."""
@@ -145,12 +147,17 @@ class Authenticator:
             return self._users
 
     def check_password(self, user: str, password: str) -> bool:
-        hashed = self._current_users().get(user)
-        candidate = (hashed or _DUMMY_HASH).encode()
+        users = self._current_users()
+        hashed = users.get(user)
+        # an unknown user is checked against a real entry, so the time taken does not reveal names
+        reference = hashed or next(iter(users.values()), None)
+        if reference is None:
+            return False
+        candidate = reference.encode()
         if candidate.startswith(b"$2y$"):
             candidate = b"$2b$" + candidate[4:]
         try:
-            ok = bcrypt.checkpw(password.encode(), candidate)
+            ok = bcrypt.checkpw(password.encode()[:_BCRYPT_MAX_BYTES], candidate)
         except ValueError:
             return False
         return ok and hashed is not None
@@ -169,7 +176,10 @@ class Authenticator:
         if len(parts) != 4:
             return None
         user_b64, expiry, fp, mac = parts
-        if not hmac.compare_digest(mac, self._mac(f"{user_b64}.{expiry}.{fp}")):
+        try:
+            if not hmac.compare_digest(mac.encode(), self._mac(f"{user_b64}.{expiry}.{fp}").encode()):
+                return None
+        except UnicodeEncodeError:
             return None
         try:
             user = _unb64(user_b64).decode()
@@ -179,6 +189,6 @@ class Authenticator:
         if self._now() >= expires:
             return None
         hashed = self._current_users().get(user)
-        if hashed is None or not hmac.compare_digest(fp, _fingerprint(hashed)):
+        if hashed is None or not hmac.compare_digest(fp.encode(), _fingerprint(hashed).encode()):
             return None
         return user

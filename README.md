@@ -99,19 +99,22 @@ Copy [.env.example](.env.example) to `.env` and adjust it.
 
 ### Login
 
-Create an htpasswd file with bcrypt entries, readable by UID 10001, and mount it read-only:
+Create an htpasswd file with bcrypt entries, readable by UID 10001, and mount its directory read-only:
 
 ```sh
-htpasswd -cB ./htpasswd admin
-chgrp 10001 ./htpasswd && chmod 640 ./htpasswd
+mkdir -p ./auth
+htpasswd -cB ./auth/htpasswd admin
+chgrp 10001 ./auth/htpasswd && chmod 640 ./auth/htpasswd
 ```
 
 ```yaml
     volumes:
-      - ./htpasswd:/auth/htpasswd:ro
+      - ./auth:/auth:ro
     environment:
       AUTH_FILE: /auth/htpasswd
 ```
+
+Mount the directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does.
 
 The UI keeps its session key in `DATA_DIR/session.key`. Basic authentication on the reverse proxy is no longer needed with the login page; keep the address restriction there.
 

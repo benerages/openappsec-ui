@@ -210,3 +210,21 @@ def test_filter_form_keeps_group_filters(client):
     assert '<input type="hidden" name="view" value="list">' in html
     assert '<input type="hidden" name="path" value="/search">' in html
     assert '<input type="hidden" name="param" value="">' in html
+
+
+def test_group_link_keeps_host_and_type(client):
+    add(client, ev(minutes_ago=3), ev(minutes_ago=2, host="shop.example.com", http_host="shop.example.com"),
+        ev(minutes_ago=1, incident_type="Cross Site Scripting"), ev(minutes_ago=4, incident_type="SQL Injection 2"))
+    html = client.get("/events").text
+    links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*path=[^"]*)"', html)]
+    assert len(links) == 4
+    for link in links:
+        assert rows(client.get(link).text) == 1, link
+
+
+def test_narrowed_list_has_clear_link(client):
+    html = client.get("/events?view=list&host=app.example.com&path=%2Fsearch&param=id&itype=SQL+Injection").text
+    assert 'href="/events?view=list&amp;' in html
+    clear = html_unescape(re.search(r'<a href="([^"]*)">Show all paths</a>', html).group(1))
+    assert "path=" not in clear and "param=" not in clear and "itype=" not in clear
+    assert "host=app.example.com" in clear and "view=list" in clear

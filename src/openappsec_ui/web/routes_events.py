@@ -73,13 +73,13 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
     }
     view = "list" if q.get("view") == "list" else "groups"
-    exact = {"path": q.get("path"), "param": q.get("param")}  # None: no filter; "" is a value
+    exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype")}  # None: no filter
     store = request.app.state.store
     page = max(page, 1)
     event_filter = EventFilter(
         since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
         severity=filters["severity"], action=ACTIONS.get(filters["action"], ""),
-        path=exact["path"], param=exact["param"])
+        path=exact["path"], param=exact["param"], incident_exact=exact["itype"])
     per_page = PER_PAGE
     events, groups = [], []
     if view == "list":
@@ -111,7 +111,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
         return url([*view_param, *base, *narrowed, ("page", str(n))])
 
     def group_url(g) -> str:
-        return url([("view", "list"), *base, ("path", g.path), ("param", g.matched_parameter)])
+        """Single events of exactly this group: its host, path, attack type and parameter."""
+        others = [(k, v) for k, v in base if k != "host"]
+        return url([("view", "list"), *others, ("host", g.host), ("path", g.path),
+                    ("param", g.matched_parameter), ("itype", g.incident_type)])
 
     hosts, _err = await in_thread(policy_hosts, request)
     back = safe_back(f"/events?{request.url.query}")
@@ -125,6 +128,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "group_url": group_url,
         "grouped_url": url([*base, *narrowed]),
         "list_url": url([("view", "list"), *base, *narrowed]),
+        "clear_url": url([*view_param, *base]),
         "total": total,
         "page": page,
         "pages": max(1, -(-total // PER_PAGE)),

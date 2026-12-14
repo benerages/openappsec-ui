@@ -120,3 +120,23 @@ def test_broken_auth_file_refuses_start(settings, tmp_path):
 def test_healthz_and_static_open(auth_client):
     assert auth_client.get("/healthz").status_code == 200
     assert auth_client.get("/static/style.css").status_code == 200
+
+
+def test_non_ascii_session_cookie_redirects_to_login(auth_client):
+    """A browser may send any latin-1 byte in a cookie; the test client cannot, so call the app directly."""
+    import asyncio
+
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "https",
+             "path": "/hosts", "raw_path": b"/hosts", "query_string": b"", "root_path": "",
+             "headers": [(b"host", b"appsec.example.com"), (b"cookie", b"session=a.b.c.\xe9")],
+             "client": ("192.0.2.10", 50000), "server": ("appsec.example.com", 443)}
+    asyncio.run(auth_client.app(scope, receive, send))
+    assert sent[0]["status"] == 303
