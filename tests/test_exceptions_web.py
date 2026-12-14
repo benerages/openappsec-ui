@@ -927,3 +927,12 @@ def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, mo
     monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
     html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
     assert "/newer</code>" in html and "page=2" in html  # /old is on the next page
+
+
+def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy):
+    """The header may still turn to "loaded" after the note saw "unconfirmed"; the note must follow."""
+    store = client.app.state.store
+    store.set_state("policy_loaded_at", "2026-12-14T08:00:00.000")
+    store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC) - timedelta(minutes=10)))
+    fragment = client.get("/_status/open-note").text
+    assert "not loaded the newest policy yet" in fragment and 'hx-get="/_status/open-note"' in fragment

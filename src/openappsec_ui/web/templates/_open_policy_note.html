@@ -1,5 +1,5 @@
 {%- if policy.state in ('waiting', 'unconfirmed') -%}
-<div id="open-policy-note" class="note warn"{% if policy.state == 'waiting' %} hx-get="/_status/open-note" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>The agent has not loaded the newest policy yet. The filter judges by the policy file, so a group hidden by a new exception may still be blocked until the agent loads it.</div>
+<div id="open-policy-note" class="note warn" hx-get="/_status/open-note" hx-trigger="every {{ '3s' if policy.state == 'waiting' else '10s' }}" hx-swap="outerHTML">The agent has not loaded the newest policy yet. The filter judges by the policy file, so a group hidden by a new exception may still be blocked until the agent loads it.</div>
 {%- else -%}
 <span id="open-policy-note"></span>
 {%- endif -%}
