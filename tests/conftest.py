@@ -12,6 +12,12 @@ ADMIN_IP = "192.0.2.10"
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def fast_bcrypt(monkeypatch):
+    """Cheap hashes for tests; production uses users.BCRYPT_ROUNDS = 12."""
+    monkeypatch.setattr("openappsec_ui.users.BCRYPT_ROUNDS", 4)
+
+
 @pytest.fixture
 def settings(tmp_path):
     return Settings(base_url=BASE_URL, data_dir=str(tmp_path / "data"),

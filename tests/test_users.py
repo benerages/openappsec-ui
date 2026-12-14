@@ -1,0 +1,146 @@
+import os
+import re
+import stat
+
+import bcrypt
+import pytest
+
+from openappsec_ui import users
+from openappsec_ui.auth import AuthError
+from openappsec_ui.users import (
+    UserError,
+    UserFile,
+    ensure_user_file,
+    generate_password,
+    generate_username,
+    hash_password,
+    password_problem,
+    username_problem,
+)
+
+SPECIALS = set("!#%+-=?@_~")
+
+
+def entries(path):
+    return dict(line.split(":", 1) for line in path.read_text().splitlines() if line)
+
+
+def check(hashed, password):
+    return bcrypt.checkpw(password.encode(), hashed.replace("$2y$", "$2b$", 1).encode())
+
+
+@pytest.fixture
+def user_file(tmp_path):
+    path = tmp_path / "htpasswd"
+    path.write_text(f"alice:{hash_password('alice-pass-1!')}\n")
+    os.chmod(path, 0o600)
+    return path
+
+
+def test_generated_username_shape():
+    names = {generate_username() for _ in range(5)}
+    assert all(re.fullmatch(r"admin-[a-z0-9]{6}", n) for n in names)
+    assert len(names) > 1
+
+
+def test_generated_password_shape():
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") | SPECIALS
+    for _ in range(100):
+        p = generate_password()
+        assert len(p) == 16
+        assert set(p) <= allowed
+        assert any(c.isupper() for c in p) and any(c.islower() for c in p)
+        assert any(c.isdigit() for c in p) and any(c in SPECIALS for c in p)
+        assert password_problem(p) is None
+
+
+def test_password_rules():
+    assert password_problem("short!a1") is not None
+    assert password_problem("a" * 12) is not None
+    assert password_problem("abcdefghijk!") is None
+    assert password_problem("ä" * 36 + "!") is not None  # 73 bytes: bcrypt would cut it
+
+
+def test_username_rules():
+    assert username_problem("alice") is None
+    assert username_problem("a.b_c-1") is None
+    for bad in ("", "a:b", "a b", "a\nb", "x" * 33):
+        assert username_problem(bad) is not None, bad
+
+
+def test_ensure_creates_file_once(tmp_path):
+    path = tmp_path / "htpasswd"
+    created = ensure_user_file(str(path))
+    assert created is not None
+    user, password = created
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    found = entries(path)
+    assert list(found) == [user]
+    assert check(found[user], password)
+    before = path.read_bytes()
+    assert ensure_user_file(str(path)) is None
+    assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_ensure_unwritable_dir_raises(tmp_path):
+    folder = tmp_path / "ro"
+    folder.mkdir()
+    os.chmod(folder, 0o500)
+    try:
+        with pytest.raises(AuthError):
+            ensure_user_file(str(folder / "htpasswd"))
+    finally:
+        os.chmod(folder, 0o700)
+
+
+def test_set_password_changes_only_that_user(user_file):
+    users_ = UserFile(str(user_file))
+    users_.set_password("alice", "new-password-2?")
+    assert check(entries(user_file)["alice"], "new-password-2?")
+    assert stat.S_IMODE(os.stat(user_file).st_mode) == 0o600
+    with pytest.raises(UserError):
+        users_.set_password("alice", "weak")
+    with pytest.raises(UserError):
+        users_.set_password("nobody", "new-password-2?")
+
+
+def test_rewrite_keeps_other_entries(user_file):
+    bob = "$2y$04$" + "a" * 53
+    user_file.write_text(user_file.read_text() + f"bob:{bob}\n")
+    UserFile(str(user_file)).set_password("alice", "new-password-2?")
+    assert entries(user_file)["bob"] == bob
+    assert list(entries(user_file)) == ["alice", "bob"]
+
+
+def test_rename(user_file):
+    users_ = UserFile(str(user_file))
+    old_hash = entries(user_file)["alice"]
+    users_.add("bob", "bob-password-1!")
+    users_.rename("alice", "carol")
+    assert entries(user_file)["carol"] == old_hash
+    assert users_.names() == ["carol", "bob"]
+    with pytest.raises(UserError):
+        users_.rename("carol", "bob")
+    with pytest.raises(UserError):
+        users_.rename("nobody", "dave")
+    with pytest.raises(UserError):
+        users_.rename("carol", "bad name")
+
+
+def test_add_and_remove(user_file):
+    users_ = UserFile(str(user_file))
+    users_.add("bob", "bob-password-1!")
+    assert check(entries(user_file)["bob"], "bob-password-1!")
+    with pytest.raises(UserError):
+        users_.add("bob", "bob-password-1!")
+    with pytest.raises(UserError):
+        users_.add("carol", "weak")
+    with pytest.raises(UserError):
+        users_.add("a:b", "bob-password-1!")
+    users_.remove("bob")
+    assert users_.names() == ["alice"]
+    with pytest.raises(UserError):
+        users_.remove("alice")  # the last one
+    with pytest.raises(UserError):
+        users_.remove("nobody")
