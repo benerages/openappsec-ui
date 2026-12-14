@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Proxy hosts{% endblock %}
+{% block content %}
+<div class="dash-head">
+  <h1>Proxy hosts</h1>
+  {% if enabled %}<a class="button" href="/proxy-hosts/new">Add a proxy host</a>{% endif %}
+</div>
+
+{% if not enabled %}
+<p>Here you can add nginx proxy hosts (host name, upstream, certificate, access) without writing the
+  configuration by hand. nginx checks every change with <code>nginx -t</code> before it is loaded.</p>
+<div class="note">To turn this on, give the UI a directory of its own that nginx includes, set
+  <code>PROXY_CONF_DIR</code> and <code>PROXY_CERT_DIR</code>, and run <code>contrib/nginx-reload-watcher.sh</code>
+  in the nginx container. The README describes the setup. The UI only edits the files it wrote there.</div>
+{% else %}
+{% if done %}<div class="note ok" role="status"><code>{{ done_host }}</code>: {{ done }}</div>{% endif %}
+{% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
+{% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
+{% if hosts %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Host</th><th>Upstream</th><th>Certificate</th><th>Access</th><th>Options</th><th></th></tr></thead>
+  <tbody>
+  {% for h in hosts %}
+  <tr data-host="{{ h.host }}">
+    <td><code>{{ h.host }}</code></td>
+    <td><code>{{ h.upstream }}</code></td>
+    <td>{{ h.cert }}</td>
+    <td>{{ labels.get(h.access, h.access) }}</td>
+    <td class="muted">{{ ['HTTP → HTTPS' if h.redirect_http, 'websockets' if h.websockets, ('max. body ' ~ h.max_body) if h.max_body]|select|join(', ') or '–' }}</td>
+    <td class="actions">
+      <a href="/proxy-hosts/edit?host={{ h.host|urlencode }}">Edit</a>
+      <form class="inline confirm" method="post" action="/proxy-hosts/delete" data-confirm="Remove the proxy host {{ h.host }}? nginx stops serving it.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="host" value="{{ h.host }}">
+        <button type="submit" class="danger quiet">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">No proxy hosts yet. Hosts you configured by hand are not listed here and are never changed.</p>
+{% endif %}
+<p class="muted">New sites log to <code>&lt;host&gt;.access.log</code>, so the dashboard counts their requests.
+  Attacks on them are inspected by the default rule until you add a rule on the Hosts page.</p>
+{% endif %}
+{% endblock %}

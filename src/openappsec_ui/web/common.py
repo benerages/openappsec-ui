@@ -27,6 +27,7 @@ STATIC_DIR = HERE / "static"
 NAV = [
     ("/dashboard", "Dashboard"),
     ("/hosts", "Hosts"),
+    ("/proxy-hosts", "Proxy hosts"),
     ("/events", "Events"),
     ("/exceptions", "Exceptions"),
     ("/tuning", "Tuning"),

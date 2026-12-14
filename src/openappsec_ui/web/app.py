@@ -19,6 +19,7 @@ from ..config import Settings
 from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
+from ..proxy_hosts import ProxyHostFiles, Reloader
 from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
 from ..users import UserFile, ensure_user_file
@@ -30,6 +31,7 @@ from . import (
     routes_events,
     routes_exceptions,
     routes_hosts,
+    routes_proxy,
     routes_settings,
     routes_tuning,
 )
@@ -108,10 +110,13 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.state.tuning = TuningClient(settings)
     app.state.crowdsec = CrowdSecClient(settings)
+    app.state.proxy_files = ProxyHostFiles(settings) if settings.proxy_conf_dir else None
+    app.state.reloader = Reloader(settings.proxy_conf_dir) if settings.proxy_conf_dir else None
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_hosts.router)
+    app.include_router(routes_proxy.router)
     app.include_router(routes_events.router)
     app.include_router(routes_exceptions.router)
     app.include_router(routes_settings.router)

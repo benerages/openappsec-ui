@@ -80,3 +80,30 @@ document.addEventListener("click", function (event) {
     stopAuto(effect);
   }
 });
+
+// Proxy host form: until a certificate is picked, suggest the one whose names cover the host.
+document.addEventListener("input", function (event) {
+  var target = event.target;
+  if (target.name !== "host" || !target.closest || !target.closest("#proxy-form")) {
+    return;
+  }
+  var select = target.form.querySelector('select[name="cert"]');
+  if (!select || select.dataset.picked) {
+    return;
+  }
+  var host = target.value.trim().toLowerCase();
+  var parent = host.indexOf(".") > 0 ? host.slice(host.indexOf(".") + 1) : "";
+  var match = "";
+  Array.prototype.forEach.call(select.options, function (option) {
+    var names = (option.dataset.names || "").toLowerCase().split(" ");
+    if (!match && option.value && (names.indexOf(host) >= 0 || (parent && names.indexOf("*." + parent) >= 0))) {
+      match = option.value;
+    }
+  });
+  select.value = match;
+});
+document.addEventListener("change", function (event) {
+  if (event.target.name === "cert" && event.target.closest && event.target.closest("#proxy-form")) {
+    event.target.dataset.picked = "1";
+  }
+});

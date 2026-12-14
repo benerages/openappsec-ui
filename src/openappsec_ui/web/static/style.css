@@ -301,3 +301,10 @@ details.chart-table table { margin-top: 0.5rem; }
 .ban { font-size: 0.72rem; color: var(--prevent); border: 1px solid #e9b8b4; border-radius: 3px; padding: 0 0.3rem; }
 .table-wrap { overflow-x: auto; }
 table.sites td.num, table.sites th.num { font-variant-numeric: tabular-nums; }
+
+/* proxy hosts */
+.note.ok { border-color: var(--ok); }
+form.stack fieldset { display: grid; gap: 0.8rem; max-width: 36rem; }
+form.stack .row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+td.actions { white-space: nowrap; }
+td.actions form.inline { margin-left: 0.6rem; }
