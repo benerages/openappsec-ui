@@ -83,6 +83,15 @@ def _write_new(path: str, text: str) -> str:
     return tmp
 
 
+def _sync_dir(path: str) -> None:
+    """Make a rename or link in the file's directory survive a crash of the host."""
+    fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def ensure_user_file(path: str, announce: Callable[[str, str], None] | None = None) -> tuple[str, str] | None:
     """Create the file with one random user if it is missing; return (user, password) then.
     The file appears complete or not at all, and only after `announce` has shown the
@@ -100,6 +109,7 @@ def ensure_user_file(path: str, announce: Callable[[str, str], None] | None = No
             return None
         finally:
             os.unlink(tmp)
+        _sync_dir(path)
     except OSError as exc:
         raise AuthError(f"cannot create {path}: {exc.strerror or exc}") from exc
     return user, password
@@ -143,6 +153,7 @@ class UserFile:
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(tmp)
                 raise
+            _sync_dir(self.path)
         except OSError as exc:
             raise UserError(f"The user file could not be saved: {exc.strerror or exc}") from exc
 

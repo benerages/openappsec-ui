@@ -25,6 +25,7 @@ WRONG_CURRENT = "Current password is wrong."
 MISMATCH = "The new passwords do not match."
 SELF = "You cannot remove yourself."
 SIGN_IN_AGAIN = "Your account changed meanwhile. Sign in again."
+OTHER_ACCOUNT = "This page was opened for another account. Reload it and try again."
 DONE = {
     "password": "Password changed.",
     "name": "User name changed.",
@@ -53,7 +54,8 @@ def _serialized(route: Callable[..., Response]) -> Callable[..., Response]:
     return wrapper
 
 
-def _authorize(request: Request, csrf: str | None, current: str) -> tuple[UserFile | None, Response | None]:
+def _authorize(request: Request, csrf: str | None, current: str,
+               as_user: str) -> tuple[UserFile | None, Response | None]:
     """The user file if the change may go ahead, else the page to answer with."""
     verify_csrf(request, csrf)
     users: UserFile | None = request.app.state.users
@@ -63,6 +65,8 @@ def _authorize(request: Request, csrf: str | None, current: str) -> tuple[UserFi
     # checked again under the lock: the account may have been replaced since the sign-in check
     if auth.verify(request.cookies.get(SESSION_COOKIE, "")) != request.state.user:
         return None, PlainTextResponse(SIGN_IN_AGAIN, status_code=401)
+    if as_user != request.state.user:  # a form left open from before another sign-in
+        return None, _page(request, OTHER_ACCOUNT, 409)
     ip = str(request.state.client_ip)
     if auth.limiter.locked(ip):
         return None, _page(request, LOCKED, 429)
@@ -92,9 +96,9 @@ def account_page(request: Request, done: str = "") -> Response:
 
 @router.post("/account/password")
 @_serialized
-def change_password(request: Request, current: str = Form(""), new: str = Form(""), confirm: str = Form(""),
+def change_password(request: Request, current: str = Form(""), as_user: str = Form(""), new: str = Form(""), confirm: str = Form(""),
                     csrf: str | None = Form(None)) -> Response:
-    users, refused = _authorize(request, csrf, current)
+    users, refused = _authorize(request, csrf, current, as_user)
     if refused:
         return refused
     if new != confirm:
@@ -109,9 +113,9 @@ def change_password(request: Request, current: str = Form(""), new: str = Form("
 
 @router.post("/account/name")
 @_serialized
-def change_name(request: Request, current: str = Form(""), name: str = Form(""),
+def change_name(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""),
                 csrf: str | None = Form(None)) -> Response:
-    users, refused = _authorize(request, csrf, current)
+    users, refused = _authorize(request, csrf, current, as_user)
     if refused:
         return refused
     name = name.strip()
@@ -124,9 +128,9 @@ def change_name(request: Request, current: str = Form(""), name: str = Form(""),
 
 @router.post("/account/users/add")
 @_serialized
-def add_user(request: Request, current: str = Form(""), name: str = Form(""), new: str = Form(""),
+def add_user(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""), new: str = Form(""),
              confirm: str = Form(""), csrf: str | None = Form(None)) -> Response:
-    users, refused = _authorize(request, csrf, current)
+    users, refused = _authorize(request, csrf, current, as_user)
     if refused:
         return refused
     if new != confirm:
@@ -140,9 +144,9 @@ def add_user(request: Request, current: str = Form(""), name: str = Form(""), ne
 
 @router.post("/account/users/remove")
 @_serialized
-def remove_user(request: Request, current: str = Form(""), name: str = Form(""), version: str = Form(""),
+def remove_user(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""), version: str = Form(""),
                 csrf: str | None = Form(None)) -> Response:
-    users, refused = _authorize(request, csrf, current)
+    users, refused = _authorize(request, csrf, current, as_user)
     if refused:
         return refused
     if name == request.state.user:

@@ -11,7 +11,7 @@ NEW_PASSWORD = "another-pass-2?"
 
 
 def post(client, url, **data):
-    return csrf_post(client, url, {"current": TEST_PASSWORD, **data})
+    return csrf_post(client, url, {"current": TEST_PASSWORD, "as_user": TEST_USER, **data})
 
 
 def page_version(client):
@@ -36,7 +36,7 @@ def test_remove_form_offers_only_others(client):
     post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
     html = client.get("/account").text
     assert 'action="/account/users/remove"' in html
-    assert '<option value="bob">bob</option>' in html and f'value="{TEST_USER}"' not in html.split("users/remove")[1]
+    assert '<option value="bob">bob</option>' in html and f'<option value="{TEST_USER}">' not in html
 
 
 def test_header_links_to_account(client):
@@ -137,7 +137,7 @@ def test_account_post_requires_csrf(client):
 def test_rename_ends_other_sessions_even_after_renaming_back(make_client):
     a, b = make_client(), make_client()
     assert post(a, "/account/name", name="carol").status_code == 303
-    assert post(a, "/account/name", name=TEST_USER).status_code == 303
+    assert post(a, "/account/name", name=TEST_USER, as_user="carol").status_code == 303
     assert a.get("/hosts", follow_redirects=False).status_code == 200
     assert b.get("/hosts", follow_redirects=False).status_code == 303
 
@@ -204,3 +204,13 @@ def test_change_refused_when_account_replaced_after_sign_in_check(client, settin
     r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
     assert r.status_code == 401
     assert login(client, password=NEW_PASSWORD, user=TEST_USER).status_code == 401
+
+
+def test_form_for_another_account_is_refused(client):
+    r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD, as_user="someone-else")
+    assert r.status_code == 409 and "another account" in r.text
+    assert login(client, password=TEST_PASSWORD, user=TEST_USER).status_code == 303
+
+
+def test_forms_name_the_account_they_were_opened_for(client):
+    assert f'name="as_user" value="{TEST_USER}"' in client.get("/account").text

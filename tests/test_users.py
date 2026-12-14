@@ -216,7 +216,36 @@ def test_duplicate_name_keeps_the_entry_the_login_uses(user_file):
     assert users_.names() == ["alice"]
 
 
-def test_snapshot_names_and_version_from_one_read(user_file):
-    users_ = UserFile(str(user_file))
-    names, version = users_.snapshot()
-    assert names == users_.names() and version == users_.version()
+def test_snapshot_names_and_version_from_one_read(user_file, monkeypatch):
+    import hashlib
+
+    original = user_file.read_bytes()
+    real_parse = UserFile._parse
+
+    def parse_then_replace(data):
+        result = real_parse(data)
+        user_file.write_text(f"bob:{hash_password('bob-password-1!')}\n")  # replaced meanwhile
+        return result
+
+    monkeypatch.setattr(UserFile, "_parse", staticmethod(parse_then_replace))
+    names, version = UserFile(str(user_file)).snapshot()
+    assert names == ["alice"]
+    assert version == hashlib.sha256(original).hexdigest()[:16]
+
+
+def test_writes_sync_the_directory(user_file, monkeypatch):
+    import stat as _stat
+
+    synced = []
+    real_fsync = os.fsync
+
+    def record(fd):
+        synced.append(_stat.S_ISDIR(os.fstat(fd).st_mode))
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", record)
+    UserFile(str(user_file)).set_password("alice", "new-password-2?")
+    assert True in synced
+    synced.clear()
+    ensure_user_file(str(user_file.parent / "fresh"))
+    assert True in synced

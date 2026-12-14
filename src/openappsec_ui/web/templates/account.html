@@ -17,6 +17,7 @@ at least one of them neither a letter nor a digit.</p>
 <h2>Change your password</h2>
 <form class="row" method="post" action="/account/password">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="as_user" value="{{ user }}">
   <input type="text" name="username" value="{{ user }}" autocomplete="username" hidden>
   <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
   <label>New password <input type="password" name="new" autocomplete="new-password" minlength="12" required></label>
@@ -28,6 +29,7 @@ at least one of them neither a letter nor a digit.</p>
 <h2>Change your user name</h2>
 <form class="row" method="post" action="/account/name">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="as_user" value="{{ user }}">
   <label>New user name <input name="name" value="{{ user }}" autocomplete="off" pattern="[A-Za-z0-9._\-]{1,32}" maxlength="32" required></label>
   <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
   <button type="submit">Change user name</button>
@@ -44,6 +46,7 @@ at least one of them neither a letter nor a digit.</p>
 <h2>Add a user</h2>
 <form class="row" method="post" action="/account/users/add">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="as_user" value="{{ user }}">
   <label>User name <input name="name" autocomplete="off" pattern="[A-Za-z0-9._\-]{1,32}" maxlength="32" required></label>
   <label>Password <input type="password" name="new" autocomplete="new-password" minlength="12" required></label>
   <label>Repeat password <input type="password" name="confirm" autocomplete="new-password" minlength="12" required></label>
@@ -55,6 +58,7 @@ at least one of them neither a letter nor a digit.</p>
 <h2>Remove a user</h2>
 <form class="row" method="post" action="/account/users/remove">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="as_user" value="{{ user }}">
   <input type="hidden" name="version" value="{{ version }}">
   <label>User
     <select name="name" required>
