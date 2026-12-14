@@ -146,7 +146,8 @@ class UserFile:
             users[user] = hashed
         return users
 
-    def _write(self, users: dict[str, str]) -> None:
+    def _write(self, users: dict[str, str]) -> bool:
+        """Replace the file; True if the change is also safe from a host crash."""
         try:
             tmp = _write_new(self.path, "".join(f"{user}:{hashed}\n" for user, hashed in users.items()))
             try:
@@ -162,6 +163,8 @@ class UserFile:
             _sync_dir(self.path)
         except OSError as exc:
             log.warning("user file saved, but its directory could not be synced: %s", exc)
+            return False
+        return True
 
     def names(self) -> list[str]:
         """Users who can sign in (bcrypt entries), in file order."""
@@ -179,15 +182,15 @@ class UserFile:
         if user not in users:
             raise UserError(f"There is no user {user}.")
 
-    def set_password(self, user: str, password: str) -> None:
+    def set_password(self, user: str, password: str) -> bool:
         self._check_password(password)
         with self._lock:
             users = self._read()
             self._known(users, user)
             users[user] = hash_password(password)
-            self._write(users)
+            return self._write(users)
 
-    def rename(self, old: str, new: str, password: str) -> None:
+    def rename(self, old: str, new: str, password: str) -> bool:
         """Rename `old`, hashing its (already checked) password again: a fresh salt ends the
         sessions of the old name for good, also after renaming back."""
         problem = username_problem(new)
@@ -197,13 +200,13 @@ class UserFile:
             users = self._read()
             self._known(users, old)
             if new == old:
-                return
+                return True
             if new in users:
                 raise UserError(f"The user {new} already exists.")
             hashed = hash_password(password)
-            self._write({new if user == old else user: hashed if user == old else h for user, h in users.items()})
+            return self._write({new if user == old else user: hashed if user == old else h for user, h in users.items()})
 
-    def add(self, user: str, password: str) -> None:
+    def add(self, user: str, password: str) -> bool:
         problem = username_problem(user)
         if problem:
             raise UserError(problem)
@@ -213,7 +216,7 @@ class UserFile:
             if user in users:
                 raise UserError(f"The user {user} already exists.")
             users[user] = hash_password(password)
-            self._write(users)
+            return self._write(users)
 
     def _version(self) -> str:
         with open(self.path, "rb") as fh:
@@ -232,7 +235,7 @@ class UserFile:
         with self._lock:
             return self._version()
 
-    def remove(self, user: str, version: str | None = None) -> None:
+    def remove(self, user: str, version: str | None = None) -> bool:
         """Remove `user`; with `version`, only if nothing changed since it was taken, so a
         name freed and given to another account meanwhile does not remove that account."""
         with self._lock:
@@ -243,4 +246,4 @@ class UserFile:
             if len(users) == 1:
                 raise UserError("The last user cannot be removed.")
             del users[user]
-            self._write(users)
+            return self._write(users)

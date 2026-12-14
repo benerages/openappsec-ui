@@ -214,3 +214,16 @@ def test_form_for_another_account_is_refused(client):
 
 def test_forms_name_the_account_they_were_opened_for(client):
     assert f'name="as_user" value="{TEST_USER}"' in client.get("/account").text
+
+
+def test_page_says_when_a_saved_change_may_not_survive_a_crash(client, monkeypatch):
+    from openappsec_ui import users as users_module
+
+    def broken(_path):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(users_module, "_sync_dir", broken)
+    r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    assert r.status_code == 303 and r.headers["location"] == "/account?done=password&unsynced=1"
+    page = client.get(r.headers["location"]).text
+    assert "Password changed." in page and "may not survive a crash" in page

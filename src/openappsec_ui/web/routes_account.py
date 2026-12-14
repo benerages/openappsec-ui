@@ -34,7 +34,8 @@ DONE = {
 }
 
 
-def _page(request: Request, message: str = "", status_code: int = 200, done: str = "") -> Response:
+def _page(request: Request, message: str = "", status_code: int = 200, done: str = "",
+          unsynced: bool = False) -> Response:
     users: UserFile | None = request.app.state.users
     names, version = users.snapshot() if users else ([], "")
     return render(request, "account.html", {
@@ -43,6 +44,7 @@ def _page(request: Request, message: str = "", status_code: int = 200, done: str
         "version": version,  # of the same read as the names offered for removal
         "message": message,
         "done": DONE.get(done, ""),
+        "unsynced": unsynced,
     }, status_code=status_code)
 
 
@@ -77,9 +79,10 @@ def _authorize(request: Request, csrf: str | None, current: str,
     return users, None
 
 
-def _done(request: Request, what: str, user: str | None = None, password: str | None = None) -> Response:
+def _done(request: Request, what: str, durable: bool, user: str | None = None,
+          password: str | None = None) -> Response:
     """Redirect after a change; a new session cookie when your own password or name changed."""
-    response = RedirectResponse(f"/account?done={what}", status_code=303)
+    response = RedirectResponse(f"/account?done={what}" + ("" if durable else "&unsynced=1"), status_code=303)
     if user is not None and password is not None:
         auth = request.app.state.auth
         fingerprint = auth.check_password(user, password)
@@ -90,8 +93,8 @@ def _done(request: Request, what: str, user: str | None = None, password: str | 
 
 
 @router.get("/account")
-def account_page(request: Request, done: str = "") -> Response:
-    return _page(request, done=done)
+def account_page(request: Request, done: str = "", unsynced: str = "") -> Response:
+    return _page(request, done=done, unsynced=bool(unsynced and done in DONE))
 
 
 @router.post("/account/password")
@@ -105,10 +108,10 @@ def change_password(request: Request, current: str = Form(""), as_user: str = Fo
         return _page(request, MISMATCH, 400)
     user = request.state.user
     try:
-        users.set_password(user, new)
+        durable = users.set_password(user, new)
     except UserError as exc:
         return _page(request, str(exc), 400)
-    return _done(request, "password", user, new)
+    return _done(request, "password", durable, user, new)
 
 
 @router.post("/account/name")
@@ -120,10 +123,10 @@ def change_name(request: Request, current: str = Form(""), as_user: str = Form("
         return refused
     name = name.strip()
     try:
-        users.rename(request.state.user, name, current)
+        durable = users.rename(request.state.user, name, current)
     except UserError as exc:
         return _page(request, str(exc), 400)
-    return _done(request, "name", name, current)
+    return _done(request, "name", durable, name, current)
 
 
 @router.post("/account/users/add")
@@ -136,10 +139,10 @@ def add_user(request: Request, current: str = Form(""), as_user: str = Form(""),
     if new != confirm:
         return _page(request, MISMATCH, 400)
     try:
-        users.add(name.strip(), new)
+        durable = users.add(name.strip(), new)
     except UserError as exc:
         return _page(request, str(exc), 400)
-    return _done(request, "added")
+    return _done(request, "added", durable)
 
 
 @router.post("/account/users/remove")
@@ -152,9 +155,9 @@ def remove_user(request: Request, current: str = Form(""), as_user: str = Form("
     if name == request.state.user:
         return _page(request, SELF, 400)
     try:
-        users.remove(name, version)
+        durable = users.remove(name, version)
     except UsersChanged as exc:
         return _page(request, str(exc), 409)
     except UserError as exc:
         return _page(request, str(exc), 400)
-    return _done(request, "removed")
+    return _done(request, "removed", durable)

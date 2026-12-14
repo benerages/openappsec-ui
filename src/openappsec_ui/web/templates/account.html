@@ -5,6 +5,7 @@
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if done %}<div class="note" role="status">{{ done }}</div>{% endif %}
+{% if unsynced %}<div class="note warn" role="status">The change is in effect, but the storage did not confirm it is on disk, so it may not survive a crash of the host. Check the users after such a crash.</div>{% endif %}
 
 <p>Signed in as <strong>{{ user }}</strong>.</p>
 
