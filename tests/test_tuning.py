@@ -17,6 +17,11 @@ def suggestion(id_, decision="undecided", title="/login.php"):
             "attackTypes": ["SQL Injection"], "enforced": False, "policyVersion": 3}
 
 
+def envelope(items):
+    """List endpoints of smartsync-tuning wrap the list: {"tuningEvents": [...]}."""
+    return {"tuningEvents": items}
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -57,7 +62,7 @@ def test_stats_404_none(settings):
 
 def test_suggestions_filters_undecided(settings):
     body = [suggestion("a"), suggestion("b", "benign"), suggestion("c")]
-    got = run(client_for(settings, lambda r: httpx.Response(200, json=body)).suggestions("Any"))
+    got = run(client_for(settings, lambda r: httpx.Response(200, json=envelope(body))).suggestions("Any"))
     assert [s["id"] for s in got] == ["a", "c"]
 
 
@@ -71,7 +76,7 @@ def test_reviewed(settings):
 
     def handler(request):
         seen["path"] = request.url.path
-        return httpx.Response(200, json=body)
+        return httpx.Response(200, json=envelope(body))
 
     assert run(client_for(settings, handler).reviewed("Any")) == body
     assert seen["path"] == "/api/v2/assets/Any/tuning/review"
@@ -94,6 +99,27 @@ def test_decide_posts_list(settings):
     assert len(seen["body"]) == 1
     assert seen["body"][0]["id"] == "a" and seen["body"][0]["decision"] == "benign"
     assert seen["corr"] and len(seen["corr"]) == 36
+
+
+def test_list_envelope_null_is_empty(settings):
+    assert run(client_for(settings, lambda r: httpx.Response(200, json={"tuningEvents": None})).suggestions("Any")) == []
+
+
+def test_bare_list_is_rejected(settings):
+    with pytest.raises(TuningUnavailable):
+        run(client_for(settings, lambda r: httpx.Response(200, json=[suggestion("a")])).suggestions("Any"))
+
+
+def test_decide_rejects_redirect(settings):
+    redirect = httpx.Response(307, headers={"location": "http://elsewhere.example/api"})
+    with pytest.raises(TuningUnavailable):
+        run(client_for(settings, lambda r: redirect).decide("Any", suggestion("a"), "benign"))
+
+
+def test_logs_csv_error_is_unavailable(settings):
+    huge = "a\r\n" + "x" * 200_000 + "\r\n"
+    with pytest.raises(TuningUnavailable):
+        run(client_for(settings, lambda r: httpx.Response(200, text=huge)).logs("Any", "a"))
 
 
 def test_decide_rejects_unknown_decision(settings):
@@ -152,8 +178,8 @@ def test_tuning_page_lists_hosts_and_suggestions(client, policy):
         if request.url.path.endswith("/statistics"):
             return httpx.Response(200, json={"statistics": STATS})
         if request.url.path.endswith("/review"):
-            return httpx.Response(200, json=[suggestion("old", "malicious", "/admin")])
-        return httpx.Response(200, json=[suggestion("a", title="<b>/login.php</b>")])
+            return httpx.Response(200, json=envelope([suggestion("old", "malicious", "/admin")]))
+        return httpx.Response(200, json=envelope([suggestion("a", title="<b>/login.php</b>")]))
 
     with_tuning(client, handler)
     r = client.get("/tuning?host=app.example.com")
@@ -198,7 +224,7 @@ def test_tuning_logs_page(client, policy):
 
 def test_decide_requires_csrf(client, policy):
     calls = []
-    with_tuning(client, lambda r: calls.append(r) or httpx.Response(200, json=[]))
+    with_tuning(client, lambda r: calls.append(r) or httpx.Response(200, json=envelope([])))
     r = client.post("/tuning/decide", data={"host": "app.example.com", "id": "a", "decision": "benign"},
                     headers={"Origin": "https://appsec.example.com"})
     assert r.status_code == 403
@@ -212,7 +238,7 @@ def test_decide_posts_decision(client, policy):
         if request.method == "POST":
             posted.append(json.loads(request.content))
             return httpx.Response(200, json={})
-        return httpx.Response(200, json=[suggestion("a"), suggestion("b")])
+        return httpx.Response(200, json=envelope([suggestion("a"), suggestion("b")]))
 
     with_tuning(client, handler)
     r = csrf_post(client, "/tuning/decide", {"host": "app.example.com", "id": "b", "decision": "dismiss"})
@@ -222,6 +248,6 @@ def test_decide_posts_decision(client, policy):
 
 
 def test_decide_unknown_suggestion(client, policy):
-    with_tuning(client, lambda r: httpx.Response(200, json=[suggestion("a")]))
+    with_tuning(client, lambda r: httpx.Response(200, json=envelope([suggestion("a")])))
     r = csrf_post(client, "/tuning/decide", {"host": "app.example.com", "id": "zzz", "decision": "benign"})
     assert r.status_code == 404

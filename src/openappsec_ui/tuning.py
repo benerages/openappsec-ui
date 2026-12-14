@@ -46,7 +46,7 @@ class TuningClient:
             raise TuningUnavailable(str(exc) or exc.__class__.__name__) from exc
         if response.status_code == 404:
             return None
-        if response.status_code >= 400:
+        if not response.is_success:
             text = response.text.strip()[:200]
             raise TuningUnavailable(f"HTTP {response.status_code}{': ' + text if text else ''}")
         return response
@@ -69,12 +69,18 @@ class TuningClient:
         return body["statistics"]
 
     async def _list(self, asset: str, suffix: str) -> list[dict]:
+        """The service wraps both lists in {"tuningEvents": [...]}; the list can be null."""
         body = await self._json(asset, suffix)
         if body is None:
             return []
-        if not isinstance(body, list):
+        if not isinstance(body, dict) or "tuningEvents" not in body:
             raise TuningUnavailable("unexpected list format")
-        return [item for item in body if isinstance(item, dict)]
+        items = body["tuningEvents"]
+        if items is None:
+            return []
+        if not isinstance(items, list):
+            raise TuningUnavailable("unexpected list format")
+        return [item for item in items if isinstance(item, dict)]
 
     async def suggestions(self, asset: str) -> list[dict]:
         return [s for s in await self._list(asset, "tuning") if s.get("decision") == "undecided"]
@@ -86,7 +92,10 @@ class TuningClient:
         response = await self._request("GET", self._url(asset, "logs"), params={"id": tuning_id})
         if response is None:
             return []
-        return list(csv.DictReader(io.StringIO(response.text)))
+        try:
+            return list(csv.DictReader(io.StringIO(response.text)))
+        except csv.Error as exc:
+            raise TuningUnavailable(f"logs are not readable CSV: {exc}") from exc
 
     async def decide(self, asset: str, event: dict, decision: str) -> None:
         if decision not in DECISIONS:
