@@ -27,12 +27,15 @@ log = logging.getLogger(__name__)
 PURGE_INTERVAL_SECONDS = 24 * 3600
 
 
-async def _purge_loop(store: Store, days: int) -> None:
+async def _purge_loop(store: Store, settings: Settings) -> None:
     while True:
         try:
-            removed = await asyncio.to_thread(store.purge_older_than, days)
+            removed = await asyncio.to_thread(store.purge_older_than, settings.retention_days)
             if removed:
                 log.info("purged %d old events", removed)
+            removed = await asyncio.to_thread(store.purge_agent_log_older_than, settings.agent_log_retention_days)
+            if removed:
+                log.info("purged %d old agent log lines", removed)
         except Exception:  # noqa: BLE001 - keep the loop alive
             log.exception("purge failed")
         await asyncio.sleep(PURGE_INTERVAL_SECONDS)
@@ -49,7 +52,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         tasks: list[asyncio.Task] = []
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
-            tasks.append(asyncio.create_task(_purge_loop(store, settings.retention_days)))
+            tasks.append(asyncio.create_task(_purge_loop(store, settings)))
         try:
             yield
         finally:

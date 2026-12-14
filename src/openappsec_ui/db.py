@@ -23,6 +23,17 @@ CREATE INDEX IF NOT EXISTS events_time ON events(event_time);
 CREATE INDEX IF NOT EXISTS events_host ON events(host, event_time);
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, start TEXT NOT NULL, end TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    docker_ts TEXT NOT NULL,
+    line_hash TEXT NOT NULL UNIQUE,
+    log_time TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT '',
+    raw TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_log_time ON agent_log(log_time);
 CREATE TABLE IF NOT EXISTS admin_allow (pos INTEGER PRIMARY KEY, network TEXT NOT NULL, label TEXT NOT NULL);
 """
 
@@ -61,6 +72,19 @@ class EventGroup:
     last_action: str
     latest_id: int
 
+
+@dataclass
+class AgentLine:
+    """One line of the agent's log output; log_time is the Docker timestamp in agent format."""
+    id: int
+    log_time: str
+    kind: str
+    name: str
+    severity: str
+    raw: str
+
+
+_AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
 
 _GROUP_KEY = "host, path, incident_type, matched_parameter"
 
@@ -169,6 +193,34 @@ class Store:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
         with self._lock:
             return self._db.execute("DELETE FROM events WHERE event_time < ?", (cutoff,)).rowcount
+
+    # agent log
+    def insert_agent_line(self, docker_ts: str, line_hash: str, log_time: str, kind: str, name: str,
+                          severity: str, raw: str) -> bool:
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO agent_log (docker_ts, line_hash, log_time, kind, name, severity, raw) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", (docker_ts, line_hash, log_time, kind, name, severity, raw))
+            return cur.rowcount == 1
+
+    def query_agent_log(self, kind: str = "", page: int = 1, per_page: int = 100) -> tuple[list[AgentLine], int]:
+        clause, params = ("WHERE kind = ?", [kind]) if kind else ("", [])
+        total = self._q(f"SELECT count(*) FROM agent_log {clause}", params)[0][0]
+        rows = self._q(f"SELECT {_AGENT_COLUMNS} FROM agent_log {clause} ORDER BY log_time DESC, id DESC "
+                       "LIMIT ? OFFSET ?", [*params, per_page, (max(page, 1) - 1) * per_page])
+        return [AgentLine(*r) for r in rows], total
+
+    def last_agent_line(self) -> AgentLine | None:
+        rows = self._q(f"SELECT {_AGENT_COLUMNS} FROM agent_log ORDER BY log_time DESC, id DESC LIMIT 1")
+        return AgentLine(*rows[0]) if rows else None
+
+    def count_agent_lines_since(self, since: datetime) -> int:
+        return self._q("SELECT count(*) FROM agent_log WHERE log_time >= ?", (to_agent_ts(since),))[0][0]
+
+    def purge_agent_log_older_than(self, days: int, now: datetime | None = None) -> int:
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        with self._lock:
+            return self._db.execute("DELETE FROM agent_log WHERE log_time < ?", (cutoff,)).rowcount
 
     # state
     def set_state(self, key: str, value: str) -> None:

@@ -74,3 +74,18 @@ def parse_line(line: str) -> Event | PolicyLoaded | None:
         matched_sample=_s(data.get("matchedSample")),
         raw=line,
     )
+
+
+def classify_line(text: str) -> tuple[str, str, str]:
+    """(kind, event name, severity) of any agent log line: "security" for web request events,
+    "system" for other JSON events, "text" for everything else."""
+    try:
+        doc = json.loads(text)
+    except (ValueError, TypeError):
+        doc = None
+    if not isinstance(doc, dict):
+        return "text", "", ""
+    name, severity = _s(doc.get("eventName")), _s(doc.get("eventSeverity"))
+    if doc.get("eventAudience") == "Security" and name == WEB_REQUEST:
+        return "security", name, severity
+    return "system", name, severity

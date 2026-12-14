@@ -213,3 +213,56 @@ def test_store_writes_run_off_the_event_loop(store, monkeypatch):
     loop_thread = threading.get_ident()
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
     assert threads and loop_thread not in threads
+
+
+def test_ingest_stores_every_line(store):
+    body = log_body(
+        f"2026-12-13T21:43:40.100000000Z {LOADED}",
+        f"2026-12-13T21:44:34.800000000Z {WEB}",
+        "2026-12-13T21:45:01.000000000Z Check Point Nano Agent started",
+        "2026-12-13T21:45:02.000000000Z    ",
+    )
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(FakeDocker(body=body))).run_once())
+    lines, total = store.query_agent_log()
+    assert total == 3
+    assert [(line.kind, line.log_time) for line in lines] == [
+        ("text", "2026-12-13T21:45:01.000"), ("security", "2026-12-13T21:44:34.800"),
+        ("system", "2026-12-13T21:43:40.100")]
+    assert lines[0].raw == "Check Point Nano Agent started"
+    assert store.query_events(EventFilter(None, None))[1] == 1
+
+
+def test_agent_log_skips_lines_past_retention(store):
+    body = log_body("2026-11-01T10:00:00.000000000Z old text line",
+                    "2026-12-13T10:00:00.000000000Z new text line")
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(FakeDocker(body=body))).run_once())
+    lines, total = store.query_agent_log()
+    assert total == 1 and lines[0].raw == "new text line"
+
+
+def test_first_run_backfills_30_days(store):
+    from datetime import UTC, datetime, timedelta
+
+    store.set_state("last_docker_ts", "2026-12-13T21:45:01.000000000Z")
+    docker = FakeDocker()
+    follower = LogFollower(settings(), store, transport=httpx.MockTransport(docker))
+    asyncio.run(follower.run_once())
+    expected = int((datetime(2026, 12, 14, tzinfo=UTC) - timedelta(days=30)).timestamp())
+    logs = [r for r in docker.requests if r.url.path.endswith("/logs")]
+    assert logs[0].url.params["since"] == f"{expected}.000000000"
+    assert store.get_state("agent_log_backfilled") == "1"
+    asyncio.run(follower.run_once())
+    logs = [r for r in docker.requests if r.url.path.endswith("/logs")]
+    assert logs[1].url.params["since"] == "1797198301.000000000"
+
+
+def test_no_backfill_mark_when_logs_fail(store):
+    store.set_state("last_docker_ts", "2026-12-13T21:45:01.000000000Z")
+
+    def handler(request):
+        if request.url.path.endswith("/logs"):
+            return httpx.Response(500)
+        return FakeDocker()(request)
+
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once())
+    assert store.get_state("agent_log_backfilled") is None
