@@ -1,0 +1,62 @@
+# open-appsec local policy (v1beta1)
+# Changes are picked up automatically (autoPolicyLoad).
+#
+# Phase 1: detect-learn everywhere.
+
+policies:
+  default:
+    mode: detect-learn
+    practices:
+      - webapp-default-practice
+    triggers:
+      - appsec-default-log-trigger
+    custom-response: appsec-default-web-user-response
+
+  # Each rule becomes its own asset with its own learning statistics.
+  specific-rules:
+    # --- public ---
+    - host: "app.example.com"
+      mode: detect-learn
+      practices: [webapp-default-practice]
+      triggers: [appsec-default-log-trigger]
+      custom-response: appsec-default-web-user-response
+    - host: "shop.example.com"
+      mode: detect-learn
+      practices: [webapp-default-practice]
+      triggers: [appsec-default-log-trigger]
+      custom-response: appsec-default-web-user-response
+
+    # --- internal only ---
+    - host: "intern.example.com"
+      mode: detect-learn
+      practices: [webapp-default-practice]
+      triggers: [appsec-default-log-trigger]
+      custom-response: appsec-default-web-user-response
+
+
+practices:
+  - name: webapp-default-practice
+    web-attacks:
+      max-body-size-kb: 1000000
+      minimum-confidence: high
+      override-mode: as-top-level
+      protections:
+        csrf-protection: inactive
+        non-valid-http-methods: false
+
+log-triggers:
+  - name: appsec-default-log-trigger
+    appsec-logging:
+      all-web-requests: false
+      detect-events: true
+      prevent-events: true
+    log-destination:
+      cloud: false
+      # JSON events go to the agent's stdout
+      stdout:
+        format: json
+
+custom-responses:
+  - name: appsec-default-web-user-response
+    mode: response-code-only
+    http-response-code: 403

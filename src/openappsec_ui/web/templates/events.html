@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Events{% endblock %}
+{% block content %}
+<h1>Events</h1>
+
+<form class="row filters" method="get" action="/events">
+  <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <label>Host
+    <select name="host">
+      <option value="">All</option>
+      {% for h in hosts %}<option value="{{ h }}"{% if h == filters.host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}</option>{% endfor %}
+      {% if filters.host and filters.host not in hosts %}<option value="{{ filters.host }}" selected>{{ filters.host }}</option>{% endif %}
+    </select>
+  </label>
+  <label>Source IP <input name="ip" value="{{ filters.ip }}" class="mono" size="16"></label>
+  <label>Attack type <input name="type" value="{{ filters.type }}" size="16"></label>
+  <label>Severity
+    <select name="severity">
+      <option value="">All</option>
+      {% for s in severities %}<option{% if s == filters.severity %} selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Action
+    <select name="action">
+      <option value="">All</option>
+      <option value="blocked"{% if filters.action == 'blocked' %} selected{% endif %}>Blocked</option>
+      <option value="detected"{% if filters.action == 'detected' %} selected{% endif %}>Detected only</option>
+    </select>
+  </label>
+  <button type="submit">Filter</button>
+</form>
+
+{% for start, end in gaps %}
+<div class="note warn">Gap in event collection {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>
+{% endfor %}
+
+<p class="muted">{{ total }} event{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}</p>
+
+{% if events %}
+<div class="scroll">
+<table>
+  <thead>
+    <tr><th>Time</th><th>Host</th><th>Request</th><th>Source IP</th><th>Attack type</th><th>Severity</th><th>Action</th>{% if show_bans %}<th>Banned</th>{% endif %}</tr>
+  </thead>
+  <tbody>
+  {% for e in events %}
+  <tr class="event">
+    <td><a href="/events/{{ e.id }}">{{ e.event_time|agenttime }}</a></td>
+    <td>{{ e.http_host or e.host }}</td>
+    <td><code>{{ e.method }} {{ e.path }}</code></td>
+    <td><code>{{ e.source_ip }}</code></td>
+    <td>{{ e.incident_type }}</td>
+    <td>{{ e.severity }}</td>
+    <td><span class="{{ action_label(e.action) }}">{{ action_label(e.action) }}</span></td>
+    {% if show_bans %}
+    {% set b = bans.get(e.source_ip) %}
+    <td>{% if b is sameas true %}<span title="banned by CrowdSec">✓</span>{% elif b is sameas false %}<span title="not banned">–</span>{% endif %}</td>
+    {% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">No events match these filters. Events appear here as soon as the agent reports an attack.</p>
+{% endif %}
+
+{% if prev_url or next_url %}
+<nav class="row pager" aria-label="Pages">
+  {% if prev_url %}<a href="{{ prev_url }}">Newer</a>{% endif %}
+  {% if next_url %}<a href="{{ next_url }}">Older</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}New exception{% endblock %}
+{% block content %}
+<p><a href="/events/{{ event.id }}">Back to the event</a></p>
+<h1>Exception for {{ event.incident_type or 'an event' }}</h1>
+<p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}. Attached to
+{{ 'the default rule (all hosts without their own rule)' if target == 'Any' else 'the rule for ' ~ target }}.</p>
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+
+<form method="post" action="/exceptions" id="exception-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="event" value="{{ event.id }}">
+  <input type="hidden" name="sha256" value="{{ sha256 }}">
+
+  <fieldset>
+    <legend>Apply only when all checked fields match</legend>
+    <table>
+      <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><label class="check"><input type="checkbox" name="fields" value="{{ r.key }}"{% if r.checked %} checked{% endif %}{% if not r.value %} disabled{% endif %}> {{ r.label }}</label></td>
+        <td>{% if r.value %}<code>{{ r.value }}</code>{% else %}<span class="muted">not in this event</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </fieldset>
+
+  <fieldset>
+    <legend>Effect</legend>
+    <label class="check"><input type="radio" name="action" value="accept"{% if action != 'suppressLog' %} checked{% endif %}> Allow: the request passes and is still logged</label>
+    <label class="check"><input type="radio" name="action" value="suppressLog"{% if action == 'suppressLog' %} checked{% endif %}> Stop logging only: the request is still blocked, but no longer logged</label>
+  </fieldset>
+
+  <label>Comment <input name="comment" value="{{ comment }}" size="50" placeholder="False positive in the search form"></label>
+
+  <div class="row actions">
+    <button type="button" class="quiet" hx-post="/exceptions/preview" hx-include="#exception-form" hx-target="#preview">Preview change</button>
+    <button type="submit">Save exception</button>
+  </div>
+</form>
+
+<div id="preview" aria-live="polite"></div>
+{% endblock %}

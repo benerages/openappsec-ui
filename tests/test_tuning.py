@@ -1,0 +1,253 @@
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from conftest import csrf_post
+from openappsec_ui.tuning import TuningClient, TuningUnavailable
+
+STATS = {"status": "Ready", "totalRequests": 1200, "readinessDisplayName": "Kindergarten",
+         "recommendationDisplayName": "Keep learning", "mitigationMode": "Learning"}
+
+
+def suggestion(id_, decision="undecided", title="/login.php"):
+    return {"id": id_, "decision": decision, "eventType": "url", "eventTitle": title,
+            "severity": "High", "logQuery": "", "metrics": [{"metric": "requests", "count": 17}],
+            "attackTypes": ["SQL Injection"], "enforced": False, "policyVersion": 3}
+
+
+def envelope(items):
+    """List endpoints of smartsync-tuning wrap the list: {"tuningEvents": [...]}."""
+    return {"tuningEvents": items}
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def client_for(settings, handler):
+    return TuningClient(settings, transport=httpx.MockTransport(handler))
+
+
+def test_stats_unwraps(settings):
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.raw_path.decode()
+        seen["tenant"] = request.headers.get("x-tenant-id")
+        return httpx.Response(200, json={"statistics": STATS})
+
+    assert run(client_for(settings, handler).stats("app.example.com")) == STATS
+    assert seen["path"] == "/api/v2/assets/app.example.com/statistics"
+    assert seen["tenant"] is None
+
+
+def test_tenant_header(settings):
+    from dataclasses import replace
+
+    seen = {}
+
+    def handler(request):
+        seen["tenant"] = request.headers.get("x-tenant-id")
+        return httpx.Response(200, json={"statistics": STATS})
+
+    run(client_for(replace(settings, tuning_tenant="t-1"), handler).stats("Any"))
+    assert seen["tenant"] == "t-1"
+
+
+def test_stats_404_none(settings):
+    assert run(client_for(settings, lambda r: httpx.Response(404, text="not found")).stats("Any")) is None
+
+
+def test_suggestions_filters_undecided(settings):
+    body = [suggestion("a"), suggestion("b", "benign"), suggestion("c")]
+    got = run(client_for(settings, lambda r: httpx.Response(200, json=envelope(body))).suggestions("Any"))
+    assert [s["id"] for s in got] == ["a", "c"]
+
+
+def test_suggestions_404_empty(settings):
+    assert run(client_for(settings, lambda r: httpx.Response(404, text="Tuning events not found")).suggestions("Any")) == []
+
+
+def test_reviewed(settings):
+    body = [suggestion("b", "benign")]
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.path
+        return httpx.Response(200, json=envelope(body))
+
+    assert run(client_for(settings, handler).reviewed("Any")) == body
+    assert seen["path"] == "/api/v2/assets/Any/tuning/review"
+    assert run(client_for(settings, lambda r: httpx.Response(404)).reviewed("Any")) == []
+
+
+def test_decide_posts_list(settings):
+    seen = {}
+
+    def handler(request):
+        seen["method"] = request.method
+        seen["path"] = request.url.path
+        seen["body"] = json.loads(request.content)
+        seen["corr"] = request.headers.get("x-correlation-id")
+        return httpx.Response(200, json={})
+
+    run(client_for(settings, handler).decide("app.example.com", suggestion("a"), "benign"))
+    assert seen["method"] == "POST"
+    assert seen["path"] == "/api/v2/assets/app.example.com/tuning"
+    assert len(seen["body"]) == 1
+    assert seen["body"][0]["id"] == "a" and seen["body"][0]["decision"] == "benign"
+    assert seen["corr"] and len(seen["corr"]) == 36
+
+
+def test_list_envelope_null_is_empty(settings):
+    assert run(client_for(settings, lambda r: httpx.Response(200, json={"tuningEvents": None})).suggestions("Any")) == []
+
+
+def test_bare_list_is_rejected(settings):
+    with pytest.raises(TuningUnavailable):
+        run(client_for(settings, lambda r: httpx.Response(200, json=[suggestion("a")])).suggestions("Any"))
+
+
+def test_decide_rejects_redirect(settings):
+    redirect = httpx.Response(307, headers={"location": "http://elsewhere.example/api"})
+    with pytest.raises(TuningUnavailable):
+        run(client_for(settings, lambda r: redirect).decide("Any", suggestion("a"), "benign"))
+
+
+def test_logs_csv_error_is_unavailable(settings):
+    huge = "a\r\n" + "x" * 200_000 + "\r\n"
+    with pytest.raises(TuningUnavailable):
+        run(client_for(settings, lambda r: httpx.Response(200, text=huge)).logs("Any", "a"))
+
+
+def test_decide_rejects_unknown_decision(settings):
+    with pytest.raises(ValueError):
+        run(client_for(settings, lambda r: httpx.Response(200)).decide("Any", suggestion("a"), "undecided"))
+
+
+def test_asset_quoted(settings):
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.raw_path.decode())
+        return httpx.Response(404)
+
+    c = client_for(settings, handler)
+    run(c.stats("Any"))
+    run(c.stats("app.example.com"))
+    run(c.stats("app.example.com/shop"))
+    assert paths == ["/api/v2/assets/Any/statistics",
+                     "/api/v2/assets/app.example.com/statistics",
+                     "/api/v2/assets/app.example.com%2Fshop/statistics"]
+
+
+def test_logs_csv(settings):
+    csv_text = "time,sourceip,url\r\n2026-12-13T21:44:34Z,192.0.2.7,/login.php\r\n"
+    seen = {}
+
+    def handler(request):
+        seen["id"] = request.url.params.get("id")
+        return httpx.Response(200, text=csv_text, headers={"content-type": "text/csv"})
+
+    rows = run(client_for(settings, handler).logs("Any", "a"))
+    assert rows == [{"time": "2026-12-13T21:44:34Z", "sourceip": "192.0.2.7", "url": "/login.php"}]
+    assert seen["id"] == "a"
+
+
+@pytest.mark.parametrize("handler", [
+    lambda r: httpx.Response(500, text="boom"),
+    lambda r: httpx.Response(200, text="not json"),
+    lambda r: (_ for _ in ()).throw(httpx.ConnectError("refused")),
+    lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("slow")),
+])
+def test_unavailable(settings, handler):
+    with pytest.raises(TuningUnavailable):
+        run(client_for(settings, handler).suggestions("Any"))
+
+
+# --- page -----------------------------------------------------------------
+
+def with_tuning(client, handler):
+    client.app.state.tuning = TuningClient(client.app.state.settings, transport=httpx.MockTransport(handler))
+
+
+def test_tuning_page_lists_hosts_and_suggestions(client, policy):
+    def handler(request):
+        if request.url.path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        if request.url.path.endswith("/review"):
+            return httpx.Response(200, json=envelope([suggestion("old", "malicious", "/admin")]))
+        return httpx.Response(200, json=envelope([suggestion("a", title="<b>/login.php</b>")]))
+
+    with_tuning(client, handler)
+    r = client.get("/tuning?host=app.example.com")
+    assert r.status_code == 200
+    assert "app.example.com" in r.text and "shop.example.com" in r.text
+    assert "&lt;b&gt;/login.php&lt;/b&gt;" in r.text
+    assert "SQL Injection" in r.text
+    assert "Kindergarten" in r.text
+    assert "/admin" in r.text and "Malicious" in r.text
+
+
+def test_tuning_page_empty(client, policy):
+    with_tuning(client, lambda r: httpx.Response(404))
+    r = client.get("/tuning?host=app.example.com")
+    assert r.status_code == 200
+    assert "No suggestions yet. The tuning service evaluates traffic once a day." in r.text
+
+
+def test_tuning_page_service_down(client, policy):
+    def handler(request):
+        raise httpx.ConnectError("connection refused")
+
+    with_tuning(client, handler)
+    r = client.get("/tuning?host=app.example.com")
+    assert r.status_code == 200
+    assert "Tuning service unreachable" in r.text
+
+
+def test_tuning_page_unknown_host_falls_back(client, policy):
+    with_tuning(client, lambda r: httpx.Response(404))
+    r = client.get("/tuning?host=evil.example.net")
+    assert r.status_code == 200
+    assert "evil.example.net" not in r.text
+
+
+def test_tuning_logs_page(client, policy):
+    with_tuning(client, lambda r: httpx.Response(200, text="url,sourceip\r\n/login.php,192.0.2.7\r\n"))
+    r = client.get("/tuning/logs?host=app.example.com&id=a")
+    assert r.status_code == 200
+    assert "192.0.2.7" in r.text and "sourceip" in r.text
+
+
+def test_decide_requires_csrf(client, policy):
+    calls = []
+    with_tuning(client, lambda r: calls.append(r) or httpx.Response(200, json=envelope([])))
+    r = client.post("/tuning/decide", data={"host": "app.example.com", "id": "a", "decision": "benign"},
+                    headers={"Origin": "https://appsec.example.com"})
+    assert r.status_code == 403
+    assert calls == []
+
+
+def test_decide_posts_decision(client, policy):
+    posted = []
+
+    def handler(request):
+        if request.method == "POST":
+            posted.append(json.loads(request.content))
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json=envelope([suggestion("a"), suggestion("b")]))
+
+    with_tuning(client, handler)
+    r = csrf_post(client, "/tuning/decide", {"host": "app.example.com", "id": "b", "decision": "dismiss"})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/tuning?host=app.example.com"
+    assert posted == [[{**suggestion("b"), "decision": "dismiss"}]]
+
+
+def test_decide_unknown_suggestion(client, policy):
+    with_tuning(client, lambda r: httpx.Response(200, json=envelope([suggestion("a")])))
+    r = csrf_post(client, "/tuning/decide", {"host": "app.example.com", "id": "zzz", "decision": "benign"})
+    assert r.status_code == 404

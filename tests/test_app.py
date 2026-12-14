@@ -1,0 +1,57 @@
+import os
+
+from fastapi.testclient import TestClient
+
+from openappsec_ui.web.app import create_app
+
+
+def test_store_created_in_data_dir(settings):
+    app = create_app(settings, start_background=False)
+    with TestClient(app):
+        assert os.path.exists(os.path.join(settings.data_dir, "openappsec-ui.db"))
+        assert app.state.store.get_state("x") is None
+
+
+def test_background_tasks_started_and_stopped(settings, monkeypatch):
+    calls = []
+
+    async def fake_run(self):
+        calls.append("run")
+
+    monkeypatch.setattr("openappsec_ui.ingest.LogFollower.run", fake_run)
+    app = create_app(settings, start_background=True)
+    with TestClient(app):
+        pass
+    assert calls == ["run"]
+
+
+def test_settings_from_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("BASE_URL", "https://appsec.example.com")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "d"))
+    app = create_app(start_background=False)
+    assert app.state.settings.data_dir == str(tmp_path / "d")
+
+
+def test_purge_runs_off_the_event_loop(monkeypatch):
+    import asyncio
+    import threading
+
+    from openappsec_ui.web import app as app_module
+
+    threads = []
+
+    class FakeStore:
+        def purge_older_than(self, days):
+            threads.append(threading.get_ident())
+            raise asyncio.CancelledError  # stop the endless loop after one round
+
+    async def main():
+        loop_thread = threading.get_ident()
+        try:
+            await app_module._purge_loop(FakeStore(), 90)
+        except asyncio.CancelledError:
+            pass
+        return loop_thread
+
+    loop_thread = asyncio.run(main())
+    assert threads and threads[0] != loop_thread

@@ -1,0 +1,87 @@
+# How the agent applies exceptions
+
+Tested against open-appsec agent **1.1.38** with the NGINX attachment, using
+the local stack in [`dev/`](../dev/README.md) and `dev/exception_matrix.py`.
+The host `app.example.com` ran in `prevent-learn` mode with
+`minimum-confidence: high`.
+
+Each case added one v1beta1 exception, referenced it from the host's rule,
+waited for the agent's "Web AppSec Policy Loaded Successfully" event and then
+sent `GET /search?id=1' OR 1=1--` twice. Without an exception the request is
+blocked (`403`, event `securityAction: Prevent`). The event reports
+`matchedParameter: id`, `matchedSample: 1' or 1=1--` and
+`waapIncidentType: SQL Injection`.
+
+## Results (`action: accept`)
+
+| Key | Value | Result |
+|---|---|---|
+| `url` | `/search` | allowed |
+| `url` | `^/search$` | allowed |
+| `url` | `/sea` | blocked |
+| `hostName` | `app.example.com` | allowed |
+| `hostName` | `^app\.example\.com$` | allowed |
+| `hostName` | `app.exam` | blocked |
+| `paramName` | `id` | allowed |
+| `paramName` | `^id$` | allowed |
+| `paramName` | `i` | blocked |
+| `paramValue` | `1' or 1=1--` (the event's `matchedSample`) | allowed |
+| `paramValue` | `1' OR 1=1--` (the raw value) | allowed |
+| `paramValue` | `^1' or 1=1\-\-$` | allowed |
+| `paramValue` | `or 1` | blocked |
+| `sourceIp` | client address | allowed |
+| `sourceIp` | `/16` range containing the client | allowed |
+| `protectionName` | `SQL Injection` (the event's `waapIncidentType`) | blocked |
+| `url` + `paramName` | `/search` + `id` | allowed |
+| `url` + `paramName` | `/search` + `zzz` | blocked |
+| `url` on the default rule, request to a host without its own rule | `/search` | allowed |
+| `url` on the default rule, request to a host with its own rule | `/search` | allowed |
+| `url` on the `app.example.com` rule, request to another host | `/search` | blocked |
+
+"Allowed" means `200`, and the events carry `securityAction: Detect` and
+`waapOverride: Accept`, so accepted requests are still logged.
+
+## `action: suppressLog`
+
+With `url: /search` the request is still blocked (`403`), and the agent writes
+no event for it.
+
+## Conclusions for the UI
+
+- `hostName`, `url`, `paramName` and `paramValue` are matched as a regular
+  expression against the whole value: a partial value does not match, an
+  escaped and anchored value does. The UI writes `^` + escaped value + `$`, so
+  a value with regex metacharacters (such as `.` in a path) matches only
+  itself. It escapes only regex metacharacters (`\.^$|?*+()[]{}`) and leaves
+  other characters as they are.
+- `sourceIp` takes a single address or a CIDR range; the UI writes the address
+  as it is.
+- `protectionName` is not applied to web application (WAAP) events; in the
+  agent source it is used by the IPS signatures. The UI does not offer it.
+- Several keys in one exception must all match (AND).
+- An exception on a host's rule applies only to that host. An exception on the
+  default rule (`Any`) applies to every host, including hosts with their own
+  rule. To limit it to one host, keep the `hostName` condition (the UI
+  preselects it).
+- `suppressLog` does not unblock a request; it only stops the logging. The UI
+  labels it "Stop logging only".
+- The first requests after the agent starts may pass while the WAF warms up.
+
+## Policy reload
+
+With `autoPolicyLoad=true` the agent computes a checksum of `local_policy.yaml`
+every 30 seconds and loads the file when the checksum has changed
+(`DeclarativePolicyUtils::periodicPolicyLoad` in the agent source). It reacts to
+content, not to the inode, so replacing the file by rename (as the UI does) works
+the same as writing it in place. In the test, 9 of 10 successive changes were
+loaded 29–42 seconds after the write.
+
+One change was not loaded at all. It was written right after the agent had
+reported loading the previous one. The agent had already taken the new checksum,
+then cleared its "apply" flag when the previous load finished, and the file did
+not change again. `open-appsec-ctl --apply-policy` does not help in that state
+("Policy didn't change"). Restarting the agent container loads the current file.
+
+The UI therefore waits up to 90 seconds for "Web AppSec Policy Loaded
+Successfully" after a write. After that it says the agent has not confirmed the
+policy and suggests restarting the agent or restoring a backup.

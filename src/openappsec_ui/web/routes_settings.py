@@ -1,0 +1,144 @@
+"""Settings page: the admin allow list."""
+
+from __future__ import annotations
+
+import threading
+from functools import wraps
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import RedirectResponse, Response
+
+from ..access import effective_allow, is_allowed, normalize_network
+from ..csrf import verify_csrf
+from ..policy import PolicyConflict, PolicyInvalid, PolicyWriteError
+from .common import policy_file, render
+from .routes_hosts import CONFLICT, mark_written, write_error
+
+router = APIRouter()
+
+# Read, check and save of the admin list form one step; the routes run in a thread pool.
+_ADMIN_LOCK = threading.Lock()
+
+
+def _serialized(route):
+    @wraps(route)
+    def wrapper(*args, **kwargs):
+        with _ADMIN_LOCK:
+            return route(*args, **kwargs)
+    return wrapper
+
+LOCKOUT = "This would lock you out: your address {ip} would no longer be allowed."
+OVERRIDE = "ADMIN_ALLOW_OVERRIDE is active; the stored list cannot be changed here."
+
+
+def _page(request: Request, message: str = "", status_code: int = 200) -> Response:
+    store = request.app.state.store
+    allowed, override = effective_allow(request.app.state.settings, store)
+    return render(request, "settings.html", {
+        "stored": store.admin_list(),
+        "override": override,
+        "override_list": allowed if override else [],
+        "message": message,
+    }, status_code=status_code)
+
+
+def _save(request: Request, items: list[tuple[str, str]]) -> Response:
+    """Store `items` unless the current client would lose access."""
+    if effective_allow(request.app.state.settings, request.app.state.store)[1]:
+        return _page(request, OVERRIDE, 409)
+    ip = request.state.client_ip
+    if not is_allowed(ip, [network for network, _label in items]):
+        return _page(request, LOCKOUT.format(ip=ip), 400)
+    request.app.state.store.replace_admin_list(items)
+    return RedirectResponse("/settings", status_code=303)
+
+
+def _checked(request: Request, csrf: str | None) -> tuple[list[tuple[str, str]], Response | None]:
+    verify_csrf(request, csrf)
+    if effective_allow(request.app.state.settings, request.app.state.store)[1]:
+        return [], _page(request, OVERRIDE, 409)
+    return request.app.state.store.admin_list(), None
+
+
+@router.get("/settings")
+def settings_page(request: Request) -> Response:
+    return _page(request)
+
+
+@router.post("/settings/admin")
+@_serialized
+def add_entry(request: Request, network: str = Form(""), label: str = Form(""),
+              csrf: str | None = Form(None)) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    try:
+        network = normalize_network(network)
+    except ValueError:
+        return _page(request, f"Invalid address or network: {network}", 400)
+    if any(n == network for n, _l in items):
+        return _page(request, f"{network} is already in the list.", 400)
+    return _save(request, [*items, (network, label.strip())])
+
+
+@router.post("/settings/admin/update")
+@_serialized
+def update_entry(request: Request, network: str = Form(""), new_network: str = Form(""),
+                 label: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    if not any(n == network for n, _l in items):
+        return _page(request, f"{network} is not in the list.", 404)
+    try:
+        new = normalize_network(new_network)
+    except ValueError:
+        return _page(request, f"Invalid address or network: {new_network}", 400)
+    if new != network and any(n == new for n, _l in items):
+        return _page(request, f"{new} is already in the list.", 400)
+    updated = [(new, label.strip()) if n == network else (n, lab) for n, lab in items]
+    return _save(request, updated)
+
+
+@router.post("/settings/admin/delete")
+@_serialized
+def delete_entry(request: Request, network: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    if not any(n == network for n, _l in items):
+        return _page(request, f"{network} is not in the list.", 404)
+    return _save(request, [(n, lab) for n, lab in items if n != network])
+
+
+def _backups_page(request: Request, message: str = "", status_code: int = 200) -> Response:
+    pf = policy_file(request)
+    try:
+        sha256 = pf.sha256()
+    except OSError as exc:
+        sha256, message = "", message or f"Policy file could not be read: {exc}"
+    return render(request, "backups.html", {"backups": pf.backups(), "sha256": sha256,
+                                            "message": message},
+                  status_code=status_code)
+
+
+@router.get("/settings/backups")
+def backups_page(request: Request) -> Response:
+    return _backups_page(request)
+
+
+@router.post("/settings/backups/restore")
+def restore_backup(request: Request, name: str = Form(""), sha256: str = Form(""),
+                   csrf: str | None = Form(None)) -> Response:
+    verify_csrf(request, csrf)
+    try:
+        new_sha256 = policy_file(request).restore(name, sha256)
+    except PolicyConflict:
+        return _backups_page(request, CONFLICT, 409)
+    except PolicyInvalid as exc:
+        return _backups_page(request, f"Not restored: {exc}", 400)
+    except PolicyWriteError as exc:
+        return _backups_page(request, write_error(exc), 500)
+    if new_sha256 != sha256:  # identical content: the agent will not reload, keep the status
+        mark_written(request)
+    return RedirectResponse("/settings/backups", status_code=303)

@@ -1,0 +1,37 @@
+policies:
+  default:
+    mode: prevent-learn
+    practices: [webapp-default-practice]
+    triggers: [appsec-default-log-trigger]
+    custom-response: appsec-default-web-user-response
+  specific-rules:
+    - host: "app.example.com"
+      mode: prevent-learn
+      practices: [webapp-default-practice]
+      triggers: [appsec-default-log-trigger]
+      custom-response: appsec-default-web-user-response
+
+practices:
+  - name: webapp-default-practice
+    web-attacks:
+      minimum-confidence: high
+      override-mode: as-top-level
+
+log-triggers:
+  - name: appsec-default-log-trigger
+    appsec-logging:
+      all-web-requests: false
+      detect-events: true
+      prevent-events: true
+    extended-logging:
+      url-path: true
+      url-query: true
+    log-destination:
+      cloud: false
+      stdout:
+        format: json
+
+custom-responses:
+  - name: appsec-default-web-user-response
+    mode: response-code-only
+    http-response-code: 403

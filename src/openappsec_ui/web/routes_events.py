@@ -1,0 +1,128 @@
+"""Events: list with filters and a detail view."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, date, datetime, time, timedelta
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+
+from ..db import EventFilter
+from ..timefmt import parse_agent_time
+from .common import in_thread, policy_hosts, render, render_async
+
+router = APIRouter()
+
+PER_PAGE = 50
+DEFAULT_DAYS = 7
+SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
+ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
+
+DETAIL_FIELDS = [
+    ("event_time", "Time"),
+    ("host", "Rule (asset)"),
+    ("http_host", "Host header"),
+    ("method", "Method"),
+    ("path", "Path"),
+    ("query", "Query"),
+    ("source_ip", "Source IP"),
+    ("incident_type", "Attack type"),
+    ("severity", "Severity"),
+    ("action", "Action"),
+    ("confidence", "Confidence"),
+    ("matched_location", "Matched in"),
+    ("matched_parameter", "Parameter"),
+    ("matched_sample", "Matched value"),
+    ("ref_id", "Reference ID"),
+]
+
+
+def _day(value: str, fallback: date) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return fallback
+
+
+def action_label(action: str) -> str:
+    return "blocked" if action == "Prevent" else "detected"
+
+
+@router.get("/events")
+async def events_page(request: Request, page: int = 1) -> Response:
+    q = request.query_params
+    settings = request.app.state.settings
+    tz = ZoneInfo(settings.tz)
+    today = datetime.now(tz).date()
+    day_from = _day(q.get("from", ""), today - timedelta(days=DEFAULT_DAYS))
+    day_to = _day(q.get("to", ""), today)
+    since = datetime.combine(day_from, time.min, tz).astimezone(UTC)
+    until = datetime.combine(day_to, time.max, tz).astimezone(UTC)
+    filters = {
+        "from": day_from.isoformat(),
+        "to": day_to.isoformat(),
+        "host": q.get("host", "").strip(),
+        "ip": q.get("ip", "").strip(),
+        "type": q.get("type", "").strip(),
+        "severity": q.get("severity", "") if q.get("severity", "") in SEVERITIES else "",
+        "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
+    }
+    store = request.app.state.store
+    page = max(page, 1)
+    event_filter = EventFilter(
+        since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
+        severity=filters["severity"], action=ACTIONS.get(filters["action"], ""))
+    events, total = await in_thread(store.query_events, event_filter, page, PER_PAGE)
+
+    gaps = []
+    for start, end in await in_thread(store.gaps, since):
+        start_dt = parse_agent_time(start)
+        if start_dt is None or start_dt <= until:
+            gaps.append((start, end))
+
+    crowdsec = request.app.state.crowdsec
+    bans: dict[str, bool | None] = {}
+    if crowdsec.configured:
+        ips = sorted({e.source_ip for e in events if e.source_ip})
+        bans = dict(zip(ips, await asyncio.gather(*(crowdsec.is_banned(ip) for ip in ips)), strict=True))
+
+    def page_url(n: int) -> str:
+        params = {k: v for k, v in filters.items() if v}
+        params["page"] = str(n)
+        return "/events?" + urlencode(params)
+
+    hosts, _err = await in_thread(policy_hosts, request)
+    return await render_async(request, "events.html", {
+        "events": events,
+        "total": total,
+        "page": page,
+        "pages": max(1, -(-total // PER_PAGE)),
+        "prev_url": page_url(page - 1) if page > 1 else "",
+        "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
+        "filters": filters,
+        "hosts": hosts,
+        "severities": SEVERITIES,
+        "gaps": gaps,
+        "show_bans": crowdsec.configured,
+        "bans": bans,
+        "action_label": action_label,
+    })
+
+
+@router.get("/events/{event_id}")
+def event_detail(request: Request, event_id: int) -> Response:
+    event = request.app.state.store.get_event(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    try:
+        raw = json.dumps(json.loads(event.raw), indent=2, ensure_ascii=False)
+    except (ValueError, TypeError):
+        raw = event.raw
+    fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
+    return render(request, "event_detail.html", {
+        "event": event, "fields": fields, "raw": raw, "action_label": action_label,
+    })

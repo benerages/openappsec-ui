@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: >-
+  Be concise, direct and constructive. Name the concrete input or state that breaks,
+  and skip praise and style nits a formatter would fix.
+
+reviews:
+  profile: assertive
+  path_filters:
+    - "!src/openappsec_ui/web/static/htmx.min.js"
+  path_instructions:
+    - path: "src/openappsec_ui/policy.py"
+      instructions: |
+        This module rewrites a hand-maintained local_policy.yaml. Check that a change
+        touches only the target lines (comments, order, quoting and blank lines kept),
+        that the hash check, backup, validation and atomic replace happen on every write,
+        and that no input can produce YAML the open-appsec agent rejects.
+    - path: "src/openappsec_ui/{access,csrf}.py"
+      instructions: |
+        Security boundary. Look for ways to bypass the admin allow list (spoofed
+        X-Real-IP, IPv4-mapped IPv6, unparseable addresses), to lock out the last admin,
+        or to get a state-changing request past the CSRF and Origin checks.
+    - path: "src/openappsec_ui/web/**"
+      instructions: |
+        Event data (paths, payloads, host names) is attacker-controlled. Check that it is
+        only ever rendered through Jinja2 autoescape, never in inline scripts or event
+        handler attributes, and that every POST route calls verify_csrf.
+    - path: "src/openappsec_ui/{ingest,db}.py"
+      instructions: |
+        Check that following the Docker log stream survives proxy outages and a recreated
+        agent container, never stores an event twice and never blocks the event loop.
+    - path: "tests/**"
+      instructions: |
+        Tests must use generic data only (example.com, 192.0.2.0/24, 198.51.100.0/24,
+        2001:db8::/32). Flag real host names, addresses or log lines.
+    - path: ".github/workflows/**"
+      instructions: |
+        Check permissions are minimal and that the release only publishes after the
+        tests pass.

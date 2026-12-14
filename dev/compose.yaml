@@ -1,0 +1,51 @@
+# Local test stack: open-appsec agent + NGINX attachment + a dummy backend + socket-proxy.
+# Used to verify agent behaviour (exceptions, policy reload) and to run the UI against real logs.
+#   docker compose -f dev/compose.yaml up -d
+#   curl -H 'Host: app.example.com' "http://127.0.0.1:18080/?id=1'%20OR%201=1--"
+name: openappsec-ui-dev
+
+services:
+  agent:
+    container_name: openappsec-agent
+    image: ghcr.io/openappsec/agent:1.1.38
+    ipc: shareable
+    environment:
+      autoPolicyLoad: "true"
+      registered_server: NGINX
+    volumes:
+      - shm:/dev/shm/check-point
+      - ./policy:/ext/appsec
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /dev/shm/check-point/cp-nano-attachment-registration"]
+      interval: 5s
+      retries: 30
+
+  nginx:
+    image: ghcr.io/openappsec/nginx-attachment:1.1.38
+    ipc: "service:agent"
+    depends_on:
+      agent:
+        condition: service_healthy
+    volumes:
+      - shm:/dev/shm/check-point
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:18080:80"
+
+  backend:
+    image: docker.io/traefik/whoami:latest
+
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    read_only: true
+    tmpfs: [/run]
+    environment: {INFO: 1, VERSION: 1, PING: 1, EVENTS: 1, CONTAINERS: 1, ALLOW_LOGS: 1, POST: 0}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:12375:2375"
+
+volumes:
+  shm:
+    driver: local
+    driver_opts: {type: tmpfs, device: tmpfs}
