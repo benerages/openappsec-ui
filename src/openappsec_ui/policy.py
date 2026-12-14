@@ -6,6 +6,7 @@ import copy
 import difflib
 import hashlib
 import io
+import logging
 import os
 import re
 import tempfile
@@ -18,6 +19,8 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import CommentMark
 from ruamel.yaml.tokens import CommentToken
+
+log = logging.getLogger(__name__)
 
 MODES: dict[str, str] = {
     "prevent-learn": "Prevent + learn",
@@ -152,8 +155,31 @@ def _append_key(mapping: CommentedMap, key: str, value: Any) -> None:
     _put_rest(_tail_slot(mapping), rest, token)
 
 
+def _put_before_first(node: CommentedMap | CommentedSeq, rest: str, *, strip_blank: bool = False) -> None:
+    """Keep comment lines as a heading before the node's first entry."""
+    if strip_blank:
+        rest = rest.lstrip("\n")
+    if not rest:
+        return
+    lines = [CommentToken(line.lstrip(" "), CommentMark(len(line) - len(line.lstrip(" "))), None)
+             for line in rest.splitlines(keepends=True)]
+    before = node.ca.comment[1] if node.ca.comment and len(node.ca.comment) > 1 and node.ca.comment[1] else []
+    node.ca.comment = [node.ca.comment[0] if node.ca.comment else None, [*before, *lines]]
+
+
+def _take_end(node: Any) -> str:
+    """Detach the comment lines ruamel keeps at the end of a sequence or mapping."""
+    end = getattr(getattr(node, "ca", None), "end", None)
+    if not end:
+        return ""
+    text = "".join(token.value for token in end if token is not None)
+    node.ca.end = []
+    return text
+
+
 def _delete_key(mapping: CommentedMap, key: str, extra: tuple[str, Any] = ("", None)) -> None:
-    """Delete `key`; comment lines that followed it (and `extra`) move to the previous key."""
+    """Delete `key`; comment lines that followed it (and `extra`) move to the previous key, or
+    before the next key when it was the first one."""
     keys = list(mapping.keys())
     rest, token = _take_rest(_key_slot(mapping, key))
     rest += extra[0]
@@ -162,6 +188,8 @@ def _delete_key(mapping: CommentedMap, key: str, extra: tuple[str, Any] = ("", N
     position = keys.index(key)
     if position > 0:
         _put_rest(_key_slot(mapping, keys[position - 1]), rest, token)
+    elif len(mapping):
+        _put_before_first(mapping, rest, strip_blank=True)
 
 
 def _seq_append(seq: CommentedSeq, item: Any) -> None:
@@ -180,11 +208,10 @@ def _seq_delete(seq: CommentedSeq, index: int) -> tuple[str, Any]:
         return "", None
     if len(seq) and rest:
         # heading of the item that is now first: keep it as a comment before the list's first item
-        lines = [CommentToken(line.lstrip(" "), CommentMark(len(line) - len(line.lstrip(" "))), None)
-                 for line in rest.splitlines(keepends=True)]
-        before = seq.ca.comment[1] if seq.ca.comment and len(seq.ca.comment) > 1 and seq.ca.comment[1] else []
-        seq.ca.comment = [seq.ca.comment[0] if seq.ca.comment else None, [*before, *lines]]
+        _put_before_first(seq, rest)
         return "", None
+    if not len(seq):
+        rest += _take_end(seq)
     return rest, token
 
 
@@ -335,9 +362,15 @@ class PolicyFile:
         path = os.path.join(self.backup_dir, name)
         with open(path, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
-        for old in self.backups()[KEEP_BACKUPS:]:
-            os.remove(os.path.join(self.backup_dir, old))
         return path
+
+    def _prune_backups(self) -> None:
+        """Drop the oldest backups beyond KEEP_BACKUPS; only after a successful write."""
+        for old in self.backups()[KEEP_BACKUPS:]:
+            try:
+                os.remove(os.path.join(self.backup_dir, old))
+            except OSError:
+                log.warning("could not remove old backup %s", old)
 
     def _write(self, new_text: str, old_text: str) -> str:
         """Validate, write a temporary file next to the policy, back up the old text, replace."""
@@ -359,6 +392,7 @@ class PolicyFile:
                     os.remove(leftover)
             reason = exc.strerror or str(exc)
             raise PolicyWriteError(f"{reason} ({exc.filename or directory})") from exc
+        self._prune_backups()
         return _sha256(new_text)
 
     def _change(self, expected_sha256: str, mutate) -> str:
@@ -389,6 +423,14 @@ class PolicyFile:
 
         return self._change(expected_sha256, mutate)
 
+    @classmethod
+    def _shared(cls, doc: CommentedMap, rule: CommentedMap, refs: list) -> bool:
+        """True when `refs` is anchored or also used by another rule (YAML alias)."""
+        anchor = getattr(refs, "anchor", None)
+        if anchor is not None and anchor.value:
+            return True
+        return any(other is not rule and other.get("exceptions") is refs for _, other in cls._rule_maps(doc))
+
     def _exception_mutation(self, host: str, exc: PolicyException):
         if exc.action not in ACTIONS:
             raise PolicyInvalid(f"invalid action '{exc.action}'")
@@ -417,7 +459,10 @@ class PolicyFile:
             else:
                 _append_key(doc, "exceptions", CommentedSeq([item]))
             refs = rule.get("exceptions")
-            if isinstance(refs, list):
+            if isinstance(refs, list) and self._shared(doc, rule, refs):
+                # a YAML alias shares this list with another rule: give this rule its own copy
+                rule["exceptions"] = _flow_seq([*refs, exc.name])
+            elif isinstance(refs, list):
                 refs.append(exc.name)
             else:
                 _append_key(rule, "exceptions", _flow_seq([exc.name]))
@@ -453,9 +498,14 @@ class PolicyFile:
             for _, rule in self._rule_maps(doc):
                 refs = rule.get("exceptions")
                 if isinstance(refs, list) and name in [str(r) for r in refs]:
-                    del refs[[str(r) for r in refs].index(name)]
+                    position = [str(r) for r in refs].index(name)
+                    if isinstance(refs, CommentedSeq):
+                        rest = _seq_delete(refs, position)
+                    else:
+                        del refs[position]
+                        rest = ("", None)
                     if not refs:
-                        _delete_key(rule, "exceptions")
+                        _delete_key(rule, "exceptions", rest)
                 elif refs is not None and not isinstance(refs, list) and str(refs) == name:
                     _delete_key(rule, "exceptions")
 
@@ -478,7 +528,7 @@ class PolicyFile:
     def restore(self, name: str, expected_sha256: str) -> str:
         if not _BACKUP_RE.match(name) or name not in self.backups():
             raise PolicyInvalid(f"unknown backup '{name}'")
-        with open(os.path.join(self.backup_dir, name), encoding="utf-8") as fh:
+        with open(os.path.join(self.backup_dir, name), encoding="utf-8", newline="") as fh:
             content = fh.read()
         with self._lock:
             old_text = self._text()

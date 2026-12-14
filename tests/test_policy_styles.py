@@ -188,3 +188,105 @@ def test_write_error_is_reported_without_backup(tmp_path):
         assert pf.backups() == []
     finally:
         os.chmod(directory, 0o755)
+
+
+EXCEPTIONS_FIRST = """\
+exceptions:
+  - name: only
+    action: accept
+    url: [^/a$]
+
+# Host policies
+policies:
+  default:
+    mode: detect-learn
+    exceptions: [only]
+"""
+
+
+def test_removing_last_exception_keeps_following_heading(tmp_path):
+    pf = make(tmp_path, EXCEPTIONS_FIRST)
+    pf.remove_exception("only", pf.sha256())
+    text = Path(pf.path).read_text()
+    assert "# Host policies\npolicies:" in text
+    assert "exceptions" not in text
+
+
+BLOCK_REFS = """\
+policies:
+  default:
+    mode: detect-learn
+    exceptions:
+      - keep-a
+      # second group
+      - keep-b
+    triggers: [t]
+exceptions:
+  - name: keep-a
+    action: accept
+    url: [^/a$]
+  - name: keep-b
+    action: accept
+    url: [^/b$]
+"""
+
+
+def test_removing_reference_keeps_comment_before_next_reference(tmp_path):
+    pf = make(tmp_path, BLOCK_REFS)
+    pf.remove_exception("keep-a", pf.sha256())
+    text = Path(pf.path).read_text()
+    assert "    exceptions:\n      # second group\n      - keep-b\n" in text or \
+           "    exceptions:\n    # second group\n      - keep-b\n" in text, text
+
+
+SHARED_REFS = """\
+policies:
+  default:
+    mode: detect-learn
+  specific-rules:
+    - host: "app.example.com"
+      mode: detect-learn
+      exceptions: &refs [manual]
+    - host: "shop.example.com"
+      mode: detect-learn
+      exceptions: *refs
+exceptions:
+  - name: manual
+    action: accept
+    url: [^/m$]
+"""
+
+
+@pytest.mark.parametrize("host,other", [("app.example.com", "shop.example.com"),
+                                        ("shop.example.com", "app.example.com")])
+def test_adding_exception_to_aliased_reference_list_leaves_other_host_alone(tmp_path, host, other):
+    pf = make(tmp_path, SHARED_REFS)
+    pf.add_exception(host, exc("ui-new"), pf.sha256())
+    refs = {r.host: r.exceptions for r in pf.read().rules}
+    assert refs[host] == ["manual", "ui-new"]
+    assert refs[other] == ["manual"]  # the alias is resolved to its own list; same content
+
+
+def test_restore_keeps_crlf_of_backup(tmp_path):
+    pf = make(tmp_path, BLOCK_REFS, newline="\r\n")
+    sha = pf.set_mode("Any", "prevent-learn", pf.sha256())
+    backup = pf.backups()[0]
+    pf.restore(backup, sha)
+    assert Path(pf.path).read_bytes() == BLOCK_REFS.replace("\n", "\r\n").encode()
+
+
+def test_failed_replace_keeps_old_backups(tmp_path, monkeypatch):
+    pf = make(tmp_path, BLOCK_REFS)
+    os.makedirs(pf.backup_dir)
+    for i in range(policy_mod.KEEP_BACKUPS):
+        Path(pf.backup_dir, f"local_policy.yaml.2026010{1 + i // 10}-0000{i % 10:02d}").write_text("old\n")
+    before = sorted(os.listdir(pf.backup_dir))
+    assert len(pf.backups()) == policy_mod.KEEP_BACKUPS
+
+    def fail(*args, **kwargs):
+        raise OSError(13, "Permission denied")
+
+    monkeypatch.setattr(policy_mod.os, "replace", fail)
+    with pytest.raises(PolicyWriteError):
+        pf.set_mode("Any", "prevent-learn", pf.sha256())
+    assert sorted(os.listdir(pf.backup_dir)) == before
