@@ -8,6 +8,7 @@ Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.i
 - review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
 - see whether the agent has loaded the policy after a change, and restore earlier versions
 - check that the agent is running: every line it logs is kept for 30 days on the Agent tab
+- sign in with your own users: the first one is created on the first start, and the Account page changes passwords and user names and adds or removes users
 
 This project is not affiliated with Check Point Software Technologies or the open-appsec project. "open-appsec" is a trademark of its respective owners.
 
@@ -47,7 +48,7 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
    ```sh
    git clone https://github.com/benerages/openappsec-ui.git
    cp -r openappsec-ui/deploy /opt/openappsec && cd /opt/openappsec
-   mkdir -p appsec/localconfig auth nginx/certs
+   mkdir -p appsec/localconfig nginx/certs
    cp local_policy.yaml.example appsec/localconfig/local_policy.yaml
    cp .env.example .env
    ```
@@ -60,23 +61,22 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
    chown -R 10001 appsec/localconfig
    ```
 
-4. Create the user for the login page (bcrypt), readable by the UI:
+4. Put the certificate into `nginx/certs/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` in `nginx/conf.d/openappsec-ui.conf` with your host name.
 
-   ```sh
-   htpasswd -cB auth/htpasswd admin        # package apache2-utils or httpd-tools
-   chown 10001 auth/htpasswd && chmod 600 auth/htpasswd
-   ```
-
-5. Put the certificate into `nginx/certs/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` in `nginx/conf.d/openappsec-ui.conf` with your host name.
-
-6. Start:
+5. Start:
 
    ```sh
    docker compose up -d
    docker compose ps          # all services running, the agent healthy
    ```
 
-7. Open `BASE_URL` and sign in. The status in the top bar shows "Collecting events" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
+6. Read the first user name and password. The UI creates a user with a random name and password on its first start and prints them once, to its log only:
+
+   ```sh
+   docker compose logs openappsec-ui | grep -A4 "first start"
+   ```
+
+7. Open `BASE_URL` and sign in. Click your user name in the top bar to open the Account page, and change the password, or add a user with a name of your choice and remove the generated one. The status in the top bar shows "Collecting events" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
 
 Then add your applications: a server block per host in `nginx/conf.d/` (an example is in `openappsec-ui.conf`), `docker compose exec appsec-nginx nginx -s reload`, and a rule per host in the policy to give it its own mode and learning statistics. Hosts without a rule use the default rule.
 
@@ -90,7 +90,9 @@ NGINX starts once the agent's attachment is ready, which does not mean the polic
 docker compose pull && docker compose up -d
 ```
 
-`OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database and policy backups in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
+`OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
+
+From 0.4 on the UI keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file. To manage them on the Account page instead, see [Users and passwords](#users-and-passwords).
 
 ### Add the UI to an existing open-appsec stack
 
@@ -103,7 +105,7 @@ Copy the services `socket-proxy` and `openappsec-ui`, the volume `openappsec-ui-
 - The data: keep `DATA_DIR` at `/data` and mount the volume or directory that holds your existing data there (`- <your volume>:/data`); the container's root file system is read-only, so no other path is writable. With the wrong volume the UI starts with an empty database and session key and seeds the admin list again; the old data is still there, but out of view. If that happened and you already made changes, stop the UI before you switch the volume back; changes made in between stay in the other volume.
 - Before the first start, check the values the service will get with `docker compose config openappsec-ui`: a variable exported in your shell takes precedence over `.env`, and a shorter retention deletes records on start. Take a copy of the data volume first if its history matters to you.
 - `ADMIN_ALLOW`: the compose file needs a value. It only seeds an empty admin list on the first start, so with your existing data it changes nothing; put your admin address or network there.
-- The login file: the service expects `AUTH_FILE=/auth/htpasswd` in the mounted `./auth` directory. Create it before the first start, as in step 4 of the [new installation](#new-installation); without it the UI does not start.
+- The login: on its first start the UI creates a user and prints the credentials once to its log (`docker compose logs openappsec-ui | grep -A4 "first start"`). If your old setup used `AUTH_FILE`, either keep it, with the variable and the mount of its directory, or move the file into the data volume as described in [Users and passwords](#users-and-passwords).
 - The reverse proxy in a container: attach that service to the `ui` network as well (`networks: [..., ui]`), as `appsec-nginx` is in the example. Without a shared network it cannot reach `openappsec-ui`. `TRUSTED_PROXIES` stays the `ui` subnet.
 - The reverse proxy on the host: publish the port instead (`ports: ["127.0.0.1:8090:8090"]`, which needs a non-internal network) and set `TRUSTED_PROXIES` to that network's gateway (`docker network inspect <project>_<network>`), not `127.0.0.1`.
 - Basic authentication on the reverse proxy is not needed with the login page and would ask twice; keep an address restriction there if you like.
@@ -155,21 +157,40 @@ With `CROWDSEC_LAPI_URL` and `CROWDSEC_BOUNCER_KEY` the event list shows whether
 | `DATA_DIR` | `/data` | Database and policy backups. |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent tab, in days (at least 1). |
-| `AUTH_FILE` | empty | htpasswd file with bcrypt entries. When set, the UI asks for a user name and password on its own login page. |
+| `AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `DATA_DIR/htpasswd`. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times. |
 
-### Login
+### Users and passwords
 
-`AUTH_FILE` points to an htpasswd file with bcrypt entries (`htpasswd -B`). Mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. Without `AUTH_FILE` the UI has no login and relies on the admin list alone.
+The UI always asks for a user name and password. It keeps its users in `DATA_DIR/htpasswd` (bcrypt). If that file is missing on start, the UI creates it with one user, `admin-` and six random characters, and a random password of 16 characters, and prints both once to its log. Every user can do everything.
+
+The Account page (your user name in the top bar) changes your password and your user name, and adds or removes users. Each change asks for your current password; a wrong one counts as a failed sign-in. A password needs at least 12 characters, at least one of them neither a letter nor a digit, and at most 72 bytes. A new password ends your other sessions; the one you use stays signed in. You cannot remove yourself, so one user always remains.
+
+Forgotten password: delete the user file and restart the UI; it creates a new user and prints it to the log. With the example compose file:
+
+```sh
+docker run --rm -v openappsec_openappsec-ui-data:/data alpine rm /data/htpasswd
+docker compose restart openappsec-ui
+docker compose logs openappsec-ui | grep -A4 "first start"
+```
+
+Users managed outside the UI: set `AUTH_FILE` to an htpasswd file with bcrypt entries (`htpasswd -B`) and mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. The Account page then only shows a notice.
+
+To move from `AUTH_FILE` to the Account page, copy the file into the data volume, then remove `AUTH_FILE` and the `./auth` mount from the service and run `docker compose up -d`:
+
+```sh
+docker run --rm -v openappsec_openappsec-ui-data:/data -v "$PWD/auth:/auth:ro" alpine \
+  install -o 10001 -g 10001 -m 600 /auth/htpasswd /data/htpasswd
+```
 
 The UI keeps its session key in `DATA_DIR/session.key`.
 
 ## Security
 
 - Access is limited to the admin list, checked by the app on every request; requests from other addresses get 403. A change that would remove the address you are using is refused. Restricting the reverse proxy to your admin network as well is recommended.
-- With `AUTH_FILE` set, the UI asks for a user name and password on its own login page, which password managers can fill. Users come from an htpasswd file with bcrypt entries; the file is re-read when it changes, and changing a password ends that user's sessions. Sessions last 12 hours. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes. If the file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
+- The UI asks for a user name and password on its own login page, which password managers can fill. Passwords are stored as bcrypt hashes; the first password is random and appears only in the container log. Sessions last 12 hours; changing a password ends that user's other sessions. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes. If the user file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
 - Every form uses a CSRF token and is accepted only from `BASE_URL`.
 - The UI only reads from Docker, through the socket proxy. It never gets the Docker socket itself.
 - The tuning service has no authentication of its own. Keep it on an internal network.
