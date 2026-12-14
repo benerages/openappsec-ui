@@ -96,6 +96,24 @@ Copy [.env.example](.env.example) to `.env` and adjust it.
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times. |
 
+### Login
+
+Create an htpasswd file with bcrypt entries, readable by UID 10001, and mount it read-only:
+
+```sh
+htpasswd -cB ./htpasswd admin
+chgrp 10001 ./htpasswd && chmod 640 ./htpasswd
+```
+
+```yaml
+    volumes:
+      - ./htpasswd:/auth/htpasswd:ro
+    environment:
+      AUTH_FILE: /auth/htpasswd
+```
+
+The UI keeps its session key in `DATA_DIR/session.key`. Basic authentication on the reverse proxy is no longer needed with the login page; keep the address restriction there.
+
 ### Reverse proxy
 
 The UI takes the client address from `X-Real-IP`, but only when the connection comes from an address in `TRUSTED_PROXIES`. With a published port, that is the gateway of the container's Docker network (`docker network inspect <project>_ui`), not `127.0.0.1`.
@@ -117,7 +135,8 @@ server {
 
 ## Security
 
-- The UI has no user accounts. Access is limited to the admin list, checked by the app on every request; requests from other addresses get 403. A change that would remove the address you are using is refused. Restricting the reverse proxy to your admin network as well, and adding authentication there, is recommended.
+- Access is limited to the admin list, checked by the app on every request; requests from other addresses get 403. A change that would remove the address you are using is refused. Restricting the reverse proxy to your admin network as well is recommended.
+- With `AUTH_FILE` set, the UI asks for a user name and password on its own login page, which password managers can fill. Users come from an htpasswd file with bcrypt entries; the file is re-read when it changes, and changing a password ends that user's sessions. Sessions last 12 hours. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes. If the file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
 - Every form uses a CSRF token and is accepted only from `BASE_URL`.
 - The UI only reads from Docker, through the socket proxy. It never gets the Docker socket itself.
 - The tuning service has no authentication of its own. Keep it on an internal network.

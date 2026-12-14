@@ -13,12 +13,13 @@ from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..access import AccessMiddleware
+from ..auth import Authenticator
 from ..config import Settings
 from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
 from ..tuning import TuningClient
-from . import routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
+from . import routes_auth, routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
 from .common import STATIC_DIR, make_templates
 
 log = logging.getLogger(__name__)
@@ -61,11 +62,15 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
 
     app = FastAPI(title="openappsec-ui", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
+    os.makedirs(settings.data_dir, exist_ok=True)
+    app.state.auth = (Authenticator(settings.auth_file, os.path.join(settings.data_dir, "session.key"))
+                      if settings.auth_file else None)
     app.state.templates = make_templates(settings.tz)
     app.add_middleware(AccessMiddleware)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.state.tuning = TuningClient(settings)
     app.state.crowdsec = CrowdSecClient(settings)
+    app.include_router(routes_auth.router)
     app.include_router(routes_hosts.router)
     app.include_router(routes_events.router)
     app.include_router(routes_exceptions.router)

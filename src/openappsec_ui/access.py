@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ipaddress
 from collections.abc import Mapping, Sequence
+from urllib.parse import quote
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
+
+from .auth import SESSION_COOKIE
 
 from .config import Settings
 from .db import Store
@@ -16,6 +19,7 @@ IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 OPEN_PATHS = ("/healthz",)
 OPEN_PREFIXES = ("/static/",)
+LOGIN_PATH = "/login"
 SEED_LABEL = "from ADMIN_ALLOW"
 
 
@@ -87,7 +91,8 @@ def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
 
 
 class AccessMiddleware(BaseHTTPMiddleware):
-    """Reject every request from outside the admin allow list with 403."""
+    """Reject every request from outside the admin allow list with 403. With a login
+    configured, requests without a valid session go to the login page (GET) or get 401."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
@@ -106,4 +111,14 @@ class AccessMiddleware(BaseHTTPMiddleware):
                 request, "forbidden.html", {"ip": str(ip) if ip else peer or "unknown"}, status_code=403
             )
         request.state.client_ip = ip
+        request.state.user = ""
+        auth = getattr(app.state, "auth", None)
+        if auth is not None and path != LOGIN_PATH:
+            user = auth.verify(request.cookies.get(SESSION_COOKIE, ""))
+            if user is None:
+                if request.method in ("GET", "HEAD"):
+                    target = path + (f"?{request.url.query}" if request.url.query else "")
+                    return RedirectResponse(f"{LOGIN_PATH}?next={quote(target, safe='')}", status_code=303)
+                return PlainTextResponse("Sign in first.", status_code=401)
+            request.state.user = user
         return await call_next(request)

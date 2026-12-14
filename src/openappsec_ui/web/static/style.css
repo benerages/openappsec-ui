@@ -123,8 +123,15 @@ tr.host.m-detect-learn > td:first-child, tr.host.m-detect > td:first-child { bor
 .blocked { color: var(--prevent); font-weight: 600; }
 .detected { color: var(--detect); font-weight: 600; }
 
-/* forbidden page */
+/* forbidden and login pages */
 .alone { max-width: 34rem; margin: 15vh auto; padding: 1.5rem; }
+.signin { max-width: 22rem; }
+.signin form { display: flex; flex-direction: column; gap: 0.9rem; }
+.signin input { font-size: 1rem; }
+.signin button { align-self: flex-start; }
+.bar .signout { display: inline-flex; gap: 0.5rem; align-items: center; }
+.bar .signout button { color: #fff; background: transparent; border-color: rgba(255, 255, 255, 0.45);
+  padding: 0.05rem 0.5rem; font-size: 0.85rem; }
 
 @media (max-width: 640px) {
   .bar .status { margin-left: 0; width: 100%; }
