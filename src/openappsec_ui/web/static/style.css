@@ -169,3 +169,7 @@ label.check { flex-direction: row; align-items: center; gap: 0.5rem; color: var(
 .actions { margin: 1rem 0; }
 pre.diff span.add { color: var(--ok); font-weight: 600; }
 pre.diff span.del { color: var(--prevent); }
+
+/* edit exception */
+.conditions { display: grid; gap: 0.6rem; }
+.conditions textarea { width: 100%; box-sizing: border-box; resize: vertical; }

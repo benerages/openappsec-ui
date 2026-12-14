@@ -4,6 +4,7 @@
 <h1>Exceptions</h1>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+{% if updated %}<div class="note" role="status">Exception {{ updated }} updated. The agent loads it within about a minute.</div>{% endif %}
 
 <form class="row filters" method="get" action="/exceptions">
   <label>Host
@@ -27,7 +28,8 @@
     <td>{% for key, values in e.conditions.items() %}<div>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endfor %}</td>
     <td>{{ labels.get(e.action, e.action) }}</td>
     <td>{{ e.comment }}</td>
-    <td>
+    <td class="row">
+      <a class="button quiet" href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
       <form method="post" action="/exceptions/delete" data-confirm="Delete the exception {{ e.name }}? It is removed from every rule.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
