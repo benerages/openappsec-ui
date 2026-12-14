@@ -27,6 +27,8 @@ ACTION_LABELS = {
     "drop": "Drop",
 }
 NEED_FIELD = "Select at least one field."
+EDIT_CONFLICT = ("The policy was changed in the meantime. This is the exception as it is now; "
+                 "make your changes again.")
 EVENTS = "/events"
 
 
@@ -252,7 +254,7 @@ def edit_save(request: Request, name: str = Form(...), action: str = Form(""), c
               cond_paramValue: str = Form(""), cond_sourceIp: str = Form(""),  # noqa: N803
               csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    exc, current_sha = _existing(request, name)
+    exc, _sha = _existing(request, name)
     texts = {"hostName": cond_hostName, "url": cond_url, "paramName": cond_paramName,
              "paramValue": cond_paramValue, "sourceIp": cond_sourceIp}
     kept = {"action": action, "comment": comment, "texts": texts}
@@ -260,7 +262,13 @@ def edit_save(request: Request, name: str = Form(...), action: str = Form(""), c
         conditions = _check_edit(exc, action, _entered(texts))
         new_sha = policy_file(request).update_exception(name, action, comment.strip(), conditions, sha256)
     except PolicyConflict:
-        return _edit_form(request, exc, current_sha, **kept, message=CONFLICT, status_code=409)
+        # show the exception as it is now: the rejected input together with the new checksum
+        # would let a second click overwrite the change made in the meantime
+        try:
+            current, current_sha = _existing(request, name)
+        except HTTPException:
+            return _list(request, message=CONFLICT, status_code=409)
+        return _edit_form(request, current, current_sha, message=EDIT_CONFLICT, status_code=409)
     except (ValueError, PolicyInvalid) as err:
         return _edit_form(request, exc, sha256, **kept, message=f"Not saved: {err}", status_code=400)
     except PolicyWriteError as err:

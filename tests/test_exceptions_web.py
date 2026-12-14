@@ -350,7 +350,18 @@ def test_edit_conflict(client, policy):
     policy.write_text(policy.read_text() + "\n# by hand\n")
     r = csrf_post(client, "/exceptions/edit", data)
     assert r.status_code == 409
-    assert "changed" in r.text
+    assert "This is the exception as it is now" in r.text
+    # the form shows the current exception, not the rejected input with the new checksum
+    assert 'value="changed"' not in r.text and ">changed<" not in r.text
+    assert f'name="sha256" value="{sha(policy)}"' in r.text
+
+
+def test_edit_conflict_for_deleted_exception(client, policy):
+    name = created(client, policy)
+    data = edit_data(policy, name, comment="changed")
+    policy.write_text(policy.read_text().split("\nexceptions:")[0] + "\n# by hand\n")
+    r = csrf_post(client, "/exceptions/edit", data)
+    assert r.status_code == 404  # the exception is gone, so there is nothing left to edit
 
 
 def test_edit_requires_csrf(client, policy):

@@ -555,7 +555,14 @@ class PolicyFile:
                     _append_key(item, key, CommentedSeq(values))
                 elif _as_list(item[key]) != values:
                     if isinstance(item[key], CommentedSeq):
-                        _edit_seq(item[key], values)
+                        seq = item[key]
+                        if seq.anchor.value is not None:
+                            # an anchored list may be shared through an alias: edit a copy of
+                            # it, so the other users of the list keep it as it was
+                            seq = copy.deepcopy(seq)
+                            seq.anchor.value, seq.anchor.always_dump = None, False
+                            item[key] = seq
+                        _edit_seq(seq, values)
                     else:
                         _replace_value(item, key, CommentedSeq(values))
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import sqlite3
 import struct
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -103,7 +104,8 @@ class LogFollower:
 
     def _handle_lines(self, lines: list[str]) -> None:
         now = _utcnow()
-        resume = self._resume_from()
+        backfilling = self.store.get_state("agent_log_backfilled") is None
+        resume = self._resume_from() if backfilling else None  # before this batch moves it
         cutoff = to_agent_ts(now - timedelta(days=self.settings.retention_days))
         agent_cutoff = to_agent_ts(now - timedelta(days=self.settings.agent_log_retention_days))
         progress = ""
@@ -113,15 +115,20 @@ class LogFollower:
             line_hash = hashlib.sha256(line.encode()).hexdigest()
             log_time = normalize_ts(docker_ts) or to_agent_ts(now)
             if rest.strip() and log_time >= agent_cutoff:
-                self.store.insert_agent_line(docker_ts, line_hash, log_time, *classify_line(rest), rest)
+                try:
+                    self.store.insert_agent_line(docker_ts, line_hash, log_time, *classify_line(rest), rest)
+                except sqlite3.Error as exc:  # the agent log is secondary: never hold up events for it
+                    log.warning("could not store an agent log line: %s", exc)
             parsed = parse_line(rest)
             if isinstance(parsed, Event):
                 if parsed.event_time and parsed.event_time < cutoff:
                     continue  # already past retention; replaying old logs must not bring it back
                 self.store.insert_event(docker_ts, line_hash, parsed)
             elif isinstance(parsed, PolicyLoaded):
-                self.store.set_state("policy_loaded_at", parsed.event_time)
-        if progress and self.store.get_state("agent_log_backfilled") is None:
+                # replaying older logs must not move the last policy load back in time
+                if parsed.event_time > (self.store.get_state("policy_loaded_at") or ""):
+                    self.store.set_state("policy_loaded_at", parsed.event_time)
+        if progress and backfilling:
             # the replay of older lines has caught up once it reaches where reading had got to
             if resume is None or progress >= resume:
                 self.store.set_state("agent_log_backfilled", "1")
@@ -184,9 +191,6 @@ class LogFollower:
                         lines = decoder.feed(chunk)
                         if lines:
                             await self._db(self._handle_lines, lines)
-                    # the stream ended cleanly, so every line since `since` was delivered;
-                    # a read error skips this and the next attempt asks for the rest again
-                    await self._db(self.store.set_state, "agent_log_backfilled", "1")
                 await self._status("disconnected: log stream ended")
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             log.warning("log follower: %s", exc)

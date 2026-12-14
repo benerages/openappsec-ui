@@ -313,3 +313,26 @@ def test_update_edits_list_in_place(pf, values, expected):
     assert lines[:len(expected)] == expected
     assert lines[len(expected):len(expected) + 2] == ["", "    # --- after the list ---"]
     assert pf.read().exceptions[0].conditions == {"url": values}
+
+
+SHARED_LIST = """
+exceptions:
+  - name: first
+    action: accept
+    url: &u
+      - '^/old$'  # keep-old
+      - '^/keep$'
+  - name: second
+    action: accept
+    url: *u
+"""
+
+
+def test_update_does_not_change_a_list_shared_by_alias(pf):
+    Path(pf.path).write_text(Path(pf.path).read_text() + SHARED_LIST, newline="\n")
+    pf.update_exception("first", "accept", "", {"url": ["^/new$", "^/keep$"]}, pf.read().sha256)
+    conditions = {e.name: e.conditions for e in pf.read().exceptions}
+    assert conditions == {"first": {"url": ["^/new$", "^/keep$"]}, "second": {"url": ["^/old$", "^/keep$"]}}
+    pf.update_exception("second", "accept", "", {"url": ["^/other$"]}, pf.read().sha256)
+    conditions = {e.name: e.conditions for e in pf.read().exceptions}
+    assert conditions == {"first": {"url": ["^/new$", "^/keep$"]}, "second": {"url": ["^/other$"]}}
