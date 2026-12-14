@@ -8,7 +8,9 @@ from openappsec_ui.events import Event
 from openappsec_ui.exception_builder import (
     FIELDS,
     REGEX_KEYS,
+    allows_whole_request,
     build_exception,
+    default_action,
     covering,
     matches,
     regex_literal,
@@ -136,7 +138,7 @@ def test_unknown_key_rejected(ev):
 
 
 def test_action_must_be_offered(ev):
-    for bad in ("skip", "drop", "bogus"):
+    for bad in ("bogus", "", "Skip"):
         with pytest.raises(ValueError):
             build_exception(ev, {"url"}, bad, "", NOW)
     assert build_exception(ev, {"url"}, "suppressLog", "", NOW).action == "suppressLog"
@@ -285,3 +287,30 @@ def test_clean_check_is_complete(ev):
     budget = MatchBudget(10)
     covering(ev, [_exc({"url": ["^/nothing$"]})], budget)
     assert not budget.incomplete
+
+
+def test_default_action_skip_with_parameter(ev):
+    assert default_action(ev, {"hostName", "url", "paramName"}) == "skip"
+
+
+def test_default_action_allow_without_parameter(ev):
+    assert default_action(ev, {"hostName", "url"}) == "accept"
+    assert default_action(replace(ev, matched_parameter=""), {"hostName", "url", "paramName"}) == "accept"
+
+
+@pytest.mark.parametrize("action", ["skip", "drop"])
+def test_build_exception_accepts_skip_and_drop(ev, action):
+    exc = build_exception(ev, {"url", "paramName"}, action, "c", NOW)
+    assert exc.action == action
+
+
+def test_allows_whole_request():
+    from openappsec_ui.policy import PolicyException
+
+    def exc(action, **conditions):
+        return PolicyException("x", action, "", conditions, ["Any"])
+
+    assert allows_whole_request(exc("accept", paramName=["^id$"]))
+    assert allows_whole_request(exc("accept", url=["^/a$"], paramValue=["x"]))
+    assert not allows_whole_request(exc("accept", url=["^/a$"]))
+    assert not allows_whole_request(exc("skip", paramName=["^id$"]))

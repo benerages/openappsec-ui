@@ -225,3 +225,4 @@ tr.has-exception > td:first-child { border-left: 4px solid var(--ok); }
 .overview a[aria-current="page"] { border-color: var(--link); font-weight: 600; }
 .overview .count { display: inline-block; min-width: 1.4em; margin-left: 0.35rem; padding: 0 0.35rem; border-radius: 1em;
   background: var(--detect); color: #fff; font-size: 0.8rem; text-align: center; }
+.warn-text { color: var(--detect); font-size: 0.82rem; font-weight: 600; }

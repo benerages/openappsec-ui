@@ -37,3 +37,24 @@ document.addEventListener("input", function (event) {
     preview.innerHTML = '<p class="note">The inputs changed. Click "Preview change" again to see the new diff.</p>';
   }
 });
+
+// New exception: the suggested effect follows the parameter checkbox (Skip with a parameter,
+// Allow without one) until the user picks an effect themselves.
+document.addEventListener("change", function (event) {
+  var target = event.target;
+  var form = target.closest && target.closest("#exception-form");
+  var effect = form && form.querySelector("fieldset.effect[data-auto]");
+  if (!effect) {
+    return;
+  }
+  if (target.name === "action") {
+    effect.removeAttribute("data-auto");
+    return;
+  }
+  if (target.name === "fields" && target.value === "paramName") {
+    var choice = effect.querySelector('input[name="action"][value="' + (target.checked ? "skip" : "accept") + '"]');
+    if (choice) {
+      choice.checked = true;
+    }
+  }
+});

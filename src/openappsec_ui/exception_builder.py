@@ -20,7 +20,11 @@ from datetime import datetime
 from .events import Event
 from .policy import DEFAULT_HOST, PolicyException
 
-OFFERED_ACTIONS = ("accept", "suppressLog")
+# skip: only the matched parameters are not inspected (the whole request without a parameter
+# condition); accept: the whole request passes once every condition matches, also an attack in
+# another parameter; drop: every matching request is blocked. See docs/agent-behavior.md.
+OFFERED_ACTIONS = ("skip", "accept", "suppressLog", "drop")
+PARAM_KEYS: frozenset[str] = frozenset({"paramName", "paramValue"})
 
 FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
     ("hostName", "Host", lambda e: e.http_host),
@@ -85,6 +89,18 @@ def build_exception(
         conditions=conditions,
         hosts=[e.host or "Any"],
     )
+
+
+def default_action(e: Event, selected: Collection[str]) -> str:
+    """Skip when the exception names the event's parameter, so only that parameter goes
+    uninspected; Allow otherwise, since there is no parameter to skip."""
+    return "skip" if "paramName" in selected and e.matched_parameter else "accept"
+
+
+def allows_whole_request(exc: PolicyException) -> bool:
+    """An Allow exception with a parameter condition: it lets the whole request through as
+    soon as such a parameter is present, also an attack in another parameter."""
+    return exc.action == "accept" and any(key in PARAM_KEYS for key in exc.conditions)
 
 
 def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]]:

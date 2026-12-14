@@ -36,10 +36,11 @@ Edit that exception instead of adding another, unless you need a different one. 
     </table>
   </fieldset>
 
-  <fieldset>
+  <fieldset class="effect"{% if auto_action %} data-auto="1"{% endif %}>
     <legend>Effect</legend>
-    <label class="check"><input type="radio" name="action" value="accept"{% if action != 'suppressLog' %} checked{% endif %}> Allow: the request passes and is still logged</label>
-    <label class="check"><input type="radio" name="action" value="suppressLog"{% if action == 'suppressLog' %} checked{% endif %}> Stop logging only: the request is still blocked, but no longer logged</label>
+    {% for value, text in choices.items() %}
+    <label class="check"><input type="radio" name="action" value="{{ value }}"{% if value == action %} checked{% endif %}> {{ text }}</label>
+    {% endfor %}
   </fieldset>
 
   <label>Comment <input name="comment" value="{{ comment }}" size="50" placeholder="False positive in the search form"></label>

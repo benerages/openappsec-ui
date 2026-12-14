@@ -44,8 +44,9 @@ def test_form_prefilled(client, policy):
     for key in ("paramValue", "sourceIp"):
         assert "checked" not in checkbox(html, key)
     assert "/search.php" in html and "1&#39; or 1=1--" in html and "192.0.2.7" in html
-    assert 'name="action" value="accept" checked' in html
-    assert 'name="action" value="suppressLog"' in html
+    assert 'name="action" value="skip" checked' in html
+    for action in ("accept", "suppressLog", "drop"):
+        assert f'name="action" value="{action}"' in html
     assert f'name="sha256" value="{sha(policy)}"' in html
 
 
@@ -138,7 +139,7 @@ def test_create_requires_field(client, policy):
 
 def test_create_rejects_unoffered_action(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "drop", "comment": "",
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "block-all", "comment": "",
                                           "sha256": sha(policy)})
     assert r.status_code == 400
 
@@ -340,7 +341,7 @@ def test_edit_keeps_handwritten_action(client, policy):
     r = csrf_post(client, "/exceptions/edit", data)
     assert r.status_code == 303
     assert "      - 198.51.100.7\n" in policy.read_text()
-    data.update(action="drop", sha256=sha(policy))
+    data.update(action="block-all", sha256=sha(policy))
     assert csrf_post(client, "/exceptions/edit", data).status_code == 400
 
 
@@ -528,3 +529,56 @@ def test_events_page_says_when_policy_could_not_be_read(client, policy):
     policy.write_text("rules: [unclosed\n")
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "were not checked against its exceptions" in html
+
+
+def test_new_form_defaults_allow_without_parameter(client, policy):
+    eid = add_event(client, matched_parameter="", matched_sample="")
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert 'name="action" value="accept" checked' in html
+    assert 'value="skip" checked' not in html
+
+
+def test_new_form_explains_actions(client, policy):
+    eid = add_event(client)
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert "the checked parameter is not inspected, the rest of the request still is" in html
+    assert "the whole request passes, even an attack in another parameter" in html
+    assert "matching requests are always blocked, also harmless ones" in html
+
+
+def test_create_skip_exception_writes_action_skip(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
+                                          "comment": "", "sha256": sha(policy)})
+    assert r.status_code == 303
+    assert "    action: skip\n" in policy.read_text()
+
+
+def test_edit_offers_four_actions(client, policy):
+    name = created(client, policy)
+    html = client.get(f"/exceptions/edit?name={name}").text
+    for action in ("skip", "accept", "suppressLog", "drop"):
+        assert f'name="action" value="{action}"' in html
+    assert "(set in the policy file)" not in html
+
+
+def test_list_and_edit_warn_on_allow_with_parameter(client, policy):
+    eid = add_event(client)
+    name = _save(client, eid)  # accept with url + paramName
+    assert "lets the whole request through" in client.get("/exceptions").text
+    assert "lets the whole request through" in client.get(f"/exceptions/edit?name={name}").text
+    eid2 = add_event(client, path="/other")
+    r = csrf_post(client, "/exceptions", {"event": eid2, "fields": ["url", "paramName"], "action": "skip",
+                                          "comment": "", "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/exceptions").text
+    assert html.count('class="warn-text"') == 1
+
+
+def test_marker_effect_for_skip_parameter(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
+                                          "comment": "", "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "the matching parameter is not inspected; the rest of the request still is" in html
