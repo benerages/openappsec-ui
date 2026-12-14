@@ -1,3 +1,5 @@
+import re
+from pathlib import Path
 from urllib.parse import quote
 
 import bcrypt
@@ -24,8 +26,29 @@ def login(client, password="secret-pw", user="admin", next_url="/", headers=None
     return client.post("/login", data=data, headers=headers or {"Origin": BASE_URL}, follow_redirects=False)
 
 
-def test_no_auth_file_no_login(client):
-    assert client.get("/hosts").status_code == 200
+def test_first_start_creates_user_and_prints_credentials(make_client, settings, capsys):
+    c = make_client(signed_in=False)
+    path = Path(settings.data_dir) / "htpasswd"
+    lines = path.read_text().splitlines()
+    assert len(lines) == 1
+    user = lines[0].split(":", 1)[0]
+    err = capsys.readouterr().err
+    assert user in err and "Change it under Account" in err
+    password = re.search(r"Password:\s+(\S+)", err).group(1)
+    assert len(password) == 16
+    assert login(c, password=password, user=user).status_code == 303
+
+
+def test_second_start_prints_nothing(make_client, capsys):
+    make_client(signed_in=False)
+    capsys.readouterr()
+    make_client(signed_in=False)
+    assert "Password" not in capsys.readouterr().err
+
+
+def test_without_session_login_required(make_client):
+    r = make_client(signed_in=False).get("/hosts", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/login?next=")
 
 
 def test_get_redirects_to_login(auth_client):

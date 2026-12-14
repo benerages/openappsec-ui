@@ -1,4 +1,4 @@
-"""Login page and sign out (only active when AUTH_FILE is set)."""
+"""Login page and sign out."""
 
 from __future__ import annotations
 

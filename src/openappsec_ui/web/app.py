@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -19,12 +20,27 @@ from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
 from ..tuning import TuningClient
+from ..users import UserFile, ensure_user_file
 from . import routes_agent, routes_auth, routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
 from .common import STATIC_DIR, make_templates
 
 log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_SECONDS = 24 * 3600
+
+
+def users_path(settings: Settings) -> str:
+    """The built-in user file, used when AUTH_FILE is not set."""
+    return os.path.join(settings.data_dir, "htpasswd")
+
+
+def _announce(user: str, password: str) -> None:
+    """Show the first credentials once, in the container log only."""
+    rule = "=" * 62
+    print(f"{rule}\nopenappsec-ui: first start, a user for the login was created.\n"
+          f"  User name: {user}\n  Password:  {password}\n"
+          f"Change it under Account after signing in. This is shown once.\n{rule}",
+          file=sys.stderr, flush=True)
 
 
 async def _purge_loop(store: Store, settings: Settings) -> None:
@@ -66,8 +82,13 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app = FastAPI(title="openappsec-ui", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
     os.makedirs(settings.data_dir, exist_ok=True)
-    app.state.auth = (Authenticator(settings.auth_file, os.path.join(settings.data_dir, "session.key"))
-                      if settings.auth_file else None)
+    path = settings.auth_file or users_path(settings)
+    if not settings.auth_file:
+        created = ensure_user_file(path)
+        if created:
+            _announce(*created)
+    app.state.auth = Authenticator(path, os.path.join(settings.data_dir, "session.key"))
+    app.state.users = None if settings.auth_file else UserFile(path)
     app.state.templates = make_templates(settings.tz)
     app.add_middleware(AccessMiddleware)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
