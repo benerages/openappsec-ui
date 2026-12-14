@@ -3,6 +3,8 @@
 {% block content %}
 <h1>Events</h1>
 
+{% if saved %}<div class="note" role="status">Exception {{ saved }} saved. The agent loads it within about a minute.</div>{% endif %}
+
 <form class="row filters" method="get" action="/events">
   <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
   <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
@@ -46,7 +48,7 @@
   <tbody>
   {% for e in events %}
   <tr class="event">
-    <td><a href="/events/{{ e.id }}">{{ e.event_time|agenttime }}</a></td>
+    <td><a href="/events/{{ e.id }}?back={{ back_q }}">{{ e.event_time|agenttime }}</a></td>
     <td>{{ e.http_host or e.host }}</td>
     <td><code>{{ e.method }} {{ e.path }}</code></td>
     <td><code>{{ e.source_ip }}</code></td>

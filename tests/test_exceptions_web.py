@@ -1,8 +1,11 @@
 import hashlib
 import re
 
+import pytest
+
 from conftest import csrf_post
 from openappsec_ui.events import Event
+from openappsec_ui.web.routes_exceptions import safe_back
 
 
 def sha(path):
@@ -73,7 +76,7 @@ def test_create_writes_policy_and_attaches_to_host(client, policy):
     eid = add_event(client)
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url", "paramName"],
                                           "action": "accept", "comment": "FP search", "sha256": sha(policy)})
-    assert r.status_code == 303 and r.headers["location"] == "/exceptions"
+    assert r.status_code == 303 and r.headers["location"].startswith("/events?saved=ui-")
     text = policy.read_text()
     name = re.search(r"- name: (ui-\d{8}-\d{6}-sql-injection)", text).group(1)
     assert f'- host: "app.example.com"\n      mode: detect-learn' in text
@@ -232,3 +235,36 @@ def test_create_write_error_shows_reason(client, policy):
         os.chmod(policy.parent, 0o755)
     assert r.status_code == 500
     assert "Could not write the policy" in r.text
+
+
+def test_create_redirects_back_with_filters(client, policy):
+    eid = add_event(client)
+    back = "/events?host=app.example.com&type=SQL&saved=old"
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
+                                          "sha256": sha(policy), "back": back})
+    assert r.status_code == 303
+    assert re.fullmatch(r"/events\?host=app\.example\.com&type=SQL&saved=ui-\d{8}-\d{6}-sql-injection",
+                        r.headers["location"]), r.headers["location"]
+
+
+def test_create_without_back_goes_to_events(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
+                                          "sha256": sha(policy)})
+    assert r.headers["location"].startswith("/events?saved=ui-")
+
+
+@pytest.mark.parametrize("value", ["https://evil.example/events", "//evil.example/events", "/exceptions",
+                                   "/events/../x", "/eventsx", "", "javascript:alert(1)"])
+def test_safe_back_rejects_foreign(value):
+    assert safe_back(value) == "/events"
+
+
+def test_safe_back_keeps_list_view():
+    assert safe_back("/events?view=list&param=&saved=x") == "/events?view=list&param="
+
+
+def test_form_keeps_back(client, policy):
+    eid = add_event(client)
+    html = client.get(f"/exceptions/new?event={eid}&back=%2Fevents%3Fhost%3Dapp.example.com").text
+    assert 'name="back" value="/events?host=app.example.com"' in html

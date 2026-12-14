@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -26,6 +27,22 @@ ACTION_LABELS = {
     "drop": "Drop",
 }
 NEED_FIELD = "Select at least one field."
+EVENTS = "/events"
+
+
+def safe_back(value: str) -> str:
+    """The event list URL to return to, without a previous 'saved' notice; '/events' for
+    anything that is not the local event list."""
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc or parts.path != EVENTS:
+        return EVENTS
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "saved"]
+    return f"{EVENTS}?{urlencode(params)}" if params else EVENTS
+
+
+def back_param(back: str) -> str:
+    """`back` encoded for use as a query parameter value."""
+    return quote(back, safe="")
 
 
 def _event(request: Request, event_id: int) -> Event:
@@ -51,7 +68,7 @@ def _build(request: Request, event: Event, fields: list[str], action: str, comme
 
 
 def _form(request: Request, event: Event, *, fields: list[str] | None = None, action: str = "accept",
-          comment: str = "", message: str = "", status_code: int = 200) -> Response:
+          comment: str = "", back: str = "", message: str = "", status_code: int = 200) -> Response:
     selected = set(PRESELECTED if fields is None else fields)
     rows = [{"key": key, "label": label, "value": getter(event), "checked": key in selected and bool(getter(event))}
             for key, label, getter in FIELDS]
@@ -64,13 +81,13 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
     target = event.host if event.host in hosts else DEFAULT_HOST
     return render(request, "exception_new.html", {
         "event": event, "rows": rows, "action": action, "comment": comment, "sha256": sha256,
-        "target": target, "message": message,
+        "target": target, "message": message, "back": safe_back(back), "back_q": back_param(safe_back(back)),
     }, status_code=status_code)
 
 
 @router.get("/exceptions/new")
-def new_exception(request: Request, event: int) -> Response:
-    return _form(request, _event(request, event))
+def new_exception(request: Request, event: int, back: str = "") -> Response:
+    return _form(request, _event(request, event), back=back)
 
 
 @router.post("/exceptions/preview")
@@ -89,10 +106,10 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
 @router.post("/exceptions")
 def create(request: Request, event: int = Form(...), fields: list[str] = Form(default=[]),
            action: str = Form("accept"), comment: str = Form(""), sha256: str = Form(""),
-           csrf: str | None = Form(None)) -> Response:
+           back: str = Form(""), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     ev = _event(request, event)
-    kept = {"fields": fields, "action": action, "comment": comment}
+    kept = {"fields": fields, "action": action, "comment": comment, "back": back}
     if not fields:
         return _form(request, ev, **kept, message=NEED_FIELD, status_code=400)
     try:
@@ -105,7 +122,9 @@ def create(request: Request, event: int = Form(...), fields: list[str] = Form(de
     except PolicyWriteError as err:
         return _form(request, ev, **kept, message=write_error(err), status_code=500)
     mark_written(request)
-    return RedirectResponse("/exceptions", status_code=303)
+    target = safe_back(back)
+    separator = "&" if "?" in target else "?"
+    return RedirectResponse(f"{target}{separator}{urlencode({'saved': exc.name})}", status_code=303)
 
 
 def _list(request: Request, host: str = "", message: str = "", status_code: int = 200) -> Response:

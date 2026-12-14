@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Event{% endblock %}
 {% block content %}
-<p><a href="/events">Back to events</a></p>
+<p><a href="{{ back }}">Back to events</a></p>
 <h1>{{ event.incident_type or 'Event' }}{% if event.http_host or event.host %} on {{ event.http_host or event.host }}{% endif %}</h1>
 <p><span class="{{ action_label(event.action) }}">{{ action_label(event.action)|capitalize }}</span>
 {% if event.event_time %} at {{ event.event_time|agenttime }}{% endif %}</p>
 
-<p><a class="button" href="/exceptions/new?event={{ event.id }}">Create exception</a></p>
+<p><a class="button" href="/exceptions/new?event={{ event.id }}&amp;back={{ back_q }}">Create exception</a></p>
 
 <dl class="fields">
   {% for label, value in fields %}

@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from ..db import EventFilter
 from ..timefmt import parse_agent_time
 from .common import in_thread, policy_hosts, render, render_async
+from .routes_exceptions import back_param, safe_back
 
 router = APIRouter()
 
@@ -96,7 +97,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
         return "/events?" + urlencode(params)
 
     hosts, _err = await in_thread(policy_hosts, request)
+    back = safe_back(f"/events?{request.url.query}")
     return await render_async(request, "events.html", {
+        "back_q": back_param(back),
+        "saved": q.get("saved", ""),
         "events": events,
         "total": total,
         "page": page,
@@ -114,7 +118,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
 
 @router.get("/events/{event_id}")
-def event_detail(request: Request, event_id: int) -> Response:
+def event_detail(request: Request, event_id: int, back: str = "") -> Response:
     event = request.app.state.store.get_event(event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -125,4 +129,5 @@ def event_detail(request: Request, event_id: int) -> Response:
     fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
     return render(request, "event_detail.html", {
         "event": event, "fields": fields, "raw": raw, "action_label": action_label,
+        "back": safe_back(back), "back_q": back_param(safe_back(back)),
     })

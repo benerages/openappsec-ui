@@ -115,7 +115,7 @@ def test_detail_escapes_payload(client):
     html = client.get(f"/events/{ids[0]}").text
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-    assert f'href="/exceptions/new?event={ids[0]}"' in html
+    assert f'href="/exceptions/new?event={ids[0]}&amp;back=%2Fevents"' in html
 
 
 def test_detail_missing_fields(client):
@@ -130,3 +130,23 @@ def test_detail_missing_fields(client):
 def test_detail_404(client):
     assert client.get("/events/999").status_code == 404
     assert client.get("/events/abc").status_code in (404, 422)
+
+
+def test_events_page_shows_saved_notice(client):
+    html = client.get("/events?saved=ui-x").text
+    assert "Exception ui-x saved. The agent loads it within about a minute." in html
+
+
+def test_event_links_carry_back(client):
+    add(client, ev())
+    html = client.get("/events?view=list&host=app.example.com&saved=ui-x").text
+    assert "back=%2Fevents%3Fview%3Dlist%26host%3Dapp.example.com&quot;" not in html
+    assert "?back=%2Fevents%3Fview%3Dlist%26host%3Dapp.example.com" in html
+    assert "saved%3D" not in html
+
+
+def test_detail_carries_back(client):
+    (eid,) = add(client, ev())
+    html = client.get(f"/events/{eid}?back=%2Fevents%3Fhost%3Dapp.example.com").text
+    assert 'href="/events?host=app.example.com"' in html
+    assert f"/exceptions/new?event={eid}&amp;back=%2Fevents%3Fhost%3Dapp.example.com" in html
