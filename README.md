@@ -186,7 +186,8 @@ To move from `AUTH_FILE` to the Account page: stop the UI and leave the file unc
 docker compose stop openappsec-ui &&
   docker compose run --rm --no-deps --entrypoint sh openappsec-ui -c '
     set -e
-    if [ ! "$AUTH_FILE" -ef /data/htpasswd ]; then    # skip if it is that file already
+    if [ "$AUTH_FILE" != /data/htpasswd ]; then    # skip if it is that file already
+      if [ -e /data/htpasswd ]; then cp -P /data/htpasswd /data/htpasswd.bak; fi    # earlier built-in users
       cp "$AUTH_FILE" /data/.htpasswd-new
       chmod 600 /data/.htpasswd-new
       sync
@@ -196,7 +197,7 @@ docker compose stop openappsec-ui &&
     sync'
 ```
 
-The copy is synced to disk and then renamed into place, so a crash leaves either the complete file or none, and the original stays untouched until you are done.
+The copy is synced to disk and then renamed into place, as a regular file, so a crash leaves either the complete file or none, and the original stays untouched until you are done. A user file the UI had before is kept as `htpasswd.bak`.
 
 Going back to a version before 0.4: with `AUTH_FILE` set, nothing changes; keep it and its mount. Without it, note that those versions have no users of their own and no login at all: before you start the older image, set `AUTH_FILE: /data/htpasswd` for the service. It then uses the current users and passwords from the data volume, not an older copy, and the login stays on.
 
