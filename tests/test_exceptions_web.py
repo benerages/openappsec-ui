@@ -903,3 +903,27 @@ def test_open_filter_policy_note_follows_the_agent(client, policy):
     fragment = client.get("/_status/open-note").text
     assert "not loaded the newest policy yet" not in fragment and 'id="open-policy-note"' in fragment
     assert "hx-get" not in fragment
+
+
+def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, monkeypatch):
+    """A new group arriving between the scan and the fetch must not push an unchecked group off the last page."""
+    from openappsec_ui.db import Store
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303  # covers /new only
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    real_variants = Store.group_variants
+
+    def variants_then_ingest(self, *args, **kwargs):
+        result = real_variants(self, *args, **kwargs)
+        add_event(client, path="/newer", event_time="2026-12-14T08:20:00.000")  # a new group
+        return result
+
+    monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
+    html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
+    assert "/newer</code>" in html and "page=2" in html  # /old is on the next page

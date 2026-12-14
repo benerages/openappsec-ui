@@ -234,6 +234,9 @@ async def _open_groups(store, event_filter, exceptions, page: int, per_page: int
         return count > len(ids) or not all(covered_all.get(i) for i in ids)
 
     checked_open = _by_host([g for g in scanned if is_open(g)])
+    if unchecked:
+        # count again, by key: groups that arrived since the scan are unchecked too
+        _none, unchecked = await in_thread(store.query_groups, event_filter, 1, 0, "recent", 0, keys)
     total = len(checked_open) + unchecked
     # saving an exception from the last page can leave that page empty: show the last one
     page = min(page, max(1, -(-total // per_page)))
