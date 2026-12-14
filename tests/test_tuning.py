@@ -251,3 +251,45 @@ def test_decide_unknown_suggestion(client, policy):
     with_tuning(client, lambda r: httpx.Response(200, json=envelope([suggestion("a")])))
     r = csrf_post(client, "/tuning/decide", {"host": "app.example.com", "id": "zzz", "decision": "benign"})
     assert r.status_code == 404
+
+
+def test_tuning_overview_lists_hosts_with_open_suggestions(client, policy):
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        if path.endswith("/review"):
+            return httpx.Response(200, json=envelope([]))
+        if "/shop.example.com/" in path:
+            return httpx.Response(200, json=envelope([suggestion("a"), suggestion("b", title="/cart")]))
+        return httpx.Response(200, json=envelope([]))
+
+    with_tuning(client, handler)
+    html = client.get("/tuning").text
+    overview = html.split('<ul class="overview">')[1].split("</ul>")[0]
+    assert "shop.example.com" in overview and '<span class="count">2</span>' in overview
+    assert "app.example.com" not in overview
+    # without a chosen host, the page opens the first host with open suggestions
+    assert '<option value="shop.example.com" selected>shop.example.com (2 open)</option>' in html
+    assert "/cart" in html
+
+
+def test_tuning_overview_none_open(client, policy):
+    with_tuning(client, lambda r: httpx.Response(404))
+    assert "No open suggestions on any host." in client.get("/tuning").text
+
+
+def test_tuning_overview_survives_one_failing_host(client, policy):
+    def handler(request):
+        if "/intern.example.com/" in request.url.path:
+            raise httpx.ConnectError("refused")
+        if request.url.path.endswith("/tuning"):
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=app.example.com").text
+    assert "Not every host could be checked." in html
+    assert "/login.php" in html
+    html = client.get("/tuning?host=intern.example.com").text
+    assert "Tuning service unreachable" in html

@@ -1,6 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Events{% endblock %}
 {% block content %}
+{% macro long_path(text, limit=24) -%}
+{% if text|length > limit %}<details class="clip"><summary title="Click to show or hide the whole path"><code class="short">{{ text[:limit] }}…</code><code class="full">{{ text }}</code></summary></details>{% else %}<code>{{ text }}</code>{% endif %}
+{%- endmacro %}
+{% macro exceptions_badge(names) -%}
+{% if names %}<span class="covered">{% for n in names %}<a href="/exceptions/edit?name={{ n|urlencode }}" title="Already matched by the exception {{ n }}">Exception{{ ' ' ~ loop.index if names|length > 1 }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+{%- endmacro %}
 <h1>Events</h1>
 
 {% if saved %}<div class="note" role="status">Exception {{ saved }} saved. The agent loads it within about a minute.</div>{% endif %}
@@ -70,9 +76,10 @@
   </thead>
   <tbody>
   {% for g in groups %}
-  <tr class="group">
+  {% set names = covered.get(g.latest_id, []) %}
+  <tr class="group{{ ' has-exception' if names }}">
     <td>{{ g.http_host or g.host }}</td>
-    <td><code>{{ g.path }}</code></td>
+    <td>{{ long_path(g.path) }}</td>
     <td>{% if g.matched_parameter %}<code>{{ g.matched_parameter }}</code>{% else %}<span class="muted">–</span>{% endif %}</td>
     <td>{{ g.incident_type }}</td>
     <td class="num">{{ g.count }}</td>
@@ -81,7 +88,8 @@
     <td class="num">{{ g.source_ips }}</td>
     <td><span class="{{ action_label(g.last_action) }}">{{ action_label(g.last_action) }}</span></td>
     <td class="links"><a href="{{ group_url(g) }}">Show events</a>
-      <a href="/exceptions/new?event={{ g.latest_id }}&amp;n={{ g.count }}&amp;back={{ back_q }}">Create exception</a></td>
+      <a href="/exceptions/new?event={{ g.latest_id }}&amp;n={{ g.count }}&amp;back={{ back_q }}">{{ 'Another exception' if names else 'Create exception' }}</a>
+      {{ exceptions_badge(names) }}</td>
   </tr>
   {% endfor %}
   </tbody>
@@ -99,10 +107,11 @@
   </thead>
   <tbody>
   {% for e in events %}
-  <tr class="event">
+  {% set names = covered.get(e.id, []) %}
+  <tr class="event{{ ' has-exception' if names }}">
     <td><a href="/events/{{ e.id }}?back={{ back_q }}">{{ e.event_time|agenttime }}</a></td>
     <td>{{ e.http_host or e.host }}</td>
-    <td><code>{{ e.method }} {{ e.path }}</code></td>
+    <td>{{ long_path(e.method ~ ' ' ~ e.path, 36) }}{{ exceptions_badge(names) }}</td>
     <td><code>{{ e.source_ip }}</code></td>
     <td>{{ e.incident_type }}</td>
     <td>{{ e.severity }}</td>

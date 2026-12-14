@@ -12,8 +12,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from ..db import EventFilter
+from ..exception_builder import covering
 from ..timefmt import parse_agent_time
-from .common import in_thread, policy_hosts, render, render_async
+from .common import in_thread, policy_exceptions, policy_hosts, render, render_async
 from .routes_exceptions import back_param, safe_back
 
 router = APIRouter()
@@ -120,12 +121,20 @@ async def events_page(request: Request, page: int = 1) -> Response:
                     ("param", g.matched_parameter), ("itype", g.incident_type)])
 
     hosts, _err = await in_thread(policy_hosts, request)
+    exceptions = await in_thread(policy_exceptions, request)
+    if groups:
+        latest = await in_thread(store.get_events, [g.latest_id for g in groups])
+        covered = {g.latest_id: covering(latest[g.latest_id], exceptions)
+                   for g in groups if g.latest_id in latest}
+    else:
+        covered = {e.id: covering(e, exceptions) for e in events}
     back = safe_back(f"/events?{request.url.query}")
     return await render_async(request, "events.html", {
         "back_q": back_param(back),
         "saved": q.get("saved", ""),
         "events": events,
         "groups": groups,
+        "covered": covered,
         "view": view,
         "exact": exact,
         "group_url": group_url,

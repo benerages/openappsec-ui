@@ -12,7 +12,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
 from ..events import Event
-from ..exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, validate_conditions
+from ..exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, covering, validate_conditions
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
 from .routes_hosts import CONFLICT, mark_written, write_error
@@ -80,13 +80,14 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
     try:
         snapshot = policy_file(request).read()
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
+        existing = covering(event, snapshot.exceptions)
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
-        sha256, hosts = "", []
+        sha256, hosts, existing = "", [], []
         message = message or f"Policy file could not be read: {exc}"
     target = event.host if event.host in hosts else DEFAULT_HOST
     return render(request, "exception_new.html", {
         "event": event, "rows": rows, "action": action, "comment": comment, "sha256": sha256,
-        "target": target, "message": message, "n": n, "back": safe_back(back), "back_q": back_param(safe_back(back)),
+        "target": target, "message": message, "n": n, "existing": existing, "back": safe_back(back), "back_q": back_param(safe_back(back)),
     }, status_code=status_code)
 
 

@@ -24,21 +24,47 @@ async def _pick_host(request: Request, host: str) -> tuple[str, list[str], str]:
     return host, hosts, policy_error
 
 
+async def _open_by_host(tuning, hosts: list[str]) -> tuple[dict[str, list[dict]], str]:
+    """Open suggestions of every host, asked for all at once; hosts the service cannot
+    answer for are left out, with the first error."""
+    results = await asyncio.gather(*(tuning.suggestions(h) for h in hosts), return_exceptions=True)
+    by_host, error = {}, ""
+    for host, result in zip(hosts, results, strict=True):
+        if isinstance(result, TuningUnavailable):
+            error = error or f"Tuning service unreachable: {result}"
+        elif isinstance(result, BaseException):
+            raise result
+        else:
+            by_host[host] = result
+    return by_host, error
+
+
 async def _page(request: Request, host: str, message: str = "", status_code: int = 200) -> Response:
-    host, hosts, policy_error = await _pick_host(request, host)
+    hosts, policy_error = await in_thread(policy_hosts, request)
     tuning = request.app.state.tuning
+    by_host, overview_error = await _open_by_host(tuning, hosts)
+    counts = {h: len(items) for h, items in by_host.items()}
+    if host not in hosts:
+        # no host chosen: start with the first one that has open suggestions
+        host = next((h for h in hosts if counts.get(h)), None) or next((h for h in hosts if h != "Any"), hosts[0])
     stats, open_items, reviewed, error = None, [], [], ""
-    try:
-        stats, open_items, reviewed = await asyncio.gather(
-            tuning.stats(host), tuning.suggestions(host), tuning.reviewed(host))
-    except TuningUnavailable as exc:
-        error = f"Tuning service unreachable: {exc}"
+    if host not in by_host:
+        error, overview_error = overview_error, ""
+    else:
+        try:
+            open_items = by_host[host]
+            stats, reviewed = await asyncio.gather(tuning.stats(host), tuning.reviewed(host))
+        except TuningUnavailable as exc:
+            error = f"Tuning service unreachable: {exc}"
     return await render_async(request, "tuning.html", {
         "host": host,
         "hosts": hosts,
+        "counts": counts,
+        "pending": [h for h in hosts if counts.get(h)],
         "policy_error": policy_error,
         "message": message,
         "error": error,
+        "overview_error": overview_error,
         "stats": stats,
         "suggestions": open_items,
         "reviewed": reviewed,

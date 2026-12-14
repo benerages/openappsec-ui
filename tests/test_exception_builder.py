@@ -5,7 +5,15 @@ from datetime import datetime
 import pytest
 
 from openappsec_ui.events import Event
-from openappsec_ui.exception_builder import FIELDS, REGEX_KEYS, build_exception, regex_literal, validate_conditions
+from openappsec_ui.exception_builder import (
+    FIELDS,
+    REGEX_KEYS,
+    build_exception,
+    covering,
+    matches,
+    regex_literal,
+    validate_conditions,
+)
 
 NOW = datetime(2026, 12, 14, 9, 12, 0)
 
@@ -172,3 +180,39 @@ def test_validate_unknown_key():
 def test_validate_keeps_regex_whitespace_and_trims_addresses():
     assert validate_conditions({"paramValue": [" admin ", "  "], "sourceIp": [" 192.0.2.1 "]}) == {
         "paramValue": [" admin "], "sourceIp": ["192.0.2.1"]}
+
+
+def _exc(conditions, hosts=("app.example.com",)):
+    from openappsec_ui.policy import PolicyException
+
+    return PolicyException("x", "accept", "", conditions, list(hosts))
+
+
+def test_matches_built_exception(ev):
+    keys = {k for k, _l, _g in FIELDS}
+    x = build_exception(ev, keys, "accept", "", NOW)
+    assert matches(ev, x)
+    assert covering(ev, [x]) == [x.name]
+
+
+def test_matches_needs_all_keys_any_value(ev):
+    assert matches(ev, _exc({"url": ["^/other$", r"^/search\.php$"], "paramName": ["id"]}))
+    assert not matches(ev, _exc({"url": [r"^/search\.php$"], "paramName": ["q"]}))
+    assert not matches(ev, _exc({"url": ["/sea"]}))  # whole value, as the agent does
+
+
+def test_matches_rule_attachment(ev):
+    assert matches(ev, _exc({"url": ["/search.php"]}, hosts=["Any"]))
+    assert not matches(ev, _exc({"url": ["/search.php"]}, hosts=["shop.example.com"]))
+    assert not matches(ev, _exc({"url": ["/search.php"]}, hosts=[]))
+
+
+def test_matches_source_network(ev):
+    assert matches(ev, _exc({"sourceIp": ["192.0.2.0/24"]}))
+    assert not matches(ev, _exc({"sourceIp": ["198.51.100.0/24"]}))
+
+
+def test_matches_unknown_key_or_bad_regex_is_no_match(ev):
+    assert not matches(ev, _exc({"url": ["/search.php"], "countryCode": ["CH"]}))
+    assert not matches(ev, _exc({"url": ["^(/search"]}))
+    assert not matches(ev, _exc({}))

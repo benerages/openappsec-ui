@@ -7,6 +7,9 @@
 {{ 'the default rule (all hosts without their own rule)' if target == 'Any' else 'the rule for ' ~ target }}.</p>
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
+{% if existing %}<div class="note warn" role="status">This event already matches
+{% for name in existing %}<a href="/exceptions/edit?name={{ name|urlencode }}"><code>{{ name }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}.
+Edit that exception instead of adding another, unless you need a different one.</div>{% endif %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
 <form method="post" action="/exceptions" id="exception-form">

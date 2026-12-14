@@ -407,3 +407,38 @@ def test_edit_keeps_regex_whitespace(client, policy):
     assert csrf_post(client, "/exceptions/edit", data).status_code == 303
     text = policy.read_text()
     assert '      - " admin "\n' in text and "comment: changed" in text
+
+
+def _save(client, eid, fields=("hostName", "url", "paramName")):
+    html = client.get(f"/exceptions/new?event={eid}").text
+    sha256 = re.search(r'name="sha256" value="([0-9a-f]+)"', html).group(1)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": list(fields), "action": "accept", "sha256": sha256})
+    assert r.status_code == 303
+    return re.search(r"saved=([^&]+)", r.headers["location"]).group(1)
+
+
+def test_form_warns_when_already_covered(client, policy):
+    eid = add_event(client)
+    assert "already matches" not in client.get(f"/exceptions/new?event={eid}").text
+    name = _save(client, eid)
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert "already matches" in html and name in html
+
+
+def test_events_mark_covered_groups(client, policy):
+    eid = add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    name = _save(client, eid)
+    for view in ("", "&view=list"):
+        html = client.get(f"/events?from=2026-12-01&to=2026-12-31{view}").text
+        assert html.count("has-exception") == 1, view
+        assert f"/exceptions/edit?name={name}" in html
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "Another exception" in html and "Create exception" in html
+
+
+def test_events_fold_long_paths(client, policy):
+    long_path = "/api/containers/" + "0123456789abcdef" * 4 + "/logs/stream"
+    add_event(client, path=long_path)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert '<details class="clip">' in html and long_path in html

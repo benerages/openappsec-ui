@@ -181,6 +181,12 @@ class Store:
         rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
         return self._row(rows[0]) if rows else None
 
+    def get_events(self, ids: list[int]) -> dict[int, StoredEvent]:
+        if not ids:
+            return {}
+        rows = self._q(f"SELECT * FROM events WHERE id IN ({', '.join('?' * len(ids))})", ids)
+        return {r["id"]: self._row(r) for r in rows}
+
     def counts_by_host(self, since: datetime) -> dict[str, tuple[int, int]]:
         rows = self._q(
             "SELECT host, count(*), sum(action = 'Prevent') FROM events WHERE event_time >= ? GROUP BY host",

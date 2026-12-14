@@ -180,10 +180,30 @@ pre.diff span.del { color: var(--prevent); }
 .toggle a { padding: 0.25rem 0.75rem; text-decoration: none; }
 .toggle a[aria-current="page"] { background: var(--link); color: #fff; }
 td.links { white-space: nowrap; }
-td.links a + a { margin-left: 0.75rem; }
+td.links a { display: block; }
+td.links .covered a { display: inline; }
 
 /* agent tab */
 .agent-status { margin-bottom: 1.5rem; }
 .agent-line details pre.raw { margin: 0.5rem 0 0; }
 .agent-line summary { cursor: pointer; }
 .agent-line.k-text summary code { color: var(--muted); }
+
+/* long paths fold; exceptions that already cover a group */
+details.clip summary { cursor: pointer; list-style: none; }
+details.clip summary::-webkit-details-marker { display: none; }
+details.clip .short { white-space: nowrap; border-bottom: 1px dotted var(--muted); }
+details.clip .full { display: none; }
+details.clip[open] .short { display: none; }
+details.clip[open] .full { display: block; max-width: 40ch; }
+.covered { display: block; margin-top: 0.25rem; font-size: 0.85rem; color: var(--ok); font-weight: 600; }
+.covered a { color: var(--ok); }
+.covered::before { content: "✓ "; }
+tr.has-exception > td:first-child { border-left: 4px solid var(--ok); }
+/* tuning overview */
+.overview { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.overview a { display: inline-block; padding: 0.2rem 0.6rem; border: 1px solid var(--rule); border-radius: var(--radius);
+  background: var(--surface); text-decoration: none; }
+.overview a[aria-current="page"] { border-color: var(--link); font-weight: 600; }
+.overview .count { display: inline-block; min-width: 1.4em; margin-left: 0.35rem; padding: 0 0.35rem; border-radius: 1em;
+  background: var(--detect); color: #fff; font-size: 0.8rem; text-align: center; }
