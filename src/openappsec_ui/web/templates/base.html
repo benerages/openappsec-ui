@@ -23,7 +23,7 @@
     {% if user %}
     <form class="inline signout" method="post" action="/logout">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <span>{{ user }}</span> <button type="submit">Sign out</button>
+      <a href="/account" title="Account">{{ user }}</a> <button type="submit">Sign out</button>
     </form>
     {% endif %}
   </div>

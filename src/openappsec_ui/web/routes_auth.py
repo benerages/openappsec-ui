@@ -1,8 +1,8 @@
-"""Login page and sign out (only active when AUTH_FILE is set)."""
+"""Login page and sign out."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..auth import SESSION_COOKIE, SESSION_SECONDS, Authenticator
@@ -23,10 +23,7 @@ def safe_next(value: str) -> str:
 
 
 def _auth(request: Request) -> Authenticator:
-    auth = request.app.state.auth
-    if auth is None:
-        raise HTTPException(status_code=404, detail="Login is not enabled")
-    return auth
+    return request.app.state.auth
 
 
 def _form(request: Request, next_url: str, username: str = "", message: str = "",

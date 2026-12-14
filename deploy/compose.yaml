@@ -8,7 +8,6 @@
 #   appsec/localconfig/local_policy.yaml   policy, create it before the first start
 #   appsec/{config,data,logs,smartsync,db} agent and tuning state
 #   nginx/nginx.conf, nginx/conf.d/        NGINX configuration, nginx/certs/ for TLS
-#   auth/htpasswd                          users of the UI, create it before the first start
 name: openappsec
 
 services:
@@ -151,7 +150,6 @@ services:
       ADMIN_ALLOW_OVERRIDE: ${ADMIN_ALLOW_OVERRIDE:-}
       # only NGINX shares this network, so its X-Real-IP header can be trusted
       TRUSTED_PROXIES: ${UI_SUBNET:-172.30.80.0/24}
-      AUTH_FILE: /auth/htpasswd
       POLICY_PATH: /ext/appsec/local_policy.yaml
       AGENT_CONTAINER: openappsec-agent
       DOCKER_HOST: tcp://socket-proxy:2375
@@ -165,8 +163,7 @@ services:
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:-}
     volumes:
       - ./appsec/localconfig:/ext/appsec # the policy directory, writable for UID 10001
-      - ./auth:/auth:ro # the directory, so that a replaced htpasswd file is seen
-      - openappsec-ui-data:/data
+      - openappsec-ui-data:/data # database, policy backups, users
     networks: [ui, appsec-backend, docker-api]
 
 volumes:

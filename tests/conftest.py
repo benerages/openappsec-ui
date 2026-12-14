@@ -1,15 +1,26 @@
 import shutil
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
+from openappsec_ui.auth import SESSION_COOKIE
 from openappsec_ui.config import Settings
+from openappsec_ui.users import hash_password
 
 BASE_URL = "https://appsec.example.com"
 ADMIN_IP = "192.0.2.10"
 FIXTURES = Path(__file__).parent / "fixtures"
+TEST_USER = "admin"
+TEST_PASSWORD = "test-pass-1!"
+
+
+@pytest.fixture(autouse=True)
+def fast_bcrypt(monkeypatch):
+    """Cheap hashes for tests; production uses users.BCRYPT_ROUNDS = 12."""
+    monkeypatch.setattr("openappsec_ui.users.BCRYPT_ROUNDS", 4)
 
 
 @pytest.fixture
@@ -26,11 +37,23 @@ def make_client(settings):
 
     clients = []
 
-    def make(ip=ADMIN_IP, **overrides):
-        app = create_app(replace(settings, **overrides), start_background=False)
+    def make(ip=ADMIN_IP, signed_in=True, **overrides):
+        """signed_in: use the built-in user file (TEST_USER, created unless it exists) and a session."""
+        current = replace(settings, **overrides)
+        builtin = signed_in and not current.auth_file
+        if builtin:
+            path = Path(current.data_dir) / "htpasswd"
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"{TEST_USER}:{hash_password(TEST_PASSWORD)}\n")
+        app = create_app(current, start_background=False)
         c = TestClient(app, base_url=BASE_URL, client=(ip, 50000))
         c.__enter__()
         clients.append(c)
+        if builtin:
+            auth = app.state.auth
+            token = auth.issue(TEST_USER, auth.check_password(TEST_USER, TEST_PASSWORD))
+            c.cookies.set(SESSION_COOKIE, token, domain=urlsplit(BASE_URL).hostname)
         return c
 
     yield make

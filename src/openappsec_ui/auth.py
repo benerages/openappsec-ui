@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 
 SESSION_COOKIE = "session"
 SESSION_SECONDS = 12 * 3600
-_BCRYPT_PREFIXES = ("$2y$", "$2b$", "$2a$")
+BCRYPT_PREFIXES = ("$2y$", "$2b$", "$2a$")
 # htpasswd and crypt() use only the first 72 bytes of a password; bcrypt 5 refuses longer ones
 _BCRYPT_MAX_BYTES = 72
 
@@ -51,7 +51,7 @@ def _read_htpasswd(path: str) -> dict[str, str]:
         if not line or line.startswith("#"):
             continue
         user, sep, hashed = line.partition(":")
-        if sep and user and hashed.startswith(_BCRYPT_PREFIXES):
+        if sep and user and hashed.startswith(BCRYPT_PREFIXES):
             users[user] = hashed
     if not users:
         raise AuthError(f"{path} has no bcrypt entry (create it with htpasswd -B)")

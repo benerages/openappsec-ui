@@ -91,8 +91,8 @@ def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
 
 
 class AccessMiddleware(BaseHTTPMiddleware):
-    """Reject every request from outside the admin allow list with 403. With a login
-    configured, requests without a valid session go to the login page (GET) or get 401."""
+    """Reject every request from outside the admin allow list with 403. Requests without a
+    valid session go to the login page (GET) or get 401."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
@@ -112,8 +112,8 @@ class AccessMiddleware(BaseHTTPMiddleware):
             )
         request.state.client_ip = ip
         request.state.user = ""
-        auth = getattr(app.state, "auth", None)
-        if auth is not None and path != LOGIN_PATH:
+        if path != LOGIN_PATH:
+            auth = app.state.auth
             user = auth.verify(request.cookies.get(SESSION_COOKIE, ""))
             if user is None:
                 if request.method in ("GET", "HEAD"):
