@@ -46,7 +46,7 @@ def test_root_and_hosts_render(client, policy):
 
 def test_hosts_lists_rules_with_labels(client, policy):
     with_tuning(client, stats_handler)
-    html = client.get("/").text
+    html = client.get("/hosts").text
     app_row = row(html, "app.example.com")
     assert '<option value="detect-learn" selected>Detect + learn</option>' in app_row
     for label in ("Prevent + learn", "Prevent", "Detect", "Inactive"):
@@ -63,7 +63,7 @@ def test_hosts_counts_events(client, policy):
     store.insert_event("1", "h1", event("app.example.com", "Prevent"))
     store.insert_event("2", "h2", event("app.example.com", "Detect"))
     store.insert_event("3", "h3", event("app.example.com", "Prevent", minutes_ago=60 * 25))
-    html = client.get("/").text
+    html = client.get("/hosts").text
     assert "2 (1 blocked)" in row(html, "app.example.com")
     assert ">0<" in row(html, "shop.example.com")
 
@@ -71,7 +71,7 @@ def test_hosts_counts_events(client, policy):
 def test_switch_mode_writes_policy(client, policy):
     with_tuning(client, stats_handler)
     r = csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent-learn", "sha256": sha(policy)})
-    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert r.status_code == 303 and r.headers["location"] == "/hosts"
     text = policy.read_text()
     assert '- host: "shop.example.com"\n      mode: prevent-learn' in text
     assert '- host: "app.example.com"\n      mode: detect-learn' in text
@@ -113,14 +113,14 @@ def test_hosts_page_tuning_down(client, policy):
         raise httpx.ConnectError("refused")
 
     with_tuning(client, handler)
-    r = client.get("/")
+    r = client.get("/hosts")
     assert r.status_code == 200
     assert "–" in row(r.text, "app.example.com")
 
 
 def test_hosts_page_without_policy(client):
     with_tuning(client, stats_handler)
-    r = client.get("/")
+    r = client.get("/hosts")
     assert r.status_code == 200
     assert "Policy file could not be read" in r.text
 
@@ -252,7 +252,7 @@ def test_policy_io_runs_off_the_event_loop(client, policy, monkeypatch):
     monkeypatch.setattr(PolicyFile, "read", read)
     monkeypatch.setattr(PolicyFile, "set_mode", set_mode)
     with_tuning(client, stats_handler)
-    client.get("/")
+    client.get("/hosts")
     client.get("/events")
     client.get("/tuning")
     csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
@@ -262,5 +262,5 @@ def test_policy_io_runs_off_the_event_loop(client, policy, monkeypatch):
 def test_hosts_event_count_links_single_events(client, policy):
     with_tuning(client, stats_handler)
     client.app.state.store.insert_event("1", "h1", event("app.example.com", "Prevent"))
-    app_row = row(client.get("/").text, "app.example.com")
+    app_row = row(client.get("/hosts").text, "app.example.com")
     assert 'href="/events?view=list&amp;host=app.example.com"' in app_row

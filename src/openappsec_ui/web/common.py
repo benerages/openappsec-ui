@@ -25,6 +25,7 @@ TEMPLATE_DIR = HERE / "templates"
 STATIC_DIR = HERE / "static"
 
 NAV = [
+    ("/dashboard", "Dashboard"),
     ("/hosts", "Hosts"),
     ("/events", "Events"),
     ("/exceptions", "Exceptions"),
@@ -63,7 +64,7 @@ def header_context(request: Request) -> dict[str, Any]:
     status = store.get_state("ingest_status") or "not started"
     return {
         "nav": NAV,
-        "active": "/hosts" if request.url.path == "/" else request.url.path,
+        "active": "/dashboard" if request.url.path == "/" else request.url.path,
         "policy": policy_status(store),
         "ingest_ok": status == "connected",
         "ingest_status": status,

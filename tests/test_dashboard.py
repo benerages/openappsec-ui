@@ -1,0 +1,109 @@
+import json
+import re
+from datetime import UTC, datetime, timedelta
+from html import unescape as html_unescape
+
+import httpx
+
+from openappsec_ui.crowdsec import CrowdSecClient
+from openappsec_ui.events import Event
+from openappsec_ui.timefmt import to_agent_ts
+from openappsec_ui.web.routes_dashboard import buckets
+
+
+def event(site="app.example.com", ip="192.0.2.7", sev="Critical", action="Detect", override="None",
+          minutes_ago=5, rule=None):
+    t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
+    return Event(ref_id="r", event_time=t, host=rule or site, http_host=site, method="GET", path="/", query="",
+                 source_ip=ip, incident_type="SQL Injection", severity=sev, action=action, confidence="High",
+                 matched_location="", matched_parameter="", matched_sample="",
+                 raw=json.dumps({"eventData": {"waapOverride": override}}))
+
+
+def add(client, *events):
+    for i, e in enumerate(events):
+        client.app.state.store.insert_event(f"t{i}", f"h{i}{e.event_time}{e.source_ip}{e.http_host}", e)
+
+
+def hour(minutes_ago=5):
+    return (datetime.now(UTC) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H")
+
+
+def text(html):
+    return re.sub(r"\s+", " ", html_unescape(re.sub(r"<[^>]+>", " ", html)))
+
+
+def test_root_is_the_dashboard(client, policy):
+    html = client.get("/").text
+    assert "<h1>Dashboard</h1>" in html
+    assert 'href="/dashboard" aria-current="page"' in html
+    assert client.get("/dashboard").status_code == 200
+
+
+def test_without_logs_explains_how_to_enable_traffic(client, policy):
+    html = client.get("/dashboard").text
+    assert "NGINX_LOG_DIR" in html
+
+
+def test_numbers(make_client, policy, tmp_path):
+    client = make_client(nginx_log_dir=str(tmp_path))
+    add(client,
+        event(action="Prevent"),
+        event(ip="192.0.2.8", sev="High"),
+        event(site="www.example.org", rule="Any", override="Accept", sev="Medium"),
+        event(minutes_ago=60 * 24 * 3))  # outside 24 hours
+    client.app.state.store.add_traffic({(hour(), "app.example.com", "192.0.2.7"): (1200, 3, 1),
+                                        (hour(), "www.example.org", "192.0.2.9"): (300, 0, 0)}, {})
+    t = text(client.get("/dashboard").text)
+    assert "1.5K requests" in t and "2 source addresses" in t
+    assert "3 attacks" in t and "2 sites attacked" in t and "2 attacking addresses" in t
+    assert "1 blocked" in t and "1 detected only" in t and "1 let through by exception" in t
+    t7 = text(client.get("/dashboard?range=7d").text)
+    assert "4 attacks" in t7
+
+
+def test_sites_table_and_links(make_client, policy, tmp_path):
+    client = make_client(nginx_log_dir=str(tmp_path))
+    add(client, event(action="Prevent"), event(site="www.example.org", rule="Any"))
+    client.app.state.store.add_traffic({(hour(), "quiet.example.org", "192.0.2.9"): (10, 0, 0)}, {})
+    html = client.get("/dashboard").text
+    rows = {m.group(1): m.group(2) for m in re.finditer(r'<tr data-site="([^"]+)">(.*?)</tr>', html, re.S)}
+    assert set(rows) == {"app.example.com", "www.example.org", "quiet.example.org"}
+    assert "Detect + learn" in rows["app.example.com"]  # its own rule
+    assert "site=www.example.org" in html_unescape(rows["www.example.org"])
+    assert "ip=192.0.2.7" in html_unescape(html)
+
+
+def test_banned_top_addresses(client, policy):
+    def handler(request):
+        banned = request.url.params.get("ip") == "192.0.2.7"
+        return httpx.Response(200, json=[{"type": "ban"}] if banned else None)
+
+    client.app.state.crowdsec = CrowdSecClient(
+        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
+                                            crowdsec_bouncer_key="k"),
+        transport=httpx.MockTransport(handler))
+    add(client, event(), event(ip="192.0.2.8"))
+    t = text(client.get("/dashboard").text)
+    assert "1 banned" in t
+
+
+def test_chart_has_hover_titles_and_a_table(client, policy):
+    add(client, event(sev="High"))
+    html = client.get("/dashboard").text
+    assert "<svg" in html and "<title>" in html
+    assert "Show as table" in html
+
+
+def test_unknown_range_falls_back(client, policy):
+    assert 'aria-current="page">24 hours' in client.get("/dashboard?range=nope").text
+
+
+def test_buckets_follow_local_days_across_dst():
+    # 30 days ending after the switch to summer time: every local day is one bucket
+    now = datetime(2027, 4, 2, 12, tzinfo=UTC)
+    bs = buckets(now, "30d", "Europe/Zurich")
+    assert len(bs.starts) == 31 and bs.of_hour["2027-03-28T00"] == bs.of_hour["2027-03-28T21"]
+    assert bs.of_hour["2027-03-27T22"] != bs.of_hour["2027-03-27T23"]  # local midnight is 23:00 UTC in winter
+    hours = buckets(now, "24h", "Europe/Zurich")
+    assert len(hours.starts) == 25

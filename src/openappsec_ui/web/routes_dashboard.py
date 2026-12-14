@@ -1,0 +1,255 @@
+"""Dashboard (start page): traffic from nginx access logs, attacks and agent actions from events."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Request
+from fastapi.responses import Response
+
+from ..policy import DEFAULT_HOST, MODES
+from .common import in_thread, policy_file, render_async
+
+router = APIRouter()
+
+# range key -> (label, length, bucket)
+RANGES = {
+    "24h": ("24 hours", timedelta(hours=24), "hour"),
+    "7d": ("7 days", timedelta(days=7), "6h"),
+    "30d": ("30 days", timedelta(days=30), "day"),
+}
+DEFAULT_RANGE = "24h"
+SEVERITY_SERIES = ("Critical", "High", "Other")
+
+# chart geometry (SVG user units)
+WIDTH, HEIGHT = 640, 180
+LEFT, RIGHT, TOP, BOTTOM = 40, 8, 10, 22
+BAR_MAX, GAP, RADIUS = 24, 2, 4
+
+
+@dataclass
+class Buckets:
+    starts: list[datetime]  # local start of each bucket
+    labels: list[str]
+    of_hour: dict[str, int]  # UTC hour "YYYY-MM-DDTHH" -> bucket index
+    since: datetime  # UTC, start of the first hour
+
+
+def buckets(now: datetime, range_key: str, tz: str) -> Buckets:
+    """The time buckets of a range in the UI time zone: hours, 6 hours or local days. Every UTC hour
+    of the range is mapped to its bucket, so days with a DST switch simply have 23 or 25 hours."""
+    _label, length, unit = RANGES[range_key]
+    zone = ZoneInfo(tz)
+    first = (now - length).astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+    last = now.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+    starts: list[datetime] = []
+    keys: list[object] = []
+    of_hour: dict[str, int] = {}
+    hour = first
+    while hour <= last:
+        local = hour.astimezone(zone)
+        if unit == "hour":
+            key: object = local
+        elif unit == "6h":
+            key = (local.date(), local.hour // 6)
+        else:
+            key = local.date()
+        if not keys or keys[-1] != key:
+            keys.append(key)
+            starts.append(local)
+        of_hour[hour.strftime("%Y-%m-%dT%H")] = len(keys) - 1
+        hour += timedelta(hours=1)
+    if unit == "hour":
+        labels = [s.strftime("%H:%M") for s in starts]
+    elif unit == "6h":
+        labels = [s.strftime("%-d %b %H:00") for s in starts]
+    else:
+        labels = [s.strftime("%-d %b") for s in starts]
+    return Buckets(starts, labels, of_hour, first)
+
+
+def compact(n: int) -> str:
+    if n < 1000:
+        return str(n)
+    for size, suffix in ((1_000_000_000, "G"), (1_000_000, "M"), (1000, "K")):
+        if n >= size:
+            value = f"{n / size:.1f}".removesuffix(".0")
+            return f"{value}{suffix}"
+    return str(n)
+
+
+def _nice_max(value: int) -> int:
+    if value <= 0:
+        return 1
+    exp = 10 ** math.floor(math.log10(value))
+    for m in (1, 2, 5, 10):
+        if m * exp >= value:
+            return m * exp
+    return 10 * exp
+
+
+def _top_path(x: float, y: float, w: float, h: float) -> str:
+    """A bar segment with rounded top corners and a square bottom."""
+    r = min(RADIUS, h, w / 2)
+    return (f"M{x:.1f},{y + h:.1f}V{y + r:.1f}Q{x:.1f},{y:.1f} {x + r:.1f},{y:.1f}"
+            f"H{x + w - r:.1f}Q{x + w:.1f},{y:.1f} {x + w:.1f},{y + r:.1f}V{y + h:.1f}Z")
+
+
+@dataclass
+class Chart:
+    bars: list[dict] = field(default_factory=list)
+    ticks: list[dict] = field(default_factory=list)
+    xlabels: list[dict] = field(default_factory=list)
+    empty: bool = True
+    width: int = WIDTH
+    height: int = HEIGHT
+    left: int = LEFT
+    right_edge: int = WIDTH - RIGHT
+    baseline: int = HEIGHT - BOTTOM
+
+
+def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str], unit: str) -> Chart:
+    """Stacked columns, bottom series first. values[i] holds one number per series for bucket i."""
+    n = len(values)
+    chart = Chart()
+    if not n:
+        return chart
+    top = _nice_max(max((sum(v) for v in values), default=0))
+    chart.empty = all(sum(v) == 0 for v in values)
+    plot_w, plot_h = WIDTH - LEFT - RIGHT, HEIGHT - TOP - BOTTOM
+    band = plot_w / n
+    w = min(BAR_MAX, max(band - GAP, 1.0), band * 0.72)
+    for t in (0, top // 2 if top >= 2 else None, top):
+        if t is None:
+            continue
+        chart.ticks.append({"y": round(TOP + plot_h - plot_h * t / top, 1), "label": compact(t)})
+    step = max(1, math.ceil(n / 6))
+    for i in range(0, n, step):
+        chart.xlabels.append({"x": round(LEFT + band * (i + 0.5), 1), "label": labels[i]})
+    for i, row in enumerate(values):
+        x = LEFT + band * i + (band - w) / 2
+        base = TOP + plot_h
+        segments = []
+        drawn = [(k, v) for k, v in enumerate(row) if v > 0]
+        for pos, (k, v) in enumerate(drawn):
+            h = plot_h * v / top
+            gap = GAP if pos > 0 else 0
+            h_draw = max(h - gap, 1.0)
+            y = base - gap - h_draw
+            if pos == len(drawn) - 1:
+                d = _top_path(x, y, w, h_draw)
+            else:
+                d = f"M{x:.1f},{y:.1f}h{w:.1f}v{h_draw:.1f}h{-w:.1f}Z"
+            segments.append({"d": d, "series": k})
+            base = y
+        total = sum(row)
+        parts = ", ".join(f"{compact(v)} {series[k]}" for k, v in enumerate(row) if v) if len(series) > 1 else ""
+        title = f"{labels[i]}: {compact(total)} {unit}" + (f" ({parts})" if parts else "")
+        chart.bars.append({"x": round(LEFT + band * i, 1), "w": round(band, 1), "segments": segments,
+                           "title": title})
+    return chart
+
+
+def plural(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+@router.get("/")
+@router.get("/dashboard")
+async def dashboard(request: Request) -> Response:
+    settings = request.app.state.settings
+    store = request.app.state.store
+    range_key = request.query_params.get("range", DEFAULT_RANGE)
+    if range_key not in RANGES:
+        range_key = DEFAULT_RANGE
+    now = datetime.now(UTC)
+    bs = buckets(now, range_key, settings.tz)
+    ev = await in_thread(store.dashboard_events, bs.since)
+    traffic_on = bool(settings.nginx_log_dir)
+    traffic_status = await in_thread(store.get_state, "traffic_status") if traffic_on else None
+    requests, addresses, by_hour, by_site = 0, 0, {}, {}
+    if traffic_on:
+        requests, addresses = await in_thread(store.traffic_totals, bs.since)
+        by_hour = await in_thread(store.traffic_by_hour, bs.since)
+        by_site = await in_thread(store.traffic_by_site, bs.since)
+
+    n = len(bs.starts)
+    attack_values = [[0, 0, 0] for _ in range(n)]
+    for (hour, sev), count in ev.by_hour.items():
+        i = bs.of_hour.get(hour)
+        if i is not None:
+            attack_values[i][SEVERITY_SERIES.index(sev)] += count
+    request_values = [[0] for _ in range(n)]
+    for hour, count in by_hour.items():
+        i = bs.of_hour.get(hour)
+        if i is not None:
+            request_values[i][0] += count
+
+    crowdsec = request.app.state.crowdsec
+    bans: dict[str, bool | None] = {}
+    if crowdsec.configured and ev.top_ips:
+        ips = [ip for ip, _n in ev.top_ips]
+        bans = dict(zip(ips, await asyncio.gather(*(crowdsec.is_banned(ip) for ip in ips)), strict=True))
+
+    modes, default_mode, policy_error = {}, "", ""
+    try:
+        snapshot = await in_thread(policy_file(request).read)
+        for rule in snapshot.rules:
+            modes[rule.host] = MODES.get(rule.mode, rule.mode or "not set")
+        default_mode = modes.get(DEFAULT_HOST, "")
+    except Exception as exc:  # noqa: BLE001 - the dashboard works without the policy
+        policy_error = str(exc)
+
+    local_now = now.astimezone(ZoneInfo(settings.tz))
+    period = [("from", bs.since.astimezone(ZoneInfo(settings.tz)).date().isoformat()),
+              ("to", local_now.date().isoformat())]
+
+    def events_url(*params: tuple[str, str]) -> str:
+        return "/events?" + urlencode([*params, *period])
+
+    names = set(ev.sites) | set(by_site)
+    sites = []
+    for name in names:
+        counts = ev.sites.get(name, {})
+        req = by_site.get(name, (0, 0, 0))
+        sites.append({
+            "name": name,
+            "mode": modes.get(name) or (f"{default_mode} (default rule)" if default_mode else "–"),
+            "requests": req[0], "events": counts.get("events", 0), "blocked": counts.get("blocked", 0),
+            "detected": counts.get("detected", 0), "critical": counts.get("critical", 0),
+            "high": counts.get("high", 0), "by_exception": counts.get("by_exception", 0),
+            "url": events_url(("site", name)),
+        })
+    sites.sort(key=lambda s: (-s["requests"], -s["events"], s["name"]))
+
+    top_ip_max = max((c for _ip, c in ev.top_ips), default=1)
+    top_site_max = max((c for _s, c in ev.top_sites), default=1)
+    table = [{"label": bs.labels[i], "requests": request_values[i][0], "critical": attack_values[i][0],
+              "high": attack_values[i][1], "other": attack_values[i][2]} for i in range(n)]
+    return await render_async(request, "dashboard.html", {
+        "ranges": [(key, label) for key, (label, _l, _u) in RANGES.items()],
+        "range_key": range_key,
+        "traffic_on": traffic_on,
+        "traffic_error": traffic_status if traffic_status and traffic_status != "reading" else "",
+        "requests": requests,
+        "addresses": addresses,
+        "totals": ev.totals,
+        "banned": sum(1 for b in bans.values() if b) if crowdsec.configured else None,
+        "top_ips": [{"ip": ip, "count": c, "pct": round(100 * c / top_ip_max, 1), "banned": bans.get(ip),
+                     "url": events_url(("view", "list"), ("ip", ip))} for ip, c in ev.top_ips],
+        "top_sites": [{"name": s, "count": c, "pct": round(100 * c / top_site_max, 1),
+                       "url": events_url(("site", s))} for s, c in ev.top_sites],
+        "sites": sites,
+        "requests_chart": bar_chart(request_values, ("Requests",), bs.labels, "requests"),
+        "attacks_chart": bar_chart(attack_values, SEVERITY_SERIES, bs.labels, "attacks"),
+        "series": SEVERITY_SERIES,
+        "table": table,
+        "policy_error": policy_error,
+        "compact": compact,
+        "plural": plural,
+    })

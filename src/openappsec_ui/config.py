@@ -27,6 +27,7 @@ class Settings:
     trusted_proxies: tuple[str, ...] = ()
     crowdsec_lapi_url: str = ""
     crowdsec_bouncer_key: str = ""
+    nginx_log_dir: str = ""
     tz: str = "Europe/Zurich"
 
     @classmethod
@@ -67,5 +68,6 @@ class Settings:
             trusted_proxies=_split(env.get("TRUSTED_PROXIES", "")),
             crowdsec_lapi_url=get("CROWDSEC_LAPI_URL", "").rstrip("/"),
             crowdsec_bouncer_key=get("CROWDSEC_BOUNCER_KEY", ""),
+            nginx_log_dir=get("NGINX_LOG_DIR", "").rstrip("/"),
             tz=get("TZ", defaults.tz),
         )

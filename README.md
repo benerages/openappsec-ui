@@ -2,6 +2,7 @@
 
 Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.io/) (Docker, without the SaaS portal):
 
+- a dashboard with requests (from the nginx access logs), attacks, agent actions, top attacking addresses and sites, and a table per site, for the last 24 hours, 7 days or 30 days
 - see security events: what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter, with a filter for the groups no exception covers yet and a link to each host's single events
 - create exceptions in `local_policy.yaml` straight from an event or a group, with a preview of the change, and edit them later; events an exception already matches are marked
 - switch the mode per host (prevent or detect, with or without learning, inactive)
@@ -19,6 +20,7 @@ The UI is a single container (Python, FastAPI, SQLite).
 - **Events:** it follows the agent container's log output (security events are JSON lines on stdout) through a read-only Docker socket proxy and keeps them in SQLite for `RETENTION_DAYS`. Every other line the agent logs (policy loads, service starts, plain text) is kept for `AGENT_LOG_RETENTION_DAYS`; on the first start after an upgrade the UI reads that far back once.
 - **Policy:** it edits `local_policy.yaml` (schema v1beta1) in place. Comments, order and formatting are kept; only the changed lines differ. Before each write it checks that the file has not changed since the page was loaded, saves a backup (the last 30 are kept), validates the result and replaces the file atomically. The agent picks up the change by itself (`autoPolicyLoad`).
 - **Tuning:** it talks to the `smartsync-tuning` service over HTTP.
+- **Traffic (optional):** with `NGINX_LOG_DIR` it reads the nginx access logs and keeps hourly request counts per site and source address for `RETENTION_DAYS`.
 - **CrowdSec (optional):** with a bouncer key it shows whether an event's source address is banned.
 
 How the agent applies exceptions was tested and is described in [docs/agent-behavior.md](docs/agent-behavior.md). In short, an exception has one of four effects:
@@ -149,6 +151,31 @@ In a container, a plain `proxy_pass http://openappsec-ui:8090;` resolves the nam
 
 With `CROWDSEC_LAPI_URL` and `CROWDSEC_BOUNCER_KEY` the event list shows whether a source address is banned. The UI's networks in the example are internal, so it reaches only services in the same project. For a LAPI in another compose project, attach the UI to that project's network (declared as `external: true`); for a LAPI on another host, add a non-internal network to the UI. Keep `docker-api` and `appsec-backend` internal. If the LAPI cannot be reached, the column stays empty.
 
+### Traffic on the dashboard
+
+The agent does not count requests, so the dashboard takes them from the nginx access logs. Write one log per site, named `<site>.access.log`, in the default `combined` format:
+
+```nginx
+server {
+    server_name app.example.com;
+    access_log /var/log/nginx/app.example.com.access.log;   # combined is the default format
+    ...
+}
+```
+
+Mount the log directory read-only into the UI and point `NGINX_LOG_DIR` at it:
+
+```yaml
+    environment:
+      NGINX_LOG_DIR: /nginx-logs
+    volumes:
+      - /path/to/nginx/logs:/nginx-logs:ro
+```
+
+The UI must be able to read the files (UID 10001; for example `chmod o+r` on the logs, or a group the UI joins with `group_add`). It reads new lines every 15 seconds and remembers its position in each file, so a restart neither loses nor repeats lines. A file that is replaced or truncated (log rotation) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `RETENTION_DAYS`.
+
+The site of a request is the name of its log file; for events it is the requested host name, or the rule when the event has none. Events count as "let through by exception" when the agent overrode its verdict because of an exception (`waapOverride` Accept or Ignore), as "blocked" when it prevented the request, and as "detected only" otherwise.
+
 ### Environment variables
 
 | Variable | Default | Meaning |
@@ -168,7 +195,8 @@ With `CROWDSEC_LAPI_URL` and `CROWDSEC_BOUNCER_KEY` the event list shows whether
 | `AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `DATA_DIR/htpasswd`. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
-| `TZ` | `Europe/Zurich` | Time zone for displayed times. |
+| `NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the dashboard. Empty: the dashboard shows attacks only. |
+| `TZ` | `Europe/Zurich` | Time zone for displayed times and dashboard periods. |
 
 ### Users and passwords
 

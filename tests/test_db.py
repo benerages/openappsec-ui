@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+import sqlite3
 
 import pytest
 
@@ -330,3 +331,66 @@ def test_host_totals_exclude(store):
     excluded = [(main.host, main.path, main.incident_type, main.matched_parameter)]
     assert store.host_totals(f, exclude=excluded) == {"a.example.com": (1, 1), "b.example.com": (1, 1)}
     assert store.host_totals(f) == {"a.example.com": (2, 3), "b.example.com": (1, 1)}
+
+
+# --- traffic -------------------------------------------------------------------------------------
+def test_add_traffic_increments_and_writes_state(store):
+    store.add_traffic({("2026-12-14T08", "a.example.com", "192.0.2.1"): (3, 1, 0)}, {"accesslog:a": "1:100"})
+    store.add_traffic({("2026-12-14T08", "a.example.com", "192.0.2.1"): (2, 0, 1),
+                       ("2026-12-14T09", "b.example.com", "192.0.2.2"): (5, 0, 0)}, {"accesslog:a": "1:200"})
+    assert store.get_state("accesslog:a") == "1:200"
+    since = datetime(2026, 12, 14, 0, tzinfo=UTC)
+    assert store.traffic_totals(since) == (10, 2)
+    assert store.traffic_by_hour(since) == {"2026-12-14T08": 5, "2026-12-14T09": 5}
+    assert store.traffic_by_site(since) == {"a.example.com": (5, 1, 1), "b.example.com": (5, 0, 0)}
+    assert store.traffic_totals(datetime(2026, 12, 14, 9, tzinfo=UTC)) == (5, 1)
+
+
+def test_add_traffic_is_one_transaction(store, monkeypatch):
+    store.add_traffic({}, {"accesslog:a": "1:100"})
+    with pytest.raises(sqlite3.Error):
+        store.add_traffic({("2026-12-14T08", "a.example.com", "192.0.2.1"): (1, 0, 0)},
+                          {"accesslog:a": object()})  # the state write fails
+    assert store.get_state("accesslog:a") == "1:100"
+    assert store.traffic_totals(datetime(2026, 12, 1, tzinfo=UTC)) == (0, 0)
+
+
+def test_purge_traffic(store):
+    store.add_traffic({("2026-11-01T08", "a.example.com", "192.0.2.1"): (1, 0, 0),
+                       ("2026-12-14T08", "a.example.com", "192.0.2.1"): (1, 0, 0)}, {})
+    assert store.purge_traffic_older_than(30, now=datetime(2026, 12, 15, tzinfo=UTC)) == 1
+    assert store.traffic_totals(datetime(2026, 1, 1, tzinfo=UTC)) == (1, 1)
+
+
+# --- dashboard aggregates ------------------------------------------------------------------------
+def dev(t, site="a.example.com", ip="192.0.2.7", sev="Critical", action="Detect", override="None", rule=None):
+    from dataclasses import replace
+    import json
+
+    raw = json.dumps({"eventData": {"waapOverride": override}})
+    return replace(ev(host=rule or site, t=t, ip=ip, action=action, sev=sev), http_host=site, raw=raw)
+
+
+def test_dashboard_events(store):
+    fill(store,
+         dev("2026-12-14T08:10:00.000", action="Prevent"),
+         dev("2026-12-14T08:20:00.000", ip="192.0.2.8", sev="High"),
+         dev("2026-12-14T09:00:00.000", site="b.example.com", sev="Medium", override="Accept", rule="Any"),
+         dev("2026-12-14T09:30:00.000", site="b.example.com", sev="Critical", override="Ignore", rule="Any"),
+         dev("2026-12-14T09:40:00.000", site="", rule="c.example.com"),
+         dev("2026-12-01T00:00:00.000"))  # before the range
+    d = store.dashboard_events(datetime(2026, 12, 14, tzinfo=UTC))
+    assert d.totals == {"events": 5, "sites": 3, "ips": 2, "blocked": 1, "detected": 2, "by_exception": 2}
+    assert d.by_hour == {("2026-12-14T08", "Critical"): 1, ("2026-12-14T08", "High"): 1,
+                         ("2026-12-14T09", "Other"): 1, ("2026-12-14T09", "Critical"): 2}
+    assert d.top_ips == [("192.0.2.7", 4), ("192.0.2.8", 1)]
+    assert d.top_sites == [("a.example.com", 2), ("b.example.com", 2), ("c.example.com", 1)]
+    assert d.sites["a.example.com"] == {"events": 2, "blocked": 1, "detected": 1, "critical": 1, "high": 1,
+                                        "by_exception": 0}
+    assert d.sites["b.example.com"]["by_exception"] == 2 and d.sites["b.example.com"]["critical"] == 1
+    assert d.sites["c.example.com"]["events"] == 1
+
+
+def test_dashboard_events_empty(store):
+    d = store.dashboard_events(datetime(2026, 12, 14, tzinfo=UTC))
+    assert d.totals["events"] == 0 and d.by_hour == {} and d.top_ips == [] and d.sites == {}

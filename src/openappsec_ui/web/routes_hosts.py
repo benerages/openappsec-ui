@@ -1,4 +1,4 @@
-"""Hosts page (start page): mode per rule, learning status, event counts."""
+"""Hosts page: mode per rule, learning status, event counts."""
 
 from __future__ import annotations
 
@@ -63,7 +63,6 @@ async def _page(request: Request, message: str = "", status_code: int = 200) -> 
                   status_code=status_code)
 
 
-@router.get("/")
 @router.get("/hosts")
 async def hosts_page(request: Request) -> Response:
     return await _page(request)
@@ -83,7 +82,7 @@ async def set_mode(request: Request, host: str = Form(""), mode: str = Form(""),
         return await _page(request, write_error(exc), 500)
     if new_sha256 != sha256:
         await in_thread(mark_written, request)
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/hosts", status_code=303)
 
 
 @router.get("/_status")

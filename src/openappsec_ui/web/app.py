@@ -19,9 +19,20 @@ from ..config import Settings
 from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
+from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
 from ..users import UserFile, ensure_user_file
-from . import routes_account, routes_agent, routes_auth, routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
+from . import (
+    routes_account,
+    routes_agent,
+    routes_auth,
+    routes_dashboard,
+    routes_events,
+    routes_exceptions,
+    routes_hosts,
+    routes_settings,
+    routes_tuning,
+)
 from .common import STATIC_DIR, make_templates
 
 log = logging.getLogger(__name__)
@@ -49,6 +60,7 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
             removed = await asyncio.to_thread(store.purge_older_than, settings.retention_days)
             if removed:
                 log.info("purged %d old events", removed)
+            await asyncio.to_thread(store.purge_traffic_older_than, settings.retention_days)
             removed = await asyncio.to_thread(store.purge_agent_log_older_than, settings.agent_log_retention_days)
             if removed:
                 log.info("purged %d old agent log lines", removed)
@@ -69,6 +81,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
+            if settings.nginx_log_dir:
+                tasks.append(asyncio.create_task(AccessLogFollower(settings, store).run()))
         try:
             yield
         finally:
@@ -94,6 +108,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.crowdsec = CrowdSecClient(settings)
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
+    app.include_router(routes_dashboard.router)
     app.include_router(routes_hosts.router)
     app.include_router(routes_events.router)
     app.include_router(routes_exceptions.router)

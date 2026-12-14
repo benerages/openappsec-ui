@@ -36,6 +36,15 @@ CREATE TABLE IF NOT EXISTS agent_log (
     raw TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS agent_log_time ON agent_log(log_time);
+CREATE TABLE IF NOT EXISTS traffic (
+    hour TEXT NOT NULL,
+    site TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    requests INTEGER NOT NULL,
+    c4xx INTEGER NOT NULL,
+    c5xx INTEGER NOT NULL,
+    PRIMARY KEY (hour, site, ip)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS admin_allow (pos INTEGER PRIMARY KEY, network TEXT NOT NULL, label TEXT NOT NULL);
 """
 
@@ -59,6 +68,7 @@ class EventFilter:
     param: str | None = None  # matched parameter, same rule
     incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
     host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
+    site: str | None = None  # request host name, exact; for events without one, their rule
 
 
 @dataclass
@@ -119,10 +129,27 @@ def _where(f: EventFilter) -> tuple[str, list]:
         if exact is not None:
             where.append(f"{col} = ?")
             params.append(exact)
+    if f.site is not None:
+        where.append("coalesce(nullif(http_host, ''), host) = ?")
+        params.append(f.site)
     if f.incident:
         where.append("instr(lower(incident_type), lower(?)) > 0")
         params.append(f.incident)
     return (f"WHERE {' AND '.join(where)}" if where else ""), params
+
+
+@dataclass
+class DashboardEvents:
+    """Event aggregates for the dashboard. A site is the request's host name, else the rule."""
+    totals: dict[str, int]
+    by_hour: dict[tuple[str, str], int]  # (UTC hour "YYYY-MM-DDTHH", "Critical" | "High" | "Other")
+    top_ips: list[tuple[str, int]]
+    top_sites: list[tuple[str, int]]
+    sites: dict[str, dict[str, int]]
+
+
+def _top(counts: dict[str, int], n: int = 5) -> list[tuple[str, int]]:
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
 
 
 class Store:
@@ -334,6 +361,84 @@ class Store:
     def get_state(self, key: str) -> str | None:
         rows = self._q("SELECT value FROM state WHERE key = ?", (key,))
         return rows[0][0] if rows else None
+
+    def dashboard_events(self, since: datetime) -> DashboardEvents:
+        """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
+        Accept or Ignore). Detected only: the rest."""
+        rows = self._q("""
+            SELECT coalesce(nullif(http_host, ''), host) AS site, source_ip, substr(event_time, 1, 13) AS hour,
+                   CASE WHEN severity IN ('Critical', 'High') THEN severity ELSE 'Other' END AS sev,
+                   action = 'Prevent' AS blocked,
+                   coalesce(json_extract(CASE WHEN json_valid(raw) THEN raw END, '$.eventData.waapOverride'), '')
+                       IN ('Accept', 'Ignore') AS by_exception,
+                   count(*) AS n
+            FROM events WHERE event_time >= ?
+            GROUP BY 1, 2, 3, 4, 5, 6""", (to_agent_ts(since),))
+        totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
+        by_hour: dict[tuple[str, str], int] = {}
+        ips: dict[str, int] = {}
+        sites: dict[str, dict[str, int]] = {}
+        for site, ip, hour, sev, blocked, by_exception, n in rows:
+            kind = "blocked" if blocked else "by_exception" if by_exception else "detected"
+            totals["events"] += n
+            totals[kind] += n
+            by_hour[(hour, sev)] = by_hour.get((hour, sev), 0) + n
+            ips[ip] = ips.get(ip, 0) + n
+            row = sites.setdefault(site, {"events": 0, "blocked": 0, "detected": 0, "critical": 0, "high": 0,
+                                          "by_exception": 0})
+            row["events"] += n
+            row[kind] += n
+            if sev != "Other":
+                row[sev.lower()] += n
+        totals["sites"], totals["ips"] = len(sites), len(ips)
+        return DashboardEvents(totals, by_hour, _top(ips),
+                               _top({site: row["events"] for site, row in sites.items()}), sites)
+
+    # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
+    def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
+        """Add (requests, 4xx, 5xx) per (hour, site, address) and write the read positions in
+        the same transaction, so a restart neither loses nor repeats lines."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.executemany(
+                    "INSERT INTO traffic (hour, site, ip, requests, c4xx, c5xx) VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour, site, ip) DO UPDATE SET requests = requests + excluded.requests, "
+                    "c4xx = c4xx + excluded.c4xx, c5xx = c5xx + excluded.c5xx",
+                    [(*key, *value) for key, value in counts.items()])
+                self._db.executemany(
+                    "INSERT INTO state (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", list(state.items()))
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
+
+    @staticmethod
+    def _hour(since: datetime) -> str:
+        return since.astimezone(UTC).strftime("%Y-%m-%dT%H")
+
+    def traffic_totals(self, since: datetime) -> tuple[int, int]:
+        """(requests, distinct source addresses) from the hour of `since` on."""
+        row = self._q("SELECT coalesce(sum(requests), 0), count(DISTINCT ip) FROM traffic WHERE hour >= ?",
+                      (self._hour(since),))[0]
+        return row[0], row[1]
+
+    def traffic_by_hour(self, since: datetime) -> dict[str, int]:
+        rows = self._q("SELECT hour, sum(requests) FROM traffic WHERE hour >= ? GROUP BY hour",
+                       (self._hour(since),))
+        return {r[0]: r[1] for r in rows}
+
+    def traffic_by_site(self, since: datetime) -> dict[str, tuple[int, int, int]]:
+        """Site -> (requests, 4xx, 5xx)."""
+        rows = self._q("SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic WHERE hour >= ? GROUP BY site",
+                       (self._hour(since),))
+        return {r[0]: (r[1], r[2], r[3]) for r in rows}
+
+    def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
+        cutoff = self._hour((now or datetime.now(UTC)) - timedelta(days=days))
+        with self._lock:
+            return self._db.execute("DELETE FROM traffic WHERE hour < ?", (cutoff,)).rowcount
 
     # gaps
     def add_gap(self, start: str, end: str) -> None:
