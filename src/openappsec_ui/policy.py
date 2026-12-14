@@ -155,6 +155,13 @@ def _append_key(mapping: CommentedMap, key: str, value: Any) -> None:
     _put_rest(_tail_slot(mapping), rest, token)
 
 
+def _replace_value(mapping: CommentedMap, key: str, value: Any) -> None:
+    """Replace a key's value; comment lines that followed the old value follow the new one."""
+    rest, token = _take_rest(_key_slot(mapping, key))
+    mapping[key] = value
+    _put_rest(_key_slot(mapping, key), rest, token)
+
+
 def _put_before_first(node: CommentedMap | CommentedSeq, rest: str, *, strip_blank: bool = False) -> None:
     """Keep comment lines as a heading before the node's first entry."""
     if strip_blank:
@@ -477,7 +484,9 @@ class PolicyFile:
 
     def preview_exception(self, host: str, exc: PolicyException) -> str:
         """Unified diff of what add_exception would change; writes nothing."""
-        mutate = self._exception_mutation(host, exc)
+        return self._preview(self._exception_mutation(host, exc))
+
+    def _preview(self, mutate) -> str:
         old_text = self._text()
         doc = self.load_document(old_text)
         mutate(doc)
@@ -485,6 +494,55 @@ class PolicyFile:
         self._validate(new_text)
         return "\n".join(difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
                                                "local_policy.yaml", "local_policy.yaml", n=2, lineterm=""))
+
+    @staticmethod
+    def _find_exception(doc: CommentedMap, name: str) -> CommentedMap:
+        for item in doc.get("exceptions") or []:
+            if isinstance(item, dict) and str(item.get("name")) == name:
+                return item
+        raise PolicyInvalid(f"no exception named '{name}'")
+
+    def _update_mutation(self, name: str, action: str, comment: str, conditions: dict[str, list[str]]):
+        if action not in ACTIONS:
+            raise PolicyInvalid(f"invalid action '{action}'")
+        reserved = sorted(set(conditions) & set(_EXCEPTION_FIELDS))
+        if reserved:
+            raise PolicyInvalid(f"not a condition: {', '.join(reserved)}")
+        conditions = {k: [str(v) for v in values] for k, values in conditions.items() if values}
+        if not conditions:
+            raise PolicyInvalid("an exception needs at least one condition")
+
+        def mutate(doc: CommentedMap) -> None:
+            item = self._find_exception(doc, name)
+            if "action" not in item:
+                item.insert(list(item.keys()).index("name") + 1, "action", action)
+            elif str(item["action"]) != action:
+                item["action"] = action
+            if comment:
+                if "comment" not in item:
+                    item.insert(list(item.keys()).index("action") + 1, "comment", comment)
+                elif str(item["comment"]) != comment:
+                    item["comment"] = comment
+            elif "comment" in item:
+                _delete_key(item, "comment")
+            for key in [k for k in item if k not in _EXCEPTION_FIELDS and k not in conditions]:
+                _delete_key(item, key)
+            for key, values in conditions.items():
+                if key not in item:
+                    _append_key(item, key, CommentedSeq(values))
+                elif _as_list(item[key]) != values:
+                    _replace_value(item, key, CommentedSeq(values))
+
+        return mutate
+
+    def update_exception(self, name: str, action: str, comment: str, conditions: dict[str, list[str]],
+                         expected_sha256: str) -> str:
+        """Change an exception in place: same position, name and host references."""
+        return self._change(expected_sha256, self._update_mutation(name, action, comment, conditions))
+
+    def preview_update(self, name: str, action: str, comment: str, conditions: dict[str, list[str]]) -> str:
+        """Unified diff of what update_exception would change; writes nothing."""
+        return self._preview(self._update_mutation(name, action, comment, conditions))
 
     def remove_exception(self, name: str, expected_sha256: str) -> str:
         def mutate(doc: CommentedMap) -> None:

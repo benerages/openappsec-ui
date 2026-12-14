@@ -188,3 +188,99 @@ def test_preview_exception_is_a_diff_and_writes_nothing(pf):
 def test_preview_exception_validates(pf):
     with pytest.raises(PolicyInvalid):
         pf.preview_exception("nope.example.com", exc("ui-x", url=["/"]))
+
+
+# --- update_exception -----------------------------------------------------------------------
+def with_two(pf):
+    pf.add_exception("app.example.com", exc("first", url=["^/a$"], paramName=["^id$"]), pf.read().sha256)
+    pf.add_exception("app.example.com", exc("second", url=["^/b$"]), pf.read().sha256)
+
+
+def test_update_changes_values_action_comment(pf):
+    with_two(pf)
+    pf.update_exception("first", "suppressLog", "x", {"url": ["^/api/.*$"], "paramName": ["^id$"]},
+                        pf.read().sha256)
+    e = next(e for e in pf.read().exceptions if e.name == "first")
+    assert (e.action, e.comment, e.conditions, e.hosts) == (
+        "suppressLog", "x", {"url": ["^/api/.*$"], "paramName": ["^id$"]}, ["app.example.com"])
+
+
+def test_update_keeps_position(pf):
+    with_two(pf)
+    pf.update_exception("first", "accept", "c", {"url": ["^/z$"]}, pf.read().sha256)
+    assert [e.name for e in pf.read().exceptions] == ["first", "second"]
+
+
+def test_update_removes_and_adds_keys(pf):
+    with_two(pf)
+    pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "sourceIp": ["192.0.2.0/24"]},
+                        pf.read().sha256)
+    e = pf.read().exceptions[0]
+    assert e.conditions == {"url": ["^/a$"], "sourceIp": ["192.0.2.0/24"]}
+
+
+def test_update_comment_added_after_action_and_removed(pf):
+    with_two(pf)
+    pf.update_exception("first", "accept", "", {"url": ["^/a$"], "paramName": ["^id$"]}, pf.read().sha256)
+    text = Path(pf.path).read_text()
+    assert "  - name: first\n    action: accept\n    url:" in text
+    assert pf.read().exceptions[0].comment == ""
+    pf.update_exception("first", "accept", "back", {"url": ["^/a$"], "paramName": ["^id$"]}, pf.read().sha256)
+    assert "  - name: first\n    action: accept\n    comment: back\n" in Path(pf.path).read_text()
+
+
+def test_update_noop_does_not_write(pf, tmp_path):
+    with_two(pf)
+    backups = len(os.listdir(tmp_path / "backups"))
+    sha = pf.read().sha256
+    assert pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "paramName": ["^id$"]},
+                               sha) == sha
+    assert len(os.listdir(tmp_path / "backups")) == backups
+
+
+def test_update_keeps_following_comment(pf):
+    with_two(pf)
+    text = Path(pf.path).read_text().replace("  - name: second\n", "\n  # --- next ---\n  - name: second\n")
+    Path(pf.path).write_text(text)
+    pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "paramName": ["^id2$"]},
+                        pf.read().sha256)
+    new = Path(pf.path).read_text()
+    assert "\n  # --- next ---\n  - name: second\n" in new
+    assert "^id2$" in new
+    pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"]}, pf.read().sha256)
+    new = Path(pf.path).read_text()
+    assert "\n  # --- next ---\n  - name: second\n" in new
+    pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "hostName": ["^x$"]},
+                        pf.read().sha256)
+    new = Path(pf.path).read_text()
+    assert "\n  # --- next ---\n  - name: second\n" in new
+    assert pf.read().exceptions[0].conditions == {"url": ["^/a$"], "hostName": ["^x$"]}
+
+
+def test_update_unknown_name_invalid(pf):
+    with pytest.raises(PolicyInvalid, match="no exception named"):
+        pf.update_exception("nope", "accept", "", {"url": ["^/a$"]}, pf.read().sha256)
+
+
+def test_update_requires_condition_and_valid_action(pf):
+    with_two(pf)
+    with pytest.raises(PolicyInvalid):
+        pf.update_exception("first", "accept", "", {"url": []}, pf.read().sha256)
+    with pytest.raises(PolicyInvalid):
+        pf.update_exception("first", "allow", "", {"url": ["^/a$"]}, pf.read().sha256)
+    with pytest.raises(PolicyInvalid):
+        pf.update_exception("first", "accept", "", {"name": ["x"]}, pf.read().sha256)
+
+
+def test_update_conflict(pf):
+    with_two(pf)
+    with pytest.raises(PolicyConflict):
+        pf.update_exception("first", "accept", "", {"url": ["^/a$"]}, "0" * 64)
+
+
+def test_preview_update_writes_nothing(pf):
+    with_two(pf)
+    before = Path(pf.path).read_text()
+    diff = pf.preview_update("first", "suppressLog", "false positive", {"url": ["^/a$"], "paramName": ["^id$"]})
+    assert "-    action: accept" in diff and "+    action: suppressLog" in diff
+    assert Path(pf.path).read_text() == before
