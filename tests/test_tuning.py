@@ -335,3 +335,45 @@ def test_tuning_empty_overview_says_not_every_host_checked(client, policy):
     html = client.get("/tuning?host=intern.example.com").text
     assert "Tuning service unreachable" in html
     assert "No open suggestions on any host that could be checked." in html
+
+
+def slow_shop(delay):
+    """Suggestions for every host; shop.example.com answers only after `delay` seconds."""
+    async def handler(request):
+        path = request.url.path
+        if "/shop.example.com/" in path:
+            await asyncio.sleep(delay)
+        if path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        if path.endswith("/tuning"):
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+    return handler
+
+
+def test_slow_host_does_not_delay_selected_host(client, policy, monkeypatch):
+    import time
+
+    from openappsec_ui.web import routes_tuning
+
+    monkeypatch.setattr(routes_tuning, "OVERVIEW_SECONDS", 0.3)
+    with_tuning(client, slow_shop(3))
+    started = time.monotonic()
+    html = client.get("/tuning?host=app.example.com").text
+    assert time.monotonic() - started < 2
+    assert "/login.php" in html and "Kindergarten" in html
+    assert "Not every host could be checked." in html
+
+
+def test_overview_wait_is_bounded_without_selected_host(client, policy, monkeypatch):
+    import time
+
+    from openappsec_ui.web import routes_tuning
+
+    monkeypatch.setattr(routes_tuning, "OVERVIEW_SECONDS", 0.3)
+    with_tuning(client, slow_shop(3))
+    started = time.monotonic()
+    html = client.get("/tuning").text
+    assert time.monotonic() - started < 2
+    assert "Not every host could be checked." in html
+    assert "/login.php" in html
