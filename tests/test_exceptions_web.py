@@ -1,4 +1,5 @@
 import hashlib
+from datetime import UTC, datetime, timedelta
 from html import unescape as html_unescape
 import re
 
@@ -6,6 +7,7 @@ import pytest
 
 from conftest import csrf_post
 from openappsec_ui.events import Event
+from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.web.routes_exceptions import safe_back
 
 
@@ -887,3 +889,17 @@ def test_open_filter_says_when_the_agent_has_not_loaded_the_policy(client, polic
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert "not loaded the newest policy yet" in html
     assert "not loaded the newest policy yet" not in client.get("/events?from=2026-12-01&to=2026-12-31").text
+
+
+def test_open_filter_policy_note_follows_the_agent(client, policy):
+    """While the agent is loading, the note asks for updates and disappears once it has loaded."""
+    store = client.app.state.store
+    store.set_state("policy_loaded_at", "2026-12-14T08:00:00.000")
+    store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC)))
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert 'id="open-policy-note"' in html and 'hx-get="/_status/open-note"' in html
+    assert "not loaded the newest policy yet" in client.get("/_status/open-note").text
+    store.set_state("policy_loaded_at", to_agent_ts(datetime.now(UTC) + timedelta(seconds=1)))
+    fragment = client.get("/_status/open-note").text
+    assert "not loaded the newest policy yet" not in fragment and 'id="open-policy-note"' in fragment
+    assert "hx-get" not in fragment

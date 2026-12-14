@@ -169,19 +169,15 @@ class Store:
         order_by = ("host_last DESC, ranked.host, last_seen DESC, id DESC" if order == "host"
                     else "last_seen DESC, id DESC")
         clause, params = _where(f)
-        excluded, x_params = "", []
-        if exclude:
-            excluded = (f"x({_GROUP_KEY}) AS (VALUES {', '.join(['(?, ?, ?, ?)'] * len(exclude))}),")
-            x_params = [v for key in exclude for v in key]
-        ranked_key = ", ".join(f"ranked.{c}" for c in _GROUP_KEY.split(", "))
-        keep = f"AND ({_GROUP_KEY}) NOT IN (SELECT {_GROUP_KEY} FROM x)" if exclude else ""
-        keep_ranked = f"AND ({ranked_key}) NOT IN (SELECT {_GROUP_KEY} FROM x)" if exclude else ""
-        total = self._q(f"""
-            WITH {excluded} g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
-            SELECT count(*) FROM g WHERE 1 {keep}""", [*x_params, *params])[0][0]
+        # excluded keys go to a temporary table with a primary key, so each group is one lookup
+        x_cols = " AND ".join(f"x.{c} = {{t}}.{c}" for c in _GROUP_KEY.split(", "))
+        keep = (f"AND NOT EXISTS (SELECT 1 FROM temp.excluded_groups x WHERE {x_cols})" if exclude else "")
+        count_sql = f"""
+            WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
+            SELECT count(*) FROM g WHERE 1 {keep.format(t="g")}"""
         page = max(page, 1)
-        rows = self._q(f"""
-            WITH {excluded} matching AS (SELECT * FROM events {clause}),
+        rows_sql = f"""
+            WITH matching AS (SELECT * FROM events {clause}),
             ranked AS (
                 SELECT *, row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS rn,
                        count(*) OVER (PARTITION BY {_GROUP_KEY}) AS n,
@@ -193,9 +189,22 @@ class Store:
             SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
                    event_time AS last_seen, source_ips, action, id
             FROM ranked JOIN ips USING ({_GROUP_KEY})
-            WHERE rn = 1 {keep_ranked}
+            WHERE rn = 1 {keep.format(t="ranked")}
             ORDER BY {order_by}
-            LIMIT ? OFFSET ?""", [*x_params, *params, per_page, (page - 1) * per_page if offset is None else offset])
+            LIMIT ? OFFSET ?"""
+        rows_params = [*params, per_page, (page - 1) * per_page if offset is None else offset]
+        with self._lock:
+            if exclude:
+                self._db.execute(f"CREATE TEMP TABLE IF NOT EXISTS excluded_groups ({_GROUP_KEY}, "
+                                 f"PRIMARY KEY ({_GROUP_KEY})) WITHOUT ROWID")
+                self._db.execute("DELETE FROM temp.excluded_groups")
+                self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
+            try:
+                total = self._db.execute(count_sql, params).fetchone()[0]
+                rows = self._db.execute(rows_sql, rows_params).fetchall()
+            finally:
+                if exclude:
+                    self._db.execute("DELETE FROM temp.excluded_groups")
         return [EventGroup(*r) for r in rows], total
 
     def group_variants(self, f: EventFilter, limit: int,

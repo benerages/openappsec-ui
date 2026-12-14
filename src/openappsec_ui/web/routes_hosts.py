@@ -89,3 +89,9 @@ async def set_mode(request: Request, host: str = Form(""), mode: str = Form(""),
 @router.get("/_status")
 def status_fragment(request: Request) -> Response:
     return render(request, "_policy_status.html")
+
+
+@router.get("/_status/open-note")
+def open_note_fragment(request: Request) -> Response:
+    """The events page's note while the agent has not loaded the policy; polled like the header."""
+    return render(request, "_open_policy_note.html")

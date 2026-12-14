@@ -302,3 +302,17 @@ def test_groups_exclude(store):
     groups, total = store.query_groups(EventFilter(since=None, until=None), per_page=5, order="recent",
                                        exclude=[("a.example.com", "/b", "SQL Injection", "id")])
     assert total == 2 and [g.path for g in groups] == ["/c", "/a"]
+
+
+def test_excluded_groups_are_looked_up_by_key(store):
+    """Comparing every group with every excluded key took seconds for 2,000 keys."""
+    fill(store, gev("2026-12-13T10:00:00.000", path="/a"), gev("2026-12-13T11:00:00.000", path="/b"))
+    statements = []
+    store._db.set_trace_callback(statements.append)
+    store.query_groups(EventFilter(since=None, until=None), per_page=5, order="recent",
+                       exclude=[("a.example.com", "/b", "SQL Injection", "id")])
+    store._db.set_trace_callback(None)
+    selects = [s for s in statements if s.lstrip().upper().startswith(("WITH", "SELECT"))]
+    plans = [" ".join(r[3] for r in store._db.execute("EXPLAIN QUERY PLAN " + s)) for s in selects]
+    assert len(plans) == 2 and all("SEARCH x USING PRIMARY KEY" in p for p in plans), plans
+    assert all("temp.excluded_groups x" in s for s in selects)
