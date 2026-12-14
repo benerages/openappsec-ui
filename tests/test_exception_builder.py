@@ -243,3 +243,27 @@ def test_budget_bounds_total_matching(ev):
     # once the budget is spent nothing more is checked, so nothing is marked
     assert covering(ev, [_exc({"url": [r"^/search\.php$"]})], budget) == []
     assert covering(ev, [_exc({"url": [r"^/search\.php$"]})], MatchBudget(1)) == ["x"]
+
+
+def test_budget_expiring_mid_loop_stops_compiling(ev, monkeypatch):
+    from openappsec_ui import exception_builder
+    from openappsec_ui.exception_builder import MatchBudget
+
+    class TwoChecks(MatchBudget):
+        """Has time for two checks, then none."""
+
+        def __init__(self):
+            self.calls = 0
+
+        def remaining(self):
+            self.calls += 1
+            return 1.0 if self.calls <= 2 else 0.0
+
+    compiled = []
+    real = exception_builder._compiled.__wrapped__
+    monkeypatch.setattr(exception_builder, "_compiled", lambda p: compiled.append(p) or real(p))
+    patterns = [f"^/nope{i}$" for i in range(100)]
+    assert not matches(ev, _exc({"url": patterns}), TwoChecks())
+    assert len(compiled) <= 2
+    ips = [f"198.51.100.{i}" for i in range(100)] + ["192.0.2.7"]
+    assert not matches(ev, _exc({"sourceIp": ips}), TwoChecks())  # out of time before the matching one

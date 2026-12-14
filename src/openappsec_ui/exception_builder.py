@@ -151,13 +151,15 @@ def _compiled(pattern: str) -> regex.Pattern | None:
 
 
 def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> bool:
+    if budget.exhausted:
+        return False  # out of time: no compiling, no matching, the event stays unmarked
     if key == "sourceIp":
         try:
             return ipaddress.ip_address(value.strip()) in ipaddress.ip_network(pattern.strip(), strict=False)
         except ValueError:
             return pattern.strip() == value.strip()
     compiled = _compiled(pattern)
-    timeout = min(MATCH_TIMEOUT_SECONDS, budget.remaining())
+    timeout = min(MATCH_TIMEOUT_SECONDS, budget.remaining())  # compiling may have used time too
     if compiled is None or timeout <= 0:
         return False
     try:
