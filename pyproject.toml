@@ -16,6 +16,7 @@ dependencies = [
     "ruamel.yaml>=0.18",
     "httpx>=0.28",
     "python-multipart>=0.0.18",
+    "regex>=2024.11.6",
     "bcrypt>=4.2",
 ]
 

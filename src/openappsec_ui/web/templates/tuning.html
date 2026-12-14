@@ -4,7 +4,7 @@
 <h1>Tuning</h1>
 
 {% if overview_error %}<div class="note warn">Not every host could be checked. {{ overview_error }}</div>{% endif %}
-{% if not error %}
+{% if checked %}
 {% if pending %}
 <p class="muted">Hosts with open suggestions:</p>
 <ul class="overview">

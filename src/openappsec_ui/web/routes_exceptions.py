@@ -26,7 +26,29 @@ ACTION_LABELS = {
     "skip": "Skip all checks",
     "drop": "Drop",
 }
+ACTION_EFFECTS = {
+    "accept": "the request passes",
+    "suppressLog": "the request is still blocked, only no longer logged",
+    "skip": "the request is not checked",
+    "drop": "the request is dropped",
+}
 NEED_FIELD = "Select at least one field."
+
+
+def describe(exc: PolicyException) -> dict[str, str]:
+    """What an exception does and where it applies, for markers and warnings."""
+    if DEFAULT_HOST in exc.hosts:
+        scope = "the default rule, so every host"
+    else:
+        scope = ", ".join(exc.hosts) or "no rule"
+    label = ACTION_LABELS.get(exc.action, exc.action)
+    return {"name": exc.name, "action": exc.action, "label": label,
+            "effect": ACTION_EFFECTS.get(exc.action, ""), "scope": scope}
+
+
+def covering_details(event: Event, exceptions: list[PolicyException]) -> list[dict[str, str]]:
+    by_name = {e.name: e for e in exceptions}
+    return [describe(by_name[name]) for name in covering(event, exceptions)]
 EDIT_CONFLICT = ("The policy was changed in the meantime. This is the exception as it is now; "
                  "make your changes again.")
 EVENTS = "/events"
@@ -80,7 +102,7 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
     try:
         snapshot = policy_file(request).read()
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
-        existing = covering(event, snapshot.exceptions)
+        existing = covering_details(event, snapshot.exceptions)
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
         sha256, hosts, existing = "", [], []
         message = message or f"Policy file could not be read: {exc}"

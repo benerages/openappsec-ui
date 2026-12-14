@@ -5,7 +5,7 @@
 {% if text|length > limit %}<details class="clip"><summary title="Click to show or hide the whole path"><code class="short">{{ text[:limit] }}…</code><code class="full">{{ text }}</code></summary></details>{% else %}<code>{{ text }}</code>{% endif %}
 {%- endmacro %}
 {% macro exceptions_badge(names) -%}
-{% if names %}<span class="covered">{% for n in names %}<a href="/exceptions/edit?name={{ n|urlencode }}" title="Already matched by the exception {{ n }}">Exception{{ ' ' ~ loop.index if names|length > 1 }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+{% if names %}<span class="covered">{% for x in names %}<a href="/exceptions/edit?name={{ x.name|urlencode }}" title="Matched by the exception {{ x.name }} in the saved policy: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.">Exception{{ ' ' ~ loop.index if names|length > 1 }}{% if x.action != 'accept' %} ({{ x.label|lower }}){% endif %}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
 {%- endmacro %}
 <h1>Events</h1>
 

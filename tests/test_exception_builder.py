@@ -216,3 +216,12 @@ def test_matches_unknown_key_or_bad_regex_is_no_match(ev):
     assert not matches(ev, _exc({"url": ["/search.php"], "countryCode": ["CH"]}))
     assert not matches(ev, _exc({"url": ["^(/search"]}))
     assert not matches(ev, _exc({}))
+
+
+def test_matching_time_is_bounded(ev):
+    import time
+
+    slow = replace(ev, path="/" + "a" * 60 + "!")
+    started = time.monotonic()
+    assert not matches(slow, _exc({"url": ["^/(a|aa)+$"]}))
+    assert time.monotonic() - started < 2

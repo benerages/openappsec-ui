@@ -61,6 +61,7 @@ async def _page(request: Request, host: str, message: str = "", status_code: int
         "hosts": hosts,
         "counts": counts,
         "pending": [h for h in hosts if counts.get(h)],
+        "checked": bool(by_host),  # the overview stands on its own, also when the chosen host fails
         "policy_error": policy_error,
         "message": message,
         "error": error,

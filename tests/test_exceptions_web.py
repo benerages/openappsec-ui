@@ -442,3 +442,39 @@ def test_events_fold_long_paths(client, policy):
     add_event(client, path=long_path)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert '<details class="clip">' in html and long_path in html
+
+
+def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch):
+    import asyncio
+
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client)
+    _save(client, eid)
+    on_loop = []
+    real = routes_events.covering
+
+    def spy(*args):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(*args)
+
+    monkeypatch.setattr(routes_events, "covering", spy)
+    for view in ("", "&view=list"):
+        client.get(f"/events?from=2026-12-01&to=2026-12-31{view}")
+    assert on_loop and not any(on_loop)
+
+
+def test_marker_and_warning_name_action_and_scope(client, policy):
+    eid = add_event(client)
+    name = _save(client, eid)
+    text = policy.read_text().replace(f"    action: accept\n", "    action: suppressLog\n", 1)
+    policy.write_text(text)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "Exception (stop logging only)" in html
+    assert "the request is still blocked" in html
+    form = client.get(f"/exceptions/new?event={eid}").text
+    assert "Stop logging only" in form and "app.example.com" in form

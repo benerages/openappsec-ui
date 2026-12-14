@@ -293,3 +293,33 @@ def test_tuning_overview_survives_one_failing_host(client, policy):
     assert "/login.php" in html
     html = client.get("/tuning?host=intern.example.com").text
     assert "Tuning service unreachable" in html
+
+
+def test_tuning_overview_stays_when_selected_host_fails(client, policy):
+    def handler(request):
+        if "/intern.example.com/" in request.url.path:
+            raise httpx.ConnectError("refused")
+        if "/app.example.com/" in request.url.path and request.url.path.endswith("/tuning"):
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=intern.example.com").text
+    assert "Tuning service unreachable" in html
+    overview = html.split('<ul class="overview">')[1].split("</ul>")[0]
+    assert "app.example.com" in overview
+
+
+def test_tuning_overview_stays_when_selected_host_details_fail(client, policy):
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/statistics") and "/app.example.com/" in path:
+            raise httpx.ConnectError("refused")
+        if path.endswith("/tuning"):
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=app.example.com").text
+    assert "Tuning service unreachable" in html
+    assert '<ul class="overview">' in html

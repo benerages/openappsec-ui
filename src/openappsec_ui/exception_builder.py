@@ -11,6 +11,8 @@ from __future__ import annotations
 import functools
 import ipaddress
 import re
+
+import regex
 from collections.abc import Callable, Collection, Iterable
 from datetime import datetime
 
@@ -118,11 +120,16 @@ def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]
     return cleaned
 
 
+# Matching only marks events as covered, so it must stay cheap whatever a policy pattern
+# looks like: a pattern such as ^(a|aa)+$ against a crafted path backtracks for ages in re.
+MATCH_TIMEOUT_SECONDS = 0.05
+
+
 @functools.lru_cache(maxsize=512)
-def _compiled(pattern: str) -> re.Pattern | None:
+def _compiled(pattern: str) -> regex.Pattern | None:
     try:
-        return re.compile(pattern)
-    except re.error:
+        return regex.compile(pattern)
+    except (regex.error, ValueError):
         return None
 
 
@@ -133,7 +140,12 @@ def _value_matches(key: str, pattern: str, value: str) -> bool:
         except ValueError:
             return pattern.strip() == value.strip()
     compiled = _compiled(pattern)
-    return compiled is not None and compiled.fullmatch(value) is not None
+    if compiled is None:
+        return False
+    try:
+        return compiled.fullmatch(value, timeout=MATCH_TIMEOUT_SECONDS) is not None
+    except TimeoutError:
+        return False  # too costly to tell: show the event as open rather than covered
 
 
 def matches(e: Event, exc: PolicyException) -> bool:
