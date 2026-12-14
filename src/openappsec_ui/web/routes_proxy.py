@@ -41,19 +41,21 @@ def _host_from(host: str, upstream: str, cert: str, access: str, redirect_http: 
     return ProxyHost.from_form(host, upstream, cert, access, redirect_http == "1", websockets == "1", max_body)
 
 
-@router.get("/proxy-hosts")
-async def proxy_hosts_page(request: Request) -> Response:
+async def _list(request: Request, status_code: int = 200, **extra) -> Response:
     files = _files(request)
-    if files is None:
-        return await render_async(request, "proxy_hosts.html", {"enabled": False})
     hosts = await in_thread(files.list)
     ctx = await in_thread(_context, request)
-    labels = {a.key: a.label for a in ctx["accesses"]}
-    done = request.query_params.get("done", "")
     return await render_async(request, "proxy_hosts.html", {
-        "enabled": True, "hosts": hosts, "labels": labels, "done": DONE.get(done, ""),
-        "done_host": request.query_params.get("host", ""),
-    })
+        "enabled": True, "hosts": hosts, "labels": {a.key: a.label for a in ctx["accesses"]}, **extra,
+    }, status_code=status_code)
+
+
+@router.get("/proxy-hosts")
+async def proxy_hosts_page(request: Request) -> Response:
+    if _files(request) is None:
+        return await render_async(request, "proxy_hosts.html", {"enabled": False})
+    done = request.query_params.get("done", "")
+    return await _list(request, done=DONE.get(done, ""), done_host=request.query_params.get("host", ""))
 
 
 @router.get("/proxy-hosts/new")
@@ -96,14 +98,19 @@ async def _save(request: Request, h: ProxyHost, editing: bool) -> Response:
         return await _form(request, h, editing, errors, status_code=400)
     try:
         text = await in_thread(render, h, settings)
-        ok, output = await apply_change(files, request.app.state.reloader, h.host, text)
-    except (OSError, ValueError) as exc:
+        ok, output = await apply_change(files, request.app.state.reloader, h.host, text, new=not editing)
+    except ValueError as exc:
+        return await _form(request, h, editing, [f"Not saved: {exc}."], status_code=400)
+    except OSError as exc:
         return await _form(request, h, editing, [f"Not saved: {exc}"], status_code=500)
     if not ok:
         return await _form(request, h, editing,
                            ["nginx did not accept the change, so the configuration was not changed: the "
                             "previous version is back in place."], nginx_output=output, status_code=502)
     done = "saved" if editing else "added"
+    if "[warn]" in output:  # loaded, but nginx has something to say: show it instead of redirecting
+        return await _list(request, done=DONE[done], done_host=h.host,
+                           nginx_output="\n".join(line for line in output.splitlines() if "[warn]" in line))
     return RedirectResponse("/proxy-hosts?" + urlencode({"done": done, "host": h.host}), status_code=303)
 
 
@@ -134,12 +141,8 @@ async def delete(request: Request, host: str = Form(""), csrf: str | None = Form
     except OSError as exc:
         ok, output = False, str(exc)
     if not ok:
-        hosts = await in_thread(files.list)
-        ctx = await in_thread(_context, request)
-        return await render_async(request, "proxy_hosts.html", {
-            "enabled": True, "hosts": hosts, "labels": {a.key: a.label for a in ctx["accesses"]},
-            "error": f"{host} was not removed: nginx did not accept the change.", "nginx_output": output,
-        }, status_code=502)
+        return await _list(request, 502, error=f"{host} was not removed: nginx did not accept the change.",
+                           nginx_output=output)
     return RedirectResponse("/proxy-hosts?" + urlencode({"done": "removed", "host": host}), status_code=303)
 
 

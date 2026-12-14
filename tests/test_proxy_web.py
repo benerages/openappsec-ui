@@ -119,3 +119,9 @@ def test_watcher_not_running_message(pclient, conf):
     r = csrf_post(pclient, "/proxy-hosts", form())
     assert r.status_code == 502 and "reload watcher" in r.text
     assert not (conf / "app.example.com.conf").exists()
+
+
+def test_warnings_after_a_successful_apply_are_shown(pclient):
+    pclient.app.state.reloader = FakeReloader(True, 'nginx: [warn] "ssl_stapling" ignored, no OCSP responder URL\nok')
+    r = csrf_post(pclient, "/proxy-hosts", form())
+    assert r.status_code == 200 and "ssl_stapling" in html_unescape(r.text) and "Added and loaded" in r.text

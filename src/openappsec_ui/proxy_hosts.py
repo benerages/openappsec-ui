@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
 import ssl
 from dataclasses import asdict, dataclass, fields
 
-from jinja2 import TemplateError
 from jinja2.sandbox import SandboxedEnvironment
 
 from .config import Settings
+
+log = logging.getLogger(__name__)
 
 MARKER = "# openappsec-ui proxy host "
 NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the Proxy hosts page."
@@ -40,6 +42,8 @@ UPSTREAM_RE = re.compile(
 BODY_RE = re.compile(r"[0-9]{1,6}[kmgKMG]?")
 CERT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 SNIPPET_RE = re.compile(r"/[A-Za-z0-9._/-]+")
+# nginx ignores one of two server blocks with the same name; the UI's host must not be the ignored one
+CONFLICT_RE = re.compile(r"conflicting server name")
 
 PRIVATE_NETWORKS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1")
 
@@ -160,10 +164,15 @@ def access_choices(settings: Settings) -> list[Access]:
     """PROXY_ACCESS ("Label=/path/snippet.conf; ...") or the built-in private networks; Public last."""
     choices: list[Access] = []
     for item in settings.proxy_access.split(";"):
+        if not item.strip():
+            continue
         label, _sep, path = item.partition("=")
         label, path = label.strip(), path.strip()
-        if label and SNIPPET_RE.fullmatch(path):
-            choices.append(Access(_slug(label), label, f"include {path};"))
+        key = _slug(label)
+        if not label or not SNIPPET_RE.fullmatch(path) or key == "public" or key in {c.key for c in choices}:
+            log.warning("PROXY_ACCESS: ignored %r (Label=/absolute/path.conf, unique labels, not 'Public')", item)
+            continue
+        choices.append(Access(key, label, f"include {path};"))
     if not choices:
         lines = "\n".join([*(f"allow {net};" for net in PRIVATE_NETWORKS), "deny all;"])
         choices.append(Access("private", "Private networks", lines))
@@ -210,22 +219,28 @@ def render(h: ProxyHost, settings: Settings) -> str:
         else:
             source = BUILTIN_TEMPLATE
         body = env.from_string(source).render(**context)
-    except (OSError, TemplateError) as exc:
+    except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
         raise ValueError(f"the proxy host template could not be rendered: {exc}") from exc
     marker = MARKER + json.dumps(asdict(h), sort_keys=True)
     return f"{marker}\n{NOTE}\n{body.rstrip()}\n"
 
 
-def parse_host_file(text: str) -> ProxyHost | None:
+def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
+    """The settings on a file's marker line; None for a file the UI did not write, a marker of the
+    wrong shape, or (with `name`) one that names another host than its file."""
     first = text.split("\n", 1)[0]
     if not first.startswith(MARKER):
         return None
     try:
         data = json.loads(first[len(MARKER):])
-        known = {f.name for f in fields(ProxyHost)}
-        return ProxyHost(**{k: v for k, v in data.items() if k in known})
-    except (ValueError, TypeError):
+        h = ProxyHost(**{f.name: data[f.name] for f in fields(ProxyHost) if f.name in data})
+    except (ValueError, TypeError, AttributeError):
         return None
+    types_ok = all(isinstance(getattr(h, f), str) for f in ("host", "upstream", "cert", "access", "max_body")) \
+        and isinstance(h.redirect_http, bool) and isinstance(h.websockets, bool)
+    if not types_ok or (name is not None and h.host != name):
+        return None
+    return h
 
 
 class ProxyHostFiles:
@@ -252,7 +267,7 @@ class ProxyHostFiles:
 
     def get(self, host: str) -> ProxyHost | None:
         text = self.read_raw(host) if HOST_RE.fullmatch(host) else None
-        return parse_host_file(text) if text is not None else None
+        return parse_host_file(text, host) if text is not None else None
 
     def check_free(self, host: str) -> None:
         """For a new host: no file of that name, or one the UI wrote."""
@@ -304,7 +319,8 @@ class Reloader:
     def __init__(self, directory: str, timeout: float = 20.0, interval: float = 0.25) -> None:
         self.dir, self.timeout, self.interval = directory, timeout, interval
 
-    async def reload(self) -> tuple[bool, str]:
+    async def reload(self) -> tuple[bool | None, str]:
+        """(True, output) loaded, (False, output) refused by nginx, (None, message) no answer."""
         token = secrets.token_hex(16)
         request, result = os.path.join(self.dir, REQUEST_FILE), os.path.join(self.dir, RESULT_FILE)
         tmp = f"{request}.tmp"
@@ -324,7 +340,7 @@ class Reloader:
             os.remove(request)
         except FileNotFoundError:
             pass
-        return False, (f"No answer from the reload watcher in the nginx container within {self.timeout:g} seconds. "
+        return None, (f"No answer from the reload watcher in the nginx container within {self.timeout:g} seconds. "
                        "Check that contrib/nginx-reload-watcher.sh runs there and watches this directory.")
 
 
@@ -341,22 +357,49 @@ def _read_text(path: str) -> str:
         return ""
 
 
-async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | None) -> tuple[bool, str]:
+async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | None,
+                       new: bool = False) -> tuple[bool, str]:
     """Write (or with text None remove) a host's file and have nginx test and reload it. On a failed
-    test or without an answer the previous file is put back. Returns (ok, nginx output)."""
+    test, a conflicting server name, no answer or any error, the previous file is put back; if
+    nginx may have loaded the change, it is asked to reload the restored files. With `new`, the
+    host must not exist yet (checked under the lock). Returns (ok, nginx output)."""
     async with files.lock:
         old = await asyncio.to_thread(files.read_raw, host)
+        if new and old is not None:
+            raise ValueError(f"{host} already exists" if parse_host_file(old, host) else
+                             f"{host}.conf exists in the proxy host directory and was not written by openappsec-ui")
         map_written = await asyncio.to_thread(files.ensure_map) if text is not None else False
-        if text is None:
-            await asyncio.to_thread(files.remove, host)
-        else:
-            await asyncio.to_thread(files.write_raw, host, text)
-        ok, output = await reloader.reload()
-        if not ok:
+
+        async def restore() -> None:
             if old is None:
                 await asyncio.to_thread(files.remove, host)
             else:
                 await asyncio.to_thread(files.write_raw, host, old)
             if map_written:
                 await asyncio.to_thread(files.remove_map)
-        return ok, output
+
+        try:
+            if text is None:
+                await asyncio.to_thread(files.remove, host)
+            else:
+                await asyncio.to_thread(files.write_raw, host, text)
+            ok, output = await reloader.reload()
+        except BaseException:
+            await restore()
+            raise
+        conflict = bool(ok) and CONFLICT_RE.search(output) is not None  # loaded, but with a name clash
+        if conflict:
+            ok = False
+            output += ("\nopenappsec-ui: another server block uses the same host name, so nginx ignores one of "
+                       "them. The change was undone.")
+        if ok:
+            return True, output
+        await restore()
+        if ok is None or conflict:  # nginx may run the change: load the restored files
+            again, again_output = await reloader.reload()
+            if again is None:
+                output += ("\nopenappsec-ui: the previous files are back, but the watcher did not answer, so nginx "
+                           "may still run the changed configuration until its next reload.")
+            elif not again:
+                output += "\nopenappsec-ui: reloading the previous files failed too:\n" + again_output
+        return False, output

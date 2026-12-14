@@ -241,3 +241,103 @@ def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
         assert calls[:2] == ["-t", "-s reload"] and "test ok" in output
     else:
         assert calls[:1] == ["-t"] and "-s reload" not in calls and "[emerg] broken" in output
+
+
+# --- review fixes --------------------------------------------------------------------------------
+class RaisingReloader:
+    async def reload(self):
+        raise OSError("disk full")
+
+
+def test_new_file_is_rolled_back_when_asking_for_the_reload_fails(settings):
+    files = ProxyHostFiles(settings)
+    with pytest.raises(OSError):
+        asyncio.run(apply_change(files, RaisingReloader(), "app.example.com", render(host(), settings)))
+    assert os.listdir(settings.proxy_conf_dir) == []
+
+
+class SequenceReloader:
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), 0
+
+    async def reload(self):
+        self.calls += 1
+        return self.answers.pop(0)
+
+
+def test_after_no_answer_the_restored_config_is_reloaded_again(settings):
+    files = ProxyHostFiles(settings)
+    reloader = SequenceReloader((None, "no answer"), (True, "ok"))
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings)))
+    assert ok is False and reloader.calls == 2 and "no answer" in output
+    assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
+
+
+def test_without_any_answer_the_state_is_reported_as_unknown(settings):
+    files = ProxyHostFiles(settings)
+    reloader = SequenceReloader((None, "no answer"), (None, "no answer"))
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings)))
+    assert ok is False and "may still run" in output
+
+
+def test_conflicting_server_name_counts_as_a_failure(settings):
+    files = ProxyHostFiles(settings)
+    warn = 'nginx: [warn] conflicting server name "app.example.com" on 0.0.0.0:443, ignored\nnginx: test is successful'
+    reloader = SequenceReloader((True, warn), (True, "ok"))
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings)))
+    assert ok is False and "conflicting server name" in output and reloader.calls == 2
+    assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
+
+
+def test_new_host_checked_again_under_the_lock(settings):
+    files = ProxyHostFiles(settings)
+    Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
+    with pytest.raises(ValueError):
+        asyncio.run(apply_change(files, FakeReloader(), "app.example.com",
+                                 render(host(upstream="http://127.0.0.1:9"), settings), new=True))
+    assert "127.0.0.1:3000" in Path(settings.proxy_conf_dir, "app.example.com.conf").read_text()
+
+
+def test_template_errors_become_value_errors(settings, tmp_path):
+    for source in ("{{ 1/0 }}", "{{ host + 1 }}", "{% include 'x' %}"):
+        tpl = tmp_path / "t.j2"
+        tpl.write_text(source)
+        with pytest.raises(ValueError):
+            render(host(), replace(settings, proxy_template=str(tpl)))
+
+
+def test_marker_must_name_its_own_file(settings):
+    Path(settings.proxy_conf_dir, "a.example.com.conf").write_text(render(host(host="b.example.com"), settings))
+    files = ProxyHostFiles(settings)
+    assert files.list() == [] and files.get("a.example.com") is None and files.get("b.example.com") is None
+    bad = render(host(), settings).replace('"websockets": true', '"websockets": "yes"')
+    Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(bad)
+    assert files.get("app.example.com") is None
+
+
+def test_access_keys_are_unique_and_public_is_reserved(settings):
+    s = replace(settings, proxy_access="LAN only=/a.conf; lan-only=/b.conf; Public=/c.conf; Bad=relative.conf")
+    keys = [c.key for c in access_choices(s)]
+    assert keys == ["lan-only", "public"] and access_choices(s)[-1].lines == ""
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_does_not_follow_a_planted_symlink(settings, tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "nginx"
+    fake.write_text("#!/bin/sh\necho ok\nexit 0\n")
+    fake.chmod(0o755)
+    victim = tmp_path / "victim"
+    victim.write_text("secret")
+    victim.chmod(0o600)
+    os.symlink(victim, Path(settings.proxy_conf_dir, ".reload-result.tmp"))
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1"}
+    proc = subprocess.Popen(["sh", str(WATCHER), settings.proxy_conf_dir], env=env)
+    try:
+        ok, _out = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=10, interval=0.05).reload())
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    assert ok
+    assert victim.read_text() == "secret" and stat.S_IMODE(victim.stat().st_mode) == 0o600

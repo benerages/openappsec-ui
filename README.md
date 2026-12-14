@@ -200,7 +200,7 @@ The site of a request is the name of its log file; for events it is the requeste
 
 ### Proxy hosts
 
-The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory that belongs to the UI, plus `00-openappsec-ui.conf` with the websocket `map`. It never reads or changes files it did not write, so hosts you configured by hand stay as they are. The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container, and when the UI asks, it runs `nginx -t` and reloads only if the test passes. If the test fails, or no answer comes within 20 seconds, the UI puts the previous file back and shows nginx's message.
+The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory that belongs to the UI, plus `00-openappsec-ui.conf` with the websocket `map`. It never reads or changes files it did not write, so hosts you configured by hand stay as they are. The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container, and when the UI asks, it runs `nginx -t` and reloads only if the test passes. If the test fails, or no answer comes within 20 seconds, the UI puts the previous file back and shows nginx's message; if nginx may already have loaded the change (no answer, or a host name that another server block uses too), the UI asks for a reload of the restored files as well. Warnings from a successful test are shown after saving.
 
 1. Create the directory on the host, writable for the UI (UID 10001):
 
@@ -217,6 +217,8 @@ The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory th
          - /path/to/openappsec-ui/contrib/nginx-reload-watcher.sh:/usr/local/bin/nginx-reload-watcher.sh:ro
        command: ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/openappsec-ui & exec nginx -g 'daemon off;'"]
    ```
+
+   If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher treats the directory as untrusted: it does not follow links and writes its answer to a fresh file.
 
    ```nginx
    http {
@@ -238,9 +240,11 @@ The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory th
          - /path/to/letsencrypt:/certs:ro
    ```
 
-The UI reads only `fullchain.pem` (to list the names a certificate covers); the private keys stay unread. The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the dashboard counts the site), the access rule, the usual proxy headers and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
+The UI reads only `fullchain.pem` (to list the names a certificate covers); the private keys stay unread. The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the dashboard counts the site), the access rule, the usual proxy headers and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
 
-If your server blocks look different (own `listen` snippets, HTTP/3, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets` and `max_body`. Every value is checked against a strict pattern before it reaches the template, so it cannot add directives. New hosts are inspected by open-appsec's default rule; add a rule for them on the Hosts page if they need their own mode.
+If your server blocks look different (own `listen` snippets, HTTP/3, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets` and `max_body`. Every value from the form is checked against a strict pattern before it reaches the template, so it cannot add directives (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them). New hosts are inspected by open-appsec's default rule; add a rule for them on the Hosts page if they need their own mode.
+
+The UI serializes its changes within its process; run it with one worker (as the image does).
 
 ### Environment variables
 
