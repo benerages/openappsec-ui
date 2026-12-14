@@ -29,7 +29,8 @@ log-triggers:
       prevent-events: true
     extended-logging:
       url-path: true
-      url-query: true
+      # The query string can carry tokens or other secrets; the UI does not need it.
+      url-query: false
     log-destination:
       cloud: false
       stdout:
