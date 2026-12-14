@@ -76,3 +76,11 @@ def test_classify_text():
 def test_classify_json_non_object_text():
     assert classify_line("[1, 2]") == ("text", "", "")
     assert classify_line("42") == ("text", "", "")
+
+
+def test_parse_keeps_the_override():
+    import json
+
+    line = json.dumps({"eventAudience": "Security", "eventName": "Web Request",
+                       "eventData": {"waapOverride": "Ignore", "httpHostName": "a.example.com"}})
+    assert parse_line(line).override == "Ignore"

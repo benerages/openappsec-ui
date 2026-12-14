@@ -146,3 +146,33 @@ def test_missing_directory_is_reported(tmp_path):
     assert AccessLogFollower(settings, store, now=lambda: NOW).poll_once() is False
     assert "not readable" in store.get_state("traffic_status")
     store.close()
+
+
+def test_unreadable_file_is_reported(follower, logs):
+    log = logs / "a.example.com.access.log"
+    log.write_text(line())
+    log.chmod(0)
+    if os.access(log, os.R_OK):
+        pytest.skip("running as root")
+    follower.poll_once()
+    assert "a.example.com.access.log" in follower.store.get_state("traffic_status")
+    log.chmod(0o644)
+    follower.poll_once()
+    assert follower.store.get_state("traffic_status") == "reading"
+
+
+def test_no_access_logs_is_reported(follower, logs):
+    (logs / "access.log").write_text(line())
+    follower.poll_once()
+    assert "no <site>.access.log" in follower.store.get_state("traffic_status")
+
+
+def test_truncated_file_that_grew_again_starts_over(follower, logs):
+    log = logs / "a.example.com.access.log"
+    log.write_text(line(ip="192.0.2.1") + line(ip="192.0.2.1"))
+    follower.poll_once()
+    with log.open("r+") as fh:  # copytruncate, then more lines than before before the next poll
+        fh.truncate(0)
+        fh.write(line(ip="192.0.2.2") * 3)
+    follower.poll_once()
+    assert follower.store.traffic_totals(SINCE) == (5, 2)

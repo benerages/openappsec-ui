@@ -70,7 +70,7 @@
   {%- if exact.itype is not none %}{{ sep() }} attack type {{ exact.itype or '(none)' }}{% endif %}
   {%- if exact.asset is not none %}{{ sep() }} rule {{ exact.asset or '(none)' }}{% endif %}
   {%- if exact.site is not none %}{{ sep() }} site <code>{{ exact.site or '(none)' }}</code>{% endif %}.</span>
-  <a href="{{ clear_url }}">Show all paths</a>
+  <a href="{{ clear_url }}">Remove these filters</a>
   {% endif %}
 </div>
 

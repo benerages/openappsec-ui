@@ -225,7 +225,7 @@ def test_group_link_keeps_host_and_type(client):
 def test_narrowed_list_has_clear_link(client):
     html = client.get("/events?view=list&host=app.example.com&path=%2Fsearch&param=id&itype=SQL+Injection").text
     assert 'href="/events?view=list&amp;' in html
-    clear = html_unescape(re.search(r'<a href="([^"]*)">Show all paths</a>', html).group(1))
+    clear = html_unescape(re.search(r'<a href="([^"]*)">Remove these filters</a>', html).group(1))
     assert "path=" not in clear and "param=" not in clear and "itype=" not in clear
     assert "host=app.example.com" in clear and "view=list" in clear
 

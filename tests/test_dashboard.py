@@ -17,7 +17,7 @@ def event(site="app.example.com", ip="192.0.2.7", sev="Critical", action="Detect
     return Event(ref_id="r", event_time=t, host=rule or site, http_host=site, method="GET", path="/", query="",
                  source_ip=ip, incident_type="SQL Injection", severity=sev, action=action, confidence="High",
                  matched_location="", matched_parameter="", matched_sample="",
-                 raw=json.dumps({"eventData": {"waapOverride": override}}))
+                 raw=json.dumps({"eventData": {"waapOverride": override}}), override=override)
 
 
 def add(client, *events):
@@ -85,7 +85,7 @@ def test_banned_top_addresses(client, policy):
         transport=httpx.MockTransport(handler))
     add(client, event(), event(ip="192.0.2.8"))
     t = text(client.get("/dashboard").text)
-    assert "1 banned" in t
+    assert "1 of the top 2 banned" in t
 
 
 def test_chart_has_hover_titles_and_a_table(client, policy):
@@ -106,4 +106,27 @@ def test_buckets_follow_local_days_across_dst():
     assert len(bs.starts) == 31 and bs.of_hour["2027-03-28T00"] == bs.of_hour["2027-03-28T21"]
     assert bs.of_hour["2027-03-27T22"] != bs.of_hour["2027-03-27T23"]  # local midnight is 23:00 UTC in winter
     hours = buckets(now, "24h", "Europe/Zurich")
-    assert len(hours.starts) == 25
+    assert len(hours.starts) == 24 and hours.of_hour[now.strftime("%Y-%m-%dT%H")] == 23
+
+
+def test_the_repeated_hour_at_the_end_of_summer_time_gets_its_own_bar():
+    now = datetime(2027, 10, 31, 12, tzinfo=UTC)  # local 02:00 happens twice that night
+    bs = buckets(now, "24h", "Europe/Zurich")
+    assert bs.of_hour["2027-10-31T00"] != bs.of_hour["2027-10-31T01"]
+    assert len(bs.starts) == 24
+
+
+def test_attack_link_and_site_links_cover_the_dashboard_period(client, policy):
+    add(client, event())
+    html = html_unescape(client.get("/dashboard?range=30d").text)
+    since = (datetime.now(UTC) - timedelta(days=30)).date()
+    m = re.search(r'<a href="(/events\?view=list[^"]*)"><span class="v">', html)
+    assert m and "from=" in m.group(1)
+    assert "whole days" in html
+
+
+def test_site_mode_comes_from_the_rule_its_events_matched(client, policy):
+    add(client, event(site="www.example.com", rule="shop.example.com"))
+    html = client.get("/dashboard").text
+    row = re.search(r'<tr data-site="www.example.com">(.*?)</tr>', html, re.S).group(1)
+    assert "Detect + learn" in row and "default rule" not in row

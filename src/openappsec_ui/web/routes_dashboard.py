@@ -45,8 +45,8 @@ def buckets(now: datetime, range_key: str, tz: str) -> Buckets:
     of the range is mapped to its bucket, so days with a DST switch simply have 23 or 25 hours."""
     _label, length, unit = RANGES[range_key]
     zone = ZoneInfo(tz)
-    first = (now - length).astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     last = now.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+    first = last - length + timedelta(hours=1)  # 24 hours: 24 bars, the last one the current hour
     starts: list[datetime] = []
     keys: list[object] = []
     of_hour: dict[str, int] = {}
@@ -54,7 +54,7 @@ def buckets(now: datetime, range_key: str, tz: str) -> Buckets:
     while hour <= last:
         local = hour.astimezone(zone)
         if unit == "hour":
-            key: object = local
+            key: object = (local.replace(tzinfo=None), local.utcoffset())  # the repeated hour in autumn is its own
         elif unit == "6h":
             key = (local.date(), local.hour // 6)
         else:
@@ -155,6 +155,15 @@ def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str
     return chart
 
 
+def _mode(site: str, rule: str | None, modes: dict[str, str], default_mode: str) -> str:
+    """The mode of the rule the site's events matched; without events, of a rule named like the
+    site, else of the default rule."""
+    rule = rule or (site if site in modes else DEFAULT_HOST)
+    if rule == DEFAULT_HOST:
+        return f"{default_mode} (default rule)" if default_mode else "–"
+    return modes.get(rule, "–")
+
+
 def plural(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
@@ -219,7 +228,7 @@ async def dashboard(request: Request) -> Response:
         req = by_site.get(name, (0, 0, 0))
         sites.append({
             "name": name,
-            "mode": modes.get(name) or (f"{default_mode} (default rule)" if default_mode else "–"),
+            "mode": _mode(name, ev.rules.get(name), modes, default_mode),
             "requests": req[0], "events": counts.get("events", 0), "blocked": counts.get("blocked", 0),
             "detected": counts.get("detected", 0), "critical": counts.get("critical", 0),
             "high": counts.get("high", 0), "by_exception": counts.get("by_exception", 0),
@@ -239,7 +248,9 @@ async def dashboard(request: Request) -> Response:
         "requests": requests,
         "addresses": addresses,
         "totals": ev.totals,
-        "banned": sum(1 for b in bans.values() if b) if crowdsec.configured else None,
+        "banned": sum(1 for b in bans.values() if b) if bans else None,
+        "banned_of": len(bans),
+        "attacks_url": events_url(("view", "list")),
         "top_ips": [{"ip": ip, "count": c, "pct": round(100 * c / top_ip_max, 1), "banned": bans.get(ip),
                      "url": events_url(("view", "list"), ("ip", ip))} for ip, c in ev.top_ips],
         "top_sites": [{"name": s, "count": c, "pct": round(100 * c / top_site_max, 1),

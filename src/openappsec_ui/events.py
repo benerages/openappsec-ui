@@ -28,6 +28,7 @@ class Event:
     matched_parameter: str
     matched_sample: str
     raw: str
+    override: str = ""  # waapOverride: Accept or Ignore when an exception changed the verdict
 
 
 @dataclass
@@ -73,6 +74,7 @@ def parse_line(line: str) -> Event | PolicyLoaded | None:
         matched_parameter=_s(data.get("matchedParameter")),
         matched_sample=_s(data.get("matchedSample")),
         raw=line,
+        override=_s(data.get("waapOverride")),
     )
 
 

@@ -146,6 +146,7 @@ class DashboardEvents:
     top_ips: list[tuple[str, int]]
     top_sites: list[tuple[str, int]]
     sites: dict[str, dict[str, int]]
+    rules: dict[str, str]  # site -> the rule most of its events matched
 
 
 def _top(counts: dict[str, int], n: int = 5) -> list[tuple[str, int]]:
@@ -159,6 +160,14 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(_SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        columns = {r[1] for r in self._db.execute("PRAGMA table_info(events)")}
+        if "override" not in columns:  # added in 0.6: filled once from the stored lines
+            self._db.execute("ALTER TABLE events ADD COLUMN override TEXT NOT NULL DEFAULT ''")
+            self._db.execute("UPDATE events SET override = coalesce(json_extract(raw, '$.eventData.waapOverride'), '') "
+                             "WHERE json_valid(raw)")
 
     def close(self) -> None:
         with self._lock:
@@ -368,17 +377,18 @@ class Store:
         rows = self._q("""
             SELECT coalesce(nullif(http_host, ''), host) AS site, source_ip, substr(event_time, 1, 13) AS hour,
                    CASE WHEN severity IN ('Critical', 'High') THEN severity ELSE 'Other' END AS sev,
-                   action = 'Prevent' AS blocked,
-                   coalesce(json_extract(CASE WHEN json_valid(raw) THEN raw END, '$.eventData.waapOverride'), '')
-                       IN ('Accept', 'Ignore') AS by_exception,
+                   action = 'Prevent' AS blocked, override IN ('Accept', 'Ignore') AS by_exception, host,
                    count(*) AS n
             FROM events WHERE event_time >= ?
-            GROUP BY 1, 2, 3, 4, 5, 6""", (to_agent_ts(since),))
+            GROUP BY 1, 2, 3, 4, 5, 6, 7""", (to_agent_ts(since),))
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}
         ips: dict[str, int] = {}
         sites: dict[str, dict[str, int]] = {}
-        for site, ip, hour, sev, blocked, by_exception, n in rows:
+        rule_counts: dict[str, dict[str, int]] = {}
+        for site, ip, hour, sev, blocked, by_exception, rule, n in rows:
+            per_rule = rule_counts.setdefault(site, {})
+            per_rule[rule] = per_rule.get(rule, 0) + n
             kind = "blocked" if blocked else "by_exception" if by_exception else "detected"
             totals["events"] += n
             totals[kind] += n
@@ -391,8 +401,9 @@ class Store:
             if sev != "Other":
                 row[sev.lower()] += n
         totals["sites"], totals["ips"] = len(sites), len(ips)
+        rules = {site: _top(counts, 1)[0][0] for site, counts in rule_counts.items()}
         return DashboardEvents(totals, by_hour, _top(ips),
-                               _top({site: row["events"] for site, row in sites.items()}), sites)
+                               _top({site: row["events"] for site, row in sites.items()}), sites, rules)
 
     # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
     def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:

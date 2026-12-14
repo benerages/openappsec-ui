@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -16,6 +17,7 @@ log = logging.getLogger(__name__)
 
 CHUNK_BYTES = 4 * 1024 * 1024  # per file and poll, so a large first read does not block for long
 POLL_SECONDS = 15
+HEAD_BYTES = 256  # the start of a file, to notice one that was truncated and grew again
 
 LOG_SUFFIX = ".access.log"
 
@@ -46,7 +48,8 @@ def parse_access_line(line: str) -> tuple[str, datetime, int] | None:
 class AccessLogFollower:
     """Counts the lines of every `<site>.access.log` in NGINX_LOG_DIR into the traffic table.
     Per file the inode and the read position are kept in the state table; a new inode or a file
-    shorter than the position (rotation, truncation) is read again from the start."""
+    shorter than the position (rotation, truncation) is read again from the start, and so is a file
+    whose first bytes changed (truncated and grown past the old position between two polls)."""
 
     def __init__(self, settings: Settings, store: Store, now: Callable[[], datetime] | None = None) -> None:
         self.settings = settings
@@ -63,33 +66,45 @@ class AccessLogFollower:
             return False
         cutoff = self._now() - timedelta(days=self.settings.retention_days)
         more = False
+        problems, found = [], 0
         for name in names:
             site = site_of(name)
             if site is None:
                 continue
+            found += 1
             try:
                 more = self._read(os.path.join(directory, name), site, cutoff) or more
+            except FileNotFoundError:
+                continue  # removed since the listing; a new one is read at the next poll
             except OSError as exc:
                 log.warning("cannot read %s: %s", name, exc)
-        self.store.set_state("traffic_status", "reading")
+                problems.append(f"cannot read {name}: {exc.strerror or exc}")
+        if problems:
+            status = "; ".join(problems)
+        elif not found:
+            status = "no <site>.access.log files in the log directory"
+        else:
+            status = "reading"
+        self.store.set_state("traffic_status", status)
         return more
 
     def _read(self, path: str, site: str, cutoff: datetime) -> bool:
         key = f"accesslog:{os.path.basename(path)}"
         with open(path, "rb") as fh:
             st = os.fstat(fh.fileno())
-            inode, offset = _position(self.store.get_state(key))
-            if inode != st.st_ino or st.st_size < offset:
+            inode, offset, head = _position(self.store.get_state(key))
+            if inode != st.st_ino or st.st_size < offset or (offset and head and _head(fh, offset) != head):
                 offset = 0
             if st.st_size == offset:
                 return False
             fh.seek(offset)
             data = fh.read(CHUNK_BYTES)
-        end = data.rfind(b"\n") + 1
-        if end == 0:
-            if len(data) < CHUNK_BYTES:
-                return False  # a line still being written
-            end = len(data)  # one line longer than a chunk: skip it
+            end = data.rfind(b"\n") + 1
+            if end == 0:
+                if len(data) < CHUNK_BYTES:
+                    return False  # a line still being written
+                end = len(data)  # one line longer than a chunk: read on; its start is counted if it parses
+            new_head = _head(fh, offset + end)  # over the same bytes the next poll compares
         counts: dict[tuple[str, str, str], tuple[int, int, int]] = {}
         for text in data[:end].decode("utf-8", "replace").splitlines():
             parsed = parse_access_line(text)
@@ -99,7 +114,7 @@ class AccessLogFollower:
             bucket = (when.strftime("%Y-%m-%dT%H"), site, ip)
             n, n4, n5 = counts.get(bucket, (0, 0, 0))
             counts[bucket] = (n + 1, n4 + (400 <= status < 500), n5 + (status >= 500))
-        self.store.add_traffic(counts, {key: f"{st.st_ino}:{offset + end}"})
+        self.store.add_traffic(counts, {key: f"{st.st_ino}:{offset + end}:{new_head}"})
         return offset + end < st.st_size
 
     async def run(self) -> None:
@@ -112,9 +127,16 @@ class AccessLogFollower:
             await asyncio.sleep(0 if more else POLL_SECONDS)
 
 
-def _position(value: str | None) -> tuple[int, int]:
+def _head(fh, limit: int) -> str:
+    """Fingerprint of the first bytes of the file, at most up to `limit`."""
+    fh.seek(0)
+    return hashlib.sha256(fh.read(min(HEAD_BYTES, limit))).hexdigest()[:16]
+
+
+def _position(value: str | None) -> tuple[int, int, str]:
+    """inode, read position and fingerprint of the file start from the state value."""
+    parts = (value or "").split(":")
     try:
-        inode, offset = (value or "").split(":")
-        return int(inode), int(offset)
-    except ValueError:
-        return -1, 0
+        return int(parts[0]), int(parts[1]), parts[2] if len(parts) > 2 else ""
+    except (ValueError, IndexError):
+        return -1, 0, ""

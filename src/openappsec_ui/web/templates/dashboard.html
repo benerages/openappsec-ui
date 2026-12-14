@@ -45,9 +45,9 @@
   <section class="panel">
     <h2>Attacks</h2>
     <div class="kpi">
-      <div><a href="/events?view=list"><span class="v">{{ compact(totals.events) }}</span> <span class="l">{{ plural(totals.events, 'attack', 'attacks') }}</span></a></div>
+      <div><a href="{{ attacks_url }}"><span class="v">{{ compact(totals.events) }}</span> <span class="l">{{ plural(totals.events, 'attack', 'attacks') }}</span></a></div>
       <div><span class="v">{{ totals.sites }}</span> <span class="l">{{ plural(totals.sites, 'site attacked', 'sites attacked') }}</span></div>
-      <div><span class="v">{{ totals.ips }}</span> <span class="l">{{ plural(totals.ips, 'attacking address', 'attacking addresses') }}{% if banned is not none %} · {{ banned }} banned{% endif %}</span></div>
+      <div><span class="v">{{ totals.ips }}</span> <span class="l">{{ plural(totals.ips, 'attacking address', 'attacking addresses') }}{% if banned is not none %} · {{ banned }} of the top {{ banned_of }} banned{% endif %}</span></div>
     </div>
   </section>
   <section class="panel">
@@ -128,6 +128,7 @@
     </tbody>
   </table>
   </div>
+  <p class="muted">The links open the events page, which filters by whole days, so it can list a few more events than counted here.</p>
   {% else %}<p class="muted">No requests or attacks in this period.</p>{% endif %}
 </section>
 {% endblock %}

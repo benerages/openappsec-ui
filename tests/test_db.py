@@ -368,7 +368,8 @@ def dev(t, site="a.example.com", ip="192.0.2.7", sev="Critical", action="Detect"
     import json
 
     raw = json.dumps({"eventData": {"waapOverride": override}})
-    return replace(ev(host=rule or site, t=t, ip=ip, action=action, sev=sev), http_host=site, raw=raw)
+    return replace(ev(host=rule or site, t=t, ip=ip, action=action, sev=sev), http_host=site, raw=raw,
+                   override=override)
 
 
 def test_dashboard_events(store):
@@ -394,3 +395,27 @@ def test_dashboard_events(store):
 def test_dashboard_events_empty(store):
     d = store.dashboard_events(datetime(2026, 12, 14, tzinfo=UTC))
     assert d.totals["events"] == 0 and d.by_hour == {} and d.top_ips == [] and d.sites == {}
+
+
+
+def test_override_column_added_and_filled_for_old_databases(tmp_path):
+    import json
+
+    path = str(tmp_path / "old.db")
+    store = Store(path)
+    store.insert_event("t", "h", ev())
+    store._db.execute("UPDATE events SET raw = ?", (json.dumps({"eventData": {"waapOverride": "Accept"}}),))
+    store._db.execute("ALTER TABLE events DROP COLUMN override")
+    store.close()
+    store = Store(path)
+    assert store.get_events([1])[1].override == "Accept"
+    store.close()
+
+
+def test_dashboard_names_the_rule_of_each_site(store):
+    fill(store,
+         dev("2026-12-14T08:10:00.000", site="api.example.com", rule="*.example.com"),
+         dev("2026-12-14T08:20:00.000", site="api.example.com", rule="*.example.com"),
+         dev("2026-12-14T08:30:00.000", site="api.example.com", rule="Any"))
+    d = store.dashboard_events(datetime(2026, 12, 14, tzinfo=UTC))
+    assert d.rules == {"api.example.com": "*.example.com"}
