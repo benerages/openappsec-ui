@@ -36,7 +36,7 @@
     {% else %}
     <td class="muted">No data yet</td><td class="muted">–</td>
     {% endif %}
-    <td class="num"><a href="/events?host={{ r.host|urlencode }}">{% if r.events %}{{ r.events }} ({{ r.blocked }} blocked){% else %}0{% endif %}</a></td>
+    <td class="num"><a href="/events?view=list&amp;host={{ r.host|urlencode }}" title="Single events of this host">{% if r.events %}{{ r.events }} ({{ r.blocked }} blocked){% else %}0{% endif %}</a></td>
     <td class="num"><a href="/exceptions?host={{ r.host|urlencode }}">{{ r.exceptions }}</a></td>
   </tr>
   {% endfor %}

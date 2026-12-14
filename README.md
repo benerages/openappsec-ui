@@ -2,7 +2,7 @@
 
 Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.io/) (Docker, without the SaaS portal):
 
-- see security events: what was blocked, or what would have been blocked in detect mode, grouped by host, path, attack type and parameter
+- see security events: what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter, with a filter for the groups no exception covers yet and a link to each host's single events
 - create exceptions in `local_policy.yaml` straight from an event or a group, with a preview of the change, and edit them later; events an exception already matches are marked
 - switch the mode per host (prevent or detect, with or without learning, inactive)
 - review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
@@ -21,7 +21,16 @@ The UI is a single container (Python, FastAPI, SQLite).
 - **Tuning:** it talks to the `smartsync-tuning` service over HTTP.
 - **CrowdSec (optional):** with a bouncer key it shows whether an event's source address is banned.
 
-How the agent applies exceptions was tested and is described in [docs/agent-behavior.md](docs/agent-behavior.md).
+How the agent applies exceptions was tested and is described in [docs/agent-behavior.md](docs/agent-behavior.md). In short, an exception has one of four effects:
+
+| Effect | What the agent does with a matching request |
+|---|---|
+| Skip inspection (`skip`) | does not inspect the parameter named in the exception; the rest of the request is still inspected. Without a parameter condition, nothing in the request is inspected. |
+| Allow (`accept`) | lets the whole request through. With a parameter condition this also lets an attack in another parameter through, so the UI suggests Skip when you keep the event's parameter, and marks such Allow exceptions in the list. |
+| Stop logging only (`suppressLog`) | no longer logs it; whether it is blocked does not change. |
+| Drop (`drop`) | always blocks it, harmless requests too. |
+
+Several values in one field match if any of them matches; all filled-in fields must match.
 
 ## Requirements
 
