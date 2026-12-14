@@ -34,7 +34,9 @@ blocked (`403`, event `securityAction: Prevent`). The event reports
 | `protectionName` | `SQL Injection` (the event's `waapIncidentType`) | blocked |
 | `url` + `paramName` | `/search` + `id` | allowed |
 | `url` + `paramName` | `/search` + `zzz` | blocked |
-| `url` on the default rule | `/search` | allowed |
+| `url` on the default rule, request to a host without its own rule | `/search` | allowed |
+| `url` on the default rule, request to a host with its own rule | `/search` | allowed |
+| `url` on the `app.example.com` rule, request to another host | `/search` | blocked |
 
 "Allowed" means `200`, and the events carry `securityAction: Detect` and
 `waapOverride: Accept`, so accepted requests are still logged.
@@ -57,8 +59,10 @@ no event for it.
 - `protectionName` is not applied to web application (WAAP) events; in the
   agent source it is used by the IPS signatures. The UI does not offer it.
 - Several keys in one exception must all match (AND).
-- An exception on the default rule (`Any`) applies to hosts without their own
-  rule.
+- An exception on a host's rule applies only to that host. An exception on the
+  default rule (`Any`) applies to every host, including hosts with their own
+  rule. To limit it to one host, keep the `hostName` condition (the UI
+  preselects it).
 - `suppressLog` does not unblock a request; it only stops the logging. The UI
   labels it "Stop logging only".
 - The first requests after the agent starts may pass while the WAF warms up.

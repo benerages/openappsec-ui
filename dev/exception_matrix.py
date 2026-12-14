@@ -63,10 +63,10 @@ def apply(exc_yaml, ref_host="app.example.com"):
     time.sleep(3)
     return True
 
-def run(label, exc_yaml, ref_host="app.example.com"):
+def run(label, exc_yaml, ref_host="app.example.com", req_host="app.example.com"):
     ok = apply(exc_yaml, ref_host)
     n = len(web_events())
-    codes = [request() for _ in range(2)]
+    codes = [request(req_host) for _ in range(2)]
     time.sleep(4)
     evs = web_events()[n:]
     acts = sorted({(e["eventData"].get("securityAction"), e["eventData"].get("waapOverride")) for e in evs})
@@ -93,18 +93,39 @@ cases = [
  ("url exact + paramName exact (AND?)", "    action: accept\n    url:\n      - /search\n    paramName:\n      - id\n"),
  ("url exact + paramName mismatch (AND?)", "    action: accept\n    url:\n      - /search\n    paramName:\n      - zzz\n"),
  ("suppressLog url exact", "    action: suppressLog\n    url:\n      - /search\n"),
- ("default rule (Any) url exact", "    action: accept\n    url:\n      - /search\n", "Any"),
+ ("baseline unmatched host (no exception)", None, "app.example.com", "shop.example.com"),
+ ("default rule (Any) url exact, unmatched host", "    action: accept\n    url:\n      - /search\n", "Any", "shop.example.com"),
+ ("default rule (Any) url exact, host with own rule", "    action: accept\n    url:\n      - /search\n", "Any", "app.example.com"),
+ ("app.example.com rule url exact, other host", "    action: accept\n    url:\n      - /search\n", "app.example.com", "shop.example.com"),
 ]
+
+def source_ip():
+    """Source IP the agent reports for our requests; sends one attack if no event exists yet."""
+    events = web_events()
+    if not events:
+        n = len(events)
+        request()
+        t0 = time.time()
+        while len(events) <= n:
+            if time.time() - t0 > 30:
+                sys.exit("no security event arrived; is the dev stack running in prevent-learn mode?")
+            time.sleep(2)
+            events = web_events()
+    return events[-1]["eventData"]["sourceIP"]
+
 src = None
-for case in cases:
-    label, exc = case[0], case[1]
-    ref = case[2] if len(case) > 2 else "app.example.com"
-    if exc and "SRCIP" in exc or exc and "SRCNET" in exc:
-        if src is None:
-            src = web_events()[-1]["eventData"]["sourceIP"]
-        net = ".".join(src.split(".")[:2]) + ".0.0/16"
-        exc = exc.replace("SRCIP", src).replace("SRCNET", net)
-    if len(sys.argv) > 1 and sys.argv[1] not in label:
-        continue
-    run(label, exc, ref)
-apply(None)
+try:
+    for case in cases:
+        label, exc = case[0], case[1]
+        ref = case[2] if len(case) > 2 else "app.example.com"
+        req = case[3] if len(case) > 3 else "app.example.com"
+        if len(sys.argv) > 1 and sys.argv[1] not in label:
+            continue
+        if exc and ("SRCIP" in exc or "SRCNET" in exc):
+            if src is None:
+                src = source_ip()
+            net = ".".join(src.split(".")[:2]) + ".0.0/16"
+            exc = exc.replace("SRCIP", src).replace("SRCNET", net)
+        run(label, exc, ref, req)
+finally:
+    apply(None)
