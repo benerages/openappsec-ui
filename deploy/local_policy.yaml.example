@@ -1,0 +1,42 @@
+# Starting policy: detect-learn reports attacks without blocking them. Switch a host to
+# prevent-learn on the Hosts page once its events look right.
+# Copy to appsec/localconfig/local_policy.yaml before the first start.
+
+policies:
+  default:
+    mode: detect-learn
+    practices: [webapp-default-practice]
+    triggers: [appsec-default-log-trigger]
+    custom-response: appsec-default-web-user-response
+  specific-rules:
+    - host: "app.example.com"
+      mode: detect-learn
+      practices: [webapp-default-practice]
+      triggers: [appsec-default-log-trigger]
+      custom-response: appsec-default-web-user-response
+
+practices:
+  - name: webapp-default-practice
+    web-attacks:
+      minimum-confidence: high
+      override-mode: as-top-level
+
+log-triggers:
+  - name: appsec-default-log-trigger
+    appsec-logging:
+      all-web-requests: false
+      detect-events: true
+      prevent-events: true
+    extended-logging:
+      url-path: true
+      # The query string can carry tokens or other secrets; the UI does not need it.
+      url-query: false
+    log-destination:
+      cloud: false
+      stdout:
+        format: json
+
+custom-responses:
+  - name: appsec-default-web-user-response
+    mode: response-code-only
+    http-response-code: 403

@@ -251,3 +251,185 @@ def test_decide_unknown_suggestion(client, policy):
     with_tuning(client, lambda r: httpx.Response(200, json=envelope([suggestion("a")])))
     r = csrf_post(client, "/tuning/decide", {"host": "app.example.com", "id": "zzz", "decision": "benign"})
     assert r.status_code == 404
+
+
+def test_tuning_overview_lists_hosts_with_open_suggestions(client, policy):
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        if path.endswith("/review"):
+            return httpx.Response(200, json=envelope([]))
+        if "/shop.example.com/" in path:
+            return httpx.Response(200, json=envelope([suggestion("a"), suggestion("b", title="/cart")]))
+        return httpx.Response(200, json=envelope([]))
+
+    with_tuning(client, handler)
+    html = client.get("/tuning").text
+    overview = html.split('<ul class="overview">')[1].split("</ul>")[0]
+    assert "shop.example.com" in overview and '<span class="count">2</span>' in overview
+    assert "app.example.com" not in overview
+    # without a chosen host, the page opens the first host with open suggestions
+    assert '<option value="shop.example.com" selected>shop.example.com (2 open)</option>' in html
+    assert "/cart" in html
+
+
+def test_tuning_overview_none_open(client, policy):
+    with_tuning(client, lambda r: httpx.Response(404))
+    assert "No open suggestions on any host." in client.get("/tuning").text
+
+
+def test_tuning_overview_survives_one_failing_host(client, policy):
+    def handler(request):
+        if "/intern.example.com/" in request.url.path:
+            raise httpx.ConnectError("refused")
+        if request.url.path.endswith("/tuning"):
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=app.example.com").text
+    assert "Not every host could be checked." in html
+    assert "/login.php" in html
+    html = client.get("/tuning?host=intern.example.com").text
+    assert "Tuning service unreachable" in html
+
+
+def test_tuning_overview_stays_when_selected_host_fails(client, policy):
+    def handler(request):
+        if "/intern.example.com/" in request.url.path:
+            raise httpx.ConnectError("refused")
+        if "/app.example.com/" in request.url.path and request.url.path.endswith("/tuning"):
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=intern.example.com").text
+    assert "Tuning service unreachable" in html
+    overview = html.split('<ul class="overview">')[1].split("</ul>")[0]
+    assert "app.example.com" in overview
+
+
+def test_tuning_overview_stays_when_selected_host_details_fail(client, policy):
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/statistics") and "/app.example.com/" in path:
+            raise httpx.ConnectError("refused")
+        if path.endswith("/tuning"):
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=app.example.com").text
+    assert "Tuning service unreachable" in html
+    assert '<ul class="overview">' in html
+
+
+def test_tuning_empty_overview_says_not_every_host_checked(client, policy):
+    def handler(request):
+        if "/intern.example.com/" in request.url.path:
+            raise httpx.ConnectError("refused")
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=intern.example.com").text
+    assert "Tuning service unreachable" in html
+    assert "No open suggestions on any host that could be checked." in html
+
+
+def slow_shop(delay):
+    """Suggestions for every host; shop.example.com answers only after `delay` seconds."""
+    async def handler(request):
+        path = request.url.path
+        if "/shop.example.com/" in path:
+            await asyncio.sleep(delay)
+        if path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        if path.endswith("/tuning"):
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+    return handler
+
+
+def test_slow_host_does_not_delay_selected_host(client, policy, monkeypatch):
+    import time
+
+    from openappsec_ui.web import routes_tuning
+
+    monkeypatch.setattr(routes_tuning, "OVERVIEW_SECONDS", 0.3)
+    with_tuning(client, slow_shop(3))
+    started = time.monotonic()
+    html = client.get("/tuning?host=app.example.com").text
+    assert time.monotonic() - started < 2
+    assert "/login.php" in html and "Kindergarten" in html
+    assert "Not every host could be checked." in html
+
+
+def test_overview_wait_is_bounded_without_selected_host(client, policy, monkeypatch):
+    import time
+
+    from openappsec_ui.web import routes_tuning
+
+    monkeypatch.setattr(routes_tuning, "OVERVIEW_SECONDS", 0.3)
+    with_tuning(client, slow_shop(3))
+    started = time.monotonic()
+    html = client.get("/tuning").text
+    assert time.monotonic() - started < 2
+    assert "Not every host could be checked." in html
+    assert "/login.php" in html
+
+
+def test_selected_host_keeps_suggestions_when_details_fail(client, policy):
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/statistics") and "/app.example.com/" in path:
+            raise httpx.ConnectError("refused")
+        if path.endswith("/tuning") and "/app.example.com/" in path:
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=app.example.com").text
+    assert "Tuning service unreachable" in html
+    assert "/login.php" in html
+    overview = html.split('<ul class="overview">')[1].split("</ul>")[0]
+    assert "app.example.com" in overview
+
+
+def test_overview_suggestions_are_not_fetched_twice(client, policy):
+    asked = []
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/tuning"):
+            asked.append(path)
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        if path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning").text
+    assert "/login.php" in html
+    assert len(asked) == len(set(asked))
+
+
+def test_overview_limits_parallel_requests(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_tuning
+
+    monkeypatch.setattr(routes_tuning, "OVERVIEW_PARALLEL", 2)
+    running, peak = 0, 0
+
+    async def handler(request):
+        nonlocal running, peak
+        if request.url.path.endswith("/tuning"):
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(0.05)
+            running -= 1
+            return httpx.Response(200, json=envelope([]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    assert client.get("/tuning").status_code == 200
+    assert 1 <= peak <= 2

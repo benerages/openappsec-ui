@@ -3,10 +3,22 @@
 {% block content %}
 <h1>Tuning</h1>
 
+{% if overview_error %}<div class="note warn">Not every host could be checked. {{ overview_error }}</div>{% endif %}
+{% if checked %}
+{% if pending %}
+<p class="muted">Hosts with open suggestions:</p>
+<ul class="overview">
+  {% for h in pending %}<li><a href="/tuning?host={{ h|urlencode }}"{% if h == host %} aria-current="page"{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}<span class="count">{{ counts[h] }}</span></a></li>{% endfor %}
+</ul>
+{% else %}
+<p class="muted">No open suggestions on any host{{ ' that could be checked' if partial }}.</p>
+{% endif %}
+{% endif %}
+
 <form class="row" method="get" action="/tuning">
   <label>Host
     <select name="host">
-      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}</option>{% endfor %}
+      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}{% if counts.get(h) %} ({{ counts[h] }} open){% endif %}</option>{% endfor %}
     </select>
   </label>
   <button type="submit" class="quiet">Show</button>
@@ -15,10 +27,9 @@
 {% if policy_error %}<div class="note warn">{{ policy_error }}</div>{% endif %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
-{% if error %}
-<div class="note error" role="alert">{{ error }}</div>
-{% else %}
+{% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 
+{% if not error %}
 <h2>Learning status</h2>
 {% if stats %}
 <table>
@@ -33,7 +44,9 @@
 {% else %}
 <p class="muted">No learning data yet for this host.</p>
 {% endif %}
+{% endif %}
 
+{% if suggestions_known %}
 <h2>Open suggestions</h2>
 {% if suggestions %}
 <table>
@@ -63,7 +76,9 @@
 {% else %}
 <p class="muted">No suggestions yet. The tuning service evaluates traffic once a day.</p>
 {% endif %}
+{% endif %}
 
+{% if not error %}
 <h2>Decisions made</h2>
 {% if reviewed %}
 <table>

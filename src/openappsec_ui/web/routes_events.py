@@ -12,9 +12,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from ..db import EventFilter
+from ..exception_builder import MatchBudget
+from ..policy import PolicyException
 from ..timefmt import parse_agent_time
-from .common import in_thread, policy_hosts, render, render_async
-from .routes_exceptions import back_param, safe_back
+from .common import in_thread, policy_exceptions, policy_hosts, render, render_async
+from .routes_exceptions import back_param, covering_details, safe_back
 
 router = APIRouter()
 
@@ -120,12 +122,23 @@ async def events_page(request: Request, page: int = 1) -> Response:
                     ("param", g.matched_parameter), ("itype", g.incident_type)])
 
     hosts, _err = await in_thread(policy_hosts, request)
+    exceptions, policy_unread = await in_thread(policy_exceptions, request)
+    if groups:
+        latest = await in_thread(store.get_events, [g.latest_id for g in groups])
+        checked = [latest[g.latest_id] for g in groups if g.latest_id in latest]
+    else:
+        checked = events
+    # policy patterns run against logged request data: keep that work off the event loop
+    covered, match_incomplete = ({}, False) if exceptions is None else await in_thread(_covered, checked, exceptions)
     back = safe_back(f"/events?{request.url.query}")
     return await render_async(request, "events.html", {
         "back_q": back_param(back),
         "saved": q.get("saved", ""),
         "events": events,
         "groups": groups,
+        "covered": covered,
+        "match_incomplete": match_incomplete,
+        "policy_unread": policy_unread,
         "view": view,
         "exact": exact,
         "group_url": group_url,
@@ -145,6 +158,18 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "bans": bans,
         "action_label": action_label,
     })
+
+
+def _covered(events, exceptions: list[PolicyException]) -> tuple[dict[int, list[dict[str, str]]], bool]:
+    """Event id -> the exceptions that match it, with action and scope; and whether some
+    match could not be decided (a pattern took too long, or the page's budget ran out)."""
+    budget = MatchBudget()
+    covered = {}
+    for e in events:
+        if budget.exhausted:
+            break
+        covered[e.id] = covering_details(e, exceptions, budget)
+    return covered, budget.incomplete
 
 
 @router.get("/events/{event_id}")

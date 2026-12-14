@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from ..csrf import csrf_token, set_csrf_cookie
-from ..policy import DEFAULT_HOST, PolicyFile
+from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
 from ..timefmt import fmt_agent_time, parse_agent_time
 
 T = TypeVar("T")
@@ -102,3 +102,11 @@ def policy_hosts(request: Request) -> tuple[list[str], str]:
     except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
         return [DEFAULT_HOST], f"Policy file could not be read: {exc}"
     return hosts or [DEFAULT_HOST], ""
+
+
+def policy_exceptions(request: Request) -> tuple[list[PolicyException] | None, str]:
+    """The policy's exceptions, or None and the reason if the file cannot be read."""
+    try:
+        return policy_file(request).read().exceptions, ""
+    except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
+        return None, str(exc)

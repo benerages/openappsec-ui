@@ -14,6 +14,9 @@ from .common import in_thread, policy_hosts, render_async
 
 router = APIRouter()
 
+OVERVIEW_SECONDS = 5.0  # the overview waits this long for all hosts together
+OVERVIEW_PARALLEL = 4  # suggestion requests at a time, so a long host list does not flood the service
+
 DECISION_LABELS = {"benign": "Benign", "malicious": "Malicious", "dismiss": "Dismiss", "undecided": "Undecided"}
 
 
@@ -24,23 +27,97 @@ async def _pick_host(request: Request, host: str) -> tuple[str, list[str], str]:
     return host, hosts, policy_error
 
 
-async def _page(request: Request, host: str, message: str = "", status_code: int = 200) -> Response:
-    host, hosts, policy_error = await _pick_host(request, host)
-    tuning = request.app.state.tuning
-    stats, open_items, reviewed, error = None, [], [], ""
+async def _open_by_host(tuning, hosts: list[str]) -> tuple[dict[str, list[dict]], str]:
+    """Open suggestions of every host, at most OVERVIEW_PARALLEL requests at a time and
+    waited for at most OVERVIEW_SECONDS; hosts without a usable answer are left out, with
+    the first error. Requests still running are cancelled however the page ends."""
+    if not hosts:
+        return {}, ""
+    limit = asyncio.Semaphore(OVERVIEW_PARALLEL)
+
+    async def ask(host: str) -> list[dict]:
+        async with limit:
+            return await tuning.suggestions(host)
+
+    tasks = [asyncio.ensure_future(ask(h)) for h in hosts]
     try:
-        stats, open_items, reviewed = await asyncio.gather(
-            tuning.stats(host), tuning.suggestions(host), tuning.reviewed(host))
-    except TuningUnavailable as exc:
-        error = f"Tuning service unreachable: {exc}"
+        _done, pending = await asyncio.wait(tasks, timeout=OVERVIEW_SECONDS)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    by_host, error = {}, ""
+    for host, task in zip(hosts, tasks, strict=True):
+        if task in pending:
+            error = error or f"No answer within {OVERVIEW_SECONDS:g} s."
+            continue
+        exc = task.exception()
+        if isinstance(exc, TuningUnavailable):
+            error = error or f"Tuning service unreachable: {exc}"
+        elif exc is not None:
+            raise exc
+        else:
+            by_host[host] = task.result()
+    return by_host, error
+
+
+async def _details(tuning, host: str, open_items: list[dict] | None = None,
+                   ) -> tuple[list[dict] | None, dict | None, list[dict], str]:
+    """Open suggestions (fetched unless given; None if unavailable), statistics, reviewed
+    suggestions and the first error. What did arrive is kept when another part fails."""
+    asks = [tuning.stats(host), tuning.reviewed(host)]
+    if open_items is None:
+        asks.append(tuning.suggestions(host))
+    results = await asyncio.gather(*asks, return_exceptions=True)
+    error = ""
+    for result in results:
+        if isinstance(result, TuningUnavailable):
+            error = error or f"Tuning service unreachable: {result}"
+        elif isinstance(result, BaseException):
+            raise result
+    stats, reviewed = (r if not isinstance(r, BaseException) else None for r in results[:2])
+    if len(results) == 3:
+        open_items = None if isinstance(results[2], BaseException) else results[2]
+    return open_items, stats, reviewed or [], error
+
+
+async def _page(request: Request, host: str, message: str = "", status_code: int = 200) -> Response:
+    hosts, policy_error = await in_thread(policy_hosts, request)
+    tuning = request.app.state.tuning
+    stats, open_items, reviewed, error = None, None, [], ""
+    if host in hosts:
+        # the chosen host is asked on its own, so a slow other host does not hold it up
+        (by_host, overview_error), (open_items, stats, reviewed, error) = await asyncio.gather(
+            _open_by_host(tuning, [h for h in hosts if h != host]), _details(tuning, host))
+        if open_items is not None:
+            by_host[host] = open_items
+        partial = bool(overview_error) or open_items is None
+    else:
+        by_host, overview_error = await _open_by_host(tuning, hosts)
+        partial = bool(overview_error)  # some host could not be checked
+        # no host chosen: start with the first one that has open suggestions
+        host = (next((h for h in hosts if by_host.get(h)), None)
+                or next((h for h in hosts if h != "Any"), hosts[0]))
+        if host not in by_host:
+            error, overview_error = overview_error, ""
+        else:
+            open_items, stats, reviewed, error = await _details(tuning, host, by_host[host])
+    counts = {h: len(items) for h, items in by_host.items()}
     return await render_async(request, "tuning.html", {
         "host": host,
         "hosts": hosts,
+        "counts": counts,
+        "pending": [h for h in hosts if counts.get(h)],
+        "checked": bool(by_host),
+        "partial": partial,  # the overview stands on its own, also when the chosen host fails
         "policy_error": policy_error,
         "message": message,
         "error": error,
+        "overview_error": overview_error,
         "stats": stats,
-        "suggestions": open_items,
+        "suggestions": open_items or [],
+        "suggestions_known": open_items is not None,
         "reviewed": reviewed,
         "labels": DECISION_LABELS,
         "decisions": DECISIONS,

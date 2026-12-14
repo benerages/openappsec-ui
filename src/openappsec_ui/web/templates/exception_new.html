@@ -7,6 +7,12 @@
 {{ 'the default rule (all hosts without their own rule)' if target == 'Any' else 'the rule for ' ~ target }}.</p>
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
+{% if existing %}<div class="note warn" role="status">This event already matches an exception in the saved policy:
+<ul>
+{% for x in existing %}<li><a href="/exceptions/edit?name={{ x.name|urlencode }}"><code>{{ x.name }}</code></a>: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.</li>{% endfor %}
+</ul>
+Edit that exception instead of adding another, unless you need a different one. An exception on the default rule applies to every host, so a change there affects them all. If the policy was saved a moment ago, the agent may not have loaded it yet (see the status in the top bar).</div>{% endif %}
+{% if match_incomplete %}<div class="note warn" role="status">Not every exception in the policy was checked against this event: a pattern takes too long to match. The event may already be covered by one that is not listed here.</div>{% endif %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
 <form method="post" action="/exceptions" id="exception-form">

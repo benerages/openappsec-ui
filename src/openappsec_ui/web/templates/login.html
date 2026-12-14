@@ -7,21 +7,26 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<main class="alone signin">
-  <h1>Sign in to open-appsec</h1>
-  {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
-  <form method="post" action="/login">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="next" value="{{ next }}">
-    <label for="username">User name
-      <input id="username" name="username" type="text" value="{{ username }}" autocomplete="username"
-             autocapitalize="none" spellcheck="false" required{% if not username %} autofocus{% endif %}>
-    </label>
-    <label for="password">Password
-      <input id="password" name="password" type="password" autocomplete="current-password" required{% if username %} autofocus{% endif %}>
-    </label>
-    <button type="submit">Sign in</button>
-  </form>
+<main class="signin">
+  <div class="signin-card">
+    <p class="brand">open-appsec</p>
+    <div class="body">
+      <h1>Sign in</h1>
+      {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+      <form method="post" action="/login">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <label for="username">User name
+          <input id="username" name="username" type="text" value="{{ username }}" autocomplete="username"
+                 autocapitalize="none" spellcheck="false" required{% if not username %} autofocus{% endif %}>
+        </label>
+        <label for="password">Password
+          <input id="password" name="password" type="password" autocomplete="current-password" required{% if username %} autofocus{% endif %}>
+        </label>
+        <button type="submit">Sign in</button>
+      </form>
+    </div>
+  </div>
 </main>
 </body>
 </html>

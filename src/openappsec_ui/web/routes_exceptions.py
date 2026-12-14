@@ -12,7 +12,14 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
 from ..events import Event
-from ..exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, validate_conditions
+from ..exception_builder import (
+    FIELDS,
+    OFFERED_ACTIONS,
+    MatchBudget,
+    build_exception,
+    covering,
+    validate_conditions,
+)
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
 from .routes_hosts import CONFLICT, mark_written, write_error
@@ -26,7 +33,30 @@ ACTION_LABELS = {
     "skip": "Skip all checks",
     "drop": "Drop",
 }
+ACTION_EFFECTS = {
+    "accept": "the request passes",
+    "suppressLog": "the request is no longer logged; whether the request is blocked does not change",
+    "skip": "the request is not checked",
+    "drop": "the request is dropped",
+}
 NEED_FIELD = "Select at least one field."
+
+
+def describe(exc: PolicyException) -> dict[str, str]:
+    """What an exception does and where it applies, for markers and warnings."""
+    if DEFAULT_HOST in exc.hosts:
+        scope = "the default rule, so every host"
+    else:
+        scope = ", ".join(exc.hosts) or "no rule"
+    label = ACTION_LABELS.get(exc.action, exc.action)
+    return {"name": exc.name, "action": exc.action, "label": label,
+            "effect": ACTION_EFFECTS.get(exc.action, ""), "scope": scope}
+
+
+def covering_details(event: Event, exceptions: list[PolicyException],
+                     budget: MatchBudget | None = None) -> list[dict[str, str]]:
+    by_name = {e.name: e for e in exceptions}
+    return [describe(by_name[name]) for name in covering(event, exceptions, budget)]
 EDIT_CONFLICT = ("The policy was changed in the meantime. This is the exception as it is now; "
                  "make your changes again.")
 EVENTS = "/events"
@@ -80,13 +110,16 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
     try:
         snapshot = policy_file(request).read()
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
+        budget = MatchBudget()
+        existing = covering_details(event, snapshot.exceptions, budget)
+        match_incomplete = budget.incomplete
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
-        sha256, hosts = "", []
+        sha256, hosts, existing, match_incomplete = "", [], [], False
         message = message or f"Policy file could not be read: {exc}"
     target = event.host if event.host in hosts else DEFAULT_HOST
     return render(request, "exception_new.html", {
         "event": event, "rows": rows, "action": action, "comment": comment, "sha256": sha256,
-        "target": target, "message": message, "n": n, "back": safe_back(back), "back_q": back_param(safe_back(back)),
+        "target": target, "message": message, "n": n, "existing": existing, "match_incomplete": match_incomplete, "back": safe_back(back), "back_q": back_param(safe_back(back)),
     }, status_code=status_code)
 
 

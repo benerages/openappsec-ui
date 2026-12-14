@@ -407,3 +407,124 @@ def test_edit_keeps_regex_whitespace(client, policy):
     assert csrf_post(client, "/exceptions/edit", data).status_code == 303
     text = policy.read_text()
     assert '      - " admin "\n' in text and "comment: changed" in text
+
+
+def _save(client, eid, fields=("hostName", "url", "paramName")):
+    html = client.get(f"/exceptions/new?event={eid}").text
+    sha256 = re.search(r'name="sha256" value="([0-9a-f]+)"', html).group(1)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": list(fields), "action": "accept", "sha256": sha256})
+    assert r.status_code == 303
+    return re.search(r"saved=([^&]+)", r.headers["location"]).group(1)
+
+
+def test_form_warns_when_already_covered(client, policy):
+    eid = add_event(client)
+    assert "already matches" not in client.get(f"/exceptions/new?event={eid}").text
+    name = _save(client, eid)
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert "already matches" in html and name in html
+
+
+def test_events_mark_covered_groups(client, policy):
+    eid = add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    name = _save(client, eid)
+    for view in ("", "&view=list"):
+        html = client.get(f"/events?from=2026-12-01&to=2026-12-31{view}").text
+        assert html.count("has-exception") == 1, view
+        assert f"/exceptions/edit?name={name}" in html
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "Another exception" in html and "Create exception" in html
+
+
+def test_events_fold_long_paths(client, policy):
+    long_path = "/api/containers/" + "0123456789abcdef" * 4 + "/logs/stream"
+    add_event(client, path=long_path)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert '<details class="clip">' in html and long_path in html
+
+
+def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch):
+    import asyncio
+
+    from openappsec_ui.web import routes_exceptions
+
+    eid = add_event(client)
+    _save(client, eid)
+    on_loop = []
+    real = routes_exceptions.covering
+
+    def spy(*args):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(*args)
+
+    monkeypatch.setattr(routes_exceptions, "covering", spy)
+    for view in ("", "&view=list"):
+        client.get(f"/events?from=2026-12-01&to=2026-12-31{view}")
+    assert on_loop and not any(on_loop)
+
+
+def test_marker_and_warning_name_action_and_scope(client, policy):
+    eid = add_event(client)
+    name = _save(client, eid)
+    text = policy.read_text().replace(f"    action: accept\n", "    action: suppressLog\n", 1)
+    policy.write_text(text)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "Exception (stop logging only)" in html
+    assert "whether the request is blocked does not change" in html
+    assert "still blocked" not in html
+    form = client.get(f"/exceptions/new?event={eid}").text
+    assert "Stop logging only" in form and "app.example.com" in form
+
+
+def test_events_page_matching_is_bounded(client, policy):
+    import time
+
+    for i in range(50):
+        add_event(client, path="/" + "a" * 60 + f"!{i}", event_time=f"2026-12-14T08:{i:02d}:00.000",
+                  source_ip=f"192.0.2.{i + 1}")
+    alternatives = "\n".join(f"      - ^/(a|aa{'a' * i})+$" for i in range(10))
+    policy.write_text(policy.read_text().replace(
+        '      custom-response: appsec-default-web-user-response\n    - host: "shop',
+        '      custom-response: appsec-default-web-user-response\n'
+        '      exceptions: [slow]\n    - host: "shop', 1)
+        + f"\nexceptions:\n  - name: slow\n    action: accept\n    url:\n{alternatives}\n")
+    started = time.monotonic()
+    r = client.get("/events?from=2026-12-01&to=2026-12-31&view=list")
+    assert r.status_code == 200
+    assert time.monotonic() - started < 3
+    assert "Not every event on this page was checked against the exceptions" in r.text
+
+
+def test_exception_form_says_when_matching_was_cut_short(client, policy, monkeypatch):
+    from openappsec_ui.exception_builder import MatchBudget
+    from openappsec_ui.web import routes_exceptions
+
+    eid = add_event(client)
+    _save(client, eid)
+    monkeypatch.setattr(routes_exceptions, "MatchBudget", lambda: MatchBudget(0))
+    form = client.get(f"/exceptions/new?event={eid}").text
+    assert "already matches an exception" not in form
+    assert "Not every exception in the policy was checked against this event" in form
+
+
+def test_events_page_warns_when_one_pattern_times_out(client, policy):
+    add_event(client, path="/" + "a" * 60 + "!", event_time="2026-12-14T08:00:00.000")
+    policy.write_text(policy.read_text().replace(
+        '      custom-response: appsec-default-web-user-response\n    - host: "shop',
+        '      custom-response: appsec-default-web-user-response\n'
+        '      exceptions: [slow]\n    - host: "shop', 1)
+        + "\nexceptions:\n  - name: slow\n    action: accept\n    url:\n      - ^/(a|aa)+$\n")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list").text
+    assert "Not every event on this page was checked against the exceptions" in html
+
+
+def test_events_page_says_when_policy_could_not_be_read(client, policy):
+    add_event(client)
+    policy.write_text("rules: [unclosed\n")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "were not checked against its exceptions" in html

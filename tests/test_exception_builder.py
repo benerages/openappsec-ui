@@ -5,7 +5,15 @@ from datetime import datetime
 import pytest
 
 from openappsec_ui.events import Event
-from openappsec_ui.exception_builder import FIELDS, REGEX_KEYS, build_exception, regex_literal, validate_conditions
+from openappsec_ui.exception_builder import (
+    FIELDS,
+    REGEX_KEYS,
+    build_exception,
+    covering,
+    matches,
+    regex_literal,
+    validate_conditions,
+)
 
 NOW = datetime(2026, 12, 14, 9, 12, 0)
 
@@ -172,3 +180,108 @@ def test_validate_unknown_key():
 def test_validate_keeps_regex_whitespace_and_trims_addresses():
     assert validate_conditions({"paramValue": [" admin ", "  "], "sourceIp": [" 192.0.2.1 "]}) == {
         "paramValue": [" admin "], "sourceIp": ["192.0.2.1"]}
+
+
+def _exc(conditions, hosts=("app.example.com",)):
+    from openappsec_ui.policy import PolicyException
+
+    return PolicyException("x", "accept", "", conditions, list(hosts))
+
+
+def test_matches_built_exception(ev):
+    keys = {k for k, _l, _g in FIELDS}
+    x = build_exception(ev, keys, "accept", "", NOW)
+    assert matches(ev, x)
+    assert covering(ev, [x]) == [x.name]
+
+
+def test_matches_needs_all_keys_any_value(ev):
+    assert matches(ev, _exc({"url": ["^/other$", r"^/search\.php$"], "paramName": ["id"]}))
+    assert not matches(ev, _exc({"url": [r"^/search\.php$"], "paramName": ["q"]}))
+    assert not matches(ev, _exc({"url": ["/sea"]}))  # whole value, as the agent does
+
+
+def test_matches_rule_attachment(ev):
+    assert matches(ev, _exc({"url": ["/search.php"]}, hosts=["Any"]))
+    assert not matches(ev, _exc({"url": ["/search.php"]}, hosts=["shop.example.com"]))
+    assert not matches(ev, _exc({"url": ["/search.php"]}, hosts=[]))
+
+
+def test_matches_source_network(ev):
+    assert matches(ev, _exc({"sourceIp": ["192.0.2.0/24"]}))
+    assert not matches(ev, _exc({"sourceIp": ["198.51.100.0/24"]}))
+
+
+def test_matches_unknown_key_or_bad_regex_is_no_match(ev):
+    assert not matches(ev, _exc({"url": ["/search.php"], "countryCode": ["CH"]}))
+    assert not matches(ev, _exc({"url": ["^(/search"]}))
+    assert not matches(ev, _exc({}))
+
+
+def test_matching_time_is_bounded(ev):
+    import time
+
+    slow = replace(ev, path="/" + "a" * 60 + "!")
+    started = time.monotonic()
+    assert not matches(slow, _exc({"url": ["^/(a|aa)+$"]}))
+    assert time.monotonic() - started < 2
+
+
+def test_budget_bounds_total_matching(ev):
+    import time
+
+    from openappsec_ui.exception_builder import MatchBudget
+
+    slow = replace(ev, path="/" + "a" * 60 + "!")
+    costly = [_exc({"url": [f"^/(a|aa{'a' * i})+$" for i in range(10)]})]
+    budget = MatchBudget(0.2)
+    started = time.monotonic()
+    for _ in range(50):
+        covering(slow, costly, budget)
+    assert time.monotonic() - started < 1
+    assert budget.exhausted
+    # once the budget is spent nothing more is checked, so nothing is marked
+    assert covering(ev, [_exc({"url": [r"^/search\.php$"]})], budget) == []
+    assert covering(ev, [_exc({"url": [r"^/search\.php$"]})], MatchBudget(1)) == ["x"]
+
+
+def test_budget_expiring_mid_loop_stops_compiling(ev, monkeypatch):
+    from openappsec_ui import exception_builder
+    from openappsec_ui.exception_builder import MatchBudget
+
+    class TwoChecks(MatchBudget):
+        """Has time for two checks, then none."""
+
+        def __init__(self):
+            self.calls = 0
+
+        def remaining(self):
+            self.calls += 1
+            return 1.0 if self.calls <= 2 else 0.0
+
+    compiled = []
+    real = exception_builder._compiled.__wrapped__
+    monkeypatch.setattr(exception_builder, "_compiled", lambda p: compiled.append(p) or real(p))
+    patterns = [f"^/nope{i}$" for i in range(100)]
+    assert not matches(ev, _exc({"url": patterns}), TwoChecks())
+    assert len(compiled) <= 2
+    ips = [f"198.51.100.{i}" for i in range(100)] + ["192.0.2.7"]
+    assert not matches(ev, _exc({"sourceIp": ips}), TwoChecks())  # out of time before the matching one
+
+
+def test_single_pattern_timeout_marks_check_incomplete(ev):
+    from openappsec_ui.exception_builder import MatchBudget
+
+    slow = replace(ev, path="/" + "a" * 60 + "!")
+    budget = MatchBudget(10)
+    assert covering(slow, [_exc({"url": ["^/(a|aa)+$"]})], budget) == []
+    assert not budget.exhausted
+    assert budget.incomplete  # the pattern could not be decided
+
+
+def test_clean_check_is_complete(ev):
+    from openappsec_ui.exception_builder import MatchBudget
+
+    budget = MatchBudget(10)
+    covering(ev, [_exc({"url": ["^/nothing$"]})], budget)
+    assert not budget.incomplete
