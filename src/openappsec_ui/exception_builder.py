@@ -84,7 +84,8 @@ def build_exception(
 
 
 def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]]:
-    """Conditions entered by hand, cleaned up: blank values and empty keys dropped.
+    """Conditions entered by hand, cleaned up: blank values and empty keys dropped, addresses
+    trimmed; regular expressions are kept as entered.
 
     Raises ValueError for unknown keys, invalid addresses, regular expressions that do not
     compile, and when no value is left. Python's re is only a sanity check: the agent uses
@@ -96,7 +97,8 @@ def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]
         raise ValueError(f"unknown condition(s): {', '.join(unknown)}")
     cleaned: dict[str, list[str]] = {}
     for key in known:
-        values = [v.strip() for v in conditions.get(key, []) if v.strip()]
+        # blank lines are dropped; a regex is kept verbatim, since " admin " and "admin" differ
+        values = [v if key in REGEX_KEYS else v.strip() for v in conditions.get(key, []) if v.strip()]
         for value in values:
             if key == "sourceIp":
                 try:

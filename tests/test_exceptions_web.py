@@ -255,7 +255,7 @@ def test_create_without_back_goes_to_events(client, policy):
 
 
 @pytest.mark.parametrize("value", ["https://evil.example/events", "//evil.example/events", "/exceptions",
-                                   "/events/../x", "/eventsx", "", "javascript:alert(1)"])
+                                   "/events/../x", "/eventsx", "", "javascript:alert(1)", "http://["])
 def test_safe_back_rejects_foreign(value):
     assert safe_back(value) == "/events"
 
@@ -362,3 +362,37 @@ def test_edit_requires_csrf(client, policy):
 def test_list_has_edit_link(client, policy):
     handwritten(policy)
     assert 'href="/exceptions/edit?name=allow-office"' in client.get("/exceptions").text
+
+
+def test_create_with_malformed_back_still_redirects(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
+                                          "sha256": sha(policy), "back": "http://["})
+    assert r.status_code == 303
+    assert r.headers["location"].startswith("/events?saved=ui-")
+
+
+def handwritten_with(policy, conditions: str):
+    policy.write_text(policy.read_text() + "\nexceptions:\n  - name: by-hand\n    action: accept\n"
+                      "    comment: kept\n" + conditions, newline="\n")
+
+
+def test_edit_refuses_value_with_line_break(client, policy):
+    handwritten_with(policy, '    paramValue:\n      - "^first\\nsecond$"\n')
+    html = client.get("/exceptions/edit?name=by-hand").text
+    assert "spans several lines" in html
+    before = policy.read_text()
+    data = {"name": "by-hand", "action": "accept", "comment": "changed", "sha256": sha(policy),
+            "cond_paramValue": "^first\nsecond$"}
+    r = csrf_post(client, "/exceptions/edit", data)
+    assert r.status_code == 400
+    assert policy.read_text() == before
+
+
+def test_edit_keeps_regex_whitespace(client, policy):
+    handwritten_with(policy, '    paramValue:\n      - " admin "\n')
+    data = {"name": "by-hand", "action": "accept", "comment": "changed", "sha256": sha(policy),
+            "cond_paramValue": " admin "}
+    assert csrf_post(client, "/exceptions/edit", data).status_code == 303
+    text = policy.read_text()
+    assert '      - " admin "\n' in text and "comment: changed" in text

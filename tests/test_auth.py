@@ -71,19 +71,19 @@ def test_missing_or_empty_file_raises(tmp_path, key, content):
 def test_key_file_created_0600(htpasswd, key):
     first = make(htpasswd, key)
     assert stat.S_IMODE(os.stat(key).st_mode) == 0o600
-    token = first.issue("admin")
+    token = first.issue("admin", first.check_password("admin", "secret-pw"))
     assert make(htpasswd, key).verify(token) == "admin"
 
 
 def test_token_roundtrip(htpasswd, key):
     auth = make(htpasswd, key)
-    assert auth.verify(auth.issue("admin")) == "admin"
+    assert auth.verify(auth.issue("admin", auth.check_password("admin", "secret-pw"))) == "admin"
 
 
 def test_token_expires(htpasswd, key):
     clock = Clock()
     auth = make(htpasswd, key, now=clock)
-    token = auth.issue("admin")
+    token = auth.issue("admin", auth.check_password("admin", "secret-pw"))
     clock.t += SESSION_SECONDS - 1
     assert auth.verify(token) == "admin"
     clock.t += 2
@@ -92,7 +92,7 @@ def test_token_expires(htpasswd, key):
 
 def test_token_tampered(htpasswd, key):
     auth = make(htpasswd, key)
-    user, expiry, fp, mac = auth.issue("admin").split(".")
+    user, expiry, fp, mac = auth.issue("admin", auth.check_password("admin", "secret-pw")).split(".")
     assert auth.verify(".".join(["Ym9i", expiry, fp, mac])) is None
     assert auth.verify(".".join([user, str(int(expiry) + 999), fp, mac])) is None
     assert auth.verify("garbage") is None
@@ -101,12 +101,12 @@ def test_token_tampered(htpasswd, key):
 
 def test_token_for_unknown_user_is_none(htpasswd, key):
     auth = make(htpasswd, key)
-    assert auth.verify(auth.issue("nobody")) is None
+    assert auth.verify(auth.issue("nobody", "0" * 16)) is None
 
 
 def test_password_change_invalidates_token(htpasswd, key):
     auth = make(htpasswd, key)
-    token = auth.issue("admin")
+    token = auth.issue("admin", auth.check_password("admin", "secret-pw"))
     write(htpasswd, f"admin:{hash_pw('new-pw')}\n", mtime=1_000_000_500)
     assert auth.verify(token) is None
     assert auth.check_password("admin", "new-pw")
@@ -114,7 +114,7 @@ def test_password_change_invalidates_token(htpasswd, key):
 
 def test_reload_broken_file_fails_closed(htpasswd, key):
     auth = make(htpasswd, key)
-    token = auth.issue("admin")
+    token = auth.issue("admin", auth.check_password("admin", "secret-pw"))
     write(htpasswd, "", mtime=1_000_000_500)
     assert not auth.check_password("admin", "secret-pw")
     assert auth.verify(token) is None
@@ -122,7 +122,7 @@ def test_reload_broken_file_fails_closed(htpasswd, key):
 
 def test_reload_missing_file_fails_closed(htpasswd, key):
     auth = make(htpasswd, key)
-    token = auth.issue("admin")
+    token = auth.issue("admin", auth.check_password("admin", "secret-pw"))
     htpasswd.unlink()
     assert not auth.check_password("admin", "secret-pw")
     assert auth.verify(token) is None
@@ -184,10 +184,52 @@ def test_non_ascii_token_is_none(htpasswd, key):
 
 def test_file_replaced_with_same_mtime_is_reloaded(htpasswd, key, tmp_path):
     auth = make(htpasswd, key)
-    token = auth.issue("admin")
+    token = auth.issue("admin", auth.check_password("admin", "secret-pw"))
     mtime = os.stat(htpasswd).st_mtime_ns
     new = tmp_path / "htpasswd.new"
     write(new, f"admin:{hash_pw('other-pw')}\n", mtime=mtime)
     os.replace(new, htpasswd)
     assert auth.verify(token) is None
     assert auth.check_password("admin", "other-pw")
+
+
+def test_reload_invalid_utf8_fails_closed(htpasswd, key):
+    auth = make(htpasswd, key)
+    token = auth.issue("admin", auth.check_password("admin", "secret-pw"))
+    htpasswd.write_bytes(b"admin:\xff\xfe broken\n")
+    os.utime(htpasswd, ns=(1_000_000_500, 1_000_000_500))
+    assert auth.check_password("admin", "secret-pw") is None
+    assert auth.verify(token) is None
+
+
+def test_invalid_utf8_at_start_raises(tmp_path, key):
+    path = tmp_path / "pw"
+    path.write_bytes(b"\xff\xfe")
+    with pytest.raises(AuthError, match="UTF-8"):
+        make(path, key)
+
+
+def test_file_replaced_while_first_read_is_read_again(htpasswd, key, tmp_path, monkeypatch):
+    from openappsec_ui import auth as auth_module
+
+    real = auth_module._read_htpasswd
+
+    def read_then_replace(path):
+        users = real(path)
+        new = tmp_path / "htpasswd.new"
+        write(new, f"admin:{hash_pw('other-pw')}\n", mtime=1_000_000_700)
+        os.replace(new, htpasswd)
+        monkeypatch.setattr(auth_module, "_read_htpasswd", real)
+        return users
+
+    monkeypatch.setattr(auth_module, "_read_htpasswd", read_then_replace)
+    auth = make(htpasswd, key)
+    assert auth.check_password("admin", "secret-pw") is None
+    assert auth.check_password("admin", "other-pw")
+
+
+def test_token_bound_to_the_checked_hash(htpasswd, key):
+    auth = make(htpasswd, key)
+    fingerprint = auth.check_password("admin", "secret-pw")
+    write(htpasswd, f"admin:{hash_pw('new-pw')}\n", mtime=1_000_000_500)  # rotated before the token is issued
+    assert auth.verify(auth.issue("admin", fingerprint)) is None

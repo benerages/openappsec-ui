@@ -56,6 +56,7 @@ class EventFilter:
     path: str | None = None  # None: no filter; "" matches only events without a path
     param: str | None = None  # matched parameter, same rule
     incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
+    host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
 
 
 @dataclass
@@ -102,7 +103,8 @@ def _where(f: EventFilter) -> tuple[str, list]:
         if value:
             where.append(f"{col} = ?")
             params.append(value)
-    for col, exact in (("path", f.path), ("matched_parameter", f.param), ("incident_type", f.incident_exact)):
+    for col, exact in (("path", f.path), ("matched_parameter", f.param), ("incident_type", f.incident_exact),
+                       ("host", f.host_exact)):
         if exact is not None:
             where.append(f"{col} = ?")
             params.append(exact)

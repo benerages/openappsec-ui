@@ -266,3 +266,55 @@ def test_no_backfill_mark_when_logs_fail(store):
 
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once())
     assert store.get_state("agent_log_backfilled") is None
+
+
+class BreakingStream(httpx.AsyncByteStream):
+    """Delivers some bytes after HTTP 200, then the connection fails."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    async def __aiter__(self):
+        yield self.body
+        raise httpx.ReadError("connection reset")
+
+
+def test_interrupted_backfill_resumes_the_unread_history(store):
+    from datetime import UTC, datetime
+
+    store.set_state("last_docker_ts", "2026-12-13T21:45:01.000000000Z")
+    docker = FakeDocker()
+    history = log_body("2026-11-20T10:00:00.000000000Z old text line")
+
+    def handler(request):
+        if request.url.path.endswith("/logs") and len([r for r in docker.requests if r.url.path.endswith("/logs")]) == 0:
+            docker.requests.append(request)
+            return httpx.Response(200, stream=BreakingStream(history))
+        return docker(request)
+
+    follower = LogFollower(settings(), store, transport=httpx.MockTransport(handler))
+    asyncio.run(follower.run_once())
+    assert store.get_state("agent_log_backfilled") is None
+    assert store.get_state("last_docker_ts") == "2026-12-13T21:45:01.000000000Z"
+
+    docker.body = log_body("2026-11-25T10:00:00.000000000Z later text line",
+                           "2026-12-13T21:45:01.000000000Z the line read before the upgrade")
+    asyncio.run(follower.run_once())
+    logs = [r for r in docker.requests if r.url.path.endswith("/logs")]
+    expected = int(datetime(2026, 11, 20, 10, tzinfo=UTC).timestamp())
+    assert logs[1].url.params["since"] == f"{expected}.000000000"  # not the December cursor
+    assert store.get_state("agent_log_backfilled") == "1"
+    assert store.query_agent_log()[1] == 3
+
+
+def test_backfill_done_when_replay_reaches_the_old_cursor(store):
+    store.set_state("last_docker_ts", "2026-12-13T21:45:01.000000000Z")
+    body = log_body("2026-12-01T10:00:00.000000000Z old", "2026-12-13T21:45:01.000000000Z cursor line")
+
+    def handler(request):
+        if request.url.path.endswith("/logs"):
+            return httpx.Response(200, stream=BreakingStream(body))
+        return FakeDocker()(request)
+
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once())
+    assert store.get_state("agent_log_backfilled") == "1"

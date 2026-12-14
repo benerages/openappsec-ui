@@ -33,7 +33,10 @@ EVENTS = "/events"
 def safe_back(value: str) -> str:
     """The event list URL to return to, without a previous 'saved' notice; '/events' for
     anything that is not the local event list."""
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+    except ValueError:  # e.g. "http://["
+        return EVENTS
     if parts.scheme or parts.netloc or parts.path != EVENTS:
         return EVENTS
     params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "saved"]
@@ -182,6 +185,12 @@ def _entered(values: dict[str, str]) -> dict[str, list[str]]:
     return {key: values.get(key, "").splitlines() for key in EDIT_KEYS}
 
 
+def _multiline(exc: PolicyException) -> list[str]:
+    """Condition keys with a value that one line per value in the form cannot keep as it is."""
+    return [key for key, values in exc.conditions.items()
+            if any(v and v.splitlines() != [v] for v in values)]
+
+
 def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: str | None = None,
                comment: str | None = None, texts: dict[str, str] | None = None, message: str = "",
                status_code: int = 200) -> Response:
@@ -193,7 +202,7 @@ def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: s
         "exc": exc, "sha256": sha256, "action": exc.action if action is None else action,
         "comment": exc.comment if comment is None else comment, "actions": actions, "labels": ACTION_LABELS,
         "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
-        "extra": extra, "message": message,
+        "extra": extra, "multiline": _multiline(exc), "message": message,
     }, status_code=status_code)
 
 
@@ -203,6 +212,10 @@ def _check_edit(exc: PolicyException, action: str, conditions: dict[str, list[st
     extra = [k for k in exc.conditions if k not in EDIT_KEYS]
     if extra:
         raise ValueError(f"this exception uses conditions the UI cannot edit ({', '.join(extra)}); "
+                         "change it in the policy file")
+    multiline = _multiline(exc)
+    if multiline:
+        raise ValueError(f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
                          "change it in the policy file")
     return validate_conditions(conditions)
 

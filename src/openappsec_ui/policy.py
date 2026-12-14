@@ -222,6 +222,29 @@ def _seq_delete(seq: CommentedSeq, index: int) -> tuple[str, Any]:
     return rest, token
 
 
+def _edit_seq(seq: CommentedSeq, values: list[str]) -> None:
+    """Turn the list into `values` in place: unchanged items keep their quotes and comments."""
+    old = [str(v) for v in seq]
+    opcodes = difflib.SequenceMatcher(a=old, b=values, autojunk=False).get_opcodes()
+    for tag, i1, i2, j1, j2 in reversed(opcodes):  # from the end, so earlier indexes stay valid
+        if tag == "equal":
+            continue
+        common = min(i2 - i1, j2 - j1)
+        for offset in range(common):  # a changed value keeps its line's comment
+            seq[i1 + offset] = values[j1 + offset]
+        for index in range(i2 - 1, i1 + common - 1, -1):
+            _seq_delete(seq, index)  # never empties the list: `values` is not empty
+        for offset, value in enumerate(values[j1 + common:j2]):
+            index = i1 + common + offset
+            if index == len(seq):
+                # comment lines after the old last item follow the new last item
+                rest, token = _take_rest(_item_slot(seq, index - 1))
+                seq.append(value)
+                _put_rest(_item_slot(seq, index), rest, token)
+            else:
+                seq.insert(index, value)
+
+
 def _flow_seq(values: list[str]) -> CommentedSeq:
     seq = CommentedSeq(values)
     seq.fa.set_flow_style()
@@ -531,7 +554,10 @@ class PolicyFile:
                 if key not in item:
                     _append_key(item, key, CommentedSeq(values))
                 elif _as_list(item[key]) != values:
-                    _replace_value(item, key, CommentedSeq(values))
+                    if isinstance(item[key], CommentedSeq):
+                        _edit_seq(item[key], values)
+                    else:
+                        _replace_value(item, key, CommentedSeq(values))
 
         return mutate
 

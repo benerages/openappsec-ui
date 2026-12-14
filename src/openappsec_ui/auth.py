@@ -43,6 +43,8 @@ def _read_htpasswd(path: str) -> dict[str, str]:
             lines = fh.read().splitlines()
     except OSError as exc:
         raise AuthError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise AuthError(f"{path} is not valid UTF-8") from exc
     users: dict[str, str] = {}
     for line in lines:
         line = line.strip()
@@ -120,8 +122,8 @@ class Authenticator:
         self.path = htpasswd_path
         self._now = now
         self._lock = threading.Lock()
+        self._mtime = self._stat()  # taken before reading: a file replaced meanwhile is read again
         self._users = _read_htpasswd(htpasswd_path)  # raises AuthError: refuse to start
-        self._mtime = self._stat()
         self._key = _load_key(key_path)
         self.limiter = LoginLimiter()
 
@@ -146,29 +148,31 @@ class Authenticator:
                     self._users = {}
             return self._users
 
-    def check_password(self, user: str, password: str) -> bool:
+    def check_password(self, user: str, password: str) -> str | None:
+        """Fingerprint of the hash the password matched, to pass to issue(); None if it did not."""
         users = self._current_users()
         hashed = users.get(user)
         # an unknown user is checked against a real entry, so the time taken does not reveal names
         reference = hashed or next(iter(users.values()), None)
         if reference is None:
-            return False
+            return None
         candidate = reference.encode()
         if candidate.startswith(b"$2y$"):
             candidate = b"$2b$" + candidate[4:]
         try:
             ok = bcrypt.checkpw(password.encode()[:_BCRYPT_MAX_BYTES], candidate)
         except ValueError:
-            return False
-        return ok and hashed is not None
+            return None
+        return _fingerprint(hashed) if ok and hashed is not None else None
 
     def _mac(self, payload: str) -> str:
         return _b64(hmac.new(self._key, payload.encode(), hashlib.sha256).digest())
 
-    def issue(self, user: str) -> str:
-        hashed = self._current_users().get(user, "")
+    def issue(self, user: str, fingerprint: str) -> str:
+        """A session token bound to the hash check_password() checked, so a password changed in
+        between makes the token invalid instead of carrying the old check over to the new hash."""
         expiry = int(self._now()) + SESSION_SECONDS
-        payload = f"{_b64(user.encode())}.{expiry}.{_fingerprint(hashed)}"
+        payload = f"{_b64(user.encode())}.{expiry}.{fingerprint}"
         return f"{payload}.{self._mac(payload)}"
 
     def verify(self, token: str) -> str | None:

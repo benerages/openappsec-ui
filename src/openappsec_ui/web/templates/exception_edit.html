@@ -9,6 +9,7 @@ Name and attachment stay as they are.</p>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if extra %}<div class="note warn">This exception also uses {{ extra|join(', ') }}, which the UI cannot edit. Change it in the policy file.</div>{% endif %}
+{% if multiline %}<div class="note warn">A value of {{ multiline|join(', ') }} spans several lines, which the UI cannot edit. Change it in the policy file.</div>{% endif %}
 
 <form method="post" action="/exceptions/edit" id="exception-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">

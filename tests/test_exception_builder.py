@@ -160,10 +160,15 @@ def test_validate_empty():
         validate_conditions({"url": ["", "  "]})
 
 
-def test_validate_strips_blank_lines():
-    assert validate_conditions({"url": [" ^/a$ ", "", "^/b$"]}) == {"url": ["^/a$", "^/b$"]}
+def test_validate_drops_blank_lines():
+    assert validate_conditions({"url": ["^/a$", "", "  ", "^/b$"]}) == {"url": ["^/a$", "^/b$"]}
 
 
 def test_validate_unknown_key():
     with pytest.raises(ValueError, match="unknown"):
         validate_conditions({"cookie": ["x"]})
+
+
+def test_validate_keeps_regex_whitespace_and_trims_addresses():
+    assert validate_conditions({"paramValue": [" admin ", "  "], "sourceIp": [" 192.0.2.1 "]}) == {
+        "paramValue": [" admin "], "sourceIp": ["192.0.2.1"]}

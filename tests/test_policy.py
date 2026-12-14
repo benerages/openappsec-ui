@@ -284,3 +284,32 @@ def test_preview_update_writes_nothing(pf):
     diff = pf.preview_update("first", "suppressLog", "false positive", {"url": ["^/a$"], "paramName": ["^id$"]})
     assert "-    action: accept" in diff and "+    action: suppressLog" in diff
     assert Path(pf.path).read_text() == before
+
+
+LIST_WITH_COMMENTS = """
+exceptions:
+  - name: by-hand
+    action: accept
+    url:
+      - '^/a$'  # keep-a
+      - '^/b$'  # keep-b
+      - '^/c$'  # keep-c
+
+    # --- after the list ---
+"""
+
+
+@pytest.mark.parametrize(("values", "expected"), [
+    (["^/a$", "^/x$", "^/c$"], ["      - '^/a$'  # keep-a", "      - '^/x$'  # keep-b", "      - '^/c$'  # keep-c"]),
+    (["^/b$", "^/c$"], ["      - '^/b$'  # keep-b", "      - '^/c$'  # keep-c"]),
+    (["^/a$", "^/b$"], ["      - '^/a$'  # keep-a", "      - '^/b$'  # keep-b"]),
+    (["^/a$", "^/b$", "^/c$", "^/d$"], ["      - '^/a$'  # keep-a", "      - '^/b$'  # keep-b",
+                                         "      - '^/c$'  # keep-c", "      - ^/d$"]),
+])
+def test_update_edits_list_in_place(pf, values, expected):
+    Path(pf.path).write_text(Path(pf.path).read_text() + LIST_WITH_COMMENTS, newline="\n")
+    pf.update_exception("by-hand", "accept", "", {"url": values}, pf.read().sha256)
+    lines = Path(pf.path).read_text().split("    url:\n")[1].splitlines()
+    assert lines[:len(expected)] == expected
+    assert lines[len(expected):len(expected) + 2] == ["", "    # --- after the list ---"]
+    assert pf.read().exceptions[0].conditions == {"url": values}

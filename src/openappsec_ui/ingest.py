@@ -103,6 +103,7 @@ class LogFollower:
 
     def _handle_lines(self, lines: list[str]) -> None:
         now = _utcnow()
+        resume = self._resume_from()
         cutoff = to_agent_ts(now - timedelta(days=self.settings.retention_days))
         agent_cutoff = to_agent_ts(now - timedelta(days=self.settings.agent_log_retention_days))
         progress = ""
@@ -120,6 +121,12 @@ class LogFollower:
                 self.store.insert_event(docker_ts, line_hash, parsed)
             elif isinstance(parsed, PolicyLoaded):
                 self.store.set_state("policy_loaded_at", parsed.event_time)
+        if progress and self.store.get_state("agent_log_backfilled") is None:
+            # the replay of older lines has caught up once it reaches where reading had got to
+            if resume is None or progress >= resume:
+                self.store.set_state("agent_log_backfilled", "1")
+            elif progress > (self.store.get_state("agent_backfill_ts") or ""):
+                self.store.set_state("agent_backfill_ts", progress)
         if progress and progress > (self.store.get_state("last_docker_ts") or ""):
             self.store.set_state("last_docker_ts", progress)
 
@@ -130,12 +137,14 @@ class LogFollower:
 
     def _since(self) -> str | None:
         """Where to start reading. Until the agent log was filled once, go back as far as it
-        keeps lines; lines read twice are ignored by their hash."""
+        keeps lines, continuing where an interrupted fill stopped; lines read twice are ignored
+        by their hash."""
         resume = self._resume_from()
         if self.store.get_state("agent_log_backfilled") is None and resume is not None:
             floor = (_utcnow() - timedelta(days=self.settings.agent_log_retention_days)).strftime(
                 "%Y-%m-%dT%H:%M:%S.%fZ")
-            return min(resume, floor)
+            start = max(floor, self.store.get_state("agent_backfill_ts") or "")
+            return min(resume, start)
         return resume
 
     def _note_container(self, info: dict, container_id: str) -> None:
@@ -169,13 +178,15 @@ class LogFollower:
                         await self._status(f"disconnected: logs returned HTTP {resp.status_code}")
                         return
                     await self._status("connected")
-                    await self._db(self.store.set_state, "agent_log_backfilled", "1")
                     await self._db(self.store.set_state, "last_seen_at", self._now())
                     decoder = StreamDecoder(tty)
                     async for chunk in resp.aiter_bytes():
                         lines = decoder.feed(chunk)
                         if lines:
                             await self._db(self._handle_lines, lines)
+                    # the stream ended cleanly, so every line since `since` was delivered;
+                    # a read error skips this and the next attempt asks for the rest again
+                    await self._db(self.store.set_state, "agent_log_backfilled", "1")
                 await self._status("disconnected: log stream ended")
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             log.warning("log follower: %s", exc)

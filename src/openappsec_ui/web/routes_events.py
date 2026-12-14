@@ -73,13 +73,14 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
     }
     view = "list" if q.get("view") == "list" else "groups"
-    exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype")}  # None: no filter
+    # None: no filter. "asset" is the exact rule; only group links use it, for events without one
+    exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype"), "asset": q.get("asset")}
     store = request.app.state.store
     page = max(page, 1)
     event_filter = EventFilter(
         since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
         severity=filters["severity"], action=ACTIONS.get(filters["action"], ""),
-        path=exact["path"], param=exact["param"], incident_exact=exact["itype"])
+        path=exact["path"], param=exact["param"], incident_exact=exact["itype"], host_exact=exact["asset"])
     per_page = PER_PAGE
     events, groups = [], []
     if view == "list":
@@ -113,7 +114,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
     def group_url(g) -> str:
         """Single events of exactly this group: its host, path, attack type and parameter."""
         others = [(k, v) for k, v in base if k != "host"]
-        return url([("view", "list"), *others, ("host", g.host), ("path", g.path),
+        # an empty host filter means "any host", so a group without one is matched exactly
+        host = ("host", g.host) if g.host else ("asset", "")
+        return url([("view", "list"), *others, host, ("path", g.path),
                     ("param", g.matched_parameter), ("itype", g.incident_type)])
 
     hosts, _err = await in_thread(policy_hosts, request)

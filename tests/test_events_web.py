@@ -228,3 +228,15 @@ def test_narrowed_list_has_clear_link(client):
     clear = html_unescape(re.search(r'<a href="([^"]*)">Show all paths</a>', html).group(1))
     assert "path=" not in clear and "param=" not in clear and "itype=" not in clear
     assert "host=app.example.com" in clear and "view=list" in clear
+
+
+def test_group_link_for_events_without_host(client):
+    add(client, ev(minutes_ago=2, host="", http_host=""), ev(minutes_ago=1))
+    html = client.get("/events").text
+    links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*path=[^"]*)"', html)]
+    assert len(links) == 2
+    hostless = next(link for link in links if "asset=" in link)
+    assert "host=" not in hostless
+    listed = client.get(hostless).text
+    assert rows(listed) == 1
+    assert '<input type="hidden" name="asset" value="">' in listed

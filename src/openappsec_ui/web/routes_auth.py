@@ -52,12 +52,13 @@ def login(request: Request, username: str = Form(""), password: str = Form(""), 
     ip = str(request.state.client_ip)
     if auth.limiter.locked(ip):
         return _form(request, target, username, LOCKED, status_code=429)
-    if not auth.check_password(username, password):
+    fingerprint = auth.check_password(username, password)
+    if fingerprint is None:
         auth.limiter.fail(ip)
         return _form(request, target, username, WRONG, status_code=401)
     auth.limiter.success(ip)
     response = RedirectResponse(target, status_code=303)
-    response.set_cookie(SESSION_COOKIE, auth.issue(username), max_age=SESSION_SECONDS, httponly=True,
+    response.set_cookie(SESSION_COOKIE, auth.issue(username, fingerprint), max_age=SESSION_SECONDS, httponly=True,
                         secure=True, samesite="strict", path="/")
     return response
 
