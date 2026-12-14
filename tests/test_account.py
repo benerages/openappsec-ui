@@ -1,0 +1,128 @@
+from pathlib import Path
+
+import pytest
+
+from conftest import BASE_URL, TEST_PASSWORD, TEST_USER, csrf_post
+from openappsec_ui.users import UserFile
+from test_login import login, write_htpasswd
+
+NEW_PASSWORD = "another-pass-2?"
+
+
+def post(client, url, **data):
+    return csrf_post(client, url, {"current": TEST_PASSWORD, **data})
+
+
+def users(settings):
+    return UserFile(str(Path(settings.data_dir) / "htpasswd")).names()
+
+
+def test_account_page_lists_users(client):
+    r = client.get("/account")
+    assert r.status_code == 200
+    assert TEST_USER in r.text
+    for action in ("/account/password", "/account/name", "/account/users/add"):
+        assert f'action="{action}"' in r.text
+    assert 'action="/account/users/remove"' not in r.text  # nobody else to remove
+    assert 'autocomplete="new-password"' in r.text
+
+
+def test_remove_form_offers_only_others(client):
+    post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    html = client.get("/account").text
+    assert 'action="/account/users/remove"' in html
+    assert "<option>bob</option>" in html and f"<option>{TEST_USER}</option>" not in html
+
+
+def test_header_links_to_account(client):
+    assert 'href="/account"' in client.get("/hosts").text
+
+
+def test_change_password(client):
+    r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    assert r.status_code == 303 and r.headers["location"] == "/account?done=password"
+    assert "session=" in r.headers["set-cookie"]
+    page = client.get("/account?done=password")
+    assert page.status_code == 200 and "Password changed." in page.text
+    assert login(client, password=TEST_PASSWORD, user=TEST_USER).status_code == 401
+    assert login(client, password=NEW_PASSWORD, user=TEST_USER).status_code == 303
+
+
+def test_change_password_ends_other_sessions(make_client):
+    a, b = make_client(), make_client()
+    assert b.get("/hosts", follow_redirects=False).status_code == 200
+    assert post(a, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD).status_code == 303
+    assert a.get("/hosts", follow_redirects=False).status_code == 200
+    r = b.get("/hosts", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/login")
+
+
+@pytest.mark.parametrize(("data", "text"), [
+    ({"new": "weak", "confirm": "weak"}, "at least 12 characters"),
+    ({"new": NEW_PASSWORD, "confirm": NEW_PASSWORD + "x"}, "The new passwords do not match."),
+    ({"new": NEW_PASSWORD, "confirm": NEW_PASSWORD, "current": "wrong"}, "Current password is wrong."),
+])
+def test_change_password_refused(client, data, text):
+    r = post(client, "/account/password", **data)
+    assert r.status_code == 400 and text in r.text
+    assert login(client, password=TEST_PASSWORD, user=TEST_USER).status_code == 303
+
+
+def test_wrong_current_password_counts_as_failure(client):
+    for _ in range(5):
+        assert post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD,
+                    current="wrong").status_code == 400
+    r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    assert r.status_code == 429
+
+
+def test_rename_self(client, settings):
+    r = post(client, "/account/name", name="carol")
+    assert r.status_code == 303 and r.headers["location"] == "/account?done=name"
+    page = client.get("/account?done=name")
+    assert "User name changed." in page.text and "carol" in page.text
+    assert users(settings) == ["carol"]
+
+
+def test_rename_refused(client, settings):
+    assert post(client, "/account/name", name="bad name").status_code == 400
+    assert post(client, "/account/name", name="carol", current="wrong").status_code == 400
+    assert users(settings) == [TEST_USER]
+
+
+def test_add_and_remove_user(client, settings):
+    r = post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    assert r.status_code == 303 and r.headers["location"] == "/account?done=added"
+    assert "User added." in client.get("/account?done=added").text
+    assert users(settings) == [TEST_USER, "bob"]
+    assert post(client, "/account/users/add", name="bob", new=NEW_PASSWORD,
+                confirm=NEW_PASSWORD).status_code == 400
+    r = post(client, "/account/users/remove", name="bob")
+    assert r.status_code == 303 and r.headers["location"] == "/account?done=removed"
+    assert users(settings) == [TEST_USER]
+    r = post(client, "/account/users/remove", name=TEST_USER)
+    assert r.status_code == 400 and "You cannot remove yourself." in r.text
+
+
+def test_added_user_can_sign_in(client):
+    post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    assert login(client, password=NEW_PASSWORD, user="bob").status_code == 303
+
+
+def test_auth_file_blocks_changes(make_client, tmp_path):
+    path = write_htpasswd(tmp_path / "external")
+    c = make_client(auth_file=str(path))
+    login(c)
+    before = path.read_bytes()
+    page = c.get("/account")
+    assert page.status_code == 200 and "AUTH_FILE" in page.text
+    r = csrf_post(c, "/account/password", {"current": "secret-pw", "new": NEW_PASSWORD, "confirm": NEW_PASSWORD})
+    assert r.status_code == 409
+    assert path.read_bytes() == before
+
+
+def test_account_post_requires_csrf(client):
+    r = client.post("/account/password", data={"current": TEST_PASSWORD, "new": NEW_PASSWORD,
+                                               "confirm": NEW_PASSWORD},
+                    headers={"Origin": BASE_URL}, follow_redirects=False)
+    assert r.status_code == 403

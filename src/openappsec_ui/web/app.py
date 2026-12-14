@@ -21,7 +21,7 @@ from ..db import Store
 from ..ingest import LogFollower
 from ..tuning import TuningClient
 from ..users import UserFile, ensure_user_file
-from . import routes_agent, routes_auth, routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
+from . import routes_account, routes_agent, routes_auth, routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
 from .common import STATIC_DIR, make_templates
 
 log = logging.getLogger(__name__)
@@ -95,6 +95,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.tuning = TuningClient(settings)
     app.state.crowdsec = CrowdSecClient(settings)
     app.include_router(routes_auth.router)
+    app.include_router(routes_account.router)
     app.include_router(routes_hosts.router)
     app.include_router(routes_events.router)
     app.include_router(routes_exceptions.router)
