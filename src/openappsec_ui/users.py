@@ -10,6 +10,7 @@ import secrets
 import string
 import tempfile
 import threading
+from collections.abc import Callable
 
 import bcrypt
 
@@ -56,7 +57,9 @@ def password_problem(password: str) -> str | None:
 
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode()
+    """bcrypt hash of the password's first 72 bytes: the bytes a login checks. New passwords
+    are refused above that length; a migrated longer one keeps working."""
+    return bcrypt.hashpw(password.encode()[:MAX_PASSWORD_BYTES], bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode()
 
 
 def _write_new(path: str, text: str) -> str:
@@ -75,15 +78,18 @@ def _write_new(path: str, text: str) -> str:
     return tmp
 
 
-def ensure_user_file(path: str) -> tuple[str, str] | None:
+def ensure_user_file(path: str, announce: Callable[[str, str], None] | None = None) -> tuple[str, str] | None:
     """Create the file with one random user if it is missing; return (user, password) then.
-    The file appears complete or not at all, so a failed first start can simply be repeated."""
+    The file appears complete or not at all, and only after `announce` has shown the
+    credentials, so a start that fails in between simply creates and shows new ones."""
     if os.path.lexists(path):
         return None
     user, password = generate_username(), generate_password()
     try:
         tmp = _write_new(path, f"{user}:{hash_password(password)}\n")
         try:
+            if announce is not None:
+                announce(user, password)
             os.link(tmp, path)  # fails if the file appeared meanwhile: never overwrite users
         except FileExistsError:
             return None

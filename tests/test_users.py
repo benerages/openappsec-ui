@@ -185,3 +185,23 @@ def test_names_lists_only_bcrypt_entries_and_keeps_others(user_file):
     assert users_.names() == ["alice"]
     users_.set_password("alice", "new-password-2?")
     assert entries(user_file)["ops"] == "$apr1$abc$def"
+
+
+def test_ensure_announces_before_the_file_appears(tmp_path):
+    path = tmp_path / "htpasswd"
+    seen = []
+
+    def announce(user, password):
+        seen.append((user, password, path.exists()))
+
+    created = ensure_user_file(str(path), announce)
+    assert seen == [(*created, False)]
+    assert path.exists()
+
+
+def test_rename_keeps_working_for_overlong_migrated_password(user_file):
+    long = "a" * 71 + "!"
+    user_file.write_text(f"alice:{hash_password(long)}\n")
+    users_ = UserFile(str(user_file))
+    users_.rename("alice", "carol", long + "x")  # bcrypt checked only the first 72 bytes
+    assert check(entries(user_file)["carol"], long)

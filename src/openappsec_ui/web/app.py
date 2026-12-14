@@ -84,9 +84,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     os.makedirs(settings.data_dir, exist_ok=True)
     path = settings.auth_file or users_path(settings)
     if not settings.auth_file:
-        created = ensure_user_file(path)
-        if created:
-            _announce(*created)
+        ensure_user_file(path, _announce)
     app.state.auth = Authenticator(path, os.path.join(settings.data_dir, "session.key"))
     app.state.users = None if settings.auth_file else UserFile(path)
     app.state.templates = make_templates(settings.tz)

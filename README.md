@@ -168,22 +168,28 @@ The UI always asks for a user name and password. It keeps its users in `DATA_DIR
 
 The Account page (your user name in the top bar) changes your password and your user name, and adds or removes users. Each change asks for your current password; a wrong one counts as a failed sign-in. A password needs at least 12 characters, at least one of them neither a letter nor a digit, and at most 72 bytes. A new password ends your other sessions; the one you use stays signed in. You cannot remove yourself, so one user always remains.
 
-Forgotten password: delete the user file and restart the UI; it creates a new user and prints it to the log. With the example compose file:
+Forgotten password: stop the UI, delete the user file and start the UI again; it creates a new user and prints it to the log. Stop it first, so that no change on the Account page can write the old users back. With the example compose file:
 
 ```sh
+docker compose stop openappsec-ui
 docker run --rm -v openappsec_openappsec-ui-data:/data alpine rm /data/htpasswd
-docker compose restart openappsec-ui
+docker compose start openappsec-ui
 docker compose logs openappsec-ui | grep -A4 "first start" | tail -5    # the newest one
 ```
 
+The UI prints the credentials before the file is saved. If a start fails in between, the next start creates and prints new ones; if a log line was lost anyway, reset as above.
+
 Users managed outside the UI: set `AUTH_FILE` to an htpasswd file with bcrypt entries (`htpasswd -B`) and mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. The Account page then only shows a notice.
 
-To move from `AUTH_FILE` to the Account page, copy the file into the data volume, then remove `AUTH_FILE` and the `./auth` mount from the service and run `docker compose up -d`:
+To move from `AUTH_FILE` to the Account page: stop the UI and leave the file unchanged until you are done, copy it into the data volume, remove `AUTH_FILE` and the `./auth` mount from the service, and start it with `docker compose up -d`. Then sign in and check that the Account page lists the users you expect.
 
 ```sh
+docker compose stop openappsec-ui
 docker run --rm -v openappsec_openappsec-ui-data:/data -v "$PWD/auth:/auth:ro" alpine \
   install -o 10001 -g 10001 -m 600 /auth/htpasswd /data/htpasswd
 ```
+
+Going back to a version before 0.4: those versions have no users of their own and, without `AUTH_FILE`, no login at all. Before you start the older image, set `AUTH_FILE: /data/htpasswd` for the service. It then uses the current users and passwords from the data volume, not an older copy, and the login stays on.
 
 The UI keeps its session key in `DATA_DIR/session.key`.
 
