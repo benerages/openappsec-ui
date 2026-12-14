@@ -104,29 +104,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
     if view == "list":
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
     elif only_open and exceptions is not None:
-        # the newest groups, whatever their host; then the usual order: hosts together
-        scanned, scanned_total = await in_thread(store.query_groups, event_filter, 1, OPEN_SCAN_LIMIT, "recent")
-        scan_capped = scanned_total > len(scanned)
-        variants = await in_thread(store.group_variants, event_filter, VARIANT_LIMIT)
-        members = {id(g): variants.get((g.host, g.path, g.incident_type, g.matched_parameter), ([g.latest_id], 1))
-                   for g in scanned}
-        variants_capped = any(count > len(ids) for ids, count in members.values())
-        loaded = await in_thread(store.get_events, sorted({i for ids, _n in members.values() for i in ids}))
-        covered_all, incomplete = await in_thread(_covered, list(loaded.values()), exceptions, OPEN_BUDGET_SECONDS)
-
-        def is_open(g) -> bool:
-            return not all(covered_all.get(i) for i in members[id(g)][0])
-
-        open_groups = _by_host([g for g in scanned if is_open(g)])
-        open_scan = (covered_all, incomplete)
-        total = len(open_groups)
-        # saving an exception from the last page can leave that page empty: show the last one
-        page = min(page, max(1, -(-total // per_page)))
-        groups = open_groups[(page - 1) * per_page:page * per_page]
-        totals = {}
-        for g in open_groups:
-            count_groups, count_events = totals.get(g.host, (0, 0))
-            totals[g.host] = (count_groups + 1, count_events + g.count)
+        groups, total, totals, open_scan, scan_capped, variants_capped, page = await _open_groups(
+            store, event_filter, exceptions, page, per_page)
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
 
@@ -232,6 +211,55 @@ def host_label(host: str) -> str:
     if host == DEFAULT_HOST:
         return "Default rule (Any)"
     return host or "No rule"
+
+
+async def _open_groups(store, event_filter, exceptions, page: int, per_page: int):
+    """The page of groups for "Only without exception".
+
+    The newest OPEN_SCAN_LIMIT groups are checked: a group is hidden only when every one of its
+    variants was checked and matches an exception. They come first, in the usual host order;
+    older groups follow unchecked, newest first, so nothing is hidden without a check.
+    Returns groups, total, host totals, (covered, incomplete), scan_capped, variants_capped, page.
+    """
+    scanned, scanned_total = await in_thread(store.query_groups, event_filter, 1, OPEN_SCAN_LIMIT, "recent")
+    unchecked = scanned_total - len(scanned)
+    keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in scanned]
+    variants = await in_thread(store.group_variants, event_filter, VARIANT_LIMIT, keys)
+    members = {id(g): variants.get(key, ([g.latest_id], 1)) for g, key in zip(scanned, keys, strict=True)}
+    loaded = await in_thread(store.get_events, sorted({i for ids, _n in members.values() for i in ids}))
+    covered_all, incomplete = await in_thread(_covered, list(loaded.values()), exceptions, OPEN_BUDGET_SECONDS)
+
+    def is_open(g) -> bool:
+        ids, count = members[id(g)]
+        return count > len(ids) or not all(covered_all.get(i) for i in ids)
+
+    checked_open = _by_host([g for g in scanned if is_open(g)])
+    total = len(checked_open) + unchecked
+    # saving an exception from the last page can leave that page empty: show the last one
+    page = min(page, max(1, -(-total // per_page)))
+    start, end = (page - 1) * per_page, page * per_page
+    groups = checked_open[start:end]
+    if end > len(checked_open) and unchecked:
+        skip = max(0, start - len(checked_open))
+        more, _n = await in_thread(store.query_groups, event_filter, 1, end - max(start, len(checked_open)),
+                                   "recent", len(scanned) + skip)
+        groups = groups + more
+
+    totals: dict[str, tuple[int, int]] = {}
+
+    def add(host: str, n_groups: int, n_events: int) -> None:
+        old_groups, old_events = totals.get(host, (0, 0))
+        totals[host] = (old_groups + n_groups, old_events + n_events)
+
+    for g in checked_open:
+        add(g.host, 1, g.count)
+    if unchecked:
+        for host, (n_groups, n_events) in (await in_thread(store.host_totals, event_filter)).items():
+            add(host, n_groups, n_events)
+        for g in scanned:
+            add(g.host, -1, -g.count)
+    variants_capped = any(count > len(ids) for ids, count in members.values())
+    return groups, total, totals, (covered_all, incomplete), unchecked > 0, variants_capped, page
 
 
 def _by_host(groups: list) -> list:

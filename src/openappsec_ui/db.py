@@ -156,10 +156,11 @@ class Store:
         return [self._row(r) for r in rows], total
 
     def query_groups(self, f: EventFilter, page: int = 1, per_page: int = 50,
-                     order: str = "host") -> tuple[list[EventGroup], int]:
+                     order: str = "host", offset: int | None = None) -> tuple[list[EventGroup], int]:
         """Groups of matching events and the number of groups. order "host" keeps the groups of
         one host together: the host with the newest event first, within a host the most recently
-        seen group first. order "recent": the most recently seen group first, whatever its host."""
+        seen group first. order "recent": the most recently seen group first, whatever its host.
+        offset, if given, replaces the page: skip that many groups, then return per_page."""
         if order not in ("host", "recent"):
             raise ValueError(f"unknown order: {order}")
         order_by = ("host_last DESC, ranked.host, last_seen DESC, id DESC" if order == "host"
@@ -182,27 +183,33 @@ class Store:
             FROM ranked JOIN ips USING ({_GROUP_KEY})
             WHERE rn = 1
             ORDER BY {order_by}
-            LIMIT ? OFFSET ?""", [*params, per_page, (page - 1) * per_page])
+            LIMIT ? OFFSET ?""", [*params, per_page, (page - 1) * per_page if offset is None else offset])
         return [EventGroup(*r) for r in rows], total
 
-    def group_variants(self, f: EventFilter, limit: int) -> dict[tuple[str, str, str, str], tuple[list[int], int]]:
-        """Per group (host, path, attack type, parameter): the ids of the newest event of each
-        variant, newest first, at most `limit`, and the number of variants. A variant is what an
-        exception can tell apart within a group: the site, the source address and the value."""
+    def group_variants(self, f: EventFilter, limit: int,
+                       keys: list[tuple[str, str, str, str]]) -> dict[tuple[str, str, str, str], tuple[list[int], int]]:
+        """For the given groups (host, path, attack type, parameter): the ids of the newest event
+        of each variant, newest first, at most `limit`, and the number of variants. A variant is
+        what an exception can tell apart within a group: the site, the source address and the
+        value. Only events of these groups are read."""
+        if not keys:
+            return {}
         clause, params = _where(f)
         variant = f"{_GROUP_KEY}, http_host, source_ip, matched_sample"
+        values = ", ".join(["(?, ?, ?, ?)"] * len(keys))
         rows = self._q(f"""
-            WITH v AS (
+            WITH k(host, path, incident_type, matched_parameter) AS (VALUES {values}),
+            v AS (
                 SELECT id, host, path, incident_type, matched_parameter, event_time,
                        row_number() OVER (PARTITION BY {variant} ORDER BY event_time DESC, id DESC) AS vn
-                FROM events {clause}),
+                FROM events JOIN k USING ({_GROUP_KEY}) {clause}),
             w AS (
                 SELECT id, host, path, incident_type, matched_parameter,
                        row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS gn,
                        count(*) OVER (PARTITION BY {_GROUP_KEY}) AS nv
                 FROM v WHERE vn = 1)
             SELECT host, path, incident_type, matched_parameter, id, nv FROM w WHERE gn <= ?
-            ORDER BY gn""", [*params, limit])
+            ORDER BY gn""", [*[v for key in keys for v in key], *params, limit])
         result: dict[tuple[str, str, str, str], tuple[list[int], int]] = {}
         for host, path, itype, param, event_id, count in rows:
             ids, _count = result.setdefault((host, path, itype, param), ([], count))

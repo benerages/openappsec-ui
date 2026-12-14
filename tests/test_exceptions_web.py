@@ -637,7 +637,7 @@ def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
     monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert "Only the newest 1 groups were checked for exceptions" in html
-    assert html.count('<div class="grp') == 1
+    assert html.count('<div class="grp') == 2  # the unchecked group stays visible
 
 
 def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
@@ -650,8 +650,8 @@ def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
               event_time="2026-12-13T11:59:00.000")
     monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 3)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
-    assert "/b</code>" in html and "/old1" not in html
-    assert html.index("/new</code>") < html.index("/old2</code>") < html.index("/b</code>")
+    # the three newest groups were checked and come first, by host; the fourth follows unchecked
+    assert html.index("/new</code>") < html.index("/old2</code>") < html.index("/b</code>") < html.index("/old1</code>")
 
 
 def test_view_switch_keeps_open_filter(client, policy):
@@ -789,3 +789,65 @@ def test_drop_that_would_block_the_ui_is_refused(client, policy):
     (name,) = set(re.findall(r"- name: (ui-\S+)", policy.read_text())) - names
     r = csrf_post(client, "/exceptions/edit", edit_data(policy, name, action="drop"))
     assert r.status_code == 303
+
+
+
+# --- CodeRabbit round 2 -------------------------------------------------------------------------
+def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303  # covers both groups
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1 and "/old</code>" in html  # not checked, so not hidden
+    assert "1 group · 1 event" in html and "page=2" not in html
+
+
+def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
+    eid = add_event(client, source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303  # covers both variants
+    assert client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text.count('<div class="grp') == 0
+    monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1
+    assert "are shown without that check" in html
+
+
+
+def test_create_checks_the_version_it_writes(client, policy, monkeypatch):
+    """The checks must read the version that is written, not one changed in between."""
+    from dataclasses import replace as dc_replace
+
+    from openappsec_ui.policy import PolicyFile
+
+    eid = add_event(client)
+    before = policy.read_text()
+    real_read = PolicyFile.read
+    monkeypatch.setattr(PolicyFile, "read", lambda self: dc_replace(real_read(self), sha256="0" * 64))
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 409
+    assert policy.read_text() == before
+
+
+def test_edit_checks_the_version_it_writes(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_exceptions
+
+    name = created(client, policy)
+    before = policy.read_text()
+    real_existing = routes_exceptions._existing
+    monkeypatch.setattr(routes_exceptions, "_existing",
+                        lambda request, n: (real_existing(request, n)[0], "0" * 64))
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, name, action="skip"))
+    assert r.status_code == 409
+    assert policy.read_text() == before

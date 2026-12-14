@@ -123,10 +123,15 @@ EVERY_HOST = ("This exception applies to every host, also to hosts with their ow
               "Keep the Host field to limit it to this host.")
 
 
-def _build(request: Request, event: Event, fields: list[str], action: str, comment: str) -> PolicyException:
-    """The exception for the form input; raises ValueError for invalid input."""
+def _build(request: Request, event: Event, fields: list[str], action: str, comment: str,
+           expected_sha256: str | None = None) -> PolicyException:
+    """The exception for the form input; raises ValueError for invalid input. With
+    expected_sha256, raises PolicyConflict when the policy read here is another version, so
+    that the checks made here hold for the version that is written."""
     comment = comment.strip() or f"From event {event.event_time} ({event.incident_type or 'unknown type'})"
     snapshot = policy_file(request).read()
+    if expected_sha256 is not None and snapshot.sha256 != expected_sha256:
+        raise PolicyConflict("the policy changed since the form was loaded")
     exc = build_exception(event, set(fields), action, comment,
                           datetime.now(ZoneInfo(request.app.state.settings.tz)),
                           taken={e.name for e in snapshot.exceptions})
@@ -195,7 +200,7 @@ def create(request: Request, event: int = Form(...), fields: list[str] = Form(de
     if not fields:
         return _form(request, ev, **kept, message=NEED_FIELD, status_code=400)
     try:
-        exc = _build(request, ev, fields, action, comment)
+        exc = _build(request, ev, fields, action, comment, sha256)
         policy_file(request).add_exception(exc.hosts[0], exc, sha256)
     except PolicyConflict:
         return _form(request, ev, **kept, message=CONFLICT, status_code=409)
@@ -336,11 +341,14 @@ def edit_save(request: Request, name: str = Form(...), action: str = Form(""), c
               cond_paramValue: str = Form(""), cond_sourceIp: str = Form(""),  # noqa: N803
               csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    exc, _sha = _existing(request, name)
+    exc, current_sha = _existing(request, name)
     texts = {"hostName": cond_hostName, "url": cond_url, "paramName": cond_paramName,
              "paramValue": cond_paramValue, "sourceIp": cond_sourceIp}
     kept = {"action": action, "comment": comment, "texts": texts}
     try:
+        if current_sha != sha256:
+            # the checks below read this version; the write must not apply them to another one
+            raise PolicyConflict("the policy changed since the form was loaded")
         conditions = _check_edit(request, exc, action, _entered(texts))
         new_sha = policy_file(request).update_exception(name, action, comment.strip(), conditions, sha256)
     except PolicyConflict:

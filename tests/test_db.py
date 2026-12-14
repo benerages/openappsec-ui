@@ -243,12 +243,29 @@ def test_group_variants_newest_first_with_count(store):
          gev("2026-12-13T11:00:00.000", ip="192.0.2.2"),
          gev("2026-12-13T12:00:00.000", ip="192.0.2.1"),
          gev("2026-12-13T09:00:00.000", path="/other"))
-    variants = store.group_variants(EventFilter(since=None, until=None), limit=5)
     key = ("a.example.com", "/search", "SQL Injection", "id")
+    variants = store.group_variants(EventFilter(since=None, until=None), limit=5, keys=[key, ("x", "/", "", "")])
     ids, count = variants[key]
     assert count == 2 and len(ids) == 2
     events = store.get_events(ids)
     assert [events[i].source_ip for i in ids] == ["192.0.2.1", "192.0.2.2"]
     assert events[ids[0]].event_time == "2026-12-13T12:00:00.000"
-    ids, count = store.group_variants(EventFilter(since=None, until=None), limit=1)[key]
+    ids, count = store.group_variants(EventFilter(since=None, until=None), limit=1, keys=[key])[key]
     assert count == 2 and len(ids) == 1
+
+
+def test_group_variants_only_for_given_groups(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", ip="192.0.2.1"),
+         gev("2026-12-13T11:00:00.000", ip="192.0.2.2"),
+         gev("2026-12-13T09:00:00.000", path="/other"))
+    key = ("a.example.com", "/search", "SQL Injection", "id")
+    variants = store.group_variants(EventFilter(since=None, until=None), limit=1, keys=[key])
+    assert list(variants) == [key] and variants[key][1] == 2 and len(variants[key][0]) == 1
+
+
+def test_groups_offset(store):
+    fill(store, gev("2026-12-13T10:00:00.000", path="/a"), gev("2026-12-13T11:00:00.000", path="/b"),
+         gev("2026-12-13T12:00:00.000", path="/c"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None), per_page=5, order="recent", offset=1)
+    assert total == 3 and [g.path for g in groups] == ["/b", "/a"]
