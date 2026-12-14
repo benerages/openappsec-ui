@@ -1,8 +1,9 @@
+import json
 from pathlib import Path
 
 import pytest
 
-from openappsec_ui.events import Event, PolicyLoaded, parse_line
+from openappsec_ui.events import Event, PolicyLoaded, classify_line, parse_line
 
 NAMES = ["web_request", "policy_loaded", "nano_started", "broken"]
 
@@ -53,3 +54,25 @@ def test_non_security_and_odd_shapes():
 def test_non_string_values_become_strings():
     e = parse_line('{"eventAudience": "Security", "eventName": "Web Request", "eventData": {"matchedSample": 5, "sourceIP": null}}')
     assert e.matched_sample == "5" and e.source_ip == ""
+
+
+def test_classify_web_request():
+    line = json.dumps({"eventAudience": "Security", "eventName": "Web Request", "eventSeverity": "Critical"})
+    assert classify_line(line) == ("security", "Web Request", "Critical")
+
+
+def test_classify_policy_loaded_system():
+    line = json.dumps({"eventAudience": "Security", "eventName": "Web AppSec Policy Loaded Successfully",
+                       "eventSeverity": "Info"})
+    assert classify_line(line) == ("system", "Web AppSec Policy Loaded Successfully", "Info")
+    assert classify_line(json.dumps({"eventName": "Check Point Nano-service started"})) == (
+        "system", "Check Point Nano-service started", "")
+
+
+def test_classify_text():
+    assert classify_line("Check Point Nano Agent Version 1.1.38 Install Package") == ("text", "", "")
+
+
+def test_classify_json_non_object_text():
+    assert classify_line("[1, 2]") == ("text", "", "")
+    assert classify_line("42") == ("text", "", "")

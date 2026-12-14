@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from ..db import EventFilter
 from ..timefmt import parse_agent_time
 from .common import in_thread, policy_hosts, render, render_async
+from .routes_exceptions import back_param, safe_back
 
 router = APIRouter()
 
@@ -71,12 +72,21 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "severity": q.get("severity", "") if q.get("severity", "") in SEVERITIES else "",
         "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
     }
+    view = "list" if q.get("view") == "list" else "groups"
+    # None: no filter. "asset" is the exact rule; only group links use it, for events without one
+    exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype"), "asset": q.get("asset")}
     store = request.app.state.store
     page = max(page, 1)
     event_filter = EventFilter(
         since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
-        severity=filters["severity"], action=ACTIONS.get(filters["action"], ""))
-    events, total = await in_thread(store.query_events, event_filter, page, PER_PAGE)
+        severity=filters["severity"], action=ACTIONS.get(filters["action"], ""),
+        path=exact["path"], param=exact["param"], incident_exact=exact["itype"], host_exact=exact["asset"])
+    per_page = PER_PAGE
+    events, groups = [], []
+    if view == "list":
+        events, total = await in_thread(store.query_events, event_filter, page, per_page)
+    else:
+        groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
 
     gaps = []
     for start, end in await in_thread(store.gaps, since):
@@ -86,18 +96,42 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
     crowdsec = request.app.state.crowdsec
     bans: dict[str, bool | None] = {}
-    if crowdsec.configured:
+    if crowdsec.configured and events:
         ips = sorted({e.source_ip for e in events if e.source_ip})
         bans = dict(zip(ips, await asyncio.gather(*(crowdsec.is_banned(ip) for ip in ips)), strict=True))
 
+    base = [(k, v) for k, v in filters.items() if v]
+    narrowed = [(k, v) for k, v in exact.items() if v is not None]
+
+    def url(params: list[tuple[str, str]]) -> str:
+        return "/events?" + urlencode(params) if params else "/events"
+
+    view_param = [("view", "list")] if view == "list" else []
+
     def page_url(n: int) -> str:
-        params = {k: v for k, v in filters.items() if v}
-        params["page"] = str(n)
-        return "/events?" + urlencode(params)
+        return url([*view_param, *base, *narrowed, ("page", str(n))])
+
+    def group_url(g) -> str:
+        """Single events of exactly this group: its host, path, attack type and parameter."""
+        others = [(k, v) for k, v in base if k != "host"]
+        # an empty host filter means "any host", so a group without one is matched exactly
+        host = ("host", g.host) if g.host else ("asset", "")
+        return url([("view", "list"), *others, host, ("path", g.path),
+                    ("param", g.matched_parameter), ("itype", g.incident_type)])
 
     hosts, _err = await in_thread(policy_hosts, request)
+    back = safe_back(f"/events?{request.url.query}")
     return await render_async(request, "events.html", {
+        "back_q": back_param(back),
+        "saved": q.get("saved", ""),
         "events": events,
+        "groups": groups,
+        "view": view,
+        "exact": exact,
+        "group_url": group_url,
+        "grouped_url": url([*base, *narrowed]),
+        "list_url": url([("view", "list"), *base, *narrowed]),
+        "clear_url": url([*view_param, *base]),
         "total": total,
         "page": page,
         "pages": max(1, -(-total // PER_PAGE)),
@@ -107,14 +141,14 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "hosts": hosts,
         "severities": SEVERITIES,
         "gaps": gaps,
-        "show_bans": crowdsec.configured,
+        "show_bans": crowdsec.configured and view == "list",
         "bans": bans,
         "action_label": action_label,
     })
 
 
 @router.get("/events/{event_id}")
-def event_detail(request: Request, event_id: int) -> Response:
+def event_detail(request: Request, event_id: int, back: str = "") -> Response:
     event = request.app.state.store.get_event(event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -125,4 +159,5 @@ def event_detail(request: Request, event_id: int) -> Response:
     fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
     return render(request, "event_detail.html", {
         "event": event, "fields": fields, "raw": raw, "action_label": action_label,
+        "back": safe_back(back), "back_q": back_param(safe_back(back)),
     })

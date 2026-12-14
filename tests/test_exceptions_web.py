@@ -1,8 +1,11 @@
 import hashlib
 import re
 
+import pytest
+
 from conftest import csrf_post
 from openappsec_ui.events import Event
+from openappsec_ui.web.routes_exceptions import safe_back
 
 
 def sha(path):
@@ -73,7 +76,7 @@ def test_create_writes_policy_and_attaches_to_host(client, policy):
     eid = add_event(client)
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url", "paramName"],
                                           "action": "accept", "comment": "FP search", "sha256": sha(policy)})
-    assert r.status_code == 303 and r.headers["location"] == "/exceptions"
+    assert r.status_code == 303 and r.headers["location"].startswith("/events?saved=ui-")
     text = policy.read_text()
     name = re.search(r"- name: (ui-\d{8}-\d{6}-sql-injection)", text).group(1)
     assert f'- host: "app.example.com"\n      mode: detect-learn' in text
@@ -232,3 +235,175 @@ def test_create_write_error_shows_reason(client, policy):
         os.chmod(policy.parent, 0o755)
     assert r.status_code == 500
     assert "Could not write the policy" in r.text
+
+
+def test_create_redirects_back_with_filters(client, policy):
+    eid = add_event(client)
+    back = "/events?host=app.example.com&type=SQL&saved=old"
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
+                                          "sha256": sha(policy), "back": back})
+    assert r.status_code == 303
+    assert re.fullmatch(r"/events\?host=app\.example\.com&type=SQL&saved=ui-\d{8}-\d{6}-sql-injection",
+                        r.headers["location"]), r.headers["location"]
+
+
+def test_create_without_back_goes_to_events(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
+                                          "sha256": sha(policy)})
+    assert r.headers["location"].startswith("/events?saved=ui-")
+
+
+@pytest.mark.parametrize("value", ["https://evil.example/events", "//evil.example/events", "/exceptions",
+                                   "/events/../x", "/eventsx", "", "javascript:alert(1)", "http://["])
+def test_safe_back_rejects_foreign(value):
+    assert safe_back(value) == "/events"
+
+
+def test_safe_back_keeps_list_view():
+    assert safe_back("/events?view=list&param=&saved=x") == "/events?view=list&param="
+
+
+def test_form_keeps_back(client, policy):
+    eid = add_event(client)
+    html = client.get(f"/exceptions/new?event={eid}&back=%2Fevents%3Fhost%3Dapp.example.com").text
+    assert 'name="back" value="/events?host=app.example.com"' in html
+
+
+# --- edit -----------------------------------------------------------------------------------
+def created(client, policy):
+    eid = add_event(client)
+    csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "accept",
+                                      "comment": "FP", "sha256": sha(policy)})
+    return re.search(r"- name: (ui-\S+)", policy.read_text()).group(1)
+
+
+def edit_data(policy, name, **kw):
+    data = {"name": name, "action": "accept", "comment": "FP", "sha256": sha(policy),
+            "cond_url": "^/search\\.php$", "cond_paramName": "^id$"}
+    data.update(kw)
+    return data
+
+
+def test_edit_form_prefilled(client, policy):
+    name = created(client, policy)
+    html = client.get(f"/exceptions/edit?name={name}").text
+    assert re.search(r'<textarea[^>]*name="cond_url"[^>]*>\^/search\\\.php\$</textarea>', html)
+    assert re.search(r'<textarea[^>]*name="cond_sourceIp"[^>]*></textarea>', html)
+    assert "regular expressions matched against the whole value" in html
+    assert "^/api/containers/[0-9a-f]+/logs/stream$" in html
+    assert f'name="sha256" value="{sha(policy)}"' in html
+
+
+def test_edit_saves_regex(client, policy):
+    name = created(client, policy)
+    r = csrf_post(client, "/exceptions/edit", edit_data(
+        policy, name, cond_url="^/api/containers/[0-9a-f]+/logs/stream$\n", cond_paramName="",
+        action="suppressLog", comment="docker logs"))
+    assert r.status_code == 303
+    assert r.headers["location"] == f"/exceptions?host=app.example.com&updated={name}"
+    text = policy.read_text()
+    assert "      - ^/api/containers/[0-9a-f]+/logs/stream$\n" in text
+    assert "paramName" not in text.split(f"name: {name}")[1]
+    html = client.get(r.headers["location"]).text
+    assert f"Exception {name} updated. The agent loads it within about a minute." in html
+
+
+def test_edit_bad_regex_400_keeps_input(client, policy):
+    name = created(client, policy)
+    before = policy.read_text()
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, name, cond_url="^(/x$"))
+    assert r.status_code == 400
+    assert "^(/x$" in r.text
+    assert policy.read_text() == before
+
+
+def test_edit_unknown_404(client, policy):
+    assert client.get("/exceptions/edit?name=nope").status_code == 404
+
+
+def test_edit_preview_diff(client, policy):
+    name = created(client, policy)
+    before = policy.read_text()
+    r = csrf_post(client, "/exceptions/edit/preview", edit_data(policy, name, action="suppressLog"))
+    assert r.status_code == 200
+    assert "+    action: suppressLog" in r.text
+    assert policy.read_text() == before
+
+
+def test_edit_keeps_handwritten_action(client, policy):
+    handwritten(policy)
+    html = client.get("/exceptions/edit?name=allow-office").text
+    assert 'value="skip" checked' in html
+    data = {"name": "allow-office", "action": "skip", "comment": "office", "sha256": sha(policy),
+            "cond_sourceIp": "198.51.100.0/24\n198.51.100.7"}
+    r = csrf_post(client, "/exceptions/edit", data)
+    assert r.status_code == 303
+    assert "      - 198.51.100.7\n" in policy.read_text()
+    data.update(action="drop", sha256=sha(policy))
+    assert csrf_post(client, "/exceptions/edit", data).status_code == 400
+
+
+def test_edit_conflict(client, policy):
+    name = created(client, policy)
+    data = edit_data(policy, name, comment="changed")
+    policy.write_text(policy.read_text() + "\n# by hand\n")
+    r = csrf_post(client, "/exceptions/edit", data)
+    assert r.status_code == 409
+    assert "This is the exception as it is now" in r.text
+    # the form shows the current exception, not the rejected input with the new checksum
+    assert 'value="changed"' not in r.text and ">changed<" not in r.text
+    assert f'name="sha256" value="{sha(policy)}"' in r.text
+
+
+def test_edit_conflict_for_deleted_exception(client, policy):
+    name = created(client, policy)
+    data = edit_data(policy, name, comment="changed")
+    policy.write_text(policy.read_text().split("\nexceptions:")[0] + "\n# by hand\n")
+    r = csrf_post(client, "/exceptions/edit", data)
+    assert r.status_code == 404  # the exception is gone, so there is nothing left to edit
+
+
+def test_edit_requires_csrf(client, policy):
+    name = created(client, policy)
+    r = client.post("/exceptions/edit", data=edit_data(policy, name), follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_list_has_edit_link(client, policy):
+    handwritten(policy)
+    assert 'href="/exceptions/edit?name=allow-office"' in client.get("/exceptions").text
+
+
+def test_create_with_malformed_back_still_redirects(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
+                                          "sha256": sha(policy), "back": "http://["})
+    assert r.status_code == 303
+    assert r.headers["location"].startswith("/events?saved=ui-")
+
+
+def handwritten_with(policy, conditions: str):
+    policy.write_text(policy.read_text() + "\nexceptions:\n  - name: by-hand\n    action: accept\n"
+                      "    comment: kept\n" + conditions, newline="\n")
+
+
+def test_edit_refuses_value_with_line_break(client, policy):
+    handwritten_with(policy, '    paramValue:\n      - "^first\\nsecond$"\n')
+    html = client.get("/exceptions/edit?name=by-hand").text
+    assert "spans several lines" in html
+    before = policy.read_text()
+    data = {"name": "by-hand", "action": "accept", "comment": "changed", "sha256": sha(policy),
+            "cond_paramValue": "^first\nsecond$"}
+    r = csrf_post(client, "/exceptions/edit", data)
+    assert r.status_code == 400
+    assert policy.read_text() == before
+
+
+def test_edit_keeps_regex_whitespace(client, policy):
+    handwritten_with(policy, '    paramValue:\n      - " admin "\n')
+    data = {"name": "by-hand", "action": "accept", "comment": "changed", "sha256": sha(policy),
+            "cond_paramValue": " admin "}
+    assert csrf_post(client, "/exceptions/edit", data).status_code == 303
+    text = policy.read_text()
+    assert '      - " admin "\n' in text and "comment: changed" in text

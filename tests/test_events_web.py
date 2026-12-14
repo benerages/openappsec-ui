@@ -1,4 +1,6 @@
 import json
+import re
+from html import unescape as html_unescape
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -46,15 +48,15 @@ def test_list_filters_and_labels(client):
         ev(path="/blocked"),
         ev(path="/detected", action="Detect", severity="High", source_ip="198.51.100.9",
            host="shop.example.com", http_host="shop.example.com", incident_type="Cross Site Scripting"))
-    html = client.get("/events").text
+    html = client.get("/events?view=list").text
     assert rows(html) == 2
     assert ">blocked<" in html and ">detected<" in html
-    assert rows(client.get("/events?action=blocked").text) == 1
-    assert "/detected" in client.get("/events?action=detected").text
-    assert rows(client.get("/events?host=shop.example.com").text) == 1
-    assert rows(client.get("/events?ip=198.51.100.9").text) == 1
-    assert rows(client.get("/events?type=cross").text) == 1
-    assert rows(client.get("/events?severity=Critical").text) == 1
+    assert rows(client.get("/events?view=list&action=blocked").text) == 1
+    assert "/detected" in client.get("/events?view=list&action=detected").text
+    assert rows(client.get("/events?view=list&host=shop.example.com").text) == 1
+    assert rows(client.get("/events?view=list&ip=198.51.100.9").text) == 1
+    assert rows(client.get("/events?view=list&type=cross").text) == 1
+    assert rows(client.get("/events?view=list&severity=Critical").text) == 1
 
 
 def test_default_range_7_days(client):
@@ -73,9 +75,9 @@ def test_invalid_dates_fall_back(client):
 
 def test_pagination(client):
     add(client, *[ev(path=f"/p{i}", minutes_ago=i + 1) for i in range(60)])
-    first = client.get("/events").text
+    first = client.get("/events?view=list").text
     assert rows(first) == 50 and "page=2" in first
-    second = client.get("/events?page=2").text
+    second = client.get("/events?view=list&page=2").text
     assert rows(second) == 10 and "/p59" in second
 
 
@@ -92,7 +94,7 @@ def test_ban_column(make_client):
         lambda r: httpx.Response(200, json=[{"type": "ban"}]) if r.url.params["ip"] == "198.51.100.9"
         else httpx.Response(200, text="null")))
     add(c, ev(path="/a", source_ip="198.51.100.9"), ev(path="/b", source_ip="192.0.2.7"))
-    html = c.get("/events").text
+    html = c.get("/events?view=list").text
     assert "Banned" in html
     assert 'title="banned by CrowdSec"' in html and 'title="not banned"' in html
 
@@ -115,7 +117,7 @@ def test_detail_escapes_payload(client):
     html = client.get(f"/events/{ids[0]}").text
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-    assert f'href="/exceptions/new?event={ids[0]}"' in html
+    assert f'href="/exceptions/new?event={ids[0]}&amp;back=%2Fevents"' in html
 
 
 def test_detail_missing_fields(client):
@@ -130,3 +132,111 @@ def test_detail_missing_fields(client):
 def test_detail_404(client):
     assert client.get("/events/999").status_code == 404
     assert client.get("/events/abc").status_code in (404, 422)
+
+
+def test_events_page_shows_saved_notice(client):
+    html = client.get("/events?saved=ui-x").text
+    assert "Exception ui-x saved. The agent loads it within about a minute." in html
+
+
+def test_event_links_carry_back(client):
+    add(client, ev())
+    html = client.get("/events?view=list&host=app.example.com&saved=ui-x").text
+    assert "back=%2Fevents%3Fview%3Dlist%26host%3Dapp.example.com&quot;" not in html
+    assert "?back=%2Fevents%3Fview%3Dlist%26host%3Dapp.example.com" in html
+    assert "saved%3D" not in html
+
+
+def test_detail_carries_back(client):
+    (eid,) = add(client, ev())
+    html = client.get(f"/events/{eid}?back=%2Fevents%3Fhost%3Dapp.example.com").text
+    assert 'href="/events?host=app.example.com"' in html
+    assert f"/exceptions/new?event={eid}&amp;back=%2Fevents%3Fhost%3Dapp.example.com" in html
+
+
+# --- grouped view -----------------------------------------------------------------------------
+def groups(html):
+    return html.count('<tr class="group')
+
+
+def test_events_grouped_by_default(client):
+    add(client, ev(minutes_ago=3, source_ip="192.0.2.7"), ev(minutes_ago=2, source_ip="192.0.2.8"),
+        ev(minutes_ago=1, source_ip="192.0.2.7"), ev(path="/other"))
+    html = client.get("/events").text
+    assert groups(html) == 2 and rows(html) == 0
+    assert '<td class="num">3</td>' in html
+    assert "Single events" in html
+
+
+def test_events_list_view(client):
+    add(client, ev(minutes_ago=3), ev(minutes_ago=2), ev(minutes_ago=1))
+    html = client.get("/events?view=list").text
+    assert rows(html) == 3 and groups(html) == 0
+
+
+def test_group_show_events_link_filters(client):
+    add(client, ev(minutes_ago=3, matched_parameter=""), ev(minutes_ago=2, matched_parameter=""),
+        ev(minutes_ago=1, matched_parameter="id"))
+    html = client.get("/events").text
+    links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*)"', html)]
+    empty = next(link for link in links if "param=&" in link or link.endswith("param="))
+    assert rows(client.get(empty).text) == 2
+    with_id = next(link for link in links if "param=id" in link)
+    assert rows(client.get(with_id).text) == 1
+
+
+def test_group_create_exception_uses_latest(client, policy):
+    ids = add(client, ev(minutes_ago=3), ev(minutes_ago=1), ev(minutes_ago=2))
+    latest = ids[0]  # add() returns ids newest first
+    html = client.get("/events?host=app.example.com").text
+    link = html_unescape(re.search(r'href="(/exceptions/new\?[^"]*)"', html).group(1))
+    assert f"event={latest}&" in link and "n=3" in link and "back=%2Fevents%3F" in link
+    form = client.get(link).text
+    assert "Based on the newest of 3 events in this group." in form
+    assert 'name="n" value="3"' in form
+
+
+def test_pager_keeps_view(client):
+    add(client, *[ev(path=f"/p{i}", minutes_ago=i + 1) for i in range(60)])
+    html = client.get("/events?view=list").text
+    assert "view=list" in re.search(r'href="([^"]*page=2[^"]*)"', html).group(1)
+    grouped = client.get("/events").text
+    assert groups(grouped) == 50
+    assert "view=list" not in re.search(r'href="([^"]*page=2[^"]*)"', grouped).group(1)
+
+
+def test_filter_form_keeps_group_filters(client):
+    html = client.get("/events?view=list&path=%2Fsearch&param=").text
+    assert '<input type="hidden" name="view" value="list">' in html
+    assert '<input type="hidden" name="path" value="/search">' in html
+    assert '<input type="hidden" name="param" value="">' in html
+
+
+def test_group_link_keeps_host_and_type(client):
+    add(client, ev(minutes_ago=3), ev(minutes_ago=2, host="shop.example.com", http_host="shop.example.com"),
+        ev(minutes_ago=1, incident_type="Cross Site Scripting"), ev(minutes_ago=4, incident_type="SQL Injection 2"))
+    html = client.get("/events").text
+    links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*path=[^"]*)"', html)]
+    assert len(links) == 4
+    for link in links:
+        assert rows(client.get(link).text) == 1, link
+
+
+def test_narrowed_list_has_clear_link(client):
+    html = client.get("/events?view=list&host=app.example.com&path=%2Fsearch&param=id&itype=SQL+Injection").text
+    assert 'href="/events?view=list&amp;' in html
+    clear = html_unescape(re.search(r'<a href="([^"]*)">Show all paths</a>', html).group(1))
+    assert "path=" not in clear and "param=" not in clear and "itype=" not in clear
+    assert "host=app.example.com" in clear and "view=list" in clear
+
+
+def test_group_link_for_events_without_host(client):
+    add(client, ev(minutes_ago=2, host="", http_host=""), ev(minutes_ago=1))
+    html = client.get("/events").text
+    links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*path=[^"]*)"', html)]
+    assert len(links) == 2
+    hostless = next(link for link in links if "asset=" in link)
+    assert "host=" not in hostless
+    listed = client.get(hostless).text
+    assert rows(listed) == 1
+    assert '<input type="hidden" name="asset" value="">' in listed

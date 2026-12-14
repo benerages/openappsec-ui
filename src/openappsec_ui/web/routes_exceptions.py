@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -11,7 +12,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
 from ..events import Event
-from ..exception_builder import FIELDS, build_exception
+from ..exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, validate_conditions
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
 from .routes_hosts import CONFLICT, mark_written, write_error
@@ -26,6 +27,27 @@ ACTION_LABELS = {
     "drop": "Drop",
 }
 NEED_FIELD = "Select at least one field."
+EDIT_CONFLICT = ("The policy was changed in the meantime. This is the exception as it is now; "
+                 "make your changes again.")
+EVENTS = "/events"
+
+
+def safe_back(value: str) -> str:
+    """The event list URL to return to, without a previous 'saved' notice; '/events' for
+    anything that is not the local event list."""
+    try:
+        parts = urlsplit(value)
+    except ValueError:  # e.g. "http://["
+        return EVENTS
+    if parts.scheme or parts.netloc or parts.path != EVENTS:
+        return EVENTS
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "saved"]
+    return f"{EVENTS}?{urlencode(params)}" if params else EVENTS
+
+
+def back_param(back: str) -> str:
+    """`back` encoded for use as a query parameter value."""
+    return quote(back, safe="")
 
 
 def _event(request: Request, event_id: int) -> Event:
@@ -51,7 +73,7 @@ def _build(request: Request, event: Event, fields: list[str], action: str, comme
 
 
 def _form(request: Request, event: Event, *, fields: list[str] | None = None, action: str = "accept",
-          comment: str = "", message: str = "", status_code: int = 200) -> Response:
+          comment: str = "", back: str = "", n: int = 0, message: str = "", status_code: int = 200) -> Response:
     selected = set(PRESELECTED if fields is None else fields)
     rows = [{"key": key, "label": label, "value": getter(event), "checked": key in selected and bool(getter(event))}
             for key, label, getter in FIELDS]
@@ -64,13 +86,13 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
     target = event.host if event.host in hosts else DEFAULT_HOST
     return render(request, "exception_new.html", {
         "event": event, "rows": rows, "action": action, "comment": comment, "sha256": sha256,
-        "target": target, "message": message,
+        "target": target, "message": message, "n": n, "back": safe_back(back), "back_q": back_param(safe_back(back)),
     }, status_code=status_code)
 
 
 @router.get("/exceptions/new")
-def new_exception(request: Request, event: int) -> Response:
-    return _form(request, _event(request, event))
+def new_exception(request: Request, event: int, back: str = "", n: int = 0) -> Response:
+    return _form(request, _event(request, event), back=back, n=n)
 
 
 @router.post("/exceptions/preview")
@@ -89,10 +111,10 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
 @router.post("/exceptions")
 def create(request: Request, event: int = Form(...), fields: list[str] = Form(default=[]),
            action: str = Form("accept"), comment: str = Form(""), sha256: str = Form(""),
-           csrf: str | None = Form(None)) -> Response:
+           back: str = Form(""), n: int = Form(0), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     ev = _event(request, event)
-    kept = {"fields": fields, "action": action, "comment": comment}
+    kept = {"fields": fields, "action": action, "comment": comment, "back": back, "n": n}
     if not fields:
         return _form(request, ev, **kept, message=NEED_FIELD, status_code=400)
     try:
@@ -105,28 +127,31 @@ def create(request: Request, event: int = Form(...), fields: list[str] = Form(de
     except PolicyWriteError as err:
         return _form(request, ev, **kept, message=write_error(err), status_code=500)
     mark_written(request)
-    return RedirectResponse("/exceptions", status_code=303)
+    target = safe_back(back)
+    separator = "&" if "?" in target else "?"
+    return RedirectResponse(f"{target}{separator}{urlencode({'saved': exc.name})}", status_code=303)
 
 
-def _list(request: Request, host: str = "", message: str = "", status_code: int = 200) -> Response:
+def _list(request: Request, host: str = "", message: str = "", status_code: int = 200,
+          updated: str = "") -> Response:
     try:
         snapshot = policy_file(request).read()
     except Exception as exc:  # noqa: BLE001
         return render(request, "exceptions.html", {"exceptions": [], "sha256": "", "host": host, "hosts": [],
-                                                   "labels": ACTION_LABELS,
+                                                   "labels": ACTION_LABELS, "updated": "",
                                                    "message": message or f"Policy file could not be read: {exc}"},
                       status_code=status_code)
     hosts = [r.host for r in snapshot.rules]
     items = [e for e in snapshot.exceptions if not host or host in e.hosts]
     return render(request, "exceptions.html", {
         "exceptions": items, "sha256": snapshot.sha256, "host": host if host in hosts else "", "hosts": hosts,
-        "labels": ACTION_LABELS, "message": message,
+        "labels": ACTION_LABELS, "message": message, "updated": updated,
     }, status_code=status_code)
 
 
 @router.get("/exceptions")
-def list_exceptions(request: Request, host: str = "") -> Response:
-    return _list(request, host)
+def list_exceptions(request: Request, host: str = "", updated: str = "") -> Response:
+    return _list(request, host, updated=updated)
 
 
 @router.post("/exceptions/delete")
@@ -143,3 +168,113 @@ def delete(request: Request, name: str = Form(""), sha256: str = Form(""), csrf:
     mark_written(request)
     return RedirectResponse("/exceptions", status_code=303)
 
+
+
+# --- edit -----------------------------------------------------------------------------------
+EDIT_KEYS = [key for key, _label, _getter in FIELDS]
+EDIT_LABELS = {key: label for key, label, _getter in FIELDS}
+
+
+def _existing(request: Request, name: str) -> tuple[PolicyException, str]:
+    snapshot = policy_file(request).read()
+    for item in snapshot.exceptions:
+        if item.name == name:
+            return item, snapshot.sha256
+    raise HTTPException(status_code=404, detail="Exception not found")
+
+
+def _entered(values: dict[str, str]) -> dict[str, list[str]]:
+    return {key: values.get(key, "").splitlines() for key in EDIT_KEYS}
+
+
+def _multiline(exc: PolicyException) -> list[str]:
+    """Condition keys with a value that one line per value in the form cannot keep as it is."""
+    return [key for key, values in exc.conditions.items()
+            if any(v and v.splitlines() != [v] for v in values)]
+
+
+def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: str | None = None,
+               comment: str | None = None, texts: dict[str, str] | None = None, message: str = "",
+               status_code: int = 200) -> Response:
+    if texts is None:
+        texts = {key: "\n".join(exc.conditions.get(key, [])) for key in EDIT_KEYS}
+    extra = [k for k in exc.conditions if k not in EDIT_KEYS]
+    actions = list(OFFERED_ACTIONS) + ([exc.action] if exc.action not in OFFERED_ACTIONS else [])
+    return render(request, "exception_edit.html", {
+        "exc": exc, "sha256": sha256, "action": exc.action if action is None else action,
+        "comment": exc.comment if comment is None else comment, "actions": actions, "labels": ACTION_LABELS,
+        "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
+        "extra": extra, "multiline": _multiline(exc), "message": message,
+    }, status_code=status_code)
+
+
+def _check_edit(exc: PolicyException, action: str, conditions: dict[str, list[str]]) -> dict[str, list[str]]:
+    if action not in OFFERED_ACTIONS and action != exc.action:
+        raise ValueError(f"action not offered: {action}")
+    extra = [k for k in exc.conditions if k not in EDIT_KEYS]
+    if extra:
+        raise ValueError(f"this exception uses conditions the UI cannot edit ({', '.join(extra)}); "
+                         "change it in the policy file")
+    multiline = _multiline(exc)
+    if multiline:
+        raise ValueError(f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
+                         "change it in the policy file")
+    return validate_conditions(conditions)
+
+
+@router.get("/exceptions/edit")
+def edit_exception(request: Request, name: str) -> Response:
+    exc, sha256 = _existing(request, name)
+    return _edit_form(request, exc, sha256)
+
+
+@router.post("/exceptions/edit/preview")
+def edit_preview(request: Request, name: str = Form(...), action: str = Form(""), comment: str = Form(""),
+                 cond_hostName: str = Form(""), cond_url: str = Form(""), cond_paramName: str = Form(""),  # noqa: N803
+                 cond_paramValue: str = Form(""), cond_sourceIp: str = Form(""),  # noqa: N803
+                 csrf: str | None = Form(None)) -> Response:
+    verify_csrf(request, csrf)
+    exc, _sha = _existing(request, name)
+    texts = {"hostName": cond_hostName, "url": cond_url, "paramName": cond_paramName,
+             "paramValue": cond_paramValue, "sourceIp": cond_sourceIp}
+    try:
+        conditions = _check_edit(exc, action, _entered(texts))
+        diff = policy_file(request).preview_update(name, action, comment.strip(), conditions)
+    except (ValueError, PolicyInvalid) as err:
+        return render(request, "_exception_preview.html", {"error": str(err)})
+    if not diff:
+        return render(request, "_exception_preview.html", {"error": "", "diff": "", "unchanged": True})
+    return render(request, "_exception_preview.html", {"diff": diff, "error": ""})
+
+
+@router.post("/exceptions/edit")
+def edit_save(request: Request, name: str = Form(...), action: str = Form(""), comment: str = Form(""),
+              sha256: str = Form(""),
+              cond_hostName: str = Form(""), cond_url: str = Form(""), cond_paramName: str = Form(""),  # noqa: N803
+              cond_paramValue: str = Form(""), cond_sourceIp: str = Form(""),  # noqa: N803
+              csrf: str | None = Form(None)) -> Response:
+    verify_csrf(request, csrf)
+    exc, _sha = _existing(request, name)
+    texts = {"hostName": cond_hostName, "url": cond_url, "paramName": cond_paramName,
+             "paramValue": cond_paramValue, "sourceIp": cond_sourceIp}
+    kept = {"action": action, "comment": comment, "texts": texts}
+    try:
+        conditions = _check_edit(exc, action, _entered(texts))
+        new_sha = policy_file(request).update_exception(name, action, comment.strip(), conditions, sha256)
+    except PolicyConflict:
+        # show the exception as it is now: the rejected input together with the new checksum
+        # would let a second click overwrite the change made in the meantime
+        try:
+            current, current_sha = _existing(request, name)
+        except HTTPException:
+            return _list(request, message=CONFLICT, status_code=409)
+        return _edit_form(request, current, current_sha, message=EDIT_CONFLICT, status_code=409)
+    except (ValueError, PolicyInvalid) as err:
+        return _edit_form(request, exc, sha256, **kept, message=f"Not saved: {err}", status_code=400)
+    except PolicyWriteError as err:
+        return _edit_form(request, exc, sha256, **kept, message=write_error(err), status_code=500)
+    if new_sha != sha256:
+        mark_written(request)
+    params = {"host": exc.hosts[0]} if exc.hosts else {}
+    params["updated"] = name
+    return RedirectResponse(f"/exceptions?{urlencode(params)}", status_code=303)

@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from openappsec_ui.events import Event
-from openappsec_ui.exception_builder import FIELDS, REGEX_KEYS, build_exception, regex_literal
+from openappsec_ui.exception_builder import FIELDS, REGEX_KEYS, build_exception, regex_literal, validate_conditions
 
 NOW = datetime(2026, 12, 14, 9, 12, 0)
 
@@ -137,3 +137,38 @@ def test_action_must_be_offered(ev):
 def test_nothing_selected_rejected(ev):
     with pytest.raises(ValueError):
         build_exception(ev, set(), "accept", "", NOW)
+
+
+def test_validate_conditions_ok():
+    assert validate_conditions({"url": ["^/api/containers/[0-9a-f]+/logs/stream$"], "sourceIp": ["192.0.2.0/24"],
+                                "paramName": []}) == {
+        "url": ["^/api/containers/[0-9a-f]+/logs/stream$"], "sourceIp": ["192.0.2.0/24"]}
+
+
+def test_validate_bad_ip():
+    with pytest.raises(ValueError, match="192.0.2.300"):
+        validate_conditions({"sourceIp": ["192.0.2.300"]})
+
+
+def test_validate_bad_regex():
+    with pytest.raises(ValueError, match=r"\^\(/x\$"):
+        validate_conditions({"url": ["^(/x$"]})
+
+
+def test_validate_empty():
+    with pytest.raises(ValueError, match="Enter at least one value."):
+        validate_conditions({"url": ["", "  "]})
+
+
+def test_validate_drops_blank_lines():
+    assert validate_conditions({"url": ["^/a$", "", "  ", "^/b$"]}) == {"url": ["^/a$", "^/b$"]}
+
+
+def test_validate_unknown_key():
+    with pytest.raises(ValueError, match="unknown"):
+        validate_conditions({"cookie": ["x"]})
+
+
+def test_validate_keeps_regex_whitespace_and_trims_addresses():
+    assert validate_conditions({"paramValue": [" admin ", "  "], "sourceIp": [" 192.0.2.1 "]}) == {
+        "paramValue": [" admin "], "sourceIp": ["192.0.2.1"]}

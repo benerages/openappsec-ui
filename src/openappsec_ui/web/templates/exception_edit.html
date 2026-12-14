@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Edit exception{% endblock %}
+{% block content %}
+<p><a href="/exceptions">Back to exceptions</a></p>
+<h1>Edit exception <code>{{ exc.name }}</code></h1>
+<p class="muted">Attached to
+{% for h in exc.hosts %}{{ 'the default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no rule{% endfor %}.
+Name and attachment stay as they are.</p>
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+{% if extra %}<div class="note warn">This exception also uses {{ extra|join(', ') }}, which the UI cannot edit. Change it in the policy file.</div>{% endif %}
+{% if multiline %}<div class="note warn">A value of {{ multiline|join(', ') }} spans several lines, which the UI cannot edit. Change it in the policy file.</div>{% endif %}
+
+<form method="post" action="/exceptions/edit" id="exception-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="name" value="{{ exc.name }}">
+  <input type="hidden" name="sha256" value="{{ sha256 }}">
+
+  <fieldset>
+    <legend>Apply only when all filled-in fields match</legend>
+    <p class="muted">Host, URL, parameter and value are regular expressions matched against the whole value;
+    the UI writes them escaped and anchored, for example <code>^/search\.php$</code>. To cover a pattern, write
+    one yourself, for example <code>^/api/containers/[0-9a-f]+/logs/stream$</code>. Source IP takes an address
+    or a network. One value per line; any line may match. Leave a field empty to drop it.</p>
+    <div class="conditions">
+    {% for r in rows %}
+      <label for="cond_{{ r.key }}">{{ r.label }}
+        <textarea id="cond_{{ r.key }}" name="cond_{{ r.key }}" rows="{{ [r.text.count('\n') + 1, 2]|max }}" class="mono" spellcheck="false">{{ r.text }}</textarea>
+      </label>
+    {% endfor %}
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Effect</legend>
+    {% for a in actions %}
+    <label class="check"><input type="radio" name="action" value="{{ a }}"{% if a == action %} checked{% endif %}>
+      {% if a == 'accept' %}Allow: the request passes and is still logged
+      {% elif a == 'suppressLog' %}Stop logging only: the request is still blocked, but no longer logged
+      {% else %}{{ labels.get(a, a) }} (set in the policy file){% endif %}</label>
+    {% endfor %}
+  </fieldset>
+
+  <label>Comment <input name="comment" value="{{ comment }}" size="50"></label>
+
+  <div class="row actions">
+    <button type="button" class="quiet" hx-post="/exceptions/edit/preview" hx-include="#exception-form" hx-target="#preview">Preview change</button>
+    <button type="submit">Save changes</button>
+  </div>
+</form>
+
+<div id="preview" aria-live="polite"></div>
+{% endblock %}

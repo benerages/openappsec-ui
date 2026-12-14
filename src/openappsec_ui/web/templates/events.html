@@ -3,7 +3,14 @@
 {% block content %}
 <h1>Events</h1>
 
+{% if saved %}<div class="note" role="status">Exception {{ saved }} saved. The agent loads it within about a minute.</div>{% endif %}
+
 <form class="row filters" method="get" action="/events">
+  {% if view == 'list' %}<input type="hidden" name="view" value="list">{% endif %}
+  {% if exact.path is not none %}<input type="hidden" name="path" value="{{ exact.path }}">{% endif %}
+  {% if exact.param is not none %}<input type="hidden" name="param" value="{{ exact.param }}">{% endif %}
+  {% if exact.itype is not none %}<input type="hidden" name="itype" value="{{ exact.itype }}">{% endif %}
+  {% if exact.asset is not none %}<input type="hidden" name="asset" value="{{ exact.asset }}">{% endif %}
   <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
   <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
   <label>Host
@@ -35,7 +42,54 @@
 <div class="note warn">Gap in event collection {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>
 {% endfor %}
 
+<div class="row viewbar">
+  <nav class="toggle" aria-label="View">
+    <a href="{{ grouped_url }}"{% if view != 'list' %} aria-current="page"{% endif %}>Grouped</a>
+    <a href="{{ list_url }}"{% if view == 'list' %} aria-current="page"{% endif %}>Single events</a>
+  </nav>
+  {% if exact.path is not none or exact.param is not none or exact.itype is not none or exact.asset is not none %}
+  <span class="muted">Only path <code>{{ exact.path if exact.path is not none else 'any' }}</code>,
+  parameter <code>{{ (exact.param or '(none)') if exact.param is not none else 'any' }}</code>{% if exact.itype is not none %},
+  attack type {{ exact.itype or '(none)' }}{% endif %}{% if exact.asset is not none %},
+  rule {{ exact.asset or '(none)' }}{% endif %}.</span>
+  <a href="{{ clear_url }}">Show all paths</a>
+  {% endif %}
+</div>
+
+{% if view == 'list' %}
 <p class="muted">{{ total }} event{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}</p>
+{% else %}
+<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same host, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}</p>
+{% endif %}
+
+{% if groups %}
+<div class="scroll">
+<table>
+  <thead>
+    <tr><th>Host</th><th>Path</th><th>Parameter</th><th>Attack type</th><th class="num">Events</th><th>First seen</th><th>Last seen</th><th class="num">Source IPs</th><th>Last action</th><th></th></tr>
+  </thead>
+  <tbody>
+  {% for g in groups %}
+  <tr class="group">
+    <td>{{ g.http_host or g.host }}</td>
+    <td><code>{{ g.path }}</code></td>
+    <td>{% if g.matched_parameter %}<code>{{ g.matched_parameter }}</code>{% else %}<span class="muted">–</span>{% endif %}</td>
+    <td>{{ g.incident_type }}</td>
+    <td class="num">{{ g.count }}</td>
+    <td>{{ g.first_seen|agenttime }}</td>
+    <td>{{ g.last_seen|agenttime }}</td>
+    <td class="num">{{ g.source_ips }}</td>
+    <td><span class="{{ action_label(g.last_action) }}">{{ action_label(g.last_action) }}</span></td>
+    <td class="links"><a href="{{ group_url(g) }}">Show events</a>
+      <a href="/exceptions/new?event={{ g.latest_id }}&amp;n={{ g.count }}&amp;back={{ back_q }}">Create exception</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif view != 'list' %}
+<p class="muted">No events match these filters. Events appear here as soon as the agent reports an attack.</p>
+{% endif %}
 
 {% if events %}
 <div class="scroll">
@@ -46,7 +100,7 @@
   <tbody>
   {% for e in events %}
   <tr class="event">
-    <td><a href="/events/{{ e.id }}">{{ e.event_time|agenttime }}</a></td>
+    <td><a href="/events/{{ e.id }}?back={{ back_q }}">{{ e.event_time|agenttime }}</a></td>
     <td>{{ e.http_host or e.host }}</td>
     <td><code>{{ e.method }} {{ e.path }}</code></td>
     <td><code>{{ e.source_ip }}</code></td>
@@ -62,7 +116,7 @@
   </tbody>
 </table>
 </div>
-{% else %}
+{% elif view == 'list' %}
 <p class="muted">No events match these filters. Events appear here as soon as the agent reports an attack.</p>
 {% endif %}
 

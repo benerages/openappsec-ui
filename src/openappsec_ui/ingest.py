@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import sqlite3
 import struct
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -13,7 +14,7 @@ import httpx
 
 from .config import Settings
 from .db import Store
-from .events import Event, PolicyLoaded, parse_line
+from .events import Event, PolicyLoaded, classify_line, parse_line
 from .timefmt import normalize_ts, to_agent_ts
 
 log = logging.getLogger(__name__)
@@ -102,19 +103,37 @@ class LogFollower:
         await self._db(self.store.set_state, "ingest_status", value)
 
     def _handle_lines(self, lines: list[str]) -> None:
-        cutoff = to_agent_ts(_utcnow() - timedelta(days=self.settings.retention_days))
+        now = _utcnow()
+        backfilling = self.store.get_state("agent_log_backfilled") is None
+        resume = self._resume_from() if backfilling else None  # before this batch moves it
+        cutoff = to_agent_ts(now - timedelta(days=self.settings.retention_days))
+        agent_cutoff = to_agent_ts(now - timedelta(days=self.settings.agent_log_retention_days))
         progress = ""
         for line in lines:
             docker_ts, rest = split_ts(line)
             progress = max(progress, docker_ts)
+            line_hash = hashlib.sha256(line.encode()).hexdigest()
+            log_time = normalize_ts(docker_ts) or to_agent_ts(now)
+            if rest.strip() and log_time >= agent_cutoff:
+                try:
+                    self.store.insert_agent_line(docker_ts, line_hash, log_time, *classify_line(rest), rest)
+                except sqlite3.Error as exc:  # the agent log is secondary: never hold up events for it
+                    log.warning("could not store an agent log line: %s", exc)
             parsed = parse_line(rest)
             if isinstance(parsed, Event):
                 if parsed.event_time and parsed.event_time < cutoff:
                     continue  # already past retention; replaying old logs must not bring it back
-                line_hash = hashlib.sha256(line.encode()).hexdigest()
                 self.store.insert_event(docker_ts, line_hash, parsed)
             elif isinstance(parsed, PolicyLoaded):
-                self.store.set_state("policy_loaded_at", parsed.event_time)
+                # replaying older logs must not move the last policy load back in time
+                if parsed.event_time > (self.store.get_state("policy_loaded_at") or ""):
+                    self.store.set_state("policy_loaded_at", parsed.event_time)
+        if progress and backfilling:
+            # the replay of older lines has caught up once it reaches where reading had got to
+            if resume is None or progress >= resume:
+                self.store.set_state("agent_log_backfilled", "1")
+            elif progress > (self.store.get_state("agent_backfill_ts") or ""):
+                self.store.set_state("agent_backfill_ts", progress)
         if progress and progress > (self.store.get_state("last_docker_ts") or ""):
             self.store.set_state("last_docker_ts", progress)
 
@@ -122,6 +141,18 @@ class LogFollower:
         """Docker timestamp to resume from; kept apart from the events, which retention deletes."""
         candidates = [ts for ts in (self.store.get_state("last_docker_ts"), self.store.last_docker_ts()) if ts]
         return max(candidates) if candidates else None
+
+    def _since(self) -> str | None:
+        """Where to start reading. Until the agent log was filled once, go back as far as it
+        keeps lines, continuing where an interrupted fill stopped; lines read twice are ignored
+        by their hash."""
+        resume = self._resume_from()
+        if self.store.get_state("agent_log_backfilled") is None and resume is not None:
+            floor = (_utcnow() - timedelta(days=self.settings.agent_log_retention_days)).strftime(
+                "%Y-%m-%dT%H:%M:%S.%fZ")
+            start = max(floor, self.store.get_state("agent_backfill_ts") or "")
+            return min(resume, start)
+        return resume
 
     def _note_container(self, info: dict, container_id: str) -> None:
         known_id = self.store.get_state("agent_container_id")
@@ -148,7 +179,7 @@ class LogFollower:
                 await self._db(self._note_container, info, container_id)
 
                 params = {"stdout": "1", "stderr": "1", "follow": "1", "timestamps": "1",
-                          "since": since_param(await self._db(self._resume_from))}
+                          "since": since_param(await self._db(self._since))}
                 async with client.stream("GET", f"/containers/{container_id}/logs", params=params) as resp:
                     if resp.status_code != 200:
                         await self._status(f"disconnected: logs returned HTTP {resp.status_code}")

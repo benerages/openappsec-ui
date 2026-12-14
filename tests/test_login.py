@@ -1,0 +1,142 @@
+from urllib.parse import quote
+
+import bcrypt
+import pytest
+
+from conftest import BASE_URL
+from openappsec_ui.auth import AuthError
+
+
+def write_htpasswd(path, user="admin", password="secret-pw"):
+    hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=4)).decode()
+    path.write_text(f"{user}:{hashed}\n")
+    return path
+
+
+@pytest.fixture
+def auth_client(make_client, tmp_path):
+    return make_client(auth_file=str(write_htpasswd(tmp_path / "htpasswd")))
+
+
+def login(client, password="secret-pw", user="admin", next_url="/", headers=None):
+    client.get("/login")
+    data = {"username": user, "password": password, "next": next_url, "csrf": client.cookies.get("csrf")}
+    return client.post("/login", data=data, headers=headers or {"Origin": BASE_URL}, follow_redirects=False)
+
+
+def test_no_auth_file_no_login(client):
+    assert client.get("/hosts").status_code == 200
+
+
+def test_get_redirects_to_login(auth_client):
+    r = auth_client.get("/events?host=a", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login?next=" + quote("/events?host=a", safe="")
+
+
+def test_post_without_session_401(auth_client):
+    r = auth_client.post("/exceptions/delete", data={"name": "x"}, follow_redirects=False)
+    assert r.status_code == 401
+
+
+def test_login_page_autocomplete(auth_client):
+    html = auth_client.get("/login").text
+    assert 'autocomplete="username"' in html
+    assert 'autocomplete="current-password"' in html
+    assert 'type="password"' in html
+
+
+def test_login_success_sets_cookie_and_redirects(auth_client):
+    r = login(auth_client, next_url="/events")
+    assert r.status_code == 303 and r.headers["location"] == "/events"
+    cookie = r.headers["set-cookie"].lower()
+    assert "session=" in cookie and "httponly" in cookie and "secure" in cookie and "samesite=strict" in cookie
+    page = auth_client.get("/hosts")
+    assert page.status_code == 200
+    assert "admin" in page.text and "Sign out" in page.text
+
+
+def test_login_page_redirects_when_signed_in(auth_client):
+    login(auth_client)
+    r = auth_client.get("/login?next=/events", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/events"
+
+
+def test_login_wrong_password_401(auth_client):
+    r = login(auth_client, password="wrong")
+    assert r.status_code == 401
+    assert "Wrong user name or password." in r.text
+    assert "session=" not in r.headers.get("set-cookie", "")
+
+
+def test_login_lockout_429(auth_client):
+    for _ in range(5):
+        assert login(auth_client, password="wrong").status_code == 401
+    r = login(auth_client)
+    assert r.status_code == 429
+    assert "Too many failed sign-ins" in r.text
+
+
+@pytest.mark.parametrize("target", ["//evil.example", "https://evil.example/x", "/\\evil.example", "events"])
+def test_login_next_rejects_foreign(auth_client, target):
+    r = login(auth_client, next_url=target)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+
+
+def test_logout_clears_session(auth_client):
+    login(auth_client)
+    auth_client.get("/hosts")
+    r = auth_client.post("/logout", data={"csrf": auth_client.cookies.get("csrf")},
+                         headers={"Origin": BASE_URL}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    auth_client.cookies.delete("session")  # the client honours the expired cookie like a browser
+    assert "session=" in r.headers["set-cookie"]
+    assert auth_client.get("/hosts", follow_redirects=False).status_code == 303
+
+
+def test_allowlist_checked_before_login(make_client, tmp_path):
+    c = make_client(ip="203.0.113.9", auth_file=str(write_htpasswd(tmp_path / "htpasswd")))
+    assert c.get("/login").status_code == 403
+
+
+def test_login_requires_csrf(auth_client):
+    auth_client.get("/login")
+    r = auth_client.post("/login", data={"username": "admin", "password": "secret-pw"},
+                         headers={"Origin": BASE_URL}, follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_broken_auth_file_refuses_start(settings, tmp_path):
+    from dataclasses import replace
+
+    from openappsec_ui.web.app import create_app
+
+    empty = tmp_path / "empty"
+    empty.write_text("")
+    with pytest.raises(AuthError):
+        create_app(replace(settings, auth_file=str(empty)), start_background=False)
+
+
+def test_healthz_and_static_open(auth_client):
+    assert auth_client.get("/healthz").status_code == 200
+    assert auth_client.get("/static/style.css").status_code == 200
+
+
+def test_non_ascii_session_cookie_redirects_to_login(auth_client):
+    """A browser may send any latin-1 byte in a cookie; the test client cannot, so call the app directly."""
+    import asyncio
+
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "https",
+             "path": "/hosts", "raw_path": b"/hosts", "query_string": b"", "root_path": "",
+             "headers": [(b"host", b"appsec.example.com"), (b"cookie", b"session=a.b.c.\xe9")],
+             "client": ("192.0.2.10", 50000), "server": ("appsec.example.com", 443)}
+    asyncio.run(auth_client.app(scope, receive, send))
+    assert sent[0]["status"] == 303

@@ -123,8 +123,15 @@ tr.host.m-detect-learn > td:first-child, tr.host.m-detect > td:first-child { bor
 .blocked { color: var(--prevent); font-weight: 600; }
 .detected { color: var(--detect); font-weight: 600; }
 
-/* forbidden page */
+/* forbidden and login pages */
 .alone { max-width: 34rem; margin: 15vh auto; padding: 1.5rem; }
+.signin { max-width: 22rem; }
+.signin form { display: flex; flex-direction: column; gap: 0.9rem; }
+.signin input { font-size: 1rem; }
+.signin button { align-self: flex-start; }
+.bar .signout { display: inline-flex; gap: 0.5rem; align-items: center; }
+.bar .signout button { color: #fff; background: transparent; border-color: rgba(255, 255, 255, 0.45);
+  padding: 0.05rem 0.5rem; font-size: 0.85rem; }
 
 @media (max-width: 640px) {
   .bar .status { margin-left: 0; width: 100%; }
@@ -162,3 +169,21 @@ label.check { flex-direction: row; align-items: center; gap: 0.5rem; color: var(
 .actions { margin: 1rem 0; }
 pre.diff span.add { color: var(--ok); font-weight: 600; }
 pre.diff span.del { color: var(--prevent); }
+
+/* edit exception */
+.conditions { display: grid; gap: 0.6rem; }
+.conditions textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+
+/* grouped events */
+.viewbar { align-items: center; gap: 1rem; margin: 0 0 0.5rem; }
+.toggle { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; }
+.toggle a { padding: 0.25rem 0.75rem; text-decoration: none; }
+.toggle a[aria-current="page"] { background: var(--link); color: #fff; }
+td.links { white-space: nowrap; }
+td.links a + a { margin-left: 0.75rem; }
+
+/* agent tab */
+.agent-status { margin-bottom: 1.5rem; }
+.agent-line details pre.raw { margin: 0.5rem 0 0; }
+.agent-line summary { cursor: pointer; }
+.agent-line.k-text summary code { color: var(--muted); }

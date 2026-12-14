@@ -2,6 +2,7 @@ import os
 
 from fastapi.testclient import TestClient
 
+from openappsec_ui.config import Settings
 from openappsec_ui.web.app import create_app
 
 
@@ -40,18 +41,27 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
 
     threads = []
 
+    calls = []
+
     class FakeStore:
         def purge_older_than(self, days):
             threads.append(threading.get_ident())
+            calls.append(("events", days))
+            return 0
+
+        def purge_agent_log_older_than(self, days):
+            threads.append(threading.get_ident())
+            calls.append(("agent_log", days))
             raise asyncio.CancelledError  # stop the endless loop after one round
 
     async def main():
         loop_thread = threading.get_ident()
         try:
-            await app_module._purge_loop(FakeStore(), 90)
+            await app_module._purge_loop(FakeStore(), Settings(base_url="https://a.example.com"))
         except asyncio.CancelledError:
             pass
         return loop_thread
 
     loop_thread = asyncio.run(main())
-    assert threads and threads[0] != loop_thread
+    assert len(threads) == 2 and loop_thread not in threads
+    assert calls == [("events", 90), ("agent_log", 30)]

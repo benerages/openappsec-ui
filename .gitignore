@@ -11,3 +11,4 @@ data/
 *.sqlite3
 *.egg-info/
 dev/policy/
+build/

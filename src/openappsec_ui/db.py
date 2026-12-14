@@ -23,6 +23,17 @@ CREATE INDEX IF NOT EXISTS events_time ON events(event_time);
 CREATE INDEX IF NOT EXISTS events_host ON events(host, event_time);
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, start TEXT NOT NULL, end TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    docker_ts TEXT NOT NULL,
+    line_hash TEXT NOT NULL UNIQUE,
+    log_time TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT '',
+    raw TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_log_time ON agent_log(log_time);
 CREATE TABLE IF NOT EXISTS admin_allow (pos INTEGER PRIMARY KEY, network TEXT NOT NULL, label TEXT NOT NULL);
 """
 
@@ -42,6 +53,65 @@ class EventFilter:
     incident: str = ""
     severity: str = ""
     action: str = ""
+    path: str | None = None  # None: no filter; "" matches only events without a path
+    param: str | None = None  # matched parameter, same rule
+    incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
+    host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
+
+
+@dataclass
+class EventGroup:
+    """Events with the same host, path, attack type and matched parameter."""
+    host: str
+    http_host: str
+    path: str
+    incident_type: str
+    matched_parameter: str
+    count: int
+    first_seen: str
+    last_seen: str
+    source_ips: int
+    last_action: str
+    latest_id: int
+
+
+@dataclass
+class AgentLine:
+    """One line of the agent's log output; log_time is the Docker timestamp in agent format."""
+    id: int
+    log_time: str
+    kind: str
+    name: str
+    severity: str
+    raw: str
+
+
+_AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
+
+_GROUP_KEY = "host, path, incident_type, matched_parameter"
+
+
+def _where(f: EventFilter) -> tuple[str, list]:
+    where, params = [], []
+    if f.since:
+        where.append("event_time >= ?")
+        params.append(to_agent_ts(f.since))
+    if f.until:
+        where.append("event_time <= ?")
+        params.append(to_agent_ts(f.until))
+    for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity), ("action", f.action)):
+        if value:
+            where.append(f"{col} = ?")
+            params.append(value)
+    for col, exact in (("path", f.path), ("matched_parameter", f.param), ("incident_type", f.incident_exact),
+                       ("host", f.host_exact)):
+        if exact is not None:
+            where.append(f"{col} = ?")
+            params.append(exact)
+    if f.incident:
+        where.append("instr(lower(incident_type), lower(?)) > 0")
+        params.append(f.incident)
+    return (f"WHERE {' AND '.join(where)}" if where else ""), params
 
 
 class Store:
@@ -76,21 +146,7 @@ class Store:
         return StoredEvent(**{c: row[c] for c in _EVENT_COLUMNS}, id=row["id"], docker_ts=row["docker_ts"])
 
     def query_events(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[StoredEvent], int]:
-        where, params = [], []
-        if f.since:
-            where.append("event_time >= ?")
-            params.append(to_agent_ts(f.since))
-        if f.until:
-            where.append("event_time <= ?")
-            params.append(to_agent_ts(f.until))
-        for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity), ("action", f.action)):
-            if value:
-                where.append(f"{col} = ?")
-                params.append(value)
-        if f.incident:
-            where.append("instr(lower(incident_type), lower(?)) > 0")
-            params.append(f.incident)
-        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        clause, params = _where(f)
         total = self._q(f"SELECT count(*) FROM events {clause}", params)[0][0]
         page = max(page, 1)
         rows = self._q(
@@ -98,6 +154,28 @@ class Store:
             [*params, per_page, (page - 1) * per_page],
         )
         return [self._row(r) for r in rows], total
+
+    def query_groups(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[EventGroup], int]:
+        """Groups of matching events, the most recently seen first, and the number of groups."""
+        clause, params = _where(f)
+        total = self._q(f"SELECT count(*) FROM (SELECT 1 FROM events {clause} GROUP BY {_GROUP_KEY})", params)[0][0]
+        page = max(page, 1)
+        rows = self._q(f"""
+            WITH matching AS (SELECT * FROM events {clause}),
+            ranked AS (
+                SELECT *, row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS rn,
+                       count(*) OVER (PARTITION BY {_GROUP_KEY}) AS n,
+                       min(event_time) OVER (PARTITION BY {_GROUP_KEY}) AS first_seen
+                FROM matching
+            ),
+            ips AS (SELECT {_GROUP_KEY}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {_GROUP_KEY})
+            SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
+                   event_time AS last_seen, source_ips, action, id
+            FROM ranked JOIN ips USING ({_GROUP_KEY})
+            WHERE rn = 1
+            ORDER BY last_seen DESC, id DESC
+            LIMIT ? OFFSET ?""", [*params, per_page, (page - 1) * per_page])
+        return [EventGroup(*r) for r in rows], total
 
     def get_event(self, event_id: int) -> StoredEvent | None:
         rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
@@ -118,6 +196,34 @@ class Store:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
         with self._lock:
             return self._db.execute("DELETE FROM events WHERE event_time < ?", (cutoff,)).rowcount
+
+    # agent log
+    def insert_agent_line(self, docker_ts: str, line_hash: str, log_time: str, kind: str, name: str,
+                          severity: str, raw: str) -> bool:
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO agent_log (docker_ts, line_hash, log_time, kind, name, severity, raw) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", (docker_ts, line_hash, log_time, kind, name, severity, raw))
+            return cur.rowcount == 1
+
+    def query_agent_log(self, kind: str = "", page: int = 1, per_page: int = 100) -> tuple[list[AgentLine], int]:
+        clause, params = ("WHERE kind = ?", [kind]) if kind else ("", [])
+        total = self._q(f"SELECT count(*) FROM agent_log {clause}", params)[0][0]
+        rows = self._q(f"SELECT {_AGENT_COLUMNS} FROM agent_log {clause} ORDER BY log_time DESC, id DESC "
+                       "LIMIT ? OFFSET ?", [*params, per_page, (max(page, 1) - 1) * per_page])
+        return [AgentLine(*r) for r in rows], total
+
+    def last_agent_line(self) -> AgentLine | None:
+        rows = self._q(f"SELECT {_AGENT_COLUMNS} FROM agent_log ORDER BY log_time DESC, id DESC LIMIT 1")
+        return AgentLine(*rows[0]) if rows else None
+
+    def count_agent_lines_since(self, since: datetime) -> int:
+        return self._q("SELECT count(*) FROM agent_log WHERE log_time >= ?", (to_agent_ts(since),))[0][0]
+
+    def purge_agent_log_older_than(self, days: int, now: datetime | None = None) -> int:
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        with self._lock:
+            return self._db.execute("DELETE FROM agent_log WHERE log_time < ?", (cutoff,)).rowcount
 
     # state
     def set_state(self, key: str, value: str) -> None:

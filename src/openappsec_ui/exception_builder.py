@@ -8,6 +8,7 @@ CIDR range.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Callable, Collection
 from datetime import datetime
@@ -80,3 +81,37 @@ def build_exception(
         conditions=conditions,
         hosts=[e.host or "Any"],
     )
+
+
+def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Conditions entered by hand, cleaned up: blank values and empty keys dropped, addresses
+    trimmed; regular expressions are kept as entered.
+
+    Raises ValueError for unknown keys, invalid addresses, regular expressions that do not
+    compile, and when no value is left. Python's re is only a sanity check: the agent uses
+    its own regex engine.
+    """
+    known = [key for key, _label, _getter in FIELDS]
+    unknown = sorted(set(conditions) - set(known))
+    if unknown:
+        raise ValueError(f"unknown condition(s): {', '.join(unknown)}")
+    cleaned: dict[str, list[str]] = {}
+    for key in known:
+        # blank lines are dropped; a regex is kept verbatim, since " admin " and "admin" differ
+        values = [v if key in REGEX_KEYS else v.strip() for v in conditions.get(key, []) if v.strip()]
+        for value in values:
+            if key == "sourceIp":
+                try:
+                    ipaddress.ip_network(value, strict=False)
+                except ValueError:
+                    raise ValueError(f"not an IP address or network: {value}") from None
+            elif key in REGEX_KEYS:
+                try:
+                    re.compile(value)
+                except re.error as err:
+                    raise ValueError(f"not a valid regular expression: {value} ({err})") from None
+        if values:
+            cleaned[key] = values
+    if not cleaned:
+        raise ValueError("Enter at least one value.")
+    return cleaned
