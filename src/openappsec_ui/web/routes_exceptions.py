@@ -38,11 +38,13 @@ def _event(request: Request, event_id: int) -> Event:
 def _build(request: Request, event: Event, fields: list[str], action: str, comment: str) -> PolicyException:
     """The exception for the form input; raises ValueError for invalid input."""
     comment = comment.strip() or f"From event {event.event_time} ({event.incident_type or 'unknown type'})"
+    snapshot = policy_file(request).read()
     exc = build_exception(event, set(fields), action, comment,
-                          datetime.now(ZoneInfo(request.app.state.settings.tz)))
+                          datetime.now(ZoneInfo(request.app.state.settings.tz)),
+                          taken={e.name for e in snapshot.exceptions})
     if not exc.conditions:
         raise ValueError(NEED_FIELD)
-    hosts = [rule.host for rule in policy_file(request).read().rules]
+    hosts = [rule.host for rule in snapshot.rules]
     if exc.hosts[0] not in hosts:
         exc = replace(exc, hosts=[DEFAULT_HOST])
     return exc

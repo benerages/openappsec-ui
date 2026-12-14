@@ -9,7 +9,7 @@ CIDR range.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 
 from .events import Event
@@ -43,7 +43,8 @@ def _slug(text: str, limit: int) -> str:
 
 
 def build_exception(
-    e: Event, selected: set[str], action: str, comment: str, now: datetime
+    e: Event, selected: set[str], action: str, comment: str, now: datetime, *,
+    taken: Collection[str] = (),
 ) -> PolicyException:
     getters = {key: getter for key, _label, getter in FIELDS}
     unknown = set(selected) - set(getters)
@@ -67,6 +68,11 @@ def build_exception(
 
     prefix = f"ui-{now:%Y%m%d-%H%M%S}-"
     name = prefix + _slug(e.incident_type, _NAME_MAX - len(prefix))
+    counter = 1
+    while name in taken:
+        counter += 1
+        suffix = f"-{counter}"
+        name = prefix + _slug(e.incident_type, _NAME_MAX - len(prefix) - len(suffix)) + suffix
     return PolicyException(
         name=name,
         action=action,

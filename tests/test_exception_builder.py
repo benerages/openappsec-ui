@@ -91,6 +91,19 @@ def test_name_is_limited(ev):
     assert not x.name.endswith("-")
 
 
+def test_name_taken_gets_counter(ev):
+    x = build_exception(ev, {"url"}, "accept", "", NOW,
+                        taken={"ui-20261214-091200-sql-injection", "ui-20261214-091200-sql-injection-2"})
+    assert x.name == "ui-20261214-091200-sql-injection-3"
+
+
+def test_name_taken_stays_limited(ev):
+    ev = replace(ev, incident_type="Cross Site Scripting / Very Long <Type> Name With Many Words Here")
+    first = build_exception(ev, {"url"}, "accept", "", NOW)
+    x = build_exception(ev, {"url"}, "accept", "", NOW, taken={first.name})
+    assert x.name != first.name and len(x.name) <= 60 and x.name.endswith("-2")
+
+
 def test_name_without_incident(ev):
     ev = replace(ev, incident_type="")
     x = build_exception(ev, {"url"}, "accept", "", NOW)

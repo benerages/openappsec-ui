@@ -85,6 +85,27 @@ def test_create_writes_policy_and_attaches_to_host(client, policy):
     assert name in client.get("/exceptions").text
 
 
+def test_create_twice_in_one_second_gets_distinct_names(client, policy, monkeypatch):
+    from datetime import datetime
+
+    from openappsec_ui.web import routes_exceptions
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 14, 9, 12, 0, tzinfo=tz)
+
+    monkeypatch.setattr(routes_exceptions, "datetime", Frozen)
+    eid = add_event(client)
+    for _ in range(2):
+        r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                              "comment": "", "sha256": sha(policy)})
+        assert r.status_code == 303
+    text = policy.read_text()
+    assert "- name: ui-20261214-091200-sql-injection\n" in text
+    assert "- name: ui-20261214-091200-sql-injection-2\n" in text
+
+
 def test_create_on_default_rule(client, policy):
     eid = add_event(client, host="Any", http_host="other.example.com", path="/x")
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "suppressLog",
