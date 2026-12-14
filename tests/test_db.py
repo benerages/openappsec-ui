@@ -201,3 +201,27 @@ def test_last_agent_line_and_count_since(store):
     agent(store, 2, "2026-12-13T12:00:00.000", kind="text", name="")
     assert store.last_agent_line().log_time == "2026-12-13T12:00:00.000"
     assert store.count_agent_lines_since(datetime(2026, 12, 13, 11, tzinfo=UTC)) == 1
+
+
+def test_groups_ordered_by_host_activity(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", host="a.example.com", path="/a1"),
+         gev("2026-12-13T12:00:00.000", host="a.example.com", path="/a2"),
+         gev("2026-12-13T11:00:00.000", host="b.example.com", path="/b1"),
+         gev("2026-12-13T13:00:00.000", host="b.example.com", path="/b2"),
+         gev("2026-12-13T09:00:00.000", host="b.example.com", path="/b3"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None))
+    assert total == 5
+    assert [g.path for g in groups] == ["/b2", "/b1", "/b3", "/a2", "/a1"]
+
+
+def test_host_totals_counts_groups_and_events_under_filter(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", host="a.example.com"),
+         gev("2026-12-13T11:00:00.000", host="a.example.com"),
+         gev("2026-12-13T12:00:00.000", host="a.example.com", path="/other"),
+         gev("2026-12-13T12:00:00.000", host="b.example.com", action="Prevent"),
+         gev("2026-12-13T12:00:00.000", host="b.example.com", path="/x", action="Detect"))
+    assert store.host_totals(EventFilter(since=None, until=None)) == {
+        "a.example.com": (2, 3), "b.example.com": (2, 2)}
+    assert store.host_totals(EventFilter(since=None, until=None, action="Prevent")) == {"b.example.com": (1, 1)}

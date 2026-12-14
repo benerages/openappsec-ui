@@ -156,7 +156,8 @@ class Store:
         return [self._row(r) for r in rows], total
 
     def query_groups(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[EventGroup], int]:
-        """Groups of matching events, the most recently seen first, and the number of groups."""
+        """Groups of matching events and the number of groups. Groups of one host stay together:
+        the host with the newest event first, within a host the most recently seen group first."""
         clause, params = _where(f)
         total = self._q(f"SELECT count(*) FROM (SELECT 1 FROM events {clause} GROUP BY {_GROUP_KEY})", params)[0][0]
         page = max(page, 1)
@@ -165,7 +166,8 @@ class Store:
             ranked AS (
                 SELECT *, row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS rn,
                        count(*) OVER (PARTITION BY {_GROUP_KEY}) AS n,
-                       min(event_time) OVER (PARTITION BY {_GROUP_KEY}) AS first_seen
+                       min(event_time) OVER (PARTITION BY {_GROUP_KEY}) AS first_seen,
+                       max(event_time) OVER (PARTITION BY host) AS host_last
                 FROM matching
             ),
             ips AS (SELECT {_GROUP_KEY}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {_GROUP_KEY})
@@ -173,9 +175,18 @@ class Store:
                    event_time AS last_seen, source_ips, action, id
             FROM ranked JOIN ips USING ({_GROUP_KEY})
             WHERE rn = 1
-            ORDER BY last_seen DESC, id DESC
+            ORDER BY host_last DESC, ranked.host, last_seen DESC, id DESC
             LIMIT ? OFFSET ?""", [*params, per_page, (page - 1) * per_page])
         return [EventGroup(*r) for r in rows], total
+
+    def host_totals(self, f: EventFilter) -> dict[str, tuple[int, int]]:
+        """Host -> (groups, events) of the events matching the filter."""
+        clause, params = _where(f)
+        rows = self._q(f"""
+            SELECT host, count(*), sum(n) FROM
+                (SELECT host, count(*) AS n FROM events {clause} GROUP BY {_GROUP_KEY})
+            GROUP BY host""", params)
+        return {r[0]: (r[1], r[2]) for r in rows}
 
     def get_event(self, event_id: int) -> StoredEvent | None:
         rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
