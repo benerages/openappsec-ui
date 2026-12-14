@@ -10,6 +10,7 @@ import re
 import secrets
 import string
 import tempfile
+import logging
 import threading
 from collections.abc import Callable
 
@@ -20,6 +21,7 @@ from .auth import BCRYPT_PREFIXES, AuthError
 BCRYPT_ROUNDS = 12
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_BYTES = 72  # bcrypt uses only the first 72 bytes
+log = logging.getLogger(__name__)
 SPECIALS = "!#%+-=?@_~"  # no quotes, $, : or spaces: safe to copy from a log into a shell
 _NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,32}")
 _NAME_CHARS = string.ascii_lowercase + string.digits
@@ -153,9 +155,13 @@ class UserFile:
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(tmp)
                 raise
-            _sync_dir(self.path)
         except OSError as exc:
             raise UserError(f"The user file could not be saved: {exc.strerror or exc}") from exc
+        # the new file is in place and in effect; only its survival of a host crash is open
+        try:
+            _sync_dir(self.path)
+        except OSError as exc:
+            log.warning("user file saved, but its directory could not be synced: %s", exc)
 
     def names(self) -> list[str]:
         """Users who can sign in (bcrypt entries), in file order."""

@@ -249,3 +249,13 @@ def test_writes_sync_the_directory(user_file, monkeypatch):
     synced.clear()
     ensure_user_file(str(user_file.parent / "fresh"))
     assert True in synced
+
+
+def test_failed_directory_sync_after_replace_counts_as_saved(user_file, monkeypatch, caplog):
+    def broken(_path):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(users, "_sync_dir", broken)
+    UserFile(str(user_file)).set_password("alice", "new-password-2?")  # in effect: no error
+    assert check(entries(user_file)["alice"], "new-password-2?")
+    assert "could not be synced" in caplog.text
