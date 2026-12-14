@@ -28,3 +28,12 @@ document.addEventListener("submit", function (event) {
     event.preventDefault();
   }
 });
+
+// A preview shows one set of inputs: clear it as soon as the exception form changes.
+document.addEventListener("input", function (event) {
+  var form = event.target.closest && event.target.closest("#exception-form");
+  var preview = document.getElementById("preview");
+  if (form && preview && preview.innerHTML) {
+    preview.innerHTML = '<p class="note">The inputs changed. Click "Preview change" again to see the new diff.</p>';
+  }
+});
