@@ -15,6 +15,7 @@ from .common import in_thread, policy_hosts, render_async
 router = APIRouter()
 
 OVERVIEW_SECONDS = 5.0  # the overview waits this long for all hosts together
+OVERVIEW_PARALLEL = 4  # suggestion requests at a time, so a long host list does not flood the service
 
 DECISION_LABELS = {"benign": "Benign", "malicious": "Malicious", "dismiss": "Dismiss", "undecided": "Undecided"}
 
@@ -27,15 +28,25 @@ async def _pick_host(request: Request, host: str) -> tuple[str, list[str], str]:
 
 
 async def _open_by_host(tuning, hosts: list[str]) -> tuple[dict[str, list[dict]], str]:
-    """Open suggestions of every host, asked for all at once and waited for at most
-    OVERVIEW_SECONDS; hosts without a usable answer are left out, with the first error."""
-    tasks = [asyncio.ensure_future(tuning.suggestions(h)) for h in hosts]
-    if not tasks:
+    """Open suggestions of every host, at most OVERVIEW_PARALLEL requests at a time and
+    waited for at most OVERVIEW_SECONDS; hosts without a usable answer are left out, with
+    the first error. Requests still running are cancelled however the page ends."""
+    if not hosts:
         return {}, ""
-    _done, pending = await asyncio.wait(tasks, timeout=OVERVIEW_SECONDS)
-    for task in pending:
-        task.cancel()
-    await asyncio.gather(*pending, return_exceptions=True)
+    limit = asyncio.Semaphore(OVERVIEW_PARALLEL)
+
+    async def ask(host: str) -> list[dict]:
+        async with limit:
+            return await tuning.suggestions(host)
+
+    tasks = [asyncio.ensure_future(ask(h)) for h in hosts]
+    try:
+        _done, pending = await asyncio.wait(tasks, timeout=OVERVIEW_SECONDS)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     by_host, error = {}, ""
     for host, task in zip(hosts, tasks, strict=True):
         if task in pending:
@@ -51,17 +62,24 @@ async def _open_by_host(tuning, hosts: list[str]) -> tuple[dict[str, list[dict]]
     return by_host, error
 
 
-async def _details(tuning, host: str) -> tuple[list[dict] | None, dict | None, list[dict], str]:
-    """Open suggestions (None if unavailable), statistics, reviewed suggestions and an error."""
-    results = await asyncio.gather(tuning.suggestions(host), tuning.stats(host), tuning.reviewed(host),
-                                   return_exceptions=True)
+async def _details(tuning, host: str, open_items: list[dict] | None = None,
+                   ) -> tuple[list[dict] | None, dict | None, list[dict], str]:
+    """Open suggestions (fetched unless given; None if unavailable), statistics, reviewed
+    suggestions and the first error. What did arrive is kept when another part fails."""
+    asks = [tuning.stats(host), tuning.reviewed(host)]
+    if open_items is None:
+        asks.append(tuning.suggestions(host))
+    results = await asyncio.gather(*asks, return_exceptions=True)
+    error = ""
     for result in results:
         if isinstance(result, TuningUnavailable):
-            return None, None, [], f"Tuning service unreachable: {result}"
-        if isinstance(result, BaseException):
+            error = error or f"Tuning service unreachable: {result}"
+        elif isinstance(result, BaseException):
             raise result
-    open_items, stats, reviewed = results
-    return open_items, stats, reviewed, ""
+    stats, reviewed = (r if not isinstance(r, BaseException) else None for r in results[:2])
+    if len(results) == 3:
+        open_items = None if isinstance(results[2], BaseException) else results[2]
+    return open_items, stats, reviewed or [], error
 
 
 async def _page(request: Request, host: str, message: str = "", status_code: int = 200) -> Response:
@@ -84,7 +102,7 @@ async def _page(request: Request, host: str, message: str = "", status_code: int
         if host not in by_host:
             error, overview_error = overview_error, ""
         else:
-            open_items, stats, reviewed, error = await _details(tuning, host)
+            open_items, stats, reviewed, error = await _details(tuning, host, by_host[host])
     counts = {h: len(items) for h, items in by_host.items()}
     return await render_async(request, "tuning.html", {
         "host": host,
@@ -99,6 +117,7 @@ async def _page(request: Request, host: str, message: str = "", status_code: int
         "overview_error": overview_error,
         "stats": stats,
         "suggestions": open_items or [],
+        "suggestions_known": open_items is not None,
         "reviewed": reviewed,
         "labels": DECISION_LABELS,
         "decisions": DECISIONS,

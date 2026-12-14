@@ -377,3 +377,59 @@ def test_overview_wait_is_bounded_without_selected_host(client, policy, monkeypa
     assert time.monotonic() - started < 2
     assert "Not every host could be checked." in html
     assert "/login.php" in html
+
+
+def test_selected_host_keeps_suggestions_when_details_fail(client, policy):
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/statistics") and "/app.example.com/" in path:
+            raise httpx.ConnectError("refused")
+        if path.endswith("/tuning") and "/app.example.com/" in path:
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=app.example.com").text
+    assert "Tuning service unreachable" in html
+    assert "/login.php" in html
+    overview = html.split('<ul class="overview">')[1].split("</ul>")[0]
+    assert "app.example.com" in overview
+
+
+def test_overview_suggestions_are_not_fetched_twice(client, policy):
+    asked = []
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/tuning"):
+            asked.append(path)
+            return httpx.Response(200, json=envelope([suggestion("a")]))
+        if path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    html = client.get("/tuning").text
+    assert "/login.php" in html
+    assert len(asked) == len(set(asked))
+
+
+def test_overview_limits_parallel_requests(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_tuning
+
+    monkeypatch.setattr(routes_tuning, "OVERVIEW_PARALLEL", 2)
+    running, peak = 0, 0
+
+    async def handler(request):
+        nonlocal running, peak
+        if request.url.path.endswith("/tuning"):
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(0.05)
+            running -= 1
+            return httpx.Response(200, json=envelope([]))
+        return httpx.Response(404)
+
+    with_tuning(client, handler)
+    assert client.get("/tuning").status_code == 200
+    assert 1 <= peak <= 2

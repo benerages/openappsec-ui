@@ -133,6 +133,7 @@ class MatchBudget:
 
     def __init__(self, seconds: float = PAGE_MATCH_BUDGET_SECONDS) -> None:
         self._deadline = time.monotonic() + seconds
+        self.undecided = False  # a pattern took too long and counted as no match
 
     def remaining(self) -> float:
         return self._deadline - time.monotonic()
@@ -140,6 +141,11 @@ class MatchBudget:
     @property
     def exhausted(self) -> bool:
         return self.remaining() <= 0
+
+    @property
+    def incomplete(self) -> bool:
+        """Some match could not be decided: an event may be covered without a marker."""
+        return self.undecided or self.exhausted
 
 
 @functools.lru_cache(maxsize=512)
@@ -165,6 +171,7 @@ def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> b
     try:
         return compiled.fullmatch(value, timeout=timeout) is not None
     except TimeoutError:
+        budget.undecided = True
         return False  # too costly to tell: show the event as open rather than covered
 
 

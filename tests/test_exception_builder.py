@@ -267,3 +267,21 @@ def test_budget_expiring_mid_loop_stops_compiling(ev, monkeypatch):
     assert len(compiled) <= 2
     ips = [f"198.51.100.{i}" for i in range(100)] + ["192.0.2.7"]
     assert not matches(ev, _exc({"sourceIp": ips}), TwoChecks())  # out of time before the matching one
+
+
+def test_single_pattern_timeout_marks_check_incomplete(ev):
+    from openappsec_ui.exception_builder import MatchBudget
+
+    slow = replace(ev, path="/" + "a" * 60 + "!")
+    budget = MatchBudget(10)
+    assert covering(slow, [_exc({"url": ["^/(a|aa)+$"]})], budget) == []
+    assert not budget.exhausted
+    assert budget.incomplete  # the pattern could not be decided
+
+
+def test_clean_check_is_complete(ev):
+    from openappsec_ui.exception_builder import MatchBudget
+
+    budget = MatchBudget(10)
+    covering(ev, [_exc({"url": ["^/nothing$"]})], budget)
+    assert not budget.incomplete

@@ -509,3 +509,14 @@ def test_exception_form_says_when_matching_was_cut_short(client, policy, monkeyp
     form = client.get(f"/exceptions/new?event={eid}").text
     assert "already matches an exception" not in form
     assert "Not every exception in the policy was checked against this event" in form
+
+
+def test_events_page_warns_when_one_pattern_times_out(client, policy):
+    add_event(client, path="/" + "a" * 60 + "!", event_time="2026-12-14T08:00:00.000")
+    policy.write_text(policy.read_text().replace(
+        '      custom-response: appsec-default-web-user-response\n    - host: "shop',
+        '      custom-response: appsec-default-web-user-response\n'
+        '      exceptions: [slow]\n    - host: "shop', 1)
+        + "\nexceptions:\n  - name: slow\n    action: accept\n    url:\n      - ^/(a|aa)+$\n")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list").text
+    assert "Not every event on this page was checked against the exceptions" in html

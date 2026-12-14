@@ -27,10 +27,9 @@
 {% if policy_error %}<div class="note warn">{{ policy_error }}</div>{% endif %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
-{% if error %}
-<div class="note error" role="alert">{{ error }}</div>
-{% else %}
+{% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 
+{% if not error %}
 <h2>Learning status</h2>
 {% if stats %}
 <table>
@@ -45,7 +44,9 @@
 {% else %}
 <p class="muted">No learning data yet for this host.</p>
 {% endif %}
+{% endif %}
 
+{% if suggestions_known %}
 <h2>Open suggestions</h2>
 {% if suggestions %}
 <table>
@@ -75,7 +76,9 @@
 {% else %}
 <p class="muted">No suggestions yet. The tuning service evaluates traffic once a day.</p>
 {% endif %}
+{% endif %}
 
+{% if not error %}
 <h2>Decisions made</h2>
 {% if reviewed %}
 <table>

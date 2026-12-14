@@ -112,7 +112,7 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
         budget = MatchBudget()
         existing = covering_details(event, snapshot.exceptions, budget)
-        match_incomplete = budget.exhausted
+        match_incomplete = budget.incomplete
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
         sha256, hosts, existing, match_incomplete = "", [], [], False
         message = message or f"Policy file could not be read: {exc}"

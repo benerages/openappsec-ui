@@ -160,15 +160,15 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
 
 def _covered(events, exceptions: list[PolicyException]) -> tuple[dict[int, list[dict[str, str]]], bool]:
-    """Event id -> the exceptions that match it, with action and scope; and whether the
-    page's matching budget ran out (later events are then left unmarked)."""
+    """Event id -> the exceptions that match it, with action and scope; and whether some
+    match could not be decided (a pattern took too long, or the page's budget ran out)."""
     budget = MatchBudget()
     covered = {}
     for e in events:
         if budget.exhausted:
             break
         covered[e.id] = covering_details(e, exceptions, budget)
-    return covered, budget.exhausted
+    return covered, budget.incomplete
 
 
 @router.get("/events/{event_id}")
