@@ -86,7 +86,8 @@ def test_ingests_and_dedupes(store):
     assert store.query_events(EventFilter(None, None))[1] == 2
     logs_requests = [r for r in docker.requests if r.url.path.endswith("/logs")]
     assert logs_requests[0].url.params["since"] == "0"
-    assert logs_requests[1].url.params["since"] == str(1797198300) + ".100000001"
+    # progress covers every line read, including the last non-event line
+    assert logs_requests[1].url.params["since"] == str(1797198301) + ".000000000"
     assert logs_requests[1].url.params["follow"] == "1" and logs_requests[1].url.params["timestamps"] == "1"
 
 
@@ -148,3 +149,67 @@ def test_unexpected_inspect_body_marks_disconnected(store):
 
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once())
     assert store.get_state("ingest_status").startswith("disconnected")
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    """Event times in these tests are from December 2026; keep them inside the retention period."""
+    from datetime import UTC, datetime
+
+    from openappsec_ui import ingest
+
+    monkeypatch.setattr(ingest, "_utcnow", lambda: datetime(2026, 12, 14, tzinfo=UTC))
+
+
+def test_inspect_has_read_timeout_but_log_stream_not(store):
+    timeouts = {}
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
+
+    def handler(request):
+        timeouts[request.url.path] = request.extensions["timeout"]["read"]
+        return docker(request)
+
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once())
+    assert timeouts["/containers/openappsec-agent/json"] is not None
+    assert timeouts["/containers/cid1/logs"] is None
+
+
+def test_replay_resumes_after_retention_emptied_the_table(store):
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
+    follower = LogFollower(settings(), store, transport=httpx.MockTransport(docker))
+    asyncio.run(follower.run_once())
+    from datetime import UTC, datetime
+
+    store.purge_older_than(0, now=datetime(2027, 6, 1, tzinfo=UTC))
+    assert store.query_events(EventFilter(None, None))[1] == 0
+    asyncio.run(follower.run_once())
+    logs_requests = [r for r in docker.requests if r.url.path.endswith("/logs")]
+    assert logs_requests[1].url.params["since"] == "1797198274.800000000"
+
+
+def test_expired_events_are_not_ingested(store, monkeypatch):
+    from datetime import UTC, datetime
+
+    from openappsec_ui import ingest
+
+    monkeypatch.setattr(ingest, "_utcnow", lambda: datetime(2027, 6, 1, tzinfo=UTC))
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    assert store.query_events(EventFilter(None, None))[1] == 0
+
+
+def test_store_writes_run_off_the_event_loop(store, monkeypatch):
+    import threading
+
+    threads = set()
+    original = store.insert_event
+
+    def recording(*args, **kwargs):
+        threads.add(threading.get_ident())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(store, "insert_event", recording)
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
+    loop_thread = threading.get_ident()
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    assert threads and loop_thread not in threads

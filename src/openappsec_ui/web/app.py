@@ -29,7 +29,7 @@ PURGE_INTERVAL_SECONDS = 24 * 3600
 async def _purge_loop(store: Store, days: int) -> None:
     while True:
         try:
-            removed = store.purge_older_than(days)
+            removed = await asyncio.to_thread(store.purge_older_than, days)
             if removed:
                 log.info("purged %d old events", removed)
         except Exception:  # noqa: BLE001 - keep the loop alive

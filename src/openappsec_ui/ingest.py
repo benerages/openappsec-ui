@@ -7,7 +7,7 @@ import hashlib
 import logging
 import struct
 from collections.abc import Iterable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -20,6 +20,12 @@ log = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 30
 MAX_BACKOFF_SECONDS = 60
+INSPECT_TIMEOUT = httpx.Timeout(10.0)
+STREAM_TIMEOUT = httpx.Timeout(10.0, read=None)  # the log stream may be idle for hours
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 def docker_base_url(docker_host: str) -> str:
@@ -78,77 +84,103 @@ def since_param(docker_ts: str | None) -> str:
 
 
 class LogFollower:
+    """Follows the agent's logs. Every database call runs in a worker thread, so a slow
+    disk or a held store lock never stops the event loop."""
+
     def __init__(self, settings: Settings, store: Store, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.settings = settings
         self.store = store
         self.transport = transport
 
     def _now(self) -> str:
-        return to_agent_ts(datetime.now(UTC))
+        return to_agent_ts(_utcnow())
 
-    def _status(self, value: str) -> None:
-        self.store.set_state("ingest_status", value)
+    async def _db(self, func, *args):
+        return await asyncio.to_thread(func, *args)
 
-    def _handle_line(self, line: str) -> None:
-        docker_ts, rest = split_ts(line)
-        parsed = parse_line(rest)
-        if isinstance(parsed, Event):
-            line_hash = hashlib.sha256(line.encode()).hexdigest()
-            self.store.insert_event(docker_ts, line_hash, parsed)
-        elif isinstance(parsed, PolicyLoaded):
-            self.store.set_state("policy_loaded_at", parsed.event_time)
+    async def _status(self, value: str) -> None:
+        await self._db(self.store.set_state, "ingest_status", value)
+
+    def _handle_lines(self, lines: list[str]) -> None:
+        cutoff = to_agent_ts(_utcnow() - timedelta(days=self.settings.retention_days))
+        progress = ""
+        for line in lines:
+            docker_ts, rest = split_ts(line)
+            progress = max(progress, docker_ts)
+            parsed = parse_line(rest)
+            if isinstance(parsed, Event):
+                if parsed.event_time and parsed.event_time < cutoff:
+                    continue  # already past retention; replaying old logs must not bring it back
+                line_hash = hashlib.sha256(line.encode()).hexdigest()
+                self.store.insert_event(docker_ts, line_hash, parsed)
+            elif isinstance(parsed, PolicyLoaded):
+                self.store.set_state("policy_loaded_at", parsed.event_time)
+        if progress and progress > (self.store.get_state("last_docker_ts") or ""):
+            self.store.set_state("last_docker_ts", progress)
+
+    def _resume_from(self) -> str | None:
+        """Docker timestamp to resume from; kept apart from the events, which retention deletes."""
+        candidates = [ts for ts in (self.store.get_state("last_docker_ts"), self.store.last_docker_ts()) if ts]
+        return max(candidates) if candidates else None
+
+    def _note_container(self, info: dict, container_id: str) -> None:
+        known_id = self.store.get_state("agent_container_id")
+        last_seen = self.store.get_state("last_seen_at")
+        if known_id and known_id != container_id and last_seen:
+            self.store.add_gap(last_seen, normalize_ts(info.get("Created", "")) or self._now())
+        self.store.set_state("agent_container_id", container_id)
 
     async def run_once(self) -> None:
         """Connect once and follow the logs until the stream ends or fails. Never raises."""
-        timeout = httpx.Timeout(10.0, read=None)
         try:
             async with httpx.AsyncClient(
-                base_url=docker_base_url(self.settings.docker_host), transport=self.transport, timeout=timeout
+                base_url=docker_base_url(self.settings.docker_host), transport=self.transport, timeout=STREAM_TIMEOUT
             ) as client:
-                inspect = await client.get(f"/containers/{self.settings.agent_container}/json")
+                inspect = await client.get(f"/containers/{self.settings.agent_container}/json",
+                                           timeout=INSPECT_TIMEOUT)
                 if inspect.status_code != 200:
-                    self._status(f"disconnected: container {self.settings.agent_container} not found "
-                                 f"(HTTP {inspect.status_code})")
+                    await self._status(f"disconnected: container {self.settings.agent_container} not found "
+                                       f"(HTTP {inspect.status_code})")
                     return
                 info = inspect.json()
                 container_id = info["Id"]
                 tty = bool((info.get("Config") or {}).get("Tty"))
-                known_id = self.store.get_state("agent_container_id")
-                last_seen = self.store.get_state("last_seen_at")
-                if known_id and known_id != container_id and last_seen:
-                    self.store.add_gap(last_seen, normalize_ts(info.get("Created", "")) or self._now())
-                self.store.set_state("agent_container_id", container_id)
+                await self._db(self._note_container, info, container_id)
 
                 params = {"stdout": "1", "stderr": "1", "follow": "1", "timestamps": "1",
-                          "since": since_param(self.store.last_docker_ts())}
+                          "since": since_param(await self._db(self._resume_from))}
                 async with client.stream("GET", f"/containers/{container_id}/logs", params=params) as resp:
                     if resp.status_code != 200:
-                        self._status(f"disconnected: logs returned HTTP {resp.status_code}")
+                        await self._status(f"disconnected: logs returned HTTP {resp.status_code}")
                         return
-                    self._status("connected")
-                    self.store.set_state("last_seen_at", self._now())
+                    await self._status("connected")
+                    await self._db(self.store.set_state, "last_seen_at", self._now())
                     decoder = StreamDecoder(tty)
                     async for chunk in resp.aiter_bytes():
-                        for line in decoder.feed(chunk):
-                            self._handle_line(line)
-                self._status("disconnected: log stream ended")
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
+                        lines = decoder.feed(chunk)
+                        if lines:
+                            await self._db(self._handle_lines, lines)
+                await self._status("disconnected: log stream ended")
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             log.warning("log follower: %s", exc)
-            self._status(f"disconnected: {exc.__class__.__name__}: {exc}")
+            await self._safe_status(f"disconnected: {exc.__class__.__name__}: {exc}")
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the follower must never die silently
             log.exception("log follower failed")
-            try:
-                self._status(f"disconnected: {exc.__class__.__name__}: {exc}")
-            except Exception:  # noqa: BLE001 - e.g. the database itself is broken
-                log.exception("could not record the ingest status")
+            await self._safe_status(f"disconnected: {exc.__class__.__name__}: {exc}")
+
+    async def _safe_status(self, value: str) -> None:
+        try:
+            await self._status(value)
+        except Exception:  # noqa: BLE001 - e.g. the database itself is broken
+            log.exception("could not record the ingest status")
 
     async def _heartbeat(self) -> None:
         while True:
             await asyncio.sleep(HEARTBEAT_SECONDS)
-            if (self.store.get_state("ingest_status") or "") == "connected":
-                self.store.set_state("last_seen_at", self._now())
+            if (await self._db(self.store.get_state, "ingest_status") or "") == "connected":
+                await self._db(self.store.set_state, "last_seen_at", self._now())
 
     async def run(self) -> None:
         heartbeat = asyncio.create_task(self._heartbeat())
