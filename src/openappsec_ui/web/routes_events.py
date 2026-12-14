@@ -21,6 +21,10 @@ from .routes_exceptions import back_param, covering_details, safe_back
 router = APIRouter()
 
 PER_PAGE = 50
+# "Only without exception" checks every group on the server: at most this many groups, the
+# newest first, and for at most this long in total
+OPEN_SCAN_LIMIT = 2000
+OPEN_BUDGET_SECONDS = 2.0
 DEFAULT_DAYS = 7
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
@@ -75,6 +79,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
     }
     view = "list" if q.get("view") == "list" else "groups"
+    only_open = view != "list" and q.get("open") == "1"
+    if only_open:
+        filters["open"] = "1"
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
     exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype"), "asset": q.get("asset")}
     store = request.app.state.store
@@ -85,8 +92,26 @@ async def events_page(request: Request, page: int = 1) -> Response:
         path=exact["path"], param=exact["param"], incident_exact=exact["itype"], host_exact=exact["asset"])
     per_page = PER_PAGE
     events, groups = [], []
+    exceptions, policy_unread = await in_thread(policy_exceptions, request)
+    open_scan: tuple[dict, bool] | None = None  # covered, incomplete: for all groups scanned
+    scan_capped = False
+    totals = None
     if view == "list":
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
+    elif only_open and exceptions is not None:
+        scanned, scanned_total = await in_thread(store.query_groups, event_filter, 1, OPEN_SCAN_LIMIT)
+        scan_capped = scanned_total > len(scanned)
+        latest = await in_thread(store.get_events, [g.latest_id for g in scanned])
+        checked = [latest[g.latest_id] for g in scanned if g.latest_id in latest]
+        covered_all, incomplete = await in_thread(_covered, checked, exceptions, MatchBudget(OPEN_BUDGET_SECONDS))
+        open_groups = [g for g in scanned if not covered_all.get(g.latest_id)]
+        open_scan = (covered_all, incomplete)
+        total = len(open_groups)
+        groups = open_groups[(page - 1) * per_page:page * per_page]
+        totals = {}
+        for g in open_groups:
+            count_groups, count_events = totals.get(g.host, (0, 0))
+            totals[g.host] = (count_groups + 1, count_events + g.count)
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
 
@@ -128,7 +153,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
     sections = []
     if groups:
-        totals = await in_thread(store.host_totals, event_filter)
+        if totals is None:
+            totals = await in_thread(store.host_totals, event_filter)
         for g in groups:
             if not sections or sections[-1]["host"] != g.host:
                 group_count, event_count = totals.get(g.host, (0, 0))
@@ -138,14 +164,18 @@ async def events_page(request: Request, page: int = 1) -> Response:
             sections[-1]["groups"].append(g)
 
     hosts, _err = await in_thread(policy_hosts, request)
-    exceptions, policy_unread = await in_thread(policy_exceptions, request)
-    if groups:
-        latest = await in_thread(store.get_events, [g.latest_id for g in groups])
-        checked = [latest[g.latest_id] for g in groups if g.latest_id in latest]
+    if open_scan is not None:
+        covered_all, match_incomplete = open_scan
+        covered = {g.latest_id: covered_all.get(g.latest_id, []) for g in groups}
     else:
-        checked = events
-    # policy patterns run against logged request data: keep that work off the event loop
-    covered, match_incomplete = ({}, False) if exceptions is None else await in_thread(_covered, checked, exceptions)
+        if groups:
+            latest = await in_thread(store.get_events, [g.latest_id for g in groups])
+            checked = [latest[g.latest_id] for g in groups if g.latest_id in latest]
+        else:
+            checked = events
+        # policy patterns run against logged request data: keep that work off the event loop
+        covered, match_incomplete = (({}, False) if exceptions is None
+                                     else await in_thread(_covered, checked, exceptions))
     back = safe_back(f"/events?{request.url.query}")
     return await render_async(request, "events.html", {
         "back_q": back_param(back),
@@ -155,6 +185,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "sections": sections,
         "covered": covered,
         "match_incomplete": match_incomplete,
+        "only_open": only_open,
+        "scan_capped": scan_capped,
+        "open_scan_limit": OPEN_SCAN_LIMIT,
         "policy_unread": policy_unread,
         "view": view,
         "exact": exact,
@@ -183,10 +216,11 @@ def host_label(host: str) -> str:
     return host or "No rule"
 
 
-def _covered(events, exceptions: list[PolicyException]) -> tuple[dict[int, list[dict[str, str]]], bool]:
+def _covered(events, exceptions: list[PolicyException],
+             budget: MatchBudget | None = None) -> tuple[dict[int, list[dict[str, str]]], bool]:
     """Event id -> the exceptions that match it, with action and scope; and whether some
     match could not be decided (a pattern took too long, or the page's budget ran out)."""
-    budget = MatchBudget()
+    budget = budget or MatchBudget()
     covered = {}
     for e in events:
         if budget.exhausted:

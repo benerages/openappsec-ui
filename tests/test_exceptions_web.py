@@ -1,4 +1,5 @@
 import hashlib
+from html import unescape as html_unescape
 import re
 
 import pytest
@@ -584,3 +585,55 @@ def test_marker_effect_for_skip_parameter(client, policy):
     assert r.status_code == 303
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "the matching parameter is not inspected; the rest of the request still is" in html
+
+
+# --- only without exception (v0.5) ------------------------------------------------------------
+def test_open_filter_hides_covered_groups(client, policy):
+    eid = add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    _save(client, eid)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1 and "/other" in html and "has-exception" not in html
+    assert '<input type="checkbox" name="open" value="1" checked>' in html
+    assert "1 group · 1 event" in html
+    assert client.get("/events?from=2026-12-01&to=2026-12-31").text.count('<div class="grp') == 2
+
+
+def test_open_filter_paginates_remaining(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, event_time="2026-12-14T08:15:00.000")
+    add_event(client, path="/b", event_time="2026-12-14T08:14:00.000")
+    add_event(client, path="/c", event_time="2026-12-14T08:13:00.000")
+    _save(client, eid)
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    first = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert first.count('<div class="grp') == 1 and "/b" in first
+    nxt = html_unescape(re.search(r'href="([^"]*page=2[^"]*)"', first).group(1))
+    assert "open=1" in nxt
+    second = client.get(nxt).text
+    assert second.count('<div class="grp') == 1 and "/c" in second
+    assert 'page=3' not in second
+
+
+def test_open_filter_budget_exhausted_keeps_groups_and_warns(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    _save(client, eid)
+    monkeypatch.setattr(routes_events, "OPEN_BUDGET_SECONDS", 0)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 2
+    assert "Not every event on this page was checked" in html
+
+
+def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert "Only the newest 1 groups were checked for exceptions" in html
+    assert html.count('<div class="grp') == 1
