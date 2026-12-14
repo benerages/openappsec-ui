@@ -3,6 +3,7 @@ creates on first start and changes from the account page."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import secrets
@@ -12,7 +13,7 @@ import threading
 
 import bcrypt
 
-from .auth import AuthError
+from .auth import BCRYPT_PREFIXES, AuthError
 
 BCRYPT_ROUNDS = 12
 MIN_PASSWORD_LENGTH = 12
@@ -58,20 +59,38 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode()
 
 
-def ensure_user_file(path: str) -> tuple[str, str] | None:
-    """Create the file with one random user if it is missing; return (user, password) then."""
-    user, password = generate_username(), generate_password()
-    line = f"{user}:{hash_password(password)}\n"
+def _write_new(path: str, text: str) -> str:
+    """Write `text` to a new temporary file next to `path` (0600, synced); return its name."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".htpasswd-")
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o600)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+    return tmp
+
+
+def ensure_user_file(path: str) -> tuple[str, str] | None:
+    """Create the file with one random user if it is missing; return (user, password) then.
+    The file appears complete or not at all, so a failed first start can simply be repeated."""
+    if os.path.lexists(path):
         return None
+    user, password = generate_username(), generate_password()
+    try:
+        tmp = _write_new(path, f"{user}:{hash_password(password)}\n")
+        try:
+            os.link(tmp, path)  # fails if the file appeared meanwhile: never overwrite users
+        except FileExistsError:
+            return None
+        finally:
+            os.unlink(tmp)
     except OSError as exc:
         raise AuthError(f"cannot create {path}: {exc.strerror or exc}") from exc
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(line)
-        fh.flush()
-        os.fsync(fh.fileno())
     return user, password
 
 
@@ -83,6 +102,7 @@ class UserFile:
         self._lock = threading.Lock()
 
     def _read(self) -> dict[str, str]:
+        """Every entry, also ones the login cannot use (they are kept on rewrite)."""
         users: dict[str, str] = {}
         with open(self.path, encoding="utf-8") as fh:
             for line in fh.read().splitlines():
@@ -95,25 +115,21 @@ class UserFile:
         return users
 
     def _write(self, users: dict[str, str]) -> None:
-        folder = os.path.dirname(self.path) or "."
-        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".htpasswd-")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write("".join(f"{user}:{hashed}\n" for user, hashed in users.items()))
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, self.path)
-        except BaseException:
+            tmp = _write_new(self.path, "".join(f"{user}:{hashed}\n" for user, hashed in users.items()))
             try:
-                os.unlink(tmp)
-            except FileNotFoundError:
-                pass
-            raise
+                os.replace(tmp, self.path)
+            except BaseException:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(tmp)
+                raise
+        except OSError as exc:
+            raise UserError(f"The user file could not be saved: {exc.strerror or exc}") from exc
 
     def names(self) -> list[str]:
+        """Users who can sign in (bcrypt entries), in file order."""
         with self._lock:
-            return list(self._read())
+            return [user for user, hashed in self._read().items() if hashed.startswith(BCRYPT_PREFIXES)]
 
     @staticmethod
     def _check_password(password: str) -> None:
@@ -134,7 +150,9 @@ class UserFile:
             users[user] = hash_password(password)
             self._write(users)
 
-    def rename(self, old: str, new: str) -> None:
+    def rename(self, old: str, new: str, password: str) -> None:
+        """Rename `old`, hashing its (already checked) password again: a fresh salt ends the
+        sessions of the old name for good, also after renaming back."""
         problem = username_problem(new)
         if problem:
             raise UserError(problem)
@@ -145,7 +163,8 @@ class UserFile:
                 return
             if new in users:
                 raise UserError(f"The user {new} already exists.")
-            self._write({(new if user == old else user): hashed for user, hashed in users.items()})
+            hashed = hash_password(password)
+            self._write({new if user == old else user: hashed if user == old else h for user, h in users.items()})
 
     def add(self, user: str, password: str) -> None:
         problem = username_problem(user)

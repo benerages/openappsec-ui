@@ -76,7 +76,7 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
    docker compose logs openappsec-ui | grep -A4 "first start"
    ```
 
-7. Open `BASE_URL` and sign in. Click your user name in the top bar to open the Account page, and change the password, or add a user with a name of your choice and remove the generated one. The status in the top bar shows "Collecting events" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
+7. Open `BASE_URL` and sign in. Click your user name in the top bar to open the Account page, and change the password, and the user name if you like. The status in the top bar shows "Collecting events" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
 
 Then add your applications: a server block per host in `nginx/conf.d/` (an example is in `openappsec-ui.conf`), `docker compose exec appsec-nginx nginx -s reload`, and a rule per host in the policy to give it its own mode and learning statistics. Hosts without a rule use the default rule.
 
@@ -92,7 +92,7 @@ docker compose pull && docker compose up -d
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
-From 0.4 on the UI keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file. To manage them on the Account page instead, see [Users and passwords](#users-and-passwords).
+From 0.4 on the UI always asks for a login and keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file; to manage them on the Account page instead, see [Users and passwords](#users-and-passwords). An installation without `AUTH_FILE` had no login so far: after the update, read the first user from the log with `docker compose logs openappsec-ui | grep -A4 "first start"`.
 
 ### Add the UI to an existing open-appsec stack
 
@@ -154,7 +154,7 @@ With `CROWDSEC_LAPI_URL` and `CROWDSEC_BOUNCER_KEY` the event list shows whether
 | `DOCKER_HOST` | `tcp://socket-proxy:2375` | Docker socket proxy. |
 | `TUNING_URL` | `http://appsec-tuning-svc` | Tuning service. |
 | `TUNING_TENANT` | empty | Sent as `X-Tenant-Id` when set. |
-| `DATA_DIR` | `/data` | Database and policy backups. |
+| `DATA_DIR` | `/data` | Database, policy backups, session key and the built-in users (`htpasswd`). |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent tab, in days (at least 1). |
 | `AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `DATA_DIR/htpasswd`. |
@@ -173,7 +173,7 @@ Forgotten password: delete the user file and restart the UI; it creates a new us
 ```sh
 docker run --rm -v openappsec_openappsec-ui-data:/data alpine rm /data/htpasswd
 docker compose restart openappsec-ui
-docker compose logs openappsec-ui | grep -A4 "first start"
+docker compose logs openappsec-ui | grep -A4 "first start" | tail -5    # the newest one
 ```
 
 Users managed outside the UI: set `AUTH_FILE` to an htpasswd file with bcrypt entries (`htpasswd -B`) and mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. The Account page then only shows a notice.

@@ -110,7 +110,7 @@ def change_name(request: Request, current: str = Form(""), name: str = Form(""),
         return refused
     name = name.strip()
     try:
-        users.rename(request.state.user, name)
+        users.rename(request.state.user, name, current)
     except UserError as exc:
         return _page(request, str(exc), 400)
     return _done(request, "name", name, current)

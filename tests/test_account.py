@@ -31,7 +31,7 @@ def test_remove_form_offers_only_others(client):
     post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
     html = client.get("/account").text
     assert 'action="/account/users/remove"' in html
-    assert "<option>bob</option>" in html and f"<option>{TEST_USER}</option>" not in html
+    assert '<option value="bob">bob</option>' in html and f'value="{TEST_USER}"' not in html.split("users/remove")[1]
 
 
 def test_header_links_to_account(client):
@@ -126,3 +126,33 @@ def test_account_post_requires_csrf(client):
                                                "confirm": NEW_PASSWORD},
                     headers={"Origin": BASE_URL}, follow_redirects=False)
     assert r.status_code == 403
+
+
+def test_rename_ends_other_sessions_even_after_renaming_back(make_client):
+    a, b = make_client(), make_client()
+    assert post(a, "/account/name", name="carol").status_code == 303
+    assert post(a, "/account/name", name=TEST_USER).status_code == 303
+    assert a.get("/hosts", follow_redirects=False).status_code == 200
+    assert b.get("/hosts", follow_redirects=False).status_code == 303
+
+
+def test_long_password_refused_through_route(client):
+    long = "ä" * 36 + "!"
+    r = post(client, "/account/password", new=long, confirm=long)
+    assert r.status_code == 400 and "at most 72 bytes" in r.text
+
+
+def test_remove_options_carry_value(client):
+    post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
+    assert '<option value="bob">bob</option>' in client.get("/account").text
+
+
+def test_wrong_current_password_locks_login_too(client):
+    for _ in range(5):
+        post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD, current="wrong")
+    assert login(client, password=TEST_PASSWORD, user=TEST_USER).status_code == 429
+
+
+def test_auth_file_does_not_create_builtin_users(make_client, settings, tmp_path):
+    make_client(auth_file=str(write_htpasswd(tmp_path / "external")))
+    assert not (Path(settings.data_dir) / "htpasswd").exists()

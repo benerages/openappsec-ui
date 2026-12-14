@@ -57,7 +57,7 @@ at least one of them neither a letter nor a digit.</p>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label>User
     <select name="name" required>
-      {% for name in names if name != user %}<option>{{ name }}</option>{% endfor %}
+      {% for name in names if name != user %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
     </select>
   </label>
   <label>Your current password <input type="password" name="current" autocomplete="current-password" required></label>

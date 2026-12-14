@@ -117,15 +117,17 @@ def test_rename(user_file):
     users_ = UserFile(str(user_file))
     old_hash = entries(user_file)["alice"]
     users_.add("bob", "bob-password-1!")
-    users_.rename("alice", "carol")
-    assert entries(user_file)["carol"] == old_hash
+    users_.rename("alice", "carol", "alice-pass-1!")
+    new_hash = entries(user_file)["carol"]
+    assert new_hash != old_hash  # a fresh salt: sessions of the old name never come back
+    assert check(new_hash, "alice-pass-1!")
     assert users_.names() == ["carol", "bob"]
     with pytest.raises(UserError):
-        users_.rename("carol", "bob")
+        users_.rename("carol", "bob", "alice-pass-1!")
     with pytest.raises(UserError):
-        users_.rename("nobody", "dave")
+        users_.rename("nobody", "dave", "alice-pass-1!")
     with pytest.raises(UserError):
-        users_.rename("carol", "bad name")
+        users_.rename("carol", "bad name", "alice-pass-1!")
 
 
 def test_add_and_remove(user_file):
@@ -144,3 +146,42 @@ def test_add_and_remove(user_file):
         users_.remove("alice")  # the last one
     with pytest.raises(UserError):
         users_.remove("nobody")
+
+
+def test_ensure_leaves_no_file_when_write_fails(tmp_path, monkeypatch):
+    path = tmp_path / "htpasswd"
+
+    def broken(_fd):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", broken)
+    with pytest.raises(AuthError):
+        ensure_user_file(str(path))
+    assert not path.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_ensure_does_not_hash_when_file_exists(user_file, monkeypatch):
+    def no_hash(_password):
+        raise AssertionError("hashed although the file exists")
+
+    monkeypatch.setattr(users, "hash_password", no_hash)
+    assert ensure_user_file(str(user_file)) is None
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_write_failure_is_user_error(user_file):
+    os.chmod(user_file.parent, 0o500)
+    try:
+        with pytest.raises(UserError, match="could not be saved"):
+            UserFile(str(user_file)).set_password("alice", "new-password-2?")
+    finally:
+        os.chmod(user_file.parent, 0o700)
+
+
+def test_names_lists_only_bcrypt_entries_and_keeps_others(user_file):
+    user_file.write_text(user_file.read_text() + "ops:$apr1$abc$def\n")
+    users_ = UserFile(str(user_file))
+    assert users_.names() == ["alice"]
+    users_.set_password("alice", "new-password-2?")
+    assert entries(user_file)["ops"] == "$apr1$abc$def"
