@@ -5,7 +5,7 @@
 {% if text|length > limit %}<details class="clip"><summary title="Click to show or hide the whole path"><code class="short">{{ text[:limit] }}…</code><code class="full">{{ text }}</code></summary></details>{% else %}<code>{{ text }}</code>{% endif %}
 {%- endmacro %}
 {% macro exceptions_badge(names) -%}
-{% if names %}<span class="covered">{% for x in names %}<a href="/exceptions/edit?name={{ x.name|urlencode }}" title="Matched by the exception {{ x.name }} in the saved policy: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.">Exception{{ ' ' ~ loop.index if names|length > 1 }}{% if x.action != 'accept' %} ({{ x.label|lower }}){% endif %}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+{% if names %}<span class="covered">{% for x in names %}<a href="/exceptions/edit?name={{ x.name|urlencode }}" title="Matched by the exception {{ x.name }} in the saved policy: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.">✓ {{ x.label }}</a>{% if not loop.last %} {% endif %}{% endfor %}</span>{% endif %}
 {%- endmacro %}
 <h1>Events</h1>
 
@@ -72,32 +72,39 @@
 {% endif %}
 
 {% if groups %}
-<div class="scroll">
-<table>
-  <thead>
-    <tr><th>Host</th><th>Path</th><th>Parameter</th><th>Attack type</th><th class="num">Events</th><th>First seen</th><th>Last seen</th><th class="num">Source IPs</th><th>Last action</th><th></th></tr>
-  </thead>
-  <tbody>
-  {% for g in groups %}
+{% for s in sections %}
+<section class="host-section">
+  <h2 class="host-head">{{ s.label }} <span class="muted">{{ s.group_count }} group{{ '' if s.group_count == 1 else 's' }} · {{ s.event_count }} event{{ '' if s.event_count == 1 else 's' }}</span>
+    <a href="{{ s.events_url }}">All events of this host</a></h2>
+  <div class="groups">
+  {% for g in s.groups %}
   {% set names = covered.get(g.latest_id, []) %}
-  <tr class="group{{ ' has-exception' if names }}">
-    <td>{{ g.http_host or g.host }}</td>
-    <td>{{ long_path(g.path) }}</td>
-    <td>{% if g.matched_parameter %}<code>{{ g.matched_parameter }}</code>{% else %}<span class="muted">–</span>{% endif %}</td>
-    <td>{{ g.incident_type }}</td>
-    <td class="num">{{ g.count }}</td>
-    <td>{{ g.first_seen|agenttime }}</td>
-    <td>{{ g.last_seen|agenttime }}</td>
-    <td class="num">{{ g.source_ips }}</td>
-    <td><span class="{{ action_label(g.last_action) }}">{{ action_label(g.last_action) }}</span></td>
-    <td class="links"><a href="{{ group_url(g) }}">Show events</a>
-      <a href="/exceptions/new?event={{ g.latest_id }}&amp;n={{ g.count }}&amp;back={{ back_q }}">{{ 'Another exception' if names else 'Create exception' }}</a>
-      {{ exceptions_badge(names) }}</td>
-  </tr>
+  {% set types = g.incident_type|attack_types %}
+  {% set new_url = '/exceptions/new?event=' ~ g.latest_id ~ '&n=' ~ g.count ~ '&back=' ~ back_q %}
+  <div class="grp{{ ' has-exception' if names }}">
+    <div class="count">{{ g.count }}<small>{{ 'event' if g.count == 1 else 'events' }}</small></div>
+    <div class="what">
+      <a class="path" href="{{ group_url(g) }}" title="{{ g.path }} (show these events)"><code>{{ g.path|short_path }}</code></a>
+      <div class="meta">
+        {% if g.matched_parameter %}<code class="param">{{ g.matched_parameter }}</code>{% else %}<span class="muted">no parameter</span>{% endif %}
+        {% for t in types[:2] %}<span class="tag">{{ t }}</span>{% endfor %}
+        {% if types|length > 2 %}<span class="tag more" title="{{ types[2:]|join(', ') }}">+{{ types|length - 2 }} more</span>{% endif %}
+        {% if not types %}<span class="tag more">attack type unknown</span>{% endif %}
+      </div>
+    </div>
+    <div class="when">{{ g.last_seen|agenttime }}
+      <div class="muted">{% if g.count > 1 %}since {{ g.first_seen|agenttime }} · {% endif %}{{ g.source_ips }} IP{{ '' if g.source_ips == 1 else 's' }}</div></div>
+    <div class="state">
+      <span class="{{ action_label(g.last_action) }}">{{ action_label(g.last_action) }}</span>
+      {% if names %}{{ exceptions_badge(names) }}
+      <a class="more-link" href="{{ new_url }}">Another exception</a>
+      {% else %}<a class="button small" href="{{ new_url }}">Create exception</a>{% endif %}
+    </div>
+  </div>
   {% endfor %}
-  </tbody>
-</table>
-</div>
+  </div>
+</section>
+{% endfor %}
 {% elif view != 'list' %}
 <p class="muted">No events match these filters. Events appear here as soon as the agent reports an attack.</p>
 {% endif %}

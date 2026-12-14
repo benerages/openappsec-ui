@@ -156,7 +156,7 @@ def test_detail_carries_back(client):
 
 # --- grouped view -----------------------------------------------------------------------------
 def groups(html):
-    return html.count('<tr class="group')
+    return html.count('<div class="grp')
 
 
 def test_events_grouped_by_default(client):
@@ -164,7 +164,7 @@ def test_events_grouped_by_default(client):
         ev(minutes_ago=1, source_ip="192.0.2.7"), ev(path="/other"))
     html = client.get("/events").text
     assert groups(html) == 2 and rows(html) == 0
-    assert '<td class="num">3</td>' in html
+    assert '<div class="count">3<small>events</small></div>' in html
     assert "Single events" in html
 
 
@@ -240,3 +240,56 @@ def test_group_link_for_events_without_host(client):
     listed = client.get(hostless).text
     assert rows(listed) == 1
     assert '<input type="hidden" name="asset" value="">' in listed
+
+
+# --- grouped layout (v0.5) -------------------------------------------------------------------
+def test_grouped_view_has_host_sections_with_totals(client):
+    add(client, ev(minutes_ago=5), ev(minutes_ago=4), ev(minutes_ago=3, path="/other"),
+        ev(minutes_ago=1, host="shop.example.com", http_host="shop.example.com"))
+    html = client.get("/events").text
+    shop = html.index('<h2 class="host-head">shop.example.com')
+    app = html.index('<h2 class="host-head">app.example.com')
+    assert shop < app  # the host with the newest event first
+    assert "2 groups · 3 events" in html and "1 group · 1 event" in html
+
+
+def test_host_section_links_single_events(client):
+    add(client, ev(minutes_ago=2), ev(minutes_ago=1, host="shop.example.com", http_host="shop.example.com"))
+    html = client.get("/events?type=sql").text
+    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this host</a>', html)]
+    assert len(links) == 2
+    shop = next(link for link in links if "host=shop.example.com" in link)
+    assert "view=list" in shop and "type=sql" in shop and "path=" not in shop
+    assert rows(client.get(shop).text) == 1
+
+
+def test_group_shows_two_types_and_more(client):
+    add(client, ev(incident_type="Cross Site Scripting, Evasion Techniques, SQL Injection, Path Traversal"))
+    html = client.get("/events").text
+    assert '<span class="tag">Cross Site Scripting</span>' in html
+    assert '<span class="tag">Evasion Techniques</span>' in html
+    assert '<span class="tag more" title="SQL Injection, Path Traversal">+2 more</span>' in html
+
+
+def test_empty_type_shows_unknown(client):
+    add(client, ev(incident_type=""))
+    assert "attack type unknown" in client.get("/events").text
+
+
+def test_section_repeats_on_next_page(client, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    add(client, ev(minutes_ago=2), ev(minutes_ago=1, path="/other"))
+    for page in (1, 2):
+        html = client.get(f"/events?page={page}").text
+        assert groups(html) == 1
+        assert '<h2 class="host-head">app.example.com' in html and "2 groups · 2 events" in html
+
+
+def test_long_path_shortened_in_the_middle(client):
+    long_path = "/Clustered0509/homelab/_edit/main/npmrb/nginx/" + "x" * 30 + "/.env"
+    add(client, ev(path=long_path))
+    html = client.get("/events").text
+    assert "/Clustered0509/homelab/…/" in html and "/.env</code>" in html
+    assert f'title="{long_path}' in html

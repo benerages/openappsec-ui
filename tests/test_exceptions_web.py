@@ -442,7 +442,9 @@ def test_events_fold_long_paths(client, policy):
     long_path = "/api/containers/" + "0123456789abcdef" * 4 + "/logs/stream"
     add_event(client, path=long_path)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert '<details class="clip">' in html and long_path in html
+    assert f'title="{long_path}' in html and "<code>/api/containers/…/logs/stream</code>" in html
+    listed = client.get("/events?from=2026-12-01&to=2026-12-31&view=list").text
+    assert '<details class="clip">' in listed and long_path in listed
 
 
 def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch):
@@ -475,7 +477,7 @@ def test_marker_and_warning_name_action_and_scope(client, policy):
     text = policy.read_text().replace(f"    action: accept\n", "    action: suppressLog\n", 1)
     policy.write_text(text)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert "Exception (stop logging only)" in html
+    assert "✓ Stop logging only" in html
     assert "whether the request is blocked does not change" in html
     assert "still blocked" not in html
     form = client.get(f"/exceptions/new?event={eid}").text

@@ -13,7 +13,7 @@ from fastapi.responses import Response
 
 from ..db import EventFilter
 from ..exception_builder import MatchBudget
-from ..policy import PolicyException
+from ..policy import DEFAULT_HOST, PolicyException
 from ..timefmt import parse_agent_time
 from .common import in_thread, policy_exceptions, policy_hosts, render, render_async
 from .routes_exceptions import back_param, covering_details, safe_back
@@ -113,6 +113,11 @@ async def events_page(request: Request, page: int = 1) -> Response:
     def page_url(n: int) -> str:
         return url([*view_param, *base, *narrowed, ("page", str(n))])
 
+    def host_events_url(host: str) -> str:
+        """Single events of one host (rule), with the other filters kept."""
+        others = [(k, v) for k, v in base if k != "host"]
+        return url([("view", "list"), *others, ("host", host) if host else ("asset", "")])
+
     def group_url(g) -> str:
         """Single events of exactly this group: its host, path, attack type and parameter."""
         others = [(k, v) for k, v in base if k != "host"]
@@ -120,6 +125,17 @@ async def events_page(request: Request, page: int = 1) -> Response:
         host = ("host", g.host) if g.host else ("asset", "")
         return url([("view", "list"), *others, host, ("path", g.path),
                     ("param", g.matched_parameter), ("itype", g.incident_type)])
+
+    sections = []
+    if groups:
+        totals = await in_thread(store.host_totals, event_filter)
+        for g in groups:
+            if not sections or sections[-1]["host"] != g.host:
+                group_count, event_count = totals.get(g.host, (0, 0))
+                sections.append({
+                    "host": g.host, "groups": [], "group_count": group_count, "event_count": event_count,
+                    "label": host_label(g.host), "events_url": host_events_url(g.host)})
+            sections[-1]["groups"].append(g)
 
     hosts, _err = await in_thread(policy_hosts, request)
     exceptions, policy_unread = await in_thread(policy_exceptions, request)
@@ -136,6 +152,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "saved": q.get("saved", ""),
         "events": events,
         "groups": groups,
+        "sections": sections,
         "covered": covered,
         "match_incomplete": match_incomplete,
         "policy_unread": policy_unread,
@@ -158,6 +175,12 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "bans": bans,
         "action_label": action_label,
     })
+
+
+def host_label(host: str) -> str:
+    if host == DEFAULT_HOST:
+        return "Default rule (Any)"
+    return host or "No rule"
 
 
 def _covered(events, exceptions: list[PolicyException]) -> tuple[dict[int, list[dict[str, str]]], bool]:

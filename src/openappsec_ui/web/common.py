@@ -10,6 +10,8 @@ from typing import Any, TypeVar
 
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
+
+from .display import attack_types, short_path
 from starlette.responses import Response
 
 from ..csrf import csrf_token, set_csrf_cookie
@@ -51,6 +53,8 @@ def policy_status(store, now: datetime | None = None) -> dict[str, str]:
 def make_templates(tz: str) -> Jinja2Templates:
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
     templates.env.filters["agenttime"] = lambda value: fmt_agent_time(value, tz)
+    templates.env.filters["short_path"] = short_path
+    templates.env.filters["attack_types"] = attack_types
     return templates
 
 
