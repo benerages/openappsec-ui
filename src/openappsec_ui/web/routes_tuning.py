@@ -10,22 +10,22 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
 from ..tuning import DECISIONS, TuningUnavailable
-from .common import policy_hosts, render
+from .common import in_thread, policy_hosts, render_async
 
 router = APIRouter()
 
 DECISION_LABELS = {"benign": "Benign", "malicious": "Malicious", "dismiss": "Dismiss", "undecided": "Undecided"}
 
 
-def _pick_host(request: Request, host: str) -> tuple[str, list[str], str]:
-    hosts, policy_error = policy_hosts(request)
+async def _pick_host(request: Request, host: str) -> tuple[str, list[str], str]:
+    hosts, policy_error = await in_thread(policy_hosts, request)
     if host not in hosts:
         host = next((h for h in hosts if h != "Any"), hosts[0])
     return host, hosts, policy_error
 
 
 async def _page(request: Request, host: str, message: str = "", status_code: int = 200) -> Response:
-    host, hosts, policy_error = _pick_host(request, host)
+    host, hosts, policy_error = await _pick_host(request, host)
     tuning = request.app.state.tuning
     stats, open_items, reviewed, error = None, [], [], ""
     try:
@@ -33,7 +33,7 @@ async def _page(request: Request, host: str, message: str = "", status_code: int
             tuning.stats(host), tuning.suggestions(host), tuning.reviewed(host))
     except TuningUnavailable as exc:
         error = f"Tuning service unreachable: {exc}"
-    return render(request, "tuning.html", {
+    return await render_async(request, "tuning.html", {
         "host": host,
         "hosts": hosts,
         "policy_error": policy_error,
@@ -54,14 +54,14 @@ async def tuning_page(request: Request, host: str = "") -> Response:
 
 @router.get("/tuning/logs")
 async def tuning_logs(request: Request, host: str = "", id: str = "") -> Response:
-    host, _hosts, _err = _pick_host(request, host)
+    host, _hosts, _err = await _pick_host(request, host)
     rows, error = [], ""
     try:
         rows = await request.app.state.tuning.logs(host, id)
     except TuningUnavailable as exc:
         error = f"Tuning service unreachable: {exc}"
     columns = list(rows[0].keys()) if rows else []
-    return render(request, "tuning_logs.html", {
+    return await render_async(request, "tuning_logs.html", {
         "host": host, "id": id, "rows": rows, "columns": columns, "error": error,
     })
 
@@ -70,7 +70,7 @@ async def tuning_logs(request: Request, host: str = "", id: str = "") -> Respons
 async def decide(request: Request, host: str = Form(""), id: str = Form(""),
                  decision: str = Form(""), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    host, _hosts, _err = _pick_host(request, host)
+    host, _hosts, _err = await _pick_host(request, host)
     tuning = request.app.state.tuning
 
     if decision not in DECISIONS:

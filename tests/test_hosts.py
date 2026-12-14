@@ -201,3 +201,59 @@ def test_write_error_shows_reason(client, policy):
     assert r.status_code == 500
     assert "Could not write the policy" in r.text and "Permission denied" in r.text
     assert "UID 10001" in r.text
+
+
+def test_same_mode_writes_nothing_and_keeps_status(client, policy):
+    with_tuning(client, stats_handler)
+    before = policy.read_bytes()
+    r = csrf_post(client, "/hosts/mode", {"host": "app.example.com", "mode": "detect-learn", "sha256": sha(policy)})
+    assert r.status_code == 303
+    assert policy.read_bytes() == before
+    assert client.app.state.store.get_state("policy_written_at") is None
+    assert 'name="name" value="' not in client.get("/settings/backups").text
+
+
+def test_restoring_identical_content_keeps_status(client, policy):
+    with_tuning(client, stats_handler)
+    csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
+    names = re.findall(r'name="name" value="(local_policy\.yaml\.[0-9-]+)"', client.get("/settings/backups").text)
+    csrf_post(client, "/settings/backups/restore", {"name": names[0], "sha256": sha(policy)})
+    store = client.app.state.store
+    store.set_state("policy_written_at", "2026-12-14T08:00:00.000")
+    store.set_state("policy_loaded_at", "2026-12-14T08:00:30.000")
+    r = csrf_post(client, "/settings/backups/restore", {"name": names[0], "sha256": sha(policy)})
+    assert r.status_code == 303
+    assert store.get_state("policy_written_at") == "2026-12-14T08:00:00.000"
+
+
+def test_policy_io_runs_off_the_event_loop(client, policy, monkeypatch):
+    import asyncio
+
+    from openappsec_ui.policy import PolicyFile
+
+    on_loop = []
+    original_read, original_set_mode = PolicyFile.read, PolicyFile.set_mode
+
+    def running_loop():
+        try:
+            asyncio.get_running_loop()
+            return True
+        except RuntimeError:
+            return False
+
+    def read(self):
+        on_loop.append(running_loop())
+        return original_read(self)
+
+    def set_mode(self, *args):
+        on_loop.append(running_loop())
+        return original_set_mode(self, *args)
+
+    monkeypatch.setattr(PolicyFile, "read", read)
+    monkeypatch.setattr(PolicyFile, "set_mode", set_mode)
+    with_tuning(client, stats_handler)
+    client.get("/")
+    client.get("/events")
+    client.get("/tuning")
+    csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
+    assert on_loop and not any(on_loop)

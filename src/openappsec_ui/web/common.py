@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
@@ -13,6 +15,8 @@ from starlette.responses import Response
 from ..csrf import csrf_token, set_csrf_cookie
 from ..policy import DEFAULT_HOST, PolicyFile
 from ..timefmt import fmt_agent_time, parse_agent_time
+
+T = TypeVar("T")
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
@@ -71,6 +75,17 @@ def render(request: Request, name: str, context: dict[str, Any] | None = None,
     response = request.app.state.templates.TemplateResponse(request, name, ctx, status_code=status_code)
     set_csrf_cookie(request, response)
     return response
+
+
+async def in_thread(func: Callable[..., T], /, *args: Any) -> T:
+    """Run blocking file or database work in a worker thread (for async routes)."""
+    return await asyncio.to_thread(func, *args)
+
+
+async def render_async(request: Request, name: str, context: dict[str, Any] | None = None,
+                       status_code: int = 200) -> Response:
+    """render() for async routes: the header reads the database."""
+    return await asyncio.to_thread(render, request, name, context, status_code)
 
 
 def policy_file(request: Request) -> PolicyFile:

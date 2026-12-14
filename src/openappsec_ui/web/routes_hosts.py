@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse, Response
 from ..csrf import verify_csrf
 from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError
 from ..timefmt import to_agent_ts
-from .common import policy_file, render
+from .common import in_thread, policy_file, render, render_async
 
 router = APIRouter()
 
@@ -35,15 +35,15 @@ async def _stats(request: Request, hosts: list[str]) -> dict[str, dict | None | 
 
 async def _page(request: Request, message: str = "", status_code: int = 200) -> Response:
     try:
-        snapshot = policy_file(request).read()
+        snapshot = await in_thread(policy_file(request).read)
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
-        return render(request, "hosts.html", {"rows": [], "sha256": "", "modes": MODES,
+        return await render_async(request, "hosts.html", {"rows": [], "sha256": "", "modes": MODES,
                                               "message": message,
                                               "policy_error": f"Policy file could not be read: {exc}"},
                       status_code=status_code)
     rules = [r for r in snapshot.rules if r.host != DEFAULT_HOST]
     rules += [r for r in snapshot.rules if r.host == DEFAULT_HOST]
-    counts = request.app.state.store.counts_by_host(datetime.now(UTC) - timedelta(hours=24))
+    counts = await in_thread(request.app.state.store.counts_by_host, datetime.now(UTC) - timedelta(hours=24))
     stats = await _stats(request, [r.host for r in rules])
     rows = []
     for rule in rules:
@@ -58,7 +58,7 @@ async def _page(request: Request, message: str = "", status_code: int = 200) -> 
             "stats_error": isinstance(st, BaseException),
             "stats": st if isinstance(st, dict) else None,
         })
-    return render(request, "hosts.html", {"rows": rows, "sha256": snapshot.sha256, "modes": MODES,
+    return await render_async(request, "hosts.html", {"rows": rows, "sha256": snapshot.sha256, "modes": MODES,
                                           "message": message, "policy_error": ""},
                   status_code=status_code)
 
@@ -74,14 +74,15 @@ async def set_mode(request: Request, host: str = Form(""), mode: str = Form(""),
                    csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     try:
-        policy_file(request).set_mode(host, mode, sha256)
+        new_sha256 = await in_thread(policy_file(request).set_mode, host, mode, sha256)
     except PolicyConflict:
         return await _page(request, CONFLICT, 409)
     except PolicyInvalid as exc:
         return await _page(request, f"Not saved: {exc}", 400)
     except PolicyWriteError as exc:
         return await _page(request, write_error(exc), 500)
-    mark_written(request)
+    if new_sha256 != sha256:
+        await in_thread(mark_written, request)
     return RedirectResponse("/", status_code=303)
 
 

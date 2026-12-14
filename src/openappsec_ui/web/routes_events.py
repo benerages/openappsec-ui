@@ -13,7 +13,7 @@ from fastapi.responses import Response
 
 from ..db import EventFilter
 from ..timefmt import parse_agent_time
-from .common import policy_hosts, render
+from .common import in_thread, policy_hosts, render, render_async
 
 router = APIRouter()
 
@@ -73,12 +73,13 @@ async def events_page(request: Request, page: int = 1) -> Response:
     }
     store = request.app.state.store
     page = max(page, 1)
-    events, total = store.query_events(EventFilter(
+    event_filter = EventFilter(
         since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
-        severity=filters["severity"], action=ACTIONS.get(filters["action"], "")), page=page, per_page=PER_PAGE)
+        severity=filters["severity"], action=ACTIONS.get(filters["action"], ""))
+    events, total = await in_thread(store.query_events, event_filter, page, PER_PAGE)
 
     gaps = []
-    for start, end in store.gaps(since):
+    for start, end in await in_thread(store.gaps, since):
         start_dt = parse_agent_time(start)
         if start_dt is None or start_dt <= until:
             gaps.append((start, end))
@@ -94,8 +95,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
         params["page"] = str(n)
         return "/events?" + urlencode(params)
 
-    hosts, _err = policy_hosts(request)
-    return render(request, "events.html", {
+    hosts, _err = await in_thread(policy_hosts, request)
+    return await render_async(request, "events.html", {
         "events": events,
         "total": total,
         "page": page,

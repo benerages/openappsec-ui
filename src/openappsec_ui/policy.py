@@ -402,7 +402,10 @@ class PolicyFile:
                 raise PolicyConflict("the policy file changed since it was loaded")
             doc = self.load_document(old_text)
             mutate(doc)
-            return self._write(self.render(doc), old_text)
+            new_text = self.render(doc)
+            if new_text == old_text:
+                return expected_sha256  # nothing to change: no write, no backup
+            return self._write(new_text, old_text)
 
     def _rule(self, doc: CommentedMap, host: str) -> CommentedMap:
         for rule_host, mapping in self._rule_maps(doc):
@@ -534,4 +537,6 @@ class PolicyFile:
             old_text = self._text()
             if _sha256(old_text) != expected_sha256:
                 raise PolicyConflict("the policy file changed since it was loaded")
+            if content == old_text:
+                return expected_sha256
             return self._write(content, old_text)

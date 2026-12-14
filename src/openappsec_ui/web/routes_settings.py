@@ -115,12 +115,13 @@ def restore_backup(request: Request, name: str = Form(""), sha256: str = Form(""
                    csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     try:
-        policy_file(request).restore(name, sha256)
+        new_sha256 = policy_file(request).restore(name, sha256)
     except PolicyConflict:
         return _backups_page(request, CONFLICT, 409)
     except PolicyInvalid as exc:
         return _backups_page(request, f"Not restored: {exc}", 400)
     except PolicyWriteError as exc:
         return _backups_page(request, write_error(exc), 500)
-    mark_written(request)
+    if new_sha256 != sha256:  # identical content: the agent will not reload, keep the status
+        mark_written(request)
     return RedirectResponse("/settings/backups", status_code=303)
