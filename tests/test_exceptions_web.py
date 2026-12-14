@@ -21,7 +21,8 @@ def add_event(client, **kw):
                 matched_sample="1' or 1=1--", raw="{}")
     base.update(kw)
     store = client.app.state.store
-    store.insert_event("ts-" + base["path"], "h-" + base["path"] + base["host"], Event(**base))
+    store.insert_event("ts-" + base["path"],
+                       "h-" + base["path"] + base["host"] + base["event_time"] + base["source_ip"], Event(**base))
     return max(e.id for e in store.query_events(_all(), per_page=500)[0])
 
 
@@ -725,3 +726,66 @@ def test_edit_unoffered_action_keeps_its_own_radio(client, policy):
     policy.write_text(policy.read_text().replace("    action: skip\n", "    action: block-it\n", 1))
     html = client.get("/exceptions/edit?name=allow-office").text
     assert 'value="block-it" checked' in html and "block-it (set in the policy file)" in html
+
+
+# --- CodeRabbit round 1 -------------------------------------------------------------------------
+def test_narrowed_banner_keeps_code_markup(client, policy):
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&path=%2Fsearch&param=id").text
+    assert "Only path <code>/search</code>, parameter <code>id</code>." in html
+    escaped = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&path=%3Cb%3E").text
+    assert "path <code>&lt;b&gt;</code>" in escaped
+
+
+def test_rejected_save_keeps_automatic_effect(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "action": "accept", "auto": "1", "sha256": sha(policy)})
+    assert r.status_code == 400 and 'data-auto="1"' in r.text
+    r = csrf_post(client, "/exceptions", {"event": eid, "action": "accept", "auto": "0", "sha256": sha(policy)})
+    assert r.status_code == 400 and 'data-auto="1"' not in r.text
+
+
+def test_open_filter_keeps_group_with_an_uncovered_older_event(client, policy):
+    add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
+    eid = add_event(client, path="/search.php", source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000",
+                    ref_id="r-2")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "sourceIp"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 0
+
+
+def test_default_rule_scope_is_described_correctly(client, policy):
+    eid = add_event(client, host="blog.example.org", http_host="blog.example.org")
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert "applies to every host, also to hosts with their own rule" in html
+    assert "all hosts without their own rule" not in html
+    r = csrf_post(client, "/exceptions/preview", {"event": eid, "fields": ["url"], "action": "accept"})
+    assert "This exception applies to every host" in r.text
+    r = csrf_post(client, "/exceptions/preview", {"event": eid, "fields": ["hostName", "url"], "action": "accept"})
+    assert "This exception applies to every host" not in r.text
+
+
+def test_drop_that_would_block_the_ui_is_refused(client, policy):
+    eid = add_event(client, host="blog.example.org", http_host="blog.example.org")
+    before = policy.read_text()
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "drop", "sha256": sha(policy)})
+    assert r.status_code == 400 and "would also block this UI" in r.text
+    assert policy.read_text() == before
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url"], "action": "drop",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303
+    dropped = re.search(r"- name: (ui-\S+)", policy.read_text()).group(1)
+    # editing that one so it no longer names a host is refused as well
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, dropped, action="drop", cond_hostName=""))
+    assert r.status_code == 400 and "would also block this UI" in r.text
+    names = set(re.findall(r"- name: (ui-\S+)", policy.read_text()))
+    created(client, policy)  # app.example.com rule: does not cover the UI
+    (name,) = set(re.findall(r"- name: (ui-\S+)", policy.read_text())) - names
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, name, action="drop"))
+    assert r.status_code == 303

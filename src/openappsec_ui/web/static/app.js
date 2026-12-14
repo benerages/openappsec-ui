@@ -48,7 +48,7 @@ document.addEventListener("change", function (event) {
     return;
   }
   if (target.name === "action") {
-    effect.removeAttribute("data-auto");
+    stopAuto(effect);
     return;
   }
   if (target.name === "fields" && (target.value === "paramName" || target.value === "paramValue")) {
@@ -57,5 +57,26 @@ document.addEventListener("change", function (event) {
     if (choice) {
       choice.checked = true;
     }
+  }
+});
+
+// Picking an effect, also the one already selected, ends the automatic suggestion; the hidden
+// "auto" field tells the server, so a rejected save keeps the user's choice.
+function stopAuto(effect) {
+  effect.removeAttribute("data-auto");
+  var auto = effect.querySelector('input[name="auto"]');
+  if (auto) {
+    auto.value = "0";
+  }
+}
+
+document.addEventListener("click", function (event) {
+  var target = event.target;
+  if (target.name !== "action" || !target.closest) {
+    return;
+  }
+  var effect = target.closest("#exception-form fieldset.effect");
+  if (effect) {
+    stopAuto(effect);
   }
 });

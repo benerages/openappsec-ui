@@ -185,6 +185,30 @@ class Store:
             LIMIT ? OFFSET ?""", [*params, per_page, (page - 1) * per_page])
         return [EventGroup(*r) for r in rows], total
 
+    def group_variants(self, f: EventFilter, limit: int) -> dict[tuple[str, str, str, str], tuple[list[int], int]]:
+        """Per group (host, path, attack type, parameter): the ids of the newest event of each
+        variant, newest first, at most `limit`, and the number of variants. A variant is what an
+        exception can tell apart within a group: the site, the source address and the value."""
+        clause, params = _where(f)
+        variant = f"{_GROUP_KEY}, http_host, source_ip, matched_sample"
+        rows = self._q(f"""
+            WITH v AS (
+                SELECT id, host, path, incident_type, matched_parameter, event_time,
+                       row_number() OVER (PARTITION BY {variant} ORDER BY event_time DESC, id DESC) AS vn
+                FROM events {clause}),
+            w AS (
+                SELECT id, host, path, incident_type, matched_parameter,
+                       row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS gn,
+                       count(*) OVER (PARTITION BY {_GROUP_KEY}) AS nv
+                FROM v WHERE vn = 1)
+            SELECT host, path, incident_type, matched_parameter, id, nv FROM w WHERE gn <= ?
+            ORDER BY gn""", [*params, limit])
+        result: dict[tuple[str, str, str, str], tuple[list[int], int]] = {}
+        for host, path, itype, param, event_id, count in rows:
+            ids, _count = result.setdefault((host, path, itype, param), ([], count))
+            ids.append(event_id)
+        return result
+
     def host_totals(self, f: EventFilter) -> dict[str, tuple[int, int]]:
         """Host -> (groups, events) of the events matching the filter."""
         clause, params = _where(f)
@@ -201,8 +225,12 @@ class Store:
     def get_events(self, ids: list[int]) -> dict[int, StoredEvent]:
         if not ids:
             return {}
-        rows = self._q(f"SELECT * FROM events WHERE id IN ({', '.join('?' * len(ids))})", ids)
-        return {r["id"]: self._row(r) for r in rows}
+        result = {}
+        for start in range(0, len(ids), 900):  # stay below SQLite's limit on bound parameters
+            chunk = ids[start:start + 900]
+            rows = self._q(f"SELECT * FROM events WHERE id IN ({', '.join('?' * len(chunk))})", chunk)
+            result.update({r["id"]: self._row(r) for r in rows})
+        return result
 
     def counts_by_host(self, since: datetime) -> dict[str, tuple[int, int]]:
         rows = self._q(

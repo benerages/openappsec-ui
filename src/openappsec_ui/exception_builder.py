@@ -105,6 +105,29 @@ def allows_whole_request(exc: PolicyException) -> bool:
     return exc.action == "accept" and any(key in PARAM_KEYS for key in exc.conditions)
 
 
+def blocks_ui(exc: PolicyException, ui_host: str) -> bool:
+    """A Drop exception that could also hit this UI's own requests: attached to the default
+    rule or to the UI's rule, without a host condition that leaves the UI's host out. Saving
+    it could lock the UI out of the page that would undo it."""
+    if exc.action != "drop" or not ui_host:
+        return False
+    if DEFAULT_HOST not in exc.hosts and ui_host not in exc.hosts:
+        return False
+    patterns = exc.conditions.get("hostName")
+    if not patterns:
+        return True
+    for pattern in patterns:
+        compiled = _compiled(pattern)
+        if compiled is None:
+            return True  # cannot tell: better refuse
+        try:
+            if compiled.fullmatch(ui_host, timeout=MATCH_TIMEOUT_SECONDS) is not None:
+                return True
+        except TimeoutError:
+            return True
+    return False
+
+
 def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]]:
     """Conditions entered by hand, cleaned up: blank values and empty keys dropped, addresses
     trimmed; regular expressions are kept as entered.

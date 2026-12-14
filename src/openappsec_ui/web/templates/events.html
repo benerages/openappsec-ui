@@ -45,6 +45,7 @@
   {% if view != 'list' %}<label class="check open-only"><input type="checkbox" name="open" value="1"{% if only_open %} checked{% endif %}> Only without exception</label>{% endif %}
   <button type="submit">Filter</button>
 </form>
+{% if variants_capped %}<div class="note warn">Groups whose events come from more than {{ variant_limit }} different sites, source addresses or values were checked by their {{ variant_limit }} newest.</div>{% endif %}
 {% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions. Narrow the dates or filters to check the rest.</div>{% endif %}
 
 {% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and the filter “Only without exception” was not applied{% endif %}: {{ policy_unread }}</div>{% endif %}
@@ -60,12 +61,12 @@
     <a href="{{ list_url }}"{% if view == 'list' %} aria-current="page"{% endif %}>Single events</a>
   </nav>
   {% if exact.path is not none or exact.param is not none or exact.itype is not none or exact.asset is not none %}
-  {% set parts = [] %}
-  {% if exact.path is not none %}{% set _ = parts.append('path <code>' ~ ((exact.path or '(none)')|e) ~ '</code>') %}{% endif %}
-  {% if exact.param is not none %}{% set _ = parts.append('parameter <code>' ~ ((exact.param or '(none)')|e) ~ '</code>') %}{% endif %}
-  {% if exact.itype is not none %}{% set _ = parts.append('attack type ' ~ ((exact.itype or '(none)')|e)) %}{% endif %}
-  {% if exact.asset is not none %}{% set _ = parts.append('rule ' ~ ((exact.asset or '(none)')|e)) %}{% endif %}
-  <span class="muted">Only {{ parts|join(', ')|safe }}.</span>
+  {% set sep = joiner(',') %}
+  <span class="muted">Only
+  {%- if exact.path is not none %}{{ sep() }} path <code>{{ exact.path or '(none)' }}</code>{% endif %}
+  {%- if exact.param is not none %}{{ sep() }} parameter <code>{{ exact.param or '(none)' }}</code>{% endif %}
+  {%- if exact.itype is not none %}{{ sep() }} attack type {{ exact.itype or '(none)' }}{% endif %}
+  {%- if exact.asset is not none %}{{ sep() }} rule {{ exact.asset or '(none)' }}{% endif %}.</span>
   <a href="{{ clear_url }}">Show all paths</a>
   {% endif %}
 </div>

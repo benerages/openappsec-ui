@@ -314,3 +314,19 @@ def test_allows_whole_request():
     assert allows_whole_request(exc("accept", url=["^/a$"], paramValue=["x"]))
     assert not allows_whole_request(exc("accept", url=["^/a$"]))
     assert not allows_whole_request(exc("skip", paramName=["^id$"]))
+
+
+def test_drop_that_would_block_the_ui():
+    from openappsec_ui.exception_builder import blocks_ui
+    from openappsec_ui.policy import PolicyException
+
+    def exc(action, hosts, **conditions):
+        return PolicyException("x", action, "", conditions, hosts)
+
+    ui = "appsec.example.com"
+    assert blocks_ui(exc("drop", ["Any"], url=["^/search$"]), ui)
+    assert blocks_ui(exc("drop", [ui], paramName=["^id$"]), ui)
+    assert blocks_ui(exc("drop", ["Any"], hostName=["^appsec\\.example\\.com$"]), ui)
+    assert not blocks_ui(exc("drop", ["Any"], hostName=["^app\\.example\\.com$"]), ui)
+    assert not blocks_ui(exc("drop", ["app.example.com"], url=["^/search$"]), ui)
+    assert not blocks_ui(exc("accept", ["Any"], url=["^/search$"]), ui)

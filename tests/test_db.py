@@ -235,3 +235,20 @@ def test_groups_recent_order_ignores_hosts(store):
          gev("2026-12-13T11:59:00.000", host="b.example.com", path="/b"))
     groups, total = store.query_groups(EventFilter(since=None, until=None), 1, 3, order="recent")
     assert total == 4 and [g.path for g in groups] == ["/new", "/b", "/old2"]
+
+
+def test_group_variants_newest_first_with_count(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", ip="192.0.2.1"),
+         gev("2026-12-13T11:00:00.000", ip="192.0.2.2"),
+         gev("2026-12-13T12:00:00.000", ip="192.0.2.1"),
+         gev("2026-12-13T09:00:00.000", path="/other"))
+    variants = store.group_variants(EventFilter(since=None, until=None), limit=5)
+    key = ("a.example.com", "/search", "SQL Injection", "id")
+    ids, count = variants[key]
+    assert count == 2 and len(ids) == 2
+    events = store.get_events(ids)
+    assert [events[i].source_ip for i in ids] == ["192.0.2.1", "192.0.2.2"]
+    assert events[ids[0]].event_time == "2026-12-13T12:00:00.000"
+    ids, count = store.group_variants(EventFilter(since=None, until=None), limit=1)[key]
+    assert count == 2 and len(ids) == 1
