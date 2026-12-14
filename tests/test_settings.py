@@ -133,3 +133,32 @@ def test_nondefault_port_must_match(make_client):
     r = csrf_post(c, "/settings/admin", {"network": "198.51.100.7", "label": "x"},
                   headers={"Origin": "https://appsec.example.com"})
     assert r.status_code == 403
+
+
+def test_concurrent_adds_keep_both_entries(client, monkeypatch):
+    import threading
+    import time
+
+    store = client.app.state.store
+    original = store.admin_list
+
+    def slow_list():
+        items = original()
+        time.sleep(0.2)  # widen the read-modify-write window
+        return items
+
+    client.get("/settings")
+    token = client.cookies.get("csrf")
+    monkeypatch.setattr(store, "admin_list", slow_list)
+
+    def add(network):
+        client.post("/settings/admin", data={"network": network, "label": "", "csrf": token},
+                    headers={"Origin": BASE_URL}, follow_redirects=False)
+
+    threads = [threading.Thread(target=add, args=(n,)) for n in ("198.51.100.1", "198.51.100.2")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    networks = [n for n, _label in original()]
+    assert "198.51.100.1" in networks and "198.51.100.2" in networks

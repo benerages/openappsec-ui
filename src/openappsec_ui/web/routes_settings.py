@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from functools import wraps
+
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
@@ -12,6 +15,17 @@ from .common import policy_file, render
 from .routes_hosts import CONFLICT, mark_written, write_error
 
 router = APIRouter()
+
+# Read, check and save of the admin list form one step; the routes run in a thread pool.
+_ADMIN_LOCK = threading.Lock()
+
+
+def _serialized(route):
+    @wraps(route)
+    def wrapper(*args, **kwargs):
+        with _ADMIN_LOCK:
+            return route(*args, **kwargs)
+    return wrapper
 
 LOCKOUT = "This would lock you out: your address {ip} would no longer be allowed."
 OVERRIDE = "ADMIN_ALLOW_OVERRIDE is active; the stored list cannot be changed here."
@@ -52,6 +66,7 @@ def settings_page(request: Request) -> Response:
 
 
 @router.post("/settings/admin")
+@_serialized
 def add_entry(request: Request, network: str = Form(""), label: str = Form(""),
               csrf: str | None = Form(None)) -> Response:
     items, refused = _checked(request, csrf)
@@ -67,6 +82,7 @@ def add_entry(request: Request, network: str = Form(""), label: str = Form(""),
 
 
 @router.post("/settings/admin/update")
+@_serialized
 def update_entry(request: Request, network: str = Form(""), new_network: str = Form(""),
                  label: str = Form(""), csrf: str | None = Form(None)) -> Response:
     items, refused = _checked(request, csrf)
@@ -85,6 +101,7 @@ def update_entry(request: Request, network: str = Form(""), new_network: str = F
 
 
 @router.post("/settings/admin/delete")
+@_serialized
 def delete_entry(request: Request, network: str = Form(""), csrf: str | None = Form(None)) -> Response:
     items, refused = _checked(request, csrf)
     if refused:
