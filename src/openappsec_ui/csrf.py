@@ -14,12 +14,21 @@ COOKIE = "csrf"
 HEADER = "x-csrf-token"
 
 
+_DEFAULT_PORTS = {"https": 443, "http": 80}
+
+
 def _origin(url: str) -> str:
+    """scheme://host[:port] as browsers serialize it: the scheme's default port is left out."""
     parts = urlsplit(url)
-    if not parts.scheme or not parts.hostname:
+    scheme = parts.scheme.lower()
+    if not scheme or not parts.hostname:
         return ""
-    port = f":{parts.port}" if parts.port else ""
-    return f"{parts.scheme}://{parts.hostname}{port}".lower()
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
+    suffix = f":{port}" if port and port != _DEFAULT_PORTS.get(scheme) else ""
+    return f"{scheme}://{parts.hostname}{suffix}".lower()
 
 
 def csrf_token(request: Request) -> str:

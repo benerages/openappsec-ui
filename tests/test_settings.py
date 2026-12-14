@@ -119,3 +119,17 @@ def test_settings_page_escapes_label(client):
     r = client.get("/settings")
     assert "<script>x</script>" not in r.text
     assert "&lt;script&gt;" in r.text
+
+
+def test_default_port_in_base_url_matches_browser_origin(make_client):
+    c = make_client(base_url="https://appsec.example.com:443")
+    r = csrf_post(c, "/settings/admin", {"network": "198.51.100.7", "label": "x"},
+                  headers={"Origin": "https://appsec.example.com"})
+    assert r.status_code == 303
+
+
+def test_nondefault_port_must_match(make_client):
+    c = make_client(base_url="https://appsec.example.com:8443")
+    r = csrf_post(c, "/settings/admin", {"network": "198.51.100.7", "label": "x"},
+                  headers={"Origin": "https://appsec.example.com"})
+    assert r.status_code == 403
