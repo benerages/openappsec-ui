@@ -269,3 +269,36 @@ def test_groups_offset(store):
          gev("2026-12-13T12:00:00.000", path="/c"))
     groups, total = store.query_groups(EventFilter(since=None, until=None), per_page=5, order="recent", offset=1)
     assert total == 3 and [g.path for g in groups] == ["/b", "/a"]
+
+
+def _plans(store, monkeypatch, call):
+    """The query plans of the statements `call` runs."""
+    statements = []
+    real_q = store._q
+
+    def record(sql, params=()):
+        statements.append((sql, params))
+        return real_q(sql, params)
+
+    monkeypatch.setattr(store, "_q", record)
+    call()
+    monkeypatch.undo()
+    return [" ".join(r[3] for r in store._q("EXPLAIN QUERY PLAN " + sql, params)) for sql, params in statements]
+
+
+def test_group_variants_looks_groups_up_by_their_key(store, monkeypatch):
+    """Without an index on the whole group key, each group scans its host's events: thousands of
+    groups on one host took seconds while holding the store lock."""
+    fill(store, gev("2026-12-13T10:00:00.000"))
+    key = ("a.example.com", "/search", "SQL Injection", "id")
+    plans = _plans(store, monkeypatch,
+                   lambda: store.group_variants(EventFilter(since=None, until=None), limit=5, keys=[key]))
+    assert any("events_group" in p for p in plans), plans
+
+
+def test_groups_exclude(store):
+    fill(store, gev("2026-12-13T10:00:00.000", path="/a"), gev("2026-12-13T11:00:00.000", path="/b"),
+         gev("2026-12-13T12:00:00.000", path="/c"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None), per_page=5, order="recent",
+                                       exclude=[("a.example.com", "/b", "SQL Injection", "id")])
+    assert total == 2 and [g.path for g in groups] == ["/c", "/a"]

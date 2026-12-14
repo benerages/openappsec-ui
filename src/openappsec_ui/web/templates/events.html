@@ -46,6 +46,7 @@
   <button type="submit">Filter</button>
 </form>
 {% if variants_capped %}<div class="note warn">Groups whose events come from more than {{ variant_limit }} different sites, source addresses or values are shown without that check.</div>{% endif %}
+{% if only_open and not open_not_applied and policy.state in ('waiting', 'unconfirmed') %}<div class="note warn">The agent has not loaded the newest policy yet. The filter judges by the policy file, so a group hidden by a new exception may still be blocked until the agent loads it.</div>{% endif %}
 {% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions; older groups are shown after them without that check. Narrow the dates or filters to check the rest.</div>{% endif %}
 
 {% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and the filter “Only without exception” was not applied{% endif %}: {{ policy_unread }}</div>{% endif %}

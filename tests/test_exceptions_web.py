@@ -824,6 +824,30 @@ def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy
 
 
 
+def test_open_filter_unchecked_groups_survive_new_events(client, policy, monkeypatch):
+    """An event that arrives between the scan and the fetch of the unchecked groups must not swap
+    an unchecked group for a scanned one."""
+    from openappsec_ui.db import Store
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    real_variants = Store.group_variants
+
+    def variants_then_ingest(self, *args, **kwargs):
+        result = real_variants(self, *args, **kwargs)
+        add_event(client, path="/old", event_time="2026-12-14T08:20:00.000")  # /old is now the newest
+        return result
+
+    monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1 and "/old</code>" in html and "/new</code>" not in html
+
+
 def test_create_checks_the_version_it_writes(client, policy, monkeypatch):
     """The checks must read the version that is written, not one changed in between."""
     from dataclasses import replace as dc_replace
@@ -851,3 +875,15 @@ def test_edit_checks_the_version_it_writes(client, policy, monkeypatch):
     r = csrf_post(client, "/exceptions/edit", edit_data(policy, name, action="skip"))
     assert r.status_code == 409
     assert policy.read_text() == before
+
+
+def test_open_filter_says_when_the_agent_has_not_loaded_the_policy(client, policy):
+    """The filter judges by the policy file; until the agent loads it, a hidden group may still be blocked."""
+    add_event(client)
+    store = client.app.state.store
+    store.set_state("policy_loaded_at", "2026-12-14T08:00:00.000")
+    assert "not loaded the newest policy yet" not in client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    store.set_state("policy_written_at", "2026-12-14T09:00:00.000")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert "not loaded the newest policy yet" in html
+    assert "not loaded the newest policy yet" not in client.get("/events?from=2026-12-01&to=2026-12-31").text

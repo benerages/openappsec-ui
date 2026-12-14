@@ -240,9 +240,10 @@ async def _open_groups(store, event_filter, exceptions, page: int, per_page: int
     start, end = (page - 1) * per_page, page * per_page
     groups = checked_open[start:end]
     if end > len(checked_open) and unchecked:
+        # the unchecked groups are those not scanned, wherever new events have moved them since
         skip = max(0, start - len(checked_open))
         more, _n = await in_thread(store.query_groups, event_filter, 1, end - max(start, len(checked_open)),
-                                   "recent", len(scanned) + skip)
+                                   "recent", skip, keys)
         groups = groups + more
 
     totals: dict[str, tuple[int, int]] = {}
