@@ -35,7 +35,7 @@ ACTION_LABELS = {
 }
 ACTION_EFFECTS = {
     "accept": "the request passes",
-    "suppressLog": "the request is still blocked, only no longer logged",
+    "suppressLog": "the request is no longer logged; whether the request is blocked does not change",
     "skip": "the request is not checked",
     "drop": "the request is dropped",
 }

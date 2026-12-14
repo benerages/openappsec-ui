@@ -475,7 +475,8 @@ def test_marker_and_warning_name_action_and_scope(client, policy):
     policy.write_text(text)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "Exception (stop logging only)" in html
-    assert "the request is still blocked" in html
+    assert "whether the request is blocked does not change" in html
+    assert "still blocked" not in html
     form = client.get(f"/exceptions/new?event={eid}").text
     assert "Stop logging only" in form and "app.example.com" in form
 
@@ -520,3 +521,10 @@ def test_events_page_warns_when_one_pattern_times_out(client, policy):
         + "\nexceptions:\n  - name: slow\n    action: accept\n    url:\n      - ^/(a|aa)+$\n")
     html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list").text
     assert "Not every event on this page was checked against the exceptions" in html
+
+
+def test_events_page_says_when_policy_could_not_be_read(client, policy):
+    add_event(client)
+    policy.write_text("rules: [unclosed\n")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "were not checked against its exceptions" in html

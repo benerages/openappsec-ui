@@ -82,6 +82,8 @@ Then add your applications: a server block per host in `nginx/conf.d/` (an examp
 
 The UI is protected by the WAF as well. While a host is in a prevent mode, the WAF may block a form of the UI that contains code-like text, such as a regular expression in an exception. If that happens, give the UI's host its own rule in `detect-learn` mode.
 
+NGINX starts once the agent's attachment is ready, which does not mean the policy is enforced yet: the first requests after an agent start may pass while it warms up (see [docs/agent-behavior.md](docs/agent-behavior.md)). The example policy only detects and learns anyway. If an application must be protected from its first request, keep it unreachable from outside after a start until a test attack is blocked, for example `curl -s -o /dev/null -w '%{http_code}\n' "https://<host>/?q=%3Cscript%3Ealert(1)%3C/script%3E"` (403 with the default response).
+
 ### Updating
 
 ```sh

@@ -122,14 +122,14 @@ async def events_page(request: Request, page: int = 1) -> Response:
                     ("param", g.matched_parameter), ("itype", g.incident_type)])
 
     hosts, _err = await in_thread(policy_hosts, request)
-    exceptions = await in_thread(policy_exceptions, request)
+    exceptions, policy_unread = await in_thread(policy_exceptions, request)
     if groups:
         latest = await in_thread(store.get_events, [g.latest_id for g in groups])
         checked = [latest[g.latest_id] for g in groups if g.latest_id in latest]
     else:
         checked = events
     # policy patterns run against logged request data: keep that work off the event loop
-    covered, match_incomplete = await in_thread(_covered, checked, exceptions)
+    covered, match_incomplete = ({}, False) if exceptions is None else await in_thread(_covered, checked, exceptions)
     back = safe_back(f"/events?{request.url.query}")
     return await render_async(request, "events.html", {
         "back_q": back_param(back),
@@ -138,6 +138,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "groups": groups,
         "covered": covered,
         "match_incomplete": match_incomplete,
+        "policy_unread": policy_unread,
         "view": view,
         "exact": exact,
         "group_url": group_url,

@@ -104,9 +104,9 @@ def policy_hosts(request: Request) -> tuple[list[str], str]:
     return hosts or [DEFAULT_HOST], ""
 
 
-def policy_exceptions(request: Request) -> list[PolicyException]:
-    """The policy's exceptions; none if the file cannot be read (the page says so elsewhere)."""
+def policy_exceptions(request: Request) -> tuple[list[PolicyException] | None, str]:
+    """The policy's exceptions, or None and the reason if the file cannot be read."""
     try:
-        return policy_file(request).read().exceptions
-    except Exception:  # noqa: BLE001
-        return []
+        return policy_file(request).read().exceptions, ""
+    except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
+        return None, str(exc)

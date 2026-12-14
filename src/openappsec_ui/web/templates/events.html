@@ -44,6 +44,7 @@
   <button type="submit">Filter</button>
 </form>
 
+{% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions: {{ policy_unread }}</div>{% endif %}
 {% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
 
 {% for start, end in gaps %}
