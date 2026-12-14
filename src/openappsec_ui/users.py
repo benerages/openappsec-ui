@@ -108,7 +108,8 @@ class UserFile:
         self._lock = threading.Lock()
 
     def _read(self) -> dict[str, str]:
-        """Every entry, also ones the login cannot use (they are kept on rewrite)."""
+        """Every name once, also ones the login cannot use (they are kept on rewrite). A name
+        listed twice resolves as the login does: its last bcrypt entry wins over any other."""
         users: dict[str, str] = {}
         with open(self.path, encoding="utf-8") as fh:
             for line in fh.read().splitlines():
@@ -116,8 +117,12 @@ class UserFile:
                 if not line or line.startswith("#"):
                     continue
                 user, sep, hashed = line.partition(":")
-                if sep and user and hashed:
-                    users[user] = hashed
+                if not (sep and user and hashed):
+                    continue
+                known = users.get(user, "")
+                if known.startswith(BCRYPT_PREFIXES) and not hashed.startswith(BCRYPT_PREFIXES):
+                    continue
+                users[user] = hashed
         return users
 
     def _write(self, users: dict[str, str]) -> None:

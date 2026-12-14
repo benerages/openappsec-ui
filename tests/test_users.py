@@ -205,3 +205,12 @@ def test_rename_keeps_working_for_overlong_migrated_password(user_file):
     users_ = UserFile(str(user_file))
     users_.rename("alice", "carol", long + "x")  # bcrypt checked only the first 72 bytes
     assert check(entries(user_file)["carol"], long)
+
+
+def test_duplicate_name_keeps_the_entry_the_login_uses(user_file):
+    alice = entries(user_file)["alice"]
+    user_file.write_text(f"alice:{alice}\nbob:{hash_password('bob-password-1!')}\nalice:$apr1$old$entry\n")
+    users_ = UserFile(str(user_file))
+    users_.remove("bob")
+    assert entries(user_file) == {"alice": alice}
+    assert users_.names() == ["alice"]
