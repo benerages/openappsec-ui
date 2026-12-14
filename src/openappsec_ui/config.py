@@ -41,6 +41,8 @@ class Settings:
             retention = int(get("RETENTION_DAYS", str(defaults.retention_days)))
         except ValueError as exc:
             raise ValueError("RETENTION_DAYS must be an integer") from exc
+        if retention < 1:
+            raise ValueError("RETENTION_DAYS must be at least 1")
 
         return cls(
             base_url=base_url,

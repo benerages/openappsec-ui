@@ -33,3 +33,13 @@ def test_base_url_trailing_slash_removed():
 def test_retention_must_be_int():
     with pytest.raises(ValueError):
         Settings.from_env({"BASE_URL": "https://a.example.com", "RETENTION_DAYS": "x"})
+
+
+@pytest.mark.parametrize("value", ["-1", "0"])
+def test_retention_must_be_positive(value):
+    with pytest.raises(ValueError, match="RETENTION_DAYS"):
+        Settings.from_env({"BASE_URL": "https://a.example.com", "RETENTION_DAYS": value})
+
+
+def test_retention_one_day_allowed():
+    assert Settings.from_env({"BASE_URL": "https://a.example.com", "RETENTION_DAYS": "1"}).retention_days == 1

@@ -89,7 +89,7 @@ Copy [.env.example](.env.example) to `.env` and adjust it.
 | `TUNING_URL` | `http://appsec-tuning-svc` | Tuning service. |
 | `TUNING_TENANT` | empty | Sent as `X-Tenant-Id` when set. |
 | `DATA_DIR` | `/data` | Database and policy backups. |
-| `RETENTION_DAYS` | `90` | How long events are kept. |
+| `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times. |
