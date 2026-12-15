@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit ' ~ access.name if item else 'Add an access list' }}{% endblock %}
+{% block content %}
+<p><a href="/nginx/access">Back to the access lists</a></p>
+<h1>{% if item %}Edit <code>{{ access.name }}</code>{% else %}Add an access list{% endif %}</h1>
+{% if item and item.usage.files %}<p class="muted">Used by {% for f in item.usage.files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A change counts for all of them.</p>{% endif %}
+{% if item and item.usage.by_ui %}<div class="note warn" role="status">The site of this UI uses this list. A change that denies your address ({{ client_ip }}) is refused.</div>{% endif %}
+
+{% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
+{% for e in errors %}<div class="note error" role="alert">{{ e }}</div>{% endfor %}
+{% if nginx_output %}<h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre>{% endif %}
+
+<form id="access-form" method="post" action="{{ '/nginx/access/edit' if item else '/nginx/access' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if item %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
+  {% if risk %}<div class="note warn" role="alert">{{ risk }}
+    <label class="check"><input type="checkbox" name="confirmed" value="1"> Save it anyway</label></div>{% endif %}
+  <fieldset>
+    <div class="fields-stack">
+    <label>Name
+      <input name="name" value="{{ access.name }}" class="mono" size="30" required autocomplete="off" placeholder="lan-only"{% if item %} readonly{% endif %}>
+    </label>
+    <label>Description (optional)
+      <textarea name="description" rows="2" cols="60">{% if access.description %}{{ '\n' ~ access.description }}{% endif %}</textarea>
+    </label>
+    <label class="check"><input type="checkbox" name="follow" value="1"{% if access.follows_admins %} checked{% endif %}> Follow the admin list of this UI (Settings): the same addresses, everyone else is denied</label>
+    </div>
+    <div class="follow-only">
+      <p class="muted">Allowed today:</p>
+      {% for network, label in admins %}<div><code>{{ network }}</code>{% if label %} <span class="muted">{{ label }}</span>{% endif %}</div>{% endfor %}
+    </div>
+    <div class="own-only">
+    <table class="rows">
+      <thead><tr><th>Rule</th><th>Address or network</th><th>Note</th><th></th></tr></thead>
+      <tbody>
+      {% for e in entries %}
+      <tr>
+        <td><select name="action" aria-label="Rule"><option value="allow"{% if e.action != 'deny' %} selected{% endif %}>allow</option><option value="deny"{% if e.action == 'deny' %} selected{% endif %}>deny</option></select></td>
+        <td><input name="address" value="{{ e.address }}" class="mono" size="30" autocomplete="off" placeholder="192.0.2.0/24" aria-label="Address or network"></td>
+        <td><input name="note" value="{{ e.note }}" size="28" autocomplete="off" aria-label="Note"></td>
+        <td class="actions"><button type="button" class="quiet small" data-row="up" hidden>Move up</button>
+          <button type="button" class="danger quiet small" data-row="remove" hidden>Remove</button></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p><button type="button" class="quiet small" data-row="add" hidden>Add a row</button></p>
+    <p class="muted">The first rule that matches an address counts. Empty rows are ignored. Your address is <code>{{ client_ip }}</code>.</p>
+    <label>Everyone else
+      <select name="default">
+        <option value="deny"{% if access.default == 'deny' %} selected{% endif %}>denied</option>
+        <option value="allow"{% if access.default != 'deny' %} selected{% endif %}>allowed</option>
+      </select>
+    </label>
+    </div>
+  </fieldset>
+  <div class="row">
+    <button type="submit">{{ 'Save and reload nginx' if item else 'Add' }}</button>
+    <button type="submit" class="quiet" name="test" value="1">Test only</button>
+    <a href="/nginx/access">Cancel</a>
+  </div>
+</form>
+<p class="muted">nginx tests the change in a copy of its configuration before any file is written.</p>
+{% endblock %}

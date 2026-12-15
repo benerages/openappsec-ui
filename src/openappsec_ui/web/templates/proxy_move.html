@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Move {{ item.filename }} to the form{% endblock %}
+{% block content %}
+<p><a href="/nginx">Back to the hosts</a></p>
+<h1>Move <code>{{ item.filename }}</code> to the form</h1>
+{% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
+{% for e in errors %}<div class="note error" role="alert">{{ e }}</div>{% endfor %}
+{% if nginx_output %}<h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre>{% endif %}
+{% if reason %}
+<div class="note">This file cannot be moved to the form: {{ reason }}. <a href="/nginx/files/edit?name={{ item.filename|urlencode }}">Edit it as text</a> instead.</div>
+<pre class="raw">{{ old }}</pre>
+{% else %}
+<p>The site stays the same: the new file has exactly the same nginx directives. Afterwards you edit the fields below in
+  the form, and everything else as custom directives.</p>
+<dl class="fields">
+  <dt>Host name</dt><dd><code>{{ h.host }}</code></dd>
+  <dt>Upstream</dt><dd><code>{{ h.upstream }}</code></dd>
+  <dt>Certificate</dt><dd>{{ h.cert }}</dd>
+  <dt>Access</dt><dd>{{ access_label }}{% if h.access == 'public' %} <span class="muted">(no access list in <code>location /</code>)</span>{% endif %}</dd>
+  <dt>Maximum request body</dt><dd>{{ h.max_body or 'not set' }}</dd>
+</dl>
+<div class="compare">
+  <section><h2>Now: <code>{{ item.filename }}</code></h2><pre class="raw">{{ old }}</pre></section>
+  <section><h2>Afterwards: <code>{{ h.host }}.conf</code></h2><pre class="raw">{{ new }}</pre></section>
+</div>
+{% if item.writable %}
+<form method="post" action="/nginx/files/move" class="row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="name" value="{{ item.filename }}">
+  <input type="hidden" name="version" value="{{ item.version }}">
+  <button type="submit">Move to the form and reload nginx</button>
+  <button type="submit" class="quiet" name="test" value="1">Test only</button>
+  <a href="/nginx">Cancel</a>
+</form>
+<p class="muted">nginx tests the change in a copy of its configuration before any file is written. The old file is removed
+  once the new one is in place, and comes back if nginx does not load it.</p>
+{% else %}
+<div class="note">This file is read-only for the UI, so it cannot be moved.</div>
+{% endif %}
+{% endif %}
+{% endblock %}

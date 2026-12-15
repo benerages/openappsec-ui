@@ -28,6 +28,7 @@ from functools import partial
 from jinja2 import meta as jinja_meta
 from jinja2.sandbox import SandboxedEnvironment
 
+from . import access_lists
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -35,10 +36,12 @@ log = logging.getLogger(__name__)
 MARKER = "# openappsec-ui proxy host "
 MARKER_CONT = "# openappsec-ui proxy host+ "
 _MARKER_CHUNK = 3000  # stay well below nginx's 4096-byte comment token buffer
-NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the Proxy hosts page."
+NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the nginx page."
+# as versions before 0.11 wrote it: an unchanged file is recognised by its text
+_MAP_NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the Proxy hosts page."
 MAP_FILE = "00-openappsec-ui.conf"
 MAP_VARIABLE = "$openappsec_ui_connection"
-MAP_TEXT = f"""{NOTE}
+MAP_TEXT = f"""{_MAP_NOTE}
 # Connection header for websockets, used by the proxy hosts in this directory.
 map $http_upgrade $openappsec_ui_connection {{
     default upgrade;
@@ -116,6 +119,35 @@ server {
 """
 
 
+# For a site taken over from an existing file: only what the form shows is written by the template.
+# Listeners, headers and log files stay as they were, in custom_server and custom_location.
+ADOPTED_TEMPLATE = """\
+server {
+    server_name {{ host }};
+
+    ssl_certificate     {{ cert_path }}/fullchain.pem;
+    ssl_certificate_key {{ cert_path }}/privkey.pem;
+
+{% if custom_server %}
+    {{ custom_server | indent(4) }}
+
+{% endif %}
+    location / {
+{% if access %}
+        {{ access | indent(8) }}
+{% endif %}
+{% if max_body %}
+        client_max_body_size {{ max_body }};
+{% endif %}
+{% if custom_location %}
+        {{ custom_location | indent(8) }}
+{% endif %}
+        proxy_pass {{ upstream }};
+    }
+}
+"""
+
+
 def normalize_custom_config(text: str) -> str:
     """Normalize CRLF to LF and trim outer blank lines while preserving inner indentation."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -139,6 +171,7 @@ class ProxyHost:
     max_body: str = ""
     custom_location: str = ""
     custom_server: str = ""
+    adopted: bool = False  # taken over from an existing file, see adopt.py
     rev: str = field(default="", compare=False)  # new with every save, so no two saved files are the same
 
     @classmethod
@@ -218,7 +251,8 @@ def _slug(label: str) -> str:
 
 
 def access_choices(settings: Settings) -> list[Access]:
-    """PROXY_ACCESS ("Label=/path/snippet.conf; ...") or the built-in private networks; Public last."""
+    """PROXY_ACCESS ("Label=/path/snippet.conf; ...") or the built-in private networks, then the other
+    access lists in PROXY_ACCESS_DIR; Public last."""
     choices: list[Access] = []
     for item in settings.proxy_access.split(";"):
         if not item.strip():
@@ -233,6 +267,11 @@ def access_choices(settings: Settings) -> list[Access]:
     if not choices:
         lines = "\n".join([*(f"allow {net};" for net in PRIVATE_NETWORKS), "deny all;"])
         choices.append(Access("private", "Private networks", lines))
+    known = {c.lines for c in choices}
+    for access, _text in access_lists.read_lists(settings.proxy_access_dir):
+        lines = f"include {settings.proxy_access_path}/{access.name}.conf;"
+        if lines not in known:
+            choices.append(Access(f"file:{access.name}", access.name, lines))
     choices.append(Access("public", "Public", ""))
     return choices
 
@@ -266,7 +305,7 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     if h.max_body and not BODY_RE.fullmatch(h.max_body):
         errors.append("Maximum body size: a number with an optional k, m or g, for example 20m.")
     if h.custom_location or h.custom_server:
-        supports_loc, supports_srv = template_custom_support(settings)
+        supports_loc, supports_srv = (True, True) if h.adopted else template_custom_support(settings)
         for var_name, value, label, supported in (
             ("custom_location", h.custom_location, "Custom location configuration", supports_loc),
             ("custom_server", h.custom_server, "Custom server configuration", supports_srv),
@@ -283,7 +322,7 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     return errors
 
 
-_MARKER_OMIT_EMPTY = {"rev", "custom_location", "custom_server"}
+_MARKER_OMIT_EMPTY = {"rev", "custom_location", "custom_server", "adopted"}
 
 
 def _encode_marker(payload: str) -> str:
@@ -311,7 +350,9 @@ def render(h: ProxyHost, settings: Settings) -> str:
     }
     env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     try:
-        if settings.proxy_template:
+        if h.adopted:
+            source = ADOPTED_TEMPLATE
+        elif settings.proxy_template:
             with open(settings.proxy_template, encoding="utf-8") as fh:
                 source = fh.read()
         else:
@@ -342,7 +383,8 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
         return None
     types_ok = all(isinstance(getattr(h, f), str) for f in (
         "host", "upstream", "cert", "access", "max_body", "custom_location", "custom_server", "rev"
-    )) and isinstance(h.redirect_http, bool) and isinstance(h.websockets, bool)
+    )) and all(
+        isinstance(getattr(h, f), bool) for f in ("redirect_http", "websockets", "adopted"))
     if not types_ok or (name is not None and h.host != name):
         return None
     return h
@@ -462,7 +504,7 @@ def covers_host_config(text: str, host: str) -> bool:
 def parse_manual_config(text: str, filename: str, writable: bool,
                         settings: Settings, *,
                         snippet_labels: dict[str, str] | None = None) -> ManualConfig:
-    """Extract a summary of a hand-written nginx .conf file for display in the Proxy hosts list."""
+    """Extract a summary of a hand-written nginx .conf file for display in the list of hosts."""
     directives = _directives(text)
     raw_names = server_names(text)
     named = [n for n in raw_names if n != "_"]

@@ -7,11 +7,14 @@ from functools import wraps
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
+from starlette.background import BackgroundTask
 
 from ..access import effective_allow, is_allowed, normalize_network
+from ..access_lists import read_lists
 from ..csrf import verify_csrf
 from ..policy import PolicyConflict, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
+from .routes_access import sync_followers
 from .routes_hosts import CONFLICT, mark_written, write_error
 
 router = APIRouter()
@@ -39,6 +42,7 @@ def _page(request: Request, message: str = "", status_code: int = 200) -> Respon
         "override": override,
         "override_list": allowed if override else [],
         "message": message,
+        "followers": [a.name for a, _t in read_lists(request.app.state.settings.proxy_access_dir) if a.follows_admins],
     }, status_code=status_code)
 
 
@@ -50,7 +54,8 @@ def _save(request: Request, items: list[tuple[str, str]]) -> Response:
     if not is_allowed(ip, [network for network, _label in items]):
         return _page(request, LOCKOUT.format(ip=ip), 400)
     request.app.state.store.replace_admin_list(items)
-    return RedirectResponse("/settings", status_code=303)
+    # after the answer: nginx access lists that follow this list (see routes_access.py)
+    return RedirectResponse("/settings", status_code=303, background=BackgroundTask(sync_followers, request.app))
 
 
 def _checked(request: Request, csrf: str | None) -> tuple[list[tuple[str, str]], Response | None]:

@@ -1,12 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Proxy hosts{% endblock %}
+{% block title %}nginx{% endblock %}
 {% block content %}
 <div class="dash-head">
-  <h1>Proxy hosts</h1>
+  <h1>nginx</h1>
+  {% with tab = 'hosts' %}{% include "_nginx_tabs.html" %}{% endwith %}
   {% if enabled %}
   <div class="head-actions">
-    <a class="button" href="/proxy-hosts/new">Add a proxy host</a>
-    <form class="inline" method="post" action="/proxy-hosts/reload">
+    <a class="button" href="/nginx/new">Add a host</a>
+    <form class="inline" method="post" action="/nginx/reload">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit" class="quiet">Reload nginx</button>
     </form>
@@ -15,8 +16,8 @@
 </div>
 
 {% if not enabled %}
-<p>Here you can add nginx proxy hosts (host name, upstream, certificate, access) without writing the
-  configuration by hand. nginx checks every change with <code>nginx -t</code> before it is loaded.</p>
+<p>Here you can add and edit nginx hosts (host name, upstream, certificate, access) without writing the
+  configuration by hand. nginx tests every change in a copy of its configuration before any file is written.</p>
 <div class="note">To turn this on, give the UI a directory of its own that nginx includes, set
   <code>PROXY_CONF_DIR</code> and <code>PROXY_CERT_DIR</code>, and run <code>contrib/nginx-reload-watcher.sh</code>
   in the nginx container. The README describes the setup. Set <code>PROXY_EXTRA_CONF_DIR</code> as well to view and
@@ -30,74 +31,68 @@
   container and that <code>nginx -t</code> passes there.</div>{% endif %}
 {% if invalid_pending %}<div class="note warn">An unfinished rollback record pointed to a directory that is no longer configured and was moved to <code>proxy-pending.invalid*.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
-{% if hosts %}
+{% if rows %}
+<p class="row"><label>Search <input type="search" data-filter="#host-table" placeholder="name, upstream, certificate" autocomplete="off"></label></p>
 <div class="table-wrap">
-<table>
+<table id="host-table">
   <thead><tr><th>Host</th><th>Upstream</th><th>Certificate</th><th>Access</th><th>Options</th><th></th></tr></thead>
   <tbody>
-  {% for h in hosts %}
-  <tr data-host="{{ h.host }}">
-    <td><code>{{ h.host }}</code></td>
-    <td><code>{{ h.upstream }}</code></td>
-    <td>{{ h.cert }}</td>
-    <td>{{ labels.get(h.access, h.access) }}</td>
-    <td class="muted">{{ ['HTTP → HTTPS' if h.redirect_http, 'websockets' if h.websockets, ('max. body ' ~ h.max_body) if h.max_body, 'custom location' if h.custom_location, 'custom server (own access rules)' if h.custom_server]|select|join(', ') or '–' }}</td>
+  {% for name, kind, r, version in rows %}
+  {% if kind == 'form' %}
+  <tr data-host="{{ r.host }}">
+    <td><code>{{ r.host }}</code>{% if r.host == ui_host %} <span class="tag">this UI</span>{% endif %}</td>
+    <td><code>{{ r.upstream }}</code></td>
+    <td>{{ r.cert }}</td>
+    <td>{{ labels.get(r.access, r.access) }}</td>
+    <td class="muted">{{ ['HTTP → HTTPS' if r.redirect_http, 'websockets' if r.websockets, ('max. body ' ~ r.max_body) if r.max_body, 'custom location' if r.custom_location, ('custom server' if r.adopted else 'custom server (own access rules)') if r.custom_server]|select|join(', ') or '–' }}</td>
     <td class="actions">
-      <a href="/proxy-hosts/edit?host={{ h.host|urlencode }}">Edit</a>
-      <form class="inline confirm" method="post" action="/proxy-hosts/delete" data-confirm="Remove the proxy host {{ h.host }}? Its server block is removed. If another one matches the name, for example with a wildcard, it answers instead.">
+      <a href="/nginx/edit?host={{ r.host|urlencode }}">Edit</a>
+      {% if r.host != ui_host %}
+      <form class="inline confirm" method="post" action="/nginx/delete" data-confirm="Remove the host {{ r.host }}? Its server block is removed. If another one matches the name, for example with a wildcard, it answers instead.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="host" value="{{ h.host }}">
-        <input type="hidden" name="version" value="{{ versions[h.host] }}">
+        <input type="hidden" name="host" value="{{ r.host }}">
+        <input type="hidden" name="version" value="{{ version }}">
         <button type="submit" class="danger quiet">Remove</button>
       </form>
+      {% endif %}
     </td>
   </tr>
+  {% else %}
+  {% set is_ui = r.filename in ui_files %}
+  <tr data-manual="{{ r.filename }}">
+    <td>{% for n in r.server_names %}<code>{{ n }}</code>{% if not loop.last %}, {% endif %}{% else %}<span class="muted">no name</span>{% endfor %}
+      {% if is_ui %} <span class="tag">this UI</span>{% endif %}{% if r.is_default_server %} <span class="tag">default server</span>{% endif %}{% if r.is_symlink %} <span class="tag">symlink</span>{% elif not r.writable %} <span class="tag">read-only</span>{% endif %}
+      <div class="muted small-text">file <code>{{ r.filename }}</code></div></td>
+    <td>{% for u in r.upstreams %}<code>{{ u }}</code>{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">–</span>{% endfor %}</td>
+    <td>{{ r.cert or '–' }}</td>
+    <td>{{ r.access or '–' }}</td>
+    <td class="muted">{{ ('max. body ' ~ r.max_body) if r.max_body else '–' }}</td>
+    <td class="actions">
+      {% if r.is_symlink %}
+      <span class="muted">not editable</span>
+      {% else %}
+      {% if r.filename in adoptable %}<a href="/nginx/files/move?name={{ r.filename|urlencode }}">Move to form</a>{% endif %}
+      <a href="/nginx/files/edit?name={{ r.filename|urlencode }}">{{ 'Edit' if r.writable and r.editable_encoding else 'View' }}</a>
+      {% if r.writable and not is_ui and not r.is_default_server %}
+      <form class="inline confirm" method="post" action="/nginx/files/delete" data-confirm="Remove {{ r.filename }}? nginx will reload without this file.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ r.filename }}">
+        <input type="hidden" name="version" value="{{ r.version }}">
+        <button type="submit" class="danger quiet">Remove</button>
+      </form>
+      {% endif %}
+      {% endif %}
+    </td>
+  </tr>
+  {% endif %}
   {% endfor %}
   </tbody>
 </table>
 </div>
 {% else %}
-<p class="muted">No managed proxy hosts yet.</p>
+<p class="muted">No hosts yet.</p>
 {% endif %}
-
-{% if manual %}
-<h2>Existing nginx configurations</h2>
-<p class="muted">Hand-written <code>.conf</code> files. Editing checks the configuration with <code>nginx -t</code>
-  and reloads nginx automatically, restoring the previous file on error.</p>
-<div class="table-wrap">
-<table>
-  <thead><tr><th>File</th><th>Server name(s)</th><th>Upstream</th><th>Certificate</th><th>Access</th><th>Options</th><th></th></tr></thead>
-  <tbody>
-  {% for m in manual %}
-  {% set is_ui = m.filename in ui_files %}
-  <tr data-manual="{{ m.filename }}">
-    <td><code>{{ m.filename }}</code>{% if is_ui %} <span class="tag">this UI</span>{% endif %}{% if m.is_default_server %} <span class="tag">default server</span>{% endif %}{% if m.is_symlink %} <span class="tag">symlink</span>{% elif not m.writable %} <span class="tag">read-only</span>{% endif %}</td>
-    <td>{% if m.server_names %}{% for n in m.server_names %}<code>{{ n }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">–</span>{% endif %}</td>
-    <td>{% if m.upstreams %}{% for u in m.upstreams %}<code>{{ u }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">–</span>{% endif %}</td>
-    <td>{{ m.cert or '–' }}</td>
-    <td>{{ m.access or '–' }}</td>
-    <td class="muted">{{ ('max. body ' ~ m.max_body) if m.max_body else '–' }}</td>
-    <td class="actions">
-      {% if m.is_symlink %}
-      <span class="muted">not editable</span>
-      {% else %}
-      <a href="/proxy-hosts/manual/edit?name={{ m.filename|urlencode }}">{{ 'Edit' if m.writable and m.editable_encoding else 'View' }}</a>
-      {% if m.writable and not is_ui and not m.is_default_server %}
-      <form class="inline confirm" method="post" action="/proxy-hosts/manual/delete" data-confirm="Remove {{ m.filename }}? nginx will reload without this file.">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="name" value="{{ m.filename }}">
-        <input type="hidden" name="version" value="{{ m.version }}">
-        <button type="submit" class="danger quiet">Remove</button>
-      </form>
-      {% endif %}
-      {% endif %}
-    </td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
-{% elif not extra_dir %}
+{% if not extra_dir %}
 <p class="muted">To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>PROXY_EXTRA_CONF_DIR</code>.</p>
 {% endif %}
 

@@ -8,6 +8,7 @@
 <h2>Admin access</h2>
 <p>Only these addresses and networks can open this interface. Your address is
 <code>{{ client_ip }}</code>; a change that would remove it is refused.</p>
+{% if followers %}<p class="muted">These nginx access lists follow this list and change with it: {% for f in followers %}<a href="/nginx/access"><code>{{ f }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
 
 {% if override %}
 <div class="note warn">ADMIN_ALLOW_OVERRIDE is active. These addresses apply until the variable is removed;
