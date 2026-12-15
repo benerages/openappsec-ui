@@ -115,6 +115,14 @@ def test_when_to_ask_again(site):
     assert not site.check.due(site.store) and "does not check for updates of this build" in site.page()
 
 
+def test_the_stable_branch_has_moved_on(site):
+    site.answer = httpx.Response(200, text=PAGE + ' <a href="/download/nginx-1.32.0.tar.gz">nginx-1.32.0</a>')
+    site.fetch()
+    html = site.page()
+    assert "The stable branch has moved on: nginx 1.32.0 is available" in html and "CHANGES-1.32" in html
+    assert "nginx 1.30.10 is available" in html  # the last release of the old one is still said
+
+
 def test_switched_off(make_client, tmp_path):
     (tmp_path / VERSION_FILE).write_text("nginx/1.30.9\n")
     c = make_client(proxy_conf_dir=str(tmp_path), nginx_update_check=False)
