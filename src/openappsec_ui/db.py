@@ -181,8 +181,14 @@ class Store:
                 "FROM events WHERE true ON CONFLICT(key) DO UPDATE SET value = excluded.value")
             self._db.execute("COMMIT")
         except BaseException:
-            self._db.execute("ROLLBACK")
+            self._rollback()
             raise
+
+    def _rollback(self) -> None:
+        """Roll back, unless SQLite already did (it does on some errors, such as a full disk);
+        a second rollback would replace the original error."""
+        if self._db.in_transaction:
+            self._db.execute("ROLLBACK")
 
     def close(self) -> None:
         with self._lock:
@@ -436,7 +442,7 @@ class Store:
                     "INSERT INTO state (key, value) VALUES (?, ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", list(state.items()))
             except BaseException:
-                self._db.execute("ROLLBACK")
+                self._rollback()
                 raise
             self._db.execute("COMMIT")
 
@@ -490,5 +496,5 @@ class Store:
                 )
                 self._db.execute("COMMIT")
             except Exception:
-                self._db.execute("ROLLBACK")
+                self._rollback()
                 raise

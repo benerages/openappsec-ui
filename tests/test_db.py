@@ -438,3 +438,16 @@ def test_dashboard_names_the_rule_of_each_site(store):
          dev("2026-12-14T08:30:00.000", site="api.example.com", rule="Any"))
     d = store.dashboard_events(datetime(2026, 12, 14, tzinfo=UTC))
     assert d.rules == {"api.example.com": "*.example.com"}
+
+
+def test_full_database_keeps_its_error(store):
+    """SQLite may roll back by itself when the disk is full; the error must still say why."""
+    import sqlite3
+
+    pages = store._db.execute("PRAGMA page_count").fetchone()[0]
+    store._db.execute(f"PRAGMA max_page_count = {pages}")
+    counts = {("2026-12-14T08", f"site{i}.example.com" + "x" * 200, "192.0.2.1"): (1, 0, 0) for i in range(500)}
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        store.add_traffic(counts, {"accesslog:a": "1:100"})
+    assert not store._db.in_transaction
+    assert store.traffic_totals(datetime(2026, 1, 1, tzinfo=UTC)) == (0, 0)

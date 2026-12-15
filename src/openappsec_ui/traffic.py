@@ -82,7 +82,7 @@ class AccessLogFollower:
                 log.warning("cannot read %s: %s", name, exc)
                 problems.append(f"cannot read {name}: {exc.strerror or exc}")
             except sqlite3.Error as exc:  # the next poll reads the same lines again
-                log.warning("cannot count %s: %s", name, exc)
+                log.warning("cannot count %s: %s", name, exc, exc_info=True)
                 problems.append(f"cannot count {name}: {exc}")
         if problems:
             status = "; ".join(problems)
