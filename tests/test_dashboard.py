@@ -164,3 +164,19 @@ def test_counting_error_from_the_follower_is_shown(make_client, tmp_path, policy
     client.app.state.store.set_state("traffic_status", "reading")  # the last status that could be stored
     client.app.state.access_log_follower = SimpleNamespace(status="cannot count a.access.log: database or disk is full")
     assert "database or disk is full" in text(client.get("/dashboard").text)
+
+
+def test_unreadable_traffic_does_not_break_the_dashboard(make_client, tmp_path, policy, monkeypatch):
+    import sqlite3
+
+    client = make_client(nginx_log_dir=str(tmp_path))
+    add(client, event())
+
+    def broken(*_args):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(client.app.state.store, "traffic_totals", broken)
+    r = client.get("/dashboard")
+    assert r.status_code == 200
+    t = text(r.text)
+    assert "cannot read the traffic counts: database disk image is malformed" in t and "1 attack" in t

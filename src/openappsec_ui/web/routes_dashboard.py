@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
@@ -14,6 +16,8 @@ from fastapi.responses import Response
 
 from ..policy import DEFAULT_HOST, MODES
 from .common import in_thread, policy_file, render_async
+
+log = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -187,9 +191,14 @@ async def dashboard(request: Request) -> Response:
         traffic_status = getattr(follower, "status", None) or await in_thread(store.get_state, "traffic_status")
     requests, addresses, by_hour, by_site = 0, 0, {}, {}
     if traffic_on:
-        requests, addresses = await in_thread(store.traffic_totals, bs.since)
-        by_hour = await in_thread(store.traffic_by_hour, bs.since)
-        by_site = await in_thread(store.traffic_by_site, bs.since)
+        try:
+            requests, addresses = await in_thread(store.traffic_totals, bs.since)
+            by_hour = await in_thread(store.traffic_by_hour, bs.since)
+            by_site = await in_thread(store.traffic_by_site, bs.since)
+        except sqlite3.Error as exc:  # the attacks do not depend on the traffic counts
+            log.warning("cannot read the traffic counts: %s", exc)
+            requests, addresses, by_hour, by_site = 0, 0, {}, {}
+            traffic_status = f"cannot read the traffic counts: {exc}"
 
     n = len(bs.starts)
     attack_values = [[0, 0, 0] for _ in range(n)]

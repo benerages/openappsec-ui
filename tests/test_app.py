@@ -91,3 +91,37 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
     loop_thread = asyncio.run(main())
     assert len(threads) == 3 and loop_thread not in threads
     assert calls == [("events", 90), ("traffic", 90), ("agent_log", 30)]
+
+
+def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
+    import asyncio
+    import sqlite3
+
+    from openappsec_ui.web import app as app_module
+
+    monkeypatch.setattr(app_module, "PURGE_INTERVAL_SECONDS", 0)
+    calls = []
+
+    class FakeStore:
+        def purge_older_than(self, days):
+            if "events" in calls:
+                raise asyncio.CancelledError  # a second round: stop
+            calls.append("events")
+            return 0
+
+        def purge_traffic_older_than(self, days):
+            calls.append("traffic")
+            raise sqlite3.OperationalError("no such table: traffic")
+
+        def purge_agent_log_older_than(self, days):
+            calls.append("agent_log")
+            raise asyncio.CancelledError  # stop the endless loop after one round
+
+    async def main():
+        try:
+            await app_module._purge_loop(FakeStore(), Settings(base_url="https://a.example.com"))
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(main())
+    assert calls == ["events", "traffic", "agent_log"]

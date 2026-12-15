@@ -55,17 +55,18 @@ def _announce(user: str, password: str) -> None:
 
 
 async def _purge_loop(store: Store, settings: Settings) -> None:
+    # each purge on its own, so one that fails does not keep the others' data past its retention
+    purges = (("events", store.purge_older_than, settings.retention_days),
+              ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
+              ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days))
     while True:
-        try:
-            removed = await asyncio.to_thread(store.purge_older_than, settings.retention_days)
-            if removed:
-                log.info("purged %d old events", removed)
-            await asyncio.to_thread(store.purge_traffic_older_than, settings.retention_days)
-            removed = await asyncio.to_thread(store.purge_agent_log_older_than, settings.agent_log_retention_days)
-            if removed:
-                log.info("purged %d old agent log lines", removed)
-        except Exception:  # noqa: BLE001 - keep the loop alive
-            log.exception("purge failed")
+        for what, purge, days in purges:
+            try:
+                removed = await asyncio.to_thread(purge, days)
+                if removed:
+                    log.info("purged %d old %s", removed, what)
+            except Exception:  # noqa: BLE001 - keep the loop alive
+                log.exception("purging old %s failed", what)
         await asyncio.sleep(PURGE_INTERVAL_SECONDS)
 
 
