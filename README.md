@@ -115,7 +115,7 @@ From 0.4 on the UI always asks for a login and keeps its own users. An installat
 
 open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but the NGINX in it lags behind the official releases and their fixes. Its module, the attachment, works only with the exact NGINX version it was built for. So [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) takes the official NGINX image (Alpine) and builds the attachment and [Brotli](https://github.com/google/ngx_brotli) for that version. `docker compose up` does this by itself. The first build takes several minutes and needs internet access; later starts use the finished image.
 
-`NGINX_BRANCH` in `.env` sets the branch, such as `1.30`; a build takes its newest release. The build checks that the source is signed by an NGINX developer, and at the end that NGINX loads all three modules. If one of the two fails, there is no new image and the running container stays as it is. Nothing is updated by itself: `docker compose up` keeps the image it has until you build a new one.
+`NGINX_BRANCH` in `.env` sets the branch, such as `1.30`; a build takes its newest release. Do not export it in your shell as well: that value would take precedence over `.env` in all steps below (`unset NGINX_BRANCH` removes it; `docker compose config --images` shows which image Compose uses). The build checks that the source is signed by an NGINX developer, and at the end that NGINX loads all three modules. If one of the two fails, there is no new image and the running container stays as it is. Nothing is updated by itself: `docker compose up` keeps the image it has until you build a new one.
 
 **Update within a branch**, for example from 1.30.9 to 1.30.10. The nginx page of the UI says when there is a new release, if the UI may reach nginx.org; otherwise look at [nginx.org](https://nginx.org/en/download.html). Do the same once a month without a new release: the official image is rebuilt now and then with fixes for Alpine, for example for OpenSSL.
 
@@ -145,7 +145,7 @@ open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but 
    docker compose up -d --wait appsec-nginx
    ```
 
-To go back, set `NGINX_BRANCH=previous` in `.env` and repeat step 4. Set the branch again before you build the next time. A variable `NGINX_BRANCH` in your shell takes precedence over `.env`; `docker compose config --images` shows which image Compose uses.
+To go back, set `NGINX_BRANCH=previous` in `.env` and repeat step 4. Set the branch again before you build the next time.
 
 To stay on one release, set it in full, such as `NGINX_BRANCH=1.30.9`.
 
