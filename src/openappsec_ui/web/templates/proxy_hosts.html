@@ -34,7 +34,7 @@
     <td class="muted">{{ ['HTTP → HTTPS' if h.redirect_http, 'websockets' if h.websockets, ('max. body ' ~ h.max_body) if h.max_body]|select|join(', ') or '–' }}</td>
     <td class="actions">
       <a href="/proxy-hosts/edit?host={{ h.host|urlencode }}">Edit</a>
-      <form class="inline confirm" method="post" action="/proxy-hosts/delete" data-confirm="Remove the proxy host {{ h.host }}? nginx stops serving it.">
+      <form class="inline confirm" method="post" action="/proxy-hosts/delete" data-confirm="Remove the proxy host {{ h.host }}? Its server block is removed. If another one matches the name, for example with a wildcard, it answers instead.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ h.host }}">
         <input type="hidden" name="version" value="{{ versions[h.host] }}">
