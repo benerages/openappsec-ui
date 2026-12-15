@@ -14,7 +14,7 @@ class FakeReloader:
     def __init__(self, ok=True, output="nginx: the configuration file syntax is ok"):
         self.ok, self.output, self.calls = ok, output, 0
 
-    async def reload(self, host=""):
+    async def reload(self, names=()):
         self.calls += 1
         return self.ok, self.output
 
@@ -34,7 +34,7 @@ def pclient(make_client, conf):
 
 
 def form(**kw):
-    data = {"host": "app.example.com", "upstream": "http://127.0.0.1:3000", "cert": "wild", "access": "private",
+    data = {"host": "app.example.com", "upstream": "http://192.0.2.1:3000", "cert": "wild", "access": "private",
             "redirect_http": "1", "websockets": "1", "max_body": ""}
     data.update(kw)
     return data
@@ -54,9 +54,9 @@ def test_create_writes_and_reloads(pclient, conf):
     assert r.status_code == 303 and r.headers["location"].startswith("/proxy-hosts?done=")
     assert pclient.app.state.reloader.calls == 1
     h = parse_host_file((conf / "app.example.com.conf").read_text())
-    assert h.upstream == "http://127.0.0.1:3000" and h.access == "private"
+    assert h.upstream == "http://192.0.2.1:3000" and h.access == "private"
     html = pclient.get(r.headers["location"]).text
-    assert "app.example.com" in html and "http://127.0.0.1:3000" in html and "Private networks" in html
+    assert "app.example.com" in html and "http://192.0.2.1:3000" in html and "Private networks" in html
 
 
 def test_create_invalid_shows_errors_and_writes_nothing(pclient, conf):
@@ -68,7 +68,7 @@ def test_create_invalid_shows_errors_and_writes_nothing(pclient, conf):
 
 def test_create_refuses_existing_host(pclient, conf):
     csrf_post(pclient, "/proxy-hosts", form())
-    r = csrf_post(pclient, "/proxy-hosts", form(upstream="http://127.0.0.1:9"))
+    r = csrf_post(pclient, "/proxy-hosts", form(upstream="http://192.0.2.1:9"))
     assert r.status_code == 400 and "already" in r.text
     (conf / "hand.example.com.conf").write_text("server {}\n")
     r = csrf_post(pclient, "/proxy-hosts", form(host="hand.example.com"))
@@ -86,12 +86,12 @@ def test_failed_nginx_test_is_shown_and_rolled_back(pclient, conf):
 def test_edit_and_delete(pclient, conf):
     csrf_post(pclient, "/proxy-hosts", form())
     html = pclient.get("/proxy-hosts/edit?host=app.example.com").text
-    assert 'value="http://127.0.0.1:3000"' in html and "readonly" in html
-    r = csrf_post(pclient, "/proxy-hosts/edit", form(upstream="http://127.0.0.1:4000", websockets="",
+    assert 'value="http://192.0.2.1:3000"' in html and "readonly" in html
+    r = csrf_post(pclient, "/proxy-hosts/edit", form(upstream="http://192.0.2.1:4000", websockets="",
                                                          version=version(conf)))
     assert r.status_code == 303
     h = parse_host_file((conf / "app.example.com.conf").read_text())
-    assert h.upstream == "http://127.0.0.1:4000" and h.websockets is False
+    assert h.upstream == "http://192.0.2.1:4000" and h.websockets is False
     r = csrf_post(pclient, "/proxy-hosts/delete", {"host": "app.example.com", "version": version(conf)})
     assert r.status_code == 303 and not (conf / "app.example.com.conf").exists()
 
@@ -140,9 +140,9 @@ def test_stale_edit_and_delete_are_refused(pclient, conf):
     csrf_post(pclient, "/proxy-hosts/edit", form(access="public", version=opened))  # another operator
     now = (conf / "app.example.com.conf").read_text()
     for stale in (opened, ""):
-        r = csrf_post(pclient, "/proxy-hosts/edit", form(upstream="http://127.0.0.1:9", version=stale))
+        r = csrf_post(pclient, "/proxy-hosts/edit", form(upstream="http://192.0.2.1:9", version=stale))
         assert r.status_code == 409 and "changed since" in r.text
-        assert "http://127.0.0.1:9" in r.text  # the input is kept
+        assert "http://192.0.2.1:9" in r.text  # the input is kept
         r = csrf_post(pclient, "/proxy-hosts/delete", {"host": "app.example.com", "version": stale})
         assert r.status_code == 409 and "changed since" in r.text
     assert (conf / "app.example.com.conf").read_text() == now
@@ -155,13 +155,49 @@ def test_picked_certificate_stays_picked_after_an_error(pclient):
     assert 'data-picked="1"' not in r.text and 'name="cert_picked" value=""' in r.text
 
 
-def test_start_undoes_a_change_cut_off_by_a_crash(make_client, conf, settings):
-    import json
-    from pathlib import Path
+def test_recreated_host_is_another_version(pclient, conf):
+    """Deleted and created again with the same values: an old page must not apply to the new one."""
+    csrf_post(pclient, "/proxy-hosts", form())
+    opened = version(conf)
+    csrf_post(pclient, "/proxy-hosts/delete", {"host": "app.example.com", "version": opened})
+    assert csrf_post(pclient, "/proxy-hosts", form()).status_code == 303
+    assert version(conf) != opened
+    assert csrf_post(pclient, "/proxy-hosts/delete", {"host": "app.example.com", "version": opened}).status_code == 409
 
-    c = make_client(proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS))
-    files = c.app.state.proxy_files
-    Path(files.pending).write_text(json.dumps({"host": "app.example.com", "old": None, "map_written": False}))
+
+def leave_unfinished(conf, files):
     (conf / "app.example.com.conf").write_text("half done")
-    make_client(proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS))
-    assert not (conf / "app.example.com.conf").exists() and (conf / REQUEST_FILE).exists()
+    files.begin("app.example.com", None, "half done", False)
+
+
+def test_unconfirmed_undo_is_shown(pclient, conf):
+    assert "has not confirmed" not in pclient.get("/proxy-hosts").text
+    leave_unfinished(conf, pclient.app.state.proxy_files)
+    assert "has not confirmed" in pclient.get("/proxy-hosts").text
+
+
+def test_unfinished_change_is_settled_in_the_background(pclient, conf, monkeypatch):
+    import asyncio
+
+    from openappsec_ui.web import app as app_module
+
+    files = pclient.app.state.proxy_files
+    leave_unfinished(conf, files)
+    answers = [(None, "no answer"), OSError("disk full"), (True, "ok")]
+
+    class Reloader:
+        async def reload(self, names=()):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    async def main():
+        task = asyncio.create_task(app_module._settle_loop(files, Reloader()))
+        while answers or files.unsettled():
+            await asyncio.sleep(0.01)
+        task.cancel()
+
+    monkeypatch.setattr(app_module, "SETTLE_INTERVAL_SECONDS", 0.01)
+    asyncio.run(asyncio.wait_for(main(), 5))
+    assert not (conf / "app.example.com.conf").exists()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -57,9 +58,12 @@ def _host_from(host: str, upstream: str, cert: str, access: str, redirect_http: 
 async def _list(request: Request, status_code: int = 200, **extra) -> Response:
     files = _files(request)
     entries = await in_thread(files.entries)
+    # while a change is being applied it is recorded too; then there is nothing to report yet
+    unsettled = await in_thread(files.unsettled) if not files.lock.locked() else None
     ctx = await in_thread(_context, request)
     return await render_async(request, "proxy_hosts.html", {
         "enabled": True, "hosts": [h for h, _v in entries], "versions": {h.host: v for h, v in entries},
+        "unsettled": unsettled,
         "labels": {a.key: a.label for a in ctx["accesses"]}, **extra,
     }, status_code=status_code)
 
@@ -111,6 +115,7 @@ async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, ver
                     errors.append(f"{exc}.")
     if errors:
         return await _form(request, h, editing, errors, status_code=400, **again)
+    h.rev = secrets.token_hex(8)
     try:
         text = await in_thread(render, h, settings)
         ok, output = await apply_change(files, request.app.state.reloader, h.host, text, new=not editing,

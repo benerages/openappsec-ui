@@ -47,6 +47,29 @@ def test_access_log_follower_only_with_a_log_dir(settings, monkeypatch, tmp_path
     assert calls == ["run", "run", "logs"]
 
 
+def test_settle_loop_only_with_proxy_hosts(settings, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from openappsec_ui.web import app as app_module
+
+    calls = []
+
+    async def fake(*_args):
+        calls.append("settle")
+
+    async def fake_run(self):
+        pass
+
+    monkeypatch.setattr("openappsec_ui.ingest.LogFollower.run", fake_run)
+    monkeypatch.setattr(app_module, "_settle_loop", fake)
+    with TestClient(create_app(settings, start_background=True)):
+        pass
+    assert calls == []
+    with TestClient(create_app(replace(settings, proxy_conf_dir=str(tmp_path)), start_background=True)):
+        pass
+    assert calls == ["settle"]
+
+
 def test_settings_from_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("BASE_URL", "https://appsec.example.com")
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "d"))

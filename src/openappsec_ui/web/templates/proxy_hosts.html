@@ -15,6 +15,10 @@
 {% else %}
 {% if done %}<div class="note ok" role="status"><code>{{ done_host }}</code>: {{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
+{% if unsettled %}<div class="note warn">A change of <code>{{ unsettled }}</code> was not finished and is being undone, but nginx
+  has not confirmed yet that it loaded the previous configuration, so it may run something else than the list below
+  says. The UI keeps trying and makes no other change until then. Check that the reload watcher runs in the nginx
+  container and that <code>nginx -t</code> passes there.</div>{% endif %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
 {% if hosts %}
 <div class="table-wrap">

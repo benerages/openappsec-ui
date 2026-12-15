@@ -19,7 +19,7 @@ from ..config import Settings
 from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
-from ..proxy_hosts import ProxyHostFiles, Reloader
+from ..proxy_hosts import ProxyHostFiles, Reloader, settle
 from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
 from ..users import UserFile, ensure_user_file
@@ -40,6 +40,7 @@ from .common import STATIC_DIR, make_templates
 log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_SECONDS = 24 * 3600
+SETTLE_INTERVAL_SECONDS = 60
 
 
 def users_path(settings: Settings) -> str:
@@ -72,17 +73,21 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
         await asyncio.sleep(PURGE_INTERVAL_SECONDS)
 
 
-async def _undo_cut_off_proxy_change(app: FastAPI) -> None:
-    """A proxy host change the last run did not finish is undone, and nginx is asked to reload."""
-    if app.state.proxy_files is None:
-        return
-    try:
-        host = await asyncio.to_thread(app.state.proxy_files.recover)
-        if host is not None:
-            log.warning("the last run did not finish changing the proxy host %s: its previous state is back", host)
-            await app.state.reloader.request()
-    except Exception:  # noqa: BLE001 - the rest of the UI works without proxy hosts
-        log.exception("undoing an unfinished proxy host change failed")
+async def _settle_loop(files: ProxyHostFiles, reloader) -> None:
+    """Undo a proxy host change the last run did not finish, or one nginx has not confirmed undoing
+    yet, and keep asking until nginx runs what the files say."""
+    while True:
+        try:
+            if await asyncio.to_thread(files.unsettled) is not None:
+                async with files.lock:
+                    host = await asyncio.to_thread(files.unsettled)  # it may have been settled meanwhile
+                    ok, output = await settle(files, reloader)
+                if host is not None:
+                    log.warning("undoing an unfinished change of the proxy host %s: %s", host,
+                                "done" if ok else output)
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            log.exception("undoing an unfinished proxy host change failed")
+        await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
 
 
 def create_app(settings: Settings | None = None, *, start_background: bool = True) -> FastAPI:
@@ -93,7 +98,6 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         os.makedirs(settings.data_dir, exist_ok=True)
         store = Store(os.path.join(settings.data_dir, "openappsec-ui.db"))
         app.state.store = store
-        await _undo_cut_off_proxy_change(app)
         tasks: list[asyncio.Task] = []
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
@@ -101,6 +105,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             if settings.nginx_log_dir:
                 app.state.access_log_follower = AccessLogFollower(settings, store)
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
+            if app.state.proxy_files is not None:
+                tasks.append(asyncio.create_task(_settle_loop(app.state.proxy_files, app.state.reloader)))
         try:
             yield
         finally:

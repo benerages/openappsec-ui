@@ -4,17 +4,18 @@
 # This script answers: it runs `nginx -t`, reloads only when the test passes, and writes the result
 # for the UI. It needs nothing beyond a POSIX shell (busybox is fine).
 #
-# The request has two lines: a token for the answer, and the host name being added or changed (may
-# be empty). If nginx reports that another server block uses that name too, the change is refused
-# before it is loaded. "ok" means: the test passed and nginx accepted the reload signal.
+# The request has two lines: a token for the answer, and the server names of the host being added
+# or changed (may be empty). If nginx reports that another server block uses one of them too, the
+# change is refused before it is loaded. "ok" means: the test passed and nginx accepted the reload
+# signal. Requests are answered one after the other.
 #
 # Whoever can write to the directory can configure nginx (it includes the files there) and can
 # answer in this script's place, so only the UI should have write access. What the checks here do:
 # this script, often run as root, never writes outside the directory, because it neither reads nor
-# writes through links, and only letters, digits, dots and hyphens are taken from the request.
+# writes through links, and only characters of host names are taken from the request.
 #
 # Usage: nginx-reload-watcher.sh /etc/nginx/openappsec-ui
-set -u
+set -uf  # -f: a name like *.example.com is not a file pattern
 dir=${1:?usage: nginx-reload-watcher.sh <proxy host directory>}
 interval=${WATCH_INTERVAL:-1}
 request="$dir/.reload-request"
@@ -27,15 +28,15 @@ fi
 
 while :; do
     if [ -f "$request" ] && [ ! -L "$request" ]; then
-        data=$(head -c 400 "$request")
+        data=$(head -c 8000 "$request")
         token=$(printf '%s\n' "$data" | sed -n 1p | tr -cd 'A-Za-z0-9')
-        name=$(printf '%s\n' "$data" | sed -n 2p | tr -cd 'a-z0-9.-')
+        names=$(printf '%s\n' "$data" | sed -n 2p | tr -cd 'a-z0-9.*_ -')
         rm -f "$request"
         if output=$(nginx -t 2>&1); then
             clash=
-            if [ -n "$name" ]; then
+            for name in $names; do
                 case $output in *"conflicting server name \"$name\""*) clash=1 ;; esac
-            fi
+            done
             if [ -n "$clash" ]; then
                 status=failed
                 reload=

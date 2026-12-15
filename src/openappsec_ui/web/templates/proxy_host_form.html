@@ -44,5 +44,6 @@
   </div>
 </form>
 <p class="muted">nginx tests the configuration before loading it. If the test fails, the previous configuration stays in place and nginx's message is shown here.</p>
+{% if not editing %}<p class="muted">If a server block with a wildcard (such as <code>*.example.com</code>) or a regular expression serves this name today, the new host takes over its traffic.</p>{% endif %}
 <div id="preview"></div>
 {% endblock %}
