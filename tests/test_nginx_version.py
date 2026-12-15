@@ -112,7 +112,8 @@ def test_when_to_ask_again(site):
     site.store.set_state(STATE, "{broken")
     assert site.check.due(site.store) and "Running: nginx 1.30.9." in site.page()
     (site.dir / VERSION_FILE).write_text("nginx/1.24.0 (Ubuntu)\n")
-    assert not site.check.due(site.store) and "does not check for updates of this build" in site.page()
+    html = site.page()
+    assert not site.check.due(site.store) and "Running: nginx 1.24.0 (Ubuntu). The UI does not check for" in html
 
 
 def test_the_stable_branch_has_moved_on(site):

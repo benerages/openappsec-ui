@@ -143,8 +143,8 @@ read_own() {
 
 # Copies one configuration file; its includes point into the copy ("root") and are listed in "list".
 # Splits the file as nginx does, so that "include" in a comment or a quoted text is left alone.
-# Paths are listed in one form, without // and /./. One with .. could lead out of the copy, and one
-# with a quote, backslash or control character could not be written back safely: status 3, and the
+# Paths are listed in one form, without // and /./. One with .. could lead out of the copy, also as a
+# pattern that matches it (.*, .?, .[.]; a leading dot is only matched by a dot). One with a quote, backslash or control character could not be written back safely: status 3, and the
 # path is all that is listed.
 copy_program='
 function flush(   path) {
@@ -153,7 +153,7 @@ function flush(   path) {
         path = word
         if (path ~ /^["\047]/) path = substr(path, 2, length(path) - 2)
         if (path !~ /^\//) path = prefix "/" path
-        if (path ~ /(^|\/)\.\.(\/|$)/ || path ~ /["\\]/ || path ~ /[[:cntrl:]]/) {
+        if (path ~ /(^|\/)\.\.(\/|$)/ || path ~ /(^|\/)\.[^\/]*[*?[]/ || path ~ /["\\]/ || path ~ /[[:cntrl:]]/) {
             gsub(/[[:cntrl:]]/, "?", path)
             print path > (list ".refused")
             exit 3
@@ -163,7 +163,7 @@ function flush(   path) {
         print path >> list
         word = "\"" root path "\""
         including = 0
-    } else if (!words && word == "include") including = 1
+    } else if (!words && word ~ /^(include|"include"|\047include\047)$/) including = 1
     words++; out = out word; word = ""
 }
 {
@@ -236,6 +236,9 @@ copy_configuration() {
         case "$nl$copied$nl" in *"$nl$file$nl"*) continue ;; esac
         copied="$copied$nl$file"
         source=$file
+        case "$file/" in  # never outside of $root, whatever a pattern matched
+            */../* | */./*) echo "nginx-reload-watcher: $file cannot be tested safely; write the full path."; return 1 ;;
+        esac
         # shellcheck disable=SC2046 # two words without special characters
         set -- $(candidate "$file")
         # also for a removed file: without its directory in the copy, the real one would be linked
@@ -252,7 +255,7 @@ copy_configuration() {
         awk -v root="$root" -v prefix="$prefix" -v list="$work/list" "$copy_program" "$source" > "$root$file"
         case $? in
             0) ;;
-            3) echo "nginx-reload-watcher: $file includes $(cat "$work/list.refused"). A path with .., a quote or a backslash cannot be tested safely; write the full path."
+            3) echo "nginx-reload-watcher: $file includes $(cat "$work/list.refused"). A path with .., a pattern that starts with a dot, a quote or a backslash cannot be tested safely; write the full path."
                 return 1 ;;
             *) echo "nginx-reload-watcher: $file could not be copied for the test"; return 1 ;;
         esac

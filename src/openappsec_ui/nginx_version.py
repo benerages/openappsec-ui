@@ -125,6 +125,6 @@ class UpdateCheck:
         if not name:
             return None
         checked, available = self._stored(store)
-        return {"running": dotted(current) if current else name, "comparable": current is not None,
+        return {"running": dotted(current) if current else name, "name": name.replace("/", " ", 1), "comparable": current is not None,
                 "checked": checked, "failed": self.failed,
                 "updates": updates(current, available) if current else []}

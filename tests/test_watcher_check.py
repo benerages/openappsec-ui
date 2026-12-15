@@ -196,11 +196,22 @@ def test_an_include_never_leads_out_of_the_copy(nginx, tmp_path, ups):
     outside.write_text("keep this;\n")
     before = sorted(tmp_path.rglob("*"))
     for path in ("../" * ups + str(outside).lstrip("/"), f"{nginx.etc}/" + "../" * ups + "etc/nginx.conf",
-                 f"'{nginx.etc}/..'", "snippets/../../outside.conf"):
+                 f"'{nginx.etc}/..'", "snippets/../../outside.conf",
+                 f"{nginx.etc}/snippets/" + ".[.]/" * ups + str(outside).lstrip("/"), ".?/" * ups + "outside.conf",
+                 f"{nginx.etc}/" + ".*/" * ups + "x.conf"):
         ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, f"include {path};\n"))
         assert ok is False and "cannot be tested safely" in output and "own/n.conf includes" in output
     assert outside.read_text() == "keep this;\n" and (nginx.etc / "nginx.conf").read_text()
     assert [p for p in sorted(tmp_path.rglob("*")) if p not in before and p.parent != nginx.own] == []
+
+
+@pytest.mark.parametrize("word", ['"include"', "'include'"])
+def test_a_quoted_include_is_one_too(nginx, word):
+    (nginx.conf_d / "a.conf").write_text(f"{word} {nginx.snippets}/lan.conf;\n")
+    ok, output = nginx.check(FileChange(str(nginx.snippets), "lan.conf", "x", "BROKEN\n"))
+    assert ok is False and "== ./snippets/lan.conf\nBROKEN" in output
+    ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, f"{word} ../x.conf;\n"))
+    assert ok is False and "cannot be tested safely" in output
 
 
 @pytest.mark.parametrize("path", ["'a\"b'", "'a\\b'", "'a\n/etc/passwd'"])

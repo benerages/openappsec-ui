@@ -102,7 +102,7 @@
 <p class="muted">To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>PROXY_EXTRA_CONF_DIR</code>.</p>
 {% endif %}
 
-{% if nginx %}<p class="muted" id="nginx-version">Running: nginx {{ nginx.running }}.
+{% if nginx %}<p class="muted" id="nginx-version">Running: {{ nginx.name }}.
   {% if not nginx.comparable %}The UI does not check for updates of this build.
   {% elif nginx.checked %}{% if not nginx.updates %}No newer version. {% endif %}Last checked {{ nginx.checked|epochtime }}{% if nginx.failed %}; nginx.org did not answer the latest check{% endif %}.
   {% elif nginx.failed %}The UI could not reach nginx.org to check for a newer version.{% endif %}</p>{% endif %}

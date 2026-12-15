@@ -98,7 +98,9 @@ def test_lists_show_where_they_are_used(files):
 @pytest.mark.parametrize("include, found", [("./snippets/lan.conf", True), ("/etc/nginx/snippets//lan.conf", True),
                                             ("/etc/nginx/./conf.d/../snippets/lan.conf", True),
                                             ("../nginx/snippets/lan.conf", True),("/etc/nginx/snippets/lan.conf", True), ("snippets/lan.conf", True),
-                                            ("/etc/nginx/snippets/*.conf", True), ("'snippets/lan.conf'", True),
+                                            ("/etc/nginx/snippets/*.conf", True), ("/etc/nginx/*/lan.conf", True),
+                                            ("/etc/nginx/*.conf", False), ("/etc/nginx/*/*/lan.conf", False),
+                                            ("/*.conf", False), ("'snippets/lan.conf'", True),
                                             ("/etc/nginx/snippets/wlan.conf", False), ("other/lan.conf", False)])
 def test_includes(include, found):
     assert includes(f"location / {{ include {include}; }}", "/etc/nginx/snippets/lan.conf") is found
@@ -180,6 +182,17 @@ def test_a_list_used_by_another_snippet(files):
     Path(files.access_dir, "common").write_text("include /etc/nginx/snippets/spare.conf;\n")
     items = {i.access.name: i for i in list_items(files, "ui.example.com")}
     assert items["spare"].usage.files == ["common"]
+
+
+def test_the_site_of_the_ui_uses_a_list_through_snippets(files):
+    Path(files.access_dir, "inner.conf").write_text("include snippets/lan.conf;\ngzip off;\n")
+    Path(files.access_dir, "outer.conf").write_text("include snippets/inner.conf;\ninclude snippets/outer.conf;\n")
+    site = Path(files.extra_dir, "ui.conf")
+    site.write_text(site.read_text().replace("lan.conf", "outer.conf"))
+    used = {i.access.name: i for i in list_items(files, "ui.example.com")}["lan"].usage
+    assert used.files == ["inner", "outer", "ui"] and used.by_ui
+    with pytest.raises(ValueError, match="lock you out"):
+        change(files, "lan", replace(parse("lan", LAN), entries=[]), client=IP("192.0.2.1"), confirmed=True)
 
 
 def test_usage_when_the_lists_are_in_the_directory_of_the_hosts(files):

@@ -86,11 +86,11 @@ def snippet_files(files: ProxyHostFiles) -> list[tuple[str, str]]:
 def include_matches(include: str, path: str) -> bool:
     """Whether the argument of an include stands for this file. It may be a pattern, a relative path
     (the UI does not know where nginx.conf is, so any start matches) or written with // and /./."""
-    pattern = posixpath.normpath(include)
-    while pattern.startswith("../"):
-        pattern = pattern[3:]
-    pattern = "/" + pattern.lstrip("/") if include.startswith("/") else f"*/{pattern}"
-    return fnmatchcase(posixpath.normpath(path), pattern)
+    patterns = [part for part in posixpath.normpath(include).split("/") if part and part != ".."]
+    parts = posixpath.normpath(path).strip("/").split("/")
+    if len(patterns) > len(parts) or (include.startswith("/") and len(patterns) != len(parts)):
+        return False
+    return all(map(fnmatchcase, reversed(parts), reversed(patterns)))  # * does not match a slash
 
 
 def includes(text: str, path: str) -> bool:
@@ -100,13 +100,18 @@ def includes(text: str, path: str) -> bool:
 
 def usage(files: ProxyHostFiles, name: str, ui_host: str, sites: Sequence[tuple[str, str]] | None = None,
           snippets: Sequence[tuple[str, str]] | None = None) -> Usage:
-    path = f"{files.settings.proxy_access_path}/{name}.conf"
+    root = files.settings.proxy_access_path
     result = Usage()
-    for snippet, text in snippet_files(files) if snippets is None else snippets:
-        if snippet != f"{name}.conf" and includes(text, path):
-            result.files.append(snippet.removesuffix(".conf"))
+    rest = {f: text for f, text in (snippet_files(files) if snippets is None else snippets) if f != f"{name}.conf"}
+    paths, new = [], [f"{name}.conf"]  # the list, the snippets that include it, those that include them, ...
+    while new:
+        paths += [f"{root}/{f}" for f in new]
+        new = [f for f, text in rest.items() if any(includes(text, path) for path in paths)]
+        for f in new:
+            del rest[f]
+            result.files.append(f.removesuffix(".conf"))
     for site, text in site_texts(files) if sites is None else sites:
-        if includes(text, path):
+        if any(includes(text, path) for path in paths):
             result.files.append(site)
             result.by_ui |= bool(ui_host) and covers_host_config(text, ui_host)
     return result
