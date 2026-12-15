@@ -1007,7 +1007,7 @@ def test_apply_manual_change_enforces_safeguards_under_lock(settings, tmp_path):
         asyncio.run(apply_manual_change(files, FakeReloader(), "ui.conf", None,
                                         expected=file_version(ui_text), ui_host="ui.example.com"))
     with pytest.raises(ValueError, match="no longer matches"):
-        asyncio.run(apply_manual_change(files, FakeReloader(), "ui.conf", "server {\n    server_name other.org;\n}\n",
+        asyncio.run(apply_manual_change(files, FakeReloader(), "ui.conf", "server {\n    server_name other.example.com;\n}\n",
                                         expected=file_version(ui_text), ui_host="ui.example.com"))
     with pytest.raises(ValueError, match="default_server"):
         asyncio.run(apply_manual_change(files, FakeReloader(), "00-default.conf", None,

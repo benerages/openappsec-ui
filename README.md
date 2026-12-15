@@ -210,7 +210,7 @@ A configuration can pass the test and still fail to load, for example because an
 
 ```sh
 docker compose stop openappsec-ui
-docker compose run --rm --no-deps openappsec-ui sh -c 'ls "${DATA_DIR:-/data}" && ! ls "${DATA_DIR:-/data}/proxy-pending.json" "${DATA_DIR:-/data}"/proxy-pending.invalid*.json 2>/dev/null && echo "nothing pending"'
+docker compose run --rm --no-deps openappsec-ui sh -c 'd="${DATA_DIR:-/data}"; ls "$d" || exit 1; for p in "$d/proxy-pending.json" "$d"/proxy-pending.invalid*.json; do [ -e "$p" ] && exit 1; done; echo "nothing pending"'
 ```
 
 If it does not print `nothing pending`, check whether a `proxy-pending.invalid*.json` record exists (a rollback whose directory was no longer configured) and inspect/resolve your nginx files first; for `proxy-pending.json`, start the same version again, wait until the Proxy hosts page shows no unfinished change, and repeat. If the older version is already running, start the newer one once more and do the same. Finished proxy hosts are plain nginx files and keep working without the UI.
