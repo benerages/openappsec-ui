@@ -17,6 +17,7 @@
   {% if exact.param is not none %}<input type="hidden" name="param" value="{{ exact.param }}">{% endif %}
   {% if exact.itype is not none %}<input type="hidden" name="itype" value="{{ exact.itype }}">{% endif %}
   {% if exact.asset is not none %}<input type="hidden" name="asset" value="{{ exact.asset }}">{% endif %}
+  {% if exact.site is not none %}<input type="hidden" name="site" value="{{ exact.site }}">{% endif %}
   {% if view == 'list' and filters.open %}<input type="hidden" name="open" value="1">{% endif %}
   <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
   <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
@@ -61,14 +62,15 @@
     <a href="{{ grouped_url }}"{% if view != 'list' %} aria-current="page"{% endif %}>Grouped</a>
     <a href="{{ list_url }}"{% if view == 'list' %} aria-current="page"{% endif %}>Single events</a>
   </nav>
-  {% if exact.path is not none or exact.param is not none or exact.itype is not none or exact.asset is not none %}
+  {% if exact.path is not none or exact.param is not none or exact.itype is not none or exact.asset is not none or exact.site is not none %}
   {% set sep = joiner(',') %}
   <span class="muted">Only
   {%- if exact.path is not none %}{{ sep() }} path <code>{{ exact.path or '(none)' }}</code>{% endif %}
   {%- if exact.param is not none %}{{ sep() }} parameter <code>{{ exact.param or '(none)' }}</code>{% endif %}
   {%- if exact.itype is not none %}{{ sep() }} attack type {{ exact.itype or '(none)' }}{% endif %}
-  {%- if exact.asset is not none %}{{ sep() }} rule {{ exact.asset or '(none)' }}{% endif %}.</span>
-  <a href="{{ clear_url }}">Show all paths</a>
+  {%- if exact.asset is not none %}{{ sep() }} rule {{ exact.asset or '(none)' }}{% endif %}
+  {%- if exact.site is not none %}{{ sep() }} site <code>{{ exact.site or '(none)' }}</code>{% endif %}.</span>
+  <a href="{{ clear_url }}">Remove these filters</a>
   {% endif %}
 </div>
 

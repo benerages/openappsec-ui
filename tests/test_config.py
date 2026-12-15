@@ -62,3 +62,18 @@ def test_agent_retention_defaults_to_30():
 def test_agent_retention_must_be_positive(value):
     with pytest.raises(ValueError, match="AGENT_LOG_RETENTION_DAYS"):
         Settings.from_env({"BASE_URL": "https://a.example.com", "AGENT_LOG_RETENTION_DAYS": value})
+
+
+def test_nginx_logs_off_by_default():
+    s = Settings.from_env({"BASE_URL": "https://a.example.com"})
+    assert s.nginx_log_dir == ""
+
+
+def test_nginx_log_dir():
+    s = Settings.from_env({"BASE_URL": "https://a.example.com", "NGINX_LOG_DIR": " /nginx-logs/ "})
+    assert s.nginx_log_dir == "/nginx-logs"
+
+
+def test_nginx_log_dir_root_is_kept():
+    s = Settings.from_env({"BASE_URL": "https://a.example.com", "NGINX_LOG_DIR": "/"})
+    assert s.nginx_log_dir == "/"

@@ -225,7 +225,7 @@ def test_group_link_keeps_host_and_type(client):
 def test_narrowed_list_has_clear_link(client):
     html = client.get("/events?view=list&host=app.example.com&path=%2Fsearch&param=id&itype=SQL+Injection").text
     assert 'href="/events?view=list&amp;' in html
-    clear = html_unescape(re.search(r'<a href="([^"]*)">Show all paths</a>', html).group(1))
+    clear = html_unescape(re.search(r'<a href="([^"]*)">Remove these filters</a>', html).group(1))
     assert "path=" not in clear and "param=" not in clear and "itype=" not in clear
     assert "host=app.example.com" in clear and "view=list" in clear
 
@@ -293,3 +293,23 @@ def test_long_path_shortened_in_the_middle(client):
     html = client.get("/events").text
     assert "/Clustered0509/homelab/…/" in html and "/.env</code>" in html
     assert f'title="{long_path}' in html
+
+
+def test_site_filter(client):
+    add(client, ev(path="/a", http_host="www.example.org", host="Any"),
+        ev(path="/b", http_host="api.example.org", host="Any"),
+        ev(path="/c", http_host="", host="old.example.org"))
+    for view in ("list", "groups"):
+        html = client.get(f"/events?view={view}&site=www.example.org").text
+        assert "/a" in html and "/b</" not in html and "/c</" not in html, view
+        assert "site <code>www.example.org</code>" in html
+        assert 'name="site" value="www.example.org"' in html
+    html = client.get("/events?view=list&site=old.example.org").text  # no host name: the rule counts
+    assert "/c" in html and "/a</" not in html
+
+
+def test_site_filter_kept_in_group_and_host_links(client):
+    add(client, ev(path="/a", http_host="www.example.org", host="Any"))
+    html = html_unescape(client.get("/events?site=www.example.org").text)
+    links = re.findall(r'href="(/events\?view=list[^"]*)"', html)
+    assert links and all("site=www.example.org" in link for link in links), links

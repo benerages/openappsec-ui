@@ -6,6 +6,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 
+def _dir(value: str) -> str:
+    """A directory without trailing slashes; the root stays "/"."""
+    return value.rstrip("/") or ("/" if value else "")
+
+
 def _split(value: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in value.split(",") if item.strip())
 
@@ -27,6 +32,7 @@ class Settings:
     trusted_proxies: tuple[str, ...] = ()
     crowdsec_lapi_url: str = ""
     crowdsec_bouncer_key: str = ""
+    nginx_log_dir: str = ""
     tz: str = "Europe/Zurich"
 
     @classmethod
@@ -67,5 +73,6 @@ class Settings:
             trusted_proxies=_split(env.get("TRUSTED_PROXIES", "")),
             crowdsec_lapi_url=get("CROWDSEC_LAPI_URL", "").rstrip("/"),
             crowdsec_bouncer_key=get("CROWDSEC_BOUNCER_KEY", ""),
+            nginx_log_dir=_dir(get("NGINX_LOG_DIR", "")),
             tz=get("TZ", defaults.tz),
         )

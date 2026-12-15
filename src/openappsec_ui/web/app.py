@@ -19,9 +19,20 @@ from ..config import Settings
 from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
+from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
 from ..users import UserFile, ensure_user_file
-from . import routes_account, routes_agent, routes_auth, routes_events, routes_exceptions, routes_hosts, routes_settings, routes_tuning
+from . import (
+    routes_account,
+    routes_agent,
+    routes_auth,
+    routes_dashboard,
+    routes_events,
+    routes_exceptions,
+    routes_hosts,
+    routes_settings,
+    routes_tuning,
+)
 from .common import STATIC_DIR, make_templates
 
 log = logging.getLogger(__name__)
@@ -44,16 +55,18 @@ def _announce(user: str, password: str) -> None:
 
 
 async def _purge_loop(store: Store, settings: Settings) -> None:
+    # each purge on its own, so one that fails does not keep the others' data past its retention
+    purges = (("events", store.purge_older_than, settings.retention_days),
+              ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
+              ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days))
     while True:
-        try:
-            removed = await asyncio.to_thread(store.purge_older_than, settings.retention_days)
-            if removed:
-                log.info("purged %d old events", removed)
-            removed = await asyncio.to_thread(store.purge_agent_log_older_than, settings.agent_log_retention_days)
-            if removed:
-                log.info("purged %d old agent log lines", removed)
-        except Exception:  # noqa: BLE001 - keep the loop alive
-            log.exception("purge failed")
+        for what, purge, days in purges:
+            try:
+                removed = await asyncio.to_thread(purge, days)
+                if removed:
+                    log.info("purged %d old %s", removed, what)
+            except Exception:  # noqa: BLE001 - keep the loop alive
+                log.exception("purging old %s failed", what)
         await asyncio.sleep(PURGE_INTERVAL_SECONDS)
 
 
@@ -69,6 +82,9 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
+            if settings.nginx_log_dir:
+                app.state.access_log_follower = AccessLogFollower(settings, store)
+                tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
         try:
             yield
         finally:
@@ -94,6 +110,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.crowdsec = CrowdSecClient(settings)
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
+    app.include_router(routes_dashboard.router)
     app.include_router(routes_hosts.router)
     app.include_router(routes_events.router)
     app.include_router(routes_exceptions.router)

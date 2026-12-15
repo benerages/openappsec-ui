@@ -26,6 +26,27 @@ def test_background_tasks_started_and_stopped(settings, monkeypatch):
     assert calls == ["run"]
 
 
+def test_access_log_follower_only_with_a_log_dir(settings, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    calls = []
+
+    async def fake_run(self):
+        calls.append("run")
+
+    async def fake_logs(self):
+        calls.append("logs")
+
+    monkeypatch.setattr("openappsec_ui.ingest.LogFollower.run", fake_run)
+    monkeypatch.setattr("openappsec_ui.traffic.AccessLogFollower.run", fake_logs)
+    with TestClient(create_app(settings, start_background=True)):
+        pass
+    assert calls == ["run"]
+    with TestClient(create_app(replace(settings, nginx_log_dir=str(tmp_path)), start_background=True)):
+        pass
+    assert calls == ["run", "run", "logs"]
+
+
 def test_settings_from_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("BASE_URL", "https://appsec.example.com")
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "d"))
@@ -49,6 +70,11 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
             calls.append(("events", days))
             return 0
 
+        def purge_traffic_older_than(self, days):
+            threads.append(threading.get_ident())
+            calls.append(("traffic", days))
+            return 0
+
         def purge_agent_log_older_than(self, days):
             threads.append(threading.get_ident())
             calls.append(("agent_log", days))
@@ -63,5 +89,39 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
         return loop_thread
 
     loop_thread = asyncio.run(main())
-    assert len(threads) == 2 and loop_thread not in threads
-    assert calls == [("events", 90), ("agent_log", 30)]
+    assert len(threads) == 3 and loop_thread not in threads
+    assert calls == [("events", 90), ("traffic", 90), ("agent_log", 30)]
+
+
+def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
+    import asyncio
+    import sqlite3
+
+    from openappsec_ui.web import app as app_module
+
+    monkeypatch.setattr(app_module, "PURGE_INTERVAL_SECONDS", 0)
+    calls = []
+
+    class FakeStore:
+        def purge_older_than(self, days):
+            if "events" in calls:
+                raise asyncio.CancelledError  # a second round: stop
+            calls.append("events")
+            return 0
+
+        def purge_traffic_older_than(self, days):
+            calls.append("traffic")
+            raise sqlite3.OperationalError("no such table: traffic")
+
+        def purge_agent_log_older_than(self, days):
+            calls.append("agent_log")
+            raise asyncio.CancelledError  # stop the endless loop after one round
+
+    async def main():
+        try:
+            await app_module._purge_loop(FakeStore(), Settings(base_url="https://a.example.com"))
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(main())
+    assert calls == ["events", "traffic", "agent_log"]

@@ -1,0 +1,197 @@
+import json
+import re
+from datetime import UTC, datetime, timedelta
+from html import unescape as html_unescape
+
+import httpx
+
+from openappsec_ui.crowdsec import CrowdSecClient
+from openappsec_ui.events import Event
+from openappsec_ui.timefmt import to_agent_ts
+from openappsec_ui.web.routes_dashboard import buckets
+
+
+def event(site="app.example.com", ip="192.0.2.7", sev="Critical", action="Detect", override="None",
+          minutes_ago=5, rule=None):
+    t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
+    return Event(ref_id="r", event_time=t, host=rule or site, http_host=site, method="GET", path="/", query="",
+                 source_ip=ip, incident_type="SQL Injection", severity=sev, action=action, confidence="High",
+                 matched_location="", matched_parameter="", matched_sample="",
+                 raw=json.dumps({"eventData": {"waapOverride": override}}), override=override)
+
+
+def add(client, *events):
+    for i, e in enumerate(events):
+        client.app.state.store.insert_event(f"t{i}", f"h{i}{e.event_time}{e.source_ip}{e.http_host}", e)
+
+
+def hour(minutes_ago=5):
+    return (datetime.now(UTC) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H")
+
+
+def text(html):
+    return re.sub(r"\s+", " ", html_unescape(re.sub(r"<[^>]+>", " ", html)))
+
+
+def test_root_is_the_dashboard(client, policy):
+    html = client.get("/").text
+    assert "<h1>Dashboard</h1>" in html
+    assert 'href="/dashboard" aria-current="page"' in html
+    assert client.get("/dashboard").status_code == 200
+
+
+def test_without_logs_explains_how_to_enable_traffic(client, policy):
+    html = client.get("/dashboard").text
+    assert "NGINX_LOG_DIR" in html
+
+
+def test_numbers(make_client, policy, tmp_path):
+    client = make_client(nginx_log_dir=str(tmp_path))
+    add(client,
+        event(action="Prevent"),
+        event(ip="192.0.2.8", sev="High"),
+        event(site="www.example.org", rule="Any", override="Accept", sev="Medium"),
+        event(minutes_ago=60 * 24 * 3))  # outside 24 hours
+    client.app.state.store.add_traffic({(hour(), "app.example.com", "192.0.2.7"): (1200, 3, 1),
+                                        (hour(), "www.example.org", "192.0.2.9"): (300, 0, 0)}, {})
+    t = text(client.get("/dashboard").text)
+    assert "1.5K requests" in t and "2 source addresses" in t
+    assert "3 attacks" in t and "2 sites attacked" in t and "2 attacking addresses" in t
+    assert "1 blocked" in t and "1 detected only" in t and "1 let through by exception" in t
+    t7 = text(client.get("/dashboard?range=7d").text)
+    assert "4 attacks" in t7
+
+
+def test_sites_table_and_links(make_client, policy, tmp_path):
+    client = make_client(nginx_log_dir=str(tmp_path))
+    add(client, event(action="Prevent"), event(site="www.example.org", rule="Any"))
+    client.app.state.store.add_traffic({(hour(), "quiet.example.org", "192.0.2.9"): (10, 0, 0)}, {})
+    html = client.get("/dashboard").text
+    rows = {m.group(1): m.group(2) for m in re.finditer(r'<tr data-site="([^"]+)">(.*?)</tr>', html, re.S)}
+    assert set(rows) == {"app.example.com", "www.example.org", "quiet.example.org"}
+    assert "Detect + learn" in rows["app.example.com"]  # its own rule
+    assert "site=www.example.org" in html_unescape(rows["www.example.org"])
+    assert "ip=192.0.2.7" in html_unescape(html)
+
+
+def test_banned_top_addresses(client, policy):
+    def handler(request):
+        banned = request.url.params.get("ip") == "192.0.2.7"
+        return httpx.Response(200, content=b'[{"type": "ban"}]' if banned else b"null")
+
+    client.app.state.crowdsec = CrowdSecClient(
+        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
+                                            crowdsec_bouncer_key="k"),
+        transport=httpx.MockTransport(handler))
+    add(client, event(), event(ip="192.0.2.8"))
+    t = text(client.get("/dashboard").text)
+    assert "1 of the top 2 banned" in t
+
+
+def test_unknown_ban_state_is_not_counted_as_unbanned(client, policy):
+    def handler(request):
+        if request.url.params.get("ip") == "192.0.2.7":
+            return httpx.Response(200, content=b"null")  # known: not banned
+        return httpx.Response(500)  # unknown
+
+    client.app.state.crowdsec = CrowdSecClient(
+        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
+                                            crowdsec_bouncer_key="k"),
+        transport=httpx.MockTransport(handler))
+    add(client, event(), event(ip="192.0.2.8"))
+    t = text(client.get("/dashboard").text)
+    assert "0 of the top 1 banned" in t and "1 unknown" in t
+
+
+def test_ban_claim_left_out_when_crowdsec_cannot_answer(client, policy):
+    client.app.state.crowdsec = CrowdSecClient(
+        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
+                                            crowdsec_bouncer_key="k"),
+        transport=httpx.MockTransport(lambda request: httpx.Response(500)))
+    add(client, event(), event(ip="192.0.2.8"))
+    t = text(client.get("/dashboard").text)
+    assert "of the top" not in t and "ban state unknown" in t
+
+
+def test_chart_has_hover_titles_and_a_table(client, policy):
+    add(client, event(sev="High"))
+    html = client.get("/dashboard").text
+    assert "<svg" in html and "<title>" in html
+    assert "Show as table" in html
+
+
+def test_unknown_range_falls_back(client, policy):
+    assert 'aria-current="page">24 hours' in client.get("/dashboard?range=nope").text
+
+
+def test_buckets_follow_local_days_across_dst():
+    # 30 days ending after the switch to summer time: every local day is one bucket
+    now = datetime(2027, 4, 2, 12, tzinfo=UTC)
+    bs = buckets(now, "30d", "Europe/Zurich")
+    assert len(bs.starts) == 31 and bs.of_hour["2027-03-28T00"] == bs.of_hour["2027-03-28T21"]
+    assert bs.of_hour["2027-03-27T22"] != bs.of_hour["2027-03-27T23"]  # local midnight is 23:00 UTC in winter
+    hours = buckets(now, "24h", "Europe/Zurich")
+    assert len(hours.starts) == 24 and hours.of_hour[now.strftime("%Y-%m-%dT%H")] == 23
+
+
+def test_the_repeated_hour_at_the_end_of_summer_time_gets_its_own_bar():
+    now = datetime(2027, 10, 31, 12, tzinfo=UTC)  # local 02:00 happens twice that night
+    bs = buckets(now, "24h", "Europe/Zurich")
+    assert bs.of_hour["2027-10-31T00"] != bs.of_hour["2027-10-31T01"]
+    assert len(bs.starts) == 24
+
+
+def test_attack_link_and_site_links_cover_the_dashboard_period(client, policy):
+    add(client, event())
+    html = html_unescape(client.get("/dashboard?range=30d").text)
+    since = (datetime.now(UTC) - timedelta(days=30)).date()
+    m = re.search(r'<a href="(/events\?view=list[^"]*)"><span class="v">', html)
+    assert m and "from=" in m.group(1)
+    assert "whole days" in html
+
+
+def test_site_mode_comes_from_the_rule_its_events_matched(client, policy):
+    add(client, event(site="www.example.com", rule="shop.example.com"))
+    html = client.get("/dashboard").text
+    row = re.search(r'<tr data-site="www.example.com">(.*?)</tr>', html, re.S).group(1)
+    assert "Detect + learn" in row and "default rule" not in row
+
+
+def test_counting_error_from_the_follower_is_shown(make_client, tmp_path, policy):
+    from types import SimpleNamespace
+
+    client = make_client(nginx_log_dir=str(tmp_path))
+    client.app.state.store.set_state("traffic_status", "reading")  # the last status that could be stored
+    client.app.state.access_log_follower = SimpleNamespace(status="cannot count a.access.log: database or disk is full")
+    assert "database or disk is full" in text(client.get("/dashboard").text)
+
+
+def test_unreadable_traffic_does_not_break_the_dashboard(make_client, tmp_path, policy, monkeypatch):
+    import sqlite3
+
+    client = make_client(nginx_log_dir=str(tmp_path))
+    add(client, event())
+
+    def broken(*_args):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(client.app.state.store, "traffic_summary", broken)
+    r = client.get("/dashboard")
+    assert r.status_code == 200
+    t = text(r.text)
+    assert "cannot read the traffic counts: database disk image is malformed" in t and "1 attack" in t
+    # unavailable, not zero: no request numbers, chart or columns
+    assert "0 requests" not in t and "Requests over time" not in r.text and ">Requests</th>" not in r.text
+
+
+def test_empty_sites_do_not_claim_zero_requests_when_counts_are_missing(make_client, tmp_path, policy, monkeypatch):
+    import sqlite3
+
+    client = make_client(nginx_log_dir=str(tmp_path))
+
+    def broken(*_args):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(client.app.state.store, "traffic_summary", broken)
+    t = text(client.get("/dashboard").text)
+    assert "No requests or attacks" not in t and "No attacks in this period" in t
