@@ -7,6 +7,7 @@ import hashlib
 import logging
 import os
 import re
+import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -80,6 +81,9 @@ class AccessLogFollower:
             except OSError as exc:
                 log.warning("cannot read %s: %s", name, exc)
                 problems.append(f"cannot read {name}: {exc.strerror or exc}")
+            except sqlite3.Error as exc:  # the next poll reads the same lines again
+                log.warning("cannot count %s: %s", name, exc)
+                problems.append(f"cannot count {name}: {exc}")
         if problems:
             status = "; ".join(problems)
         elif not found:

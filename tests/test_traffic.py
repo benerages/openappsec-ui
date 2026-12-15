@@ -218,3 +218,24 @@ def test_copytruncate_during_a_read_is_noticed(follower, logs, monkeypatch):
     monkeypatch.undo()
     follower.poll_once()
     assert follower.store.traffic_totals(SINCE) == (5, 2)  # the new file is read from its start
+
+
+def test_failed_database_write_is_reported(follower, logs, monkeypatch):
+    import sqlite3
+
+    (logs / "a.example.com.access.log").write_text(line())
+    (logs / "b.example.com.access.log").write_text(line())
+    real_add = follower.store.add_traffic
+    calls = []
+
+    def add_traffic(counts, state):
+        calls.append(state)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database or disk is full")
+        return real_add(counts, state)
+
+    monkeypatch.setattr(follower.store, "add_traffic", add_traffic)
+    follower.poll_once()
+    assert len(calls) == 2  # the other site is still counted
+    status = follower.store.get_state("traffic_status")
+    assert "cannot count a.example.com.access.log" in status and "database or disk is full" in status
