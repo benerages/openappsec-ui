@@ -257,6 +257,9 @@ def test_the_move_page_warns_when_the_order_of_the_files_matters(c, dirs):
     assert warns()  # nobody knows what is in there
     (dirs / "snippets" / "listen.conf").write_text("listen 443 ssl;\n")
     assert not warns()
+    (dirs / "snippets" / "listen2.conf").symlink_to("/nowhere")  # skipped, and may hold another listener
+    ui.write_text(UI_SITE.replace("listen 443 ssl;", "include /etc/nginx/snippets/listen*.conf;"))
+    assert warns()
 
 
 def test_move_a_site_to_the_form(c, dirs):

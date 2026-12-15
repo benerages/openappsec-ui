@@ -98,7 +98,8 @@ def _listeners(text: str, snippets: dict[str, str]) -> tuple[set[str], set[str],
                     defaults.add(_listener(s.values[1]))
             elif s.values[0] == "include" and len(s.values) == 2:
                 paths = [path for path in snippets if include_matches(s.values[1], path)]
-                complete &= bool(paths)
+                # a pattern may also match files the UI skips, such as links
+                complete &= bool(paths) and not any(c in s.values[1] for c in "*?[")
                 for path in paths:
                     if path not in seen:
                         collect(parse(snippets[path]), seen | {path})
