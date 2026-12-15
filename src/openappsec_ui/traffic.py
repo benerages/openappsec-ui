@@ -56,6 +56,8 @@ class AccessLogFollower:
     def __init__(self, settings: Settings, store: Store, now: Callable[[], datetime] | None = None) -> None:
         self.settings = settings
         self.store = store
+        # the last status, also when it could not be stored (the dashboard prefers this one)
+        self.status: str | None = None
         self._now = now or (lambda: datetime.now(UTC))
 
     def poll_once(self) -> bool:
@@ -64,7 +66,7 @@ class AccessLogFollower:
         try:
             names = sorted(os.listdir(directory))
         except OSError as exc:
-            self.store.set_state("traffic_status", f"log directory not readable: {exc.strerror or exc}")
+            self._set_status(f"log directory not readable: {exc.strerror or exc}")
             return False
         cutoff = self._now() - timedelta(days=self.settings.retention_days)
         more = False
@@ -90,8 +92,15 @@ class AccessLogFollower:
             status = "no <site>.access.log files in the log directory"
         else:
             status = "reading"
-        self.store.set_state("traffic_status", status)
+        self._set_status(status)
         return more
+
+    def _set_status(self, status: str) -> None:
+        self.status = status
+        try:
+            self.store.set_state("traffic_status", status)
+        except sqlite3.Error as exc:  # e.g. a full disk: the dashboard reads self.status
+            log.warning("cannot store the traffic status: %s", exc)
 
     def _read(self, path: str, site: str, cutoff: datetime) -> bool:
         key = f"accesslog:{os.path.basename(path)}"
@@ -131,8 +140,9 @@ class AccessLogFollower:
         while True:
             try:
                 more = await asyncio.to_thread(self.poll_once)
-            except Exception:  # noqa: BLE001 - keep the loop alive
+            except Exception as exc:  # noqa: BLE001 - keep the loop alive
                 log.exception("reading access logs failed")
+                self.status = f"reading access logs failed: {exc}"
                 more = False
             await asyncio.sleep(0 if more else POLL_SECONDS)
 

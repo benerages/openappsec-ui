@@ -280,3 +280,21 @@ def test_copytruncate_between_start_and_lines_is_not_counted_twice(follower, log
     while follower.poll_once():
         pass
     assert follower.store.traffic_totals(SINCE) == (6, 2)  # 2 old lines, the 4 new ones once
+
+
+def test_counting_error_is_kept_when_the_status_cannot_be_stored(follower, logs, monkeypatch):
+    import sqlite3
+
+    log = logs / "a.example.com.access.log"
+    log.write_text(line())
+
+    def full(*_args):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(follower.store, "add_traffic", full)
+    monkeypatch.setattr(follower.store, "set_state", full)
+    follower.poll_once()  # does not raise
+    assert "cannot count a.example.com.access.log: database or disk is full" in follower.status
+    monkeypatch.undo()
+    follower.poll_once()
+    assert follower.status == "reading"

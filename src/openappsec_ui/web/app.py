@@ -82,7 +82,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
             if settings.nginx_log_dir:
-                tasks.append(asyncio.create_task(AccessLogFollower(settings, store).run()))
+                app.state.access_log_follower = AccessLogFollower(settings, store)
+                tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
         try:
             yield
         finally:

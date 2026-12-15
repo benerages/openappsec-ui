@@ -155,3 +155,12 @@ def test_site_mode_comes_from_the_rule_its_events_matched(client, policy):
     html = client.get("/dashboard").text
     row = re.search(r'<tr data-site="www.example.com">(.*?)</tr>', html, re.S).group(1)
     assert "Detect + learn" in row and "default rule" not in row
+
+
+def test_counting_error_from_the_follower_is_shown(make_client, tmp_path, policy):
+    from types import SimpleNamespace
+
+    client = make_client(nginx_log_dir=str(tmp_path))
+    client.app.state.store.set_state("traffic_status", "reading")  # the last status that could be stored
+    client.app.state.access_log_follower = SimpleNamespace(status="cannot count a.access.log: database or disk is full")
+    assert "database or disk is full" in text(client.get("/dashboard").text)

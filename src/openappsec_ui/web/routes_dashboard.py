@@ -180,7 +180,11 @@ async def dashboard(request: Request) -> Response:
     bs = buckets(now, range_key, settings.tz)
     ev = await in_thread(store.dashboard_events, bs.since)
     traffic_on = bool(settings.nginx_log_dir)
-    traffic_status = await in_thread(store.get_state, "traffic_status") if traffic_on else None
+    traffic_status = None
+    if traffic_on:
+        # the running follower knows its last status even when the database refused to store it
+        follower = getattr(request.app.state, "access_log_follower", None)
+        traffic_status = getattr(follower, "status", None) or await in_thread(store.get_state, "traffic_status")
     requests, addresses, by_hour, by_site = 0, 0, {}, {}
     if traffic_on:
         requests, addresses = await in_thread(store.traffic_totals, bs.since)

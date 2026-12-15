@@ -451,3 +451,26 @@ def test_full_database_keeps_its_error(store):
         store.add_traffic(counts, {"accesslog:a": "1:100"})
     assert not store._db.in_transaction
     assert store.traffic_totals(datetime(2026, 1, 1, tzinfo=UTC)) == (0, 0)
+
+
+def test_failed_commit_leaves_no_open_transaction(store):
+    """If COMMIT fails, the shared connection must not stay inside the transaction."""
+    import sqlite3
+
+    real = store._db
+
+    class FailingCommit:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def execute(self, sql, *args):
+            if sql == "COMMIT":
+                raise sqlite3.OperationalError("disk I/O error")
+            return real.execute(sql, *args)
+
+    store._db = FailingCommit()
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        store.add_traffic({("2026-12-14T08", "a.example.com", "192.0.2.1"): (1, 0, 0)}, {"accesslog:a": "1:1"})
+    store._db = real
+    assert not real.in_transaction
+    assert store.traffic_totals(datetime(2026, 1, 1, tzinfo=UTC)) == (0, 0)

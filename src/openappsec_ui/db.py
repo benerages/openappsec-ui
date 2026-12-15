@@ -441,10 +441,10 @@ class Store:
                 self._db.executemany(
                     "INSERT INTO state (key, value) VALUES (?, ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", list(state.items()))
+                self._db.execute("COMMIT")
             except BaseException:
-                self._rollback()
+                self._rollback()  # also after a failed COMMIT: never leave the shared connection inside it
                 raise
-            self._db.execute("COMMIT")
 
     @staticmethod
     def _hour(since: datetime) -> str:
