@@ -259,11 +259,16 @@ def server_names(text: str) -> list[str]:
 
 def file_version(text: str) -> str:
     """Identifies the content of a host file, so a change applies only to what its author saw."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
 class ProxyHostChanged(ValueError):
     """The host to edit or delete is gone, or no longer what the request was based on."""
+
+
+# host files are read and written byte for byte: no newline translation, and files written by hand
+# may hold other encodings
+_EXACT = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}
 
 
 class ProxyHostFiles:
@@ -306,14 +311,14 @@ class ProxyHostFiles:
 
     def read_raw(self, host: str) -> str | None:
         try:
-            with open(self.path(host), encoding="utf-8") as fh:
+            with open(self.path(host), **_EXACT) as fh:
                 return fh.read()
         except FileNotFoundError:
             return None
 
     def _write(self, path: str, text: str) -> None:
         tmp = f"{path}.tmp-{secrets.token_hex(4)}"
-        with open(tmp, "w", encoding="utf-8") as fh:
+        with open(tmp, "w", **_EXACT) as fh:
             fh.write(text)
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
@@ -430,7 +435,7 @@ def _write_text(path: str, text: str) -> None:
 
 def _read_text(path: str) -> str:
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        with open(path, encoding="utf-8", errors="replace", newline="") as fh:
             return fh.read()
     except FileNotFoundError:
         return ""

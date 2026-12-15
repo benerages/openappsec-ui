@@ -536,3 +536,31 @@ def test_clash_of_another_name_in_a_template_is_explained(settings, tmp_path):
 def test_revision_is_part_of_the_file_but_not_of_the_settings(settings):
     a, b = render(host(rev="a1"), settings), render(host(rev="b2"), settings)
     assert file_version(a) != file_version(b) and parse_host_file(a) == parse_host_file(b) == host()
+
+
+def test_undoing_compares_bytes_not_lines(settings):
+    """Rewritten with CRLF while the UI was down: the same lines, but not the file the UI wrote."""
+    files = ProxyHostFiles(settings)
+    new = render(host(), settings)
+    path = cut_off(files, settings, new, new=True)
+    map_file = Path(settings.proxy_conf_dir, MAP_FILE)
+    for p in (path, map_file):
+        p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
+    before = path.read_bytes(), map_file.read_bytes()
+    assert settled(files, FakeReloader())[0]
+    assert (path.read_bytes(), map_file.read_bytes()) == before
+
+
+def test_undoing_puts_back_the_exact_bytes(settings):
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    old = render(host(), settings).encode().replace(b"\n", b"\r\n") + b"# caf\xe9\r\n"  # not UTF-8
+    path.write_bytes(old)
+    ok, _out = apply(files, SequenceReloader((False, "bad"), (True, "")), render(host(access="public"), settings))
+    assert ok is False and path.read_bytes() == old
+
+
+def test_files_by_hand_need_not_be_utf8(settings):
+    files = ProxyHostFiles(settings)
+    Path(settings.proxy_conf_dir, "hand.example.com.conf").write_bytes(b"# caf\xe9\nserver { }\n")
+    assert files.list() == [] and files.get("hand.example.com") is None
