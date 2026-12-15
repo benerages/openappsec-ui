@@ -772,3 +772,261 @@ def test_watcher_answers_a_request_that_arrives_while_it_reads_another(settings,
 def test_the_ui_waits_longer_than_the_watcher(settings):
     default = re.search(r"WATCH_RELOAD_TIMEOUT:-(\d+)", WATCHER.read_text())
     assert Reloader(settings.proxy_conf_dir).timeout >= 2 * int(default.group(1))
+
+
+# --- existing / manual nginx configs -------------------------------------------------------------
+SAMPLE_MANUAL = """\
+# git.example.com -> 127.0.0.1:3003
+server {
+    include /etc/nginx/snippets/listen.conf;
+    server_name git.example.com;
+
+    ssl_certificate     /etc/nginx/certs/live/wild/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/live/wild/privkey.pem;
+
+    location / {
+        include /etc/nginx/snippets/lan-only.conf;
+        proxy_pass http://127.0.0.1:3003;
+        client_max_body_size 512m;
+        proxy_request_buffering off;
+    }
+}
+"""
+
+
+def test_parse_manual_config(settings):
+    from openappsec_ui.proxy_hosts import covers_host_config, parse_manual_config
+
+    s = replace(settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin.conf")
+    m = parse_manual_config(SAMPLE_MANUAL, "git.example.com.conf", True, s)
+    assert m.server_names == ["git.example.com"]
+    assert m.upstreams == ["http://127.0.0.1:3003"]
+    assert m.cert == "wild"
+    assert m.access == "LAN only"
+    assert m.max_body == "512m"
+    assert m.editable_encoding is True
+    assert not m.is_default_server
+
+    default_conf = "server {\n    listen 80 default_server;\n    server_name _;\n    return 444;\n}\n"
+    m0 = parse_manual_config(default_conf, "00-default.conf", True, s)
+    assert m0.server_names == ["_"] and m0.upstreams == [] and m0.access == ""
+    assert m0.is_default_server is True
+
+    rx_conf = "server {\n    server_name ~^appsec\\.example\\.com$;\n}\n"
+    assert covers_host_config(rx_conf, "appsec.example.com")
+    assert not covers_host_config(rx_conf, "other.example.com")
+
+    # nginx wildcard semantics: leading dot, multi-label leading *, trailing *
+    assert covers_host_config("server {\n    server_name .example.com;\n}\n", "ui.example.com")
+    assert covers_host_config("server {\n    server_name .example.com;\n}\n", "example.com")
+    assert covers_host_config("server {\n    server_name *.example.com;\n}\n", "ui.a.example.com")
+    assert not covers_host_config("server {\n    server_name *.example.com;\n}\n", "example.com")
+    assert covers_host_config("server {\n    server_name ui.example.*;\n}\n", "ui.example.org")
+    assert not covers_host_config("server {\n    server_name _;\n}\n", "ui.example.com")
+
+
+def test_validate_and_normalize_manual_config():
+    from openappsec_ui.proxy_hosts import normalize_manual_config, validate_manual_config
+
+    assert validate_manual_config(SAMPLE_MANUAL) == []
+    # Comments with braces, quoted braces, mid-word quotes/hashes, escaped quotes, and ${var} are valid nginx
+    tricky = (
+        'server {\n'
+        '    # comment with {\n'
+        '    location /a#b {\n'
+        '        proxy_pass http://${backend}:8080;\n'
+        '        add_header X-Test "{ok} # not a comment \\"quoted\\"";\n'
+        "        return 200 it's;\n"
+        '    }\n'
+        '}\n'
+    )
+    assert validate_manual_config(tricky) == []
+    assert validate_manual_config("   \n")
+    assert validate_manual_config("server {\n    listen 80;\n\x00}\n")
+    assert validate_manual_config(MARKER + '{"host":"a.example.com"}\nserver {}\n')
+    assert any("Unclosed '{'" in e for e in validate_manual_config("server {\n    location / {\n}\n"))
+    assert any("Unmatched '}'" in e for e in validate_manual_config("server {\n}\n}\n"))
+    assert any("Unclosed \" quote" in e for e in validate_manual_config('server {\n    return 200 "oops;\n}\n'))
+    assert normalize_manual_config("server {\r\n    listen 80;\r\n}") == "server {\n    listen 80;\n}\n"
+
+
+def test_manual_opt_in_and_apply_with_rollback(settings, tmp_path):
+    from openappsec_ui.proxy_hosts import apply_manual_change, reload_nginx
+
+    # Without PROXY_EXTRA_CONF_DIR, hand-written files in PROXY_CONF_DIR are NOT exposed (opt-in)
+    Path(settings.proxy_conf_dir, "hand.example.com.conf").write_text("server {\n    server_name hand.example.com;\n}\n")
+    assert ProxyHostFiles(settings).manual_entries() == []
+    assert ProxyHostFiles(settings).manual_entry("hand.example.com.conf") is None
+
+    # Non-existent PROXY_EXTRA_CONF_DIR returns empty cleanly
+    assert ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(tmp_path / "missing"))).manual_entries() == []
+
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    s = replace(settings, proxy_extra_conf_dir=str(extra))
+    files = ProxyHostFiles(s)
+
+    git_file = extra / "git.example.com.conf"
+    git_file.write_text(SAMPLE_MANUAL, newline="\n")
+    default_file = extra / "00-default.conf"
+    default_text = "server {\n    listen 80 default_server;\n    server_name _;\n    return 444;\n}\n"
+    default_file.write_text(default_text, newline="\n")
+
+    found = files.manual_entries()
+    assert [m.filename for m in found] == ["00-default.conf", "git.example.com.conf"]
+    assert files.manual_entry("../escape.conf") is None
+    assert files.manual_entry(".hidden.conf") is None
+
+    # Failed nginx -t rolls back to exact previous bytes
+    old_ver = file_version(SAMPLE_MANUAL)
+    updated = SAMPLE_MANUAL.replace("3003", "3004")
+    ok, output = asyncio.run(apply_manual_change(
+        files, FakeReloader(False, "nginx: [emerg] invalid directive"), "git.example.com.conf",
+        updated, expected=old_ver))
+    assert not ok and "invalid directive" in output
+    assert git_file.read_text() == SAMPLE_MANUAL
+
+    # Only newly added server names are passed for clash checks (editing existing file passes [])
+    seen_names = []
+
+    class RecordingReloader(FakeReloader):
+        async def reload(self, names=()):
+            seen_names.append(list(names))
+            return await super().reload(names)
+
+    reloader = RecordingReloader()
+    ok, _out = asyncio.run(apply_manual_change(
+        files, reloader, "git.example.com.conf", updated, expected=old_ver))
+    assert ok and reloader.calls == 2  # settle previous unconfirmed undo + apply new edit
+    assert seen_names[-1] == []
+    assert "3004" in git_file.read_text()
+
+    # Adding a brand-new server_name passes only that new name
+    with_alias = updated.replace("server_name git.example.com;", "server_name git.example.com code.example.com;")
+    ok, _out = asyncio.run(apply_manual_change(
+        files, reloader, "git.example.com.conf", with_alias, expected=file_version(updated)))
+    assert ok and seen_names[-1] == ["code.example.com"]
+
+    # Stale version raises ProxyHostChanged
+    with pytest.raises(ProxyHostChanged):
+        asyncio.run(apply_manual_change(
+            files, FakeReloader(), "git.example.com.conf", SAMPLE_MANUAL, expected=old_ver))
+
+    # Manual reload helper
+    ok, _out = asyncio.run(reload_nginx(files, reloader))
+    assert ok
+
+
+def test_manual_extra_dir_same_as_conf_dir_skips_managed_hosts(settings):
+    s = replace(settings, proxy_extra_conf_dir=settings.proxy_conf_dir)
+    Path(s.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), s))
+    Path(s.proxy_conf_dir, MAP_FILE).write_text("map {}\n")
+    Path(s.proxy_conf_dir, "hand.example.com.conf").write_text("server {\n    server_name hand.example.com;\n}\n")
+    files = ProxyHostFiles(s)
+    assert [m.filename for m in files.manual_entries()] == ["hand.example.com.conf"]
+    assert files.manual_entry("app.example.com.conf") is None
+    assert files.manual_entry("hand.example.com.conf") is not None
+
+
+def test_manual_crash_recovery_and_disallowed_pending_dir(settings, tmp_path):
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    s = replace(settings, proxy_extra_conf_dir=str(extra))
+    files = ProxyHostFiles(s)
+
+    target = extra / "site.example.com.conf"
+    target.write_text("broken\n", newline="\n")
+    files.begin("site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
+                target_dir=str(extra), filename="site.example.com.conf", mode=0o644)
+    ok, _out = asyncio.run(settle(files, FakeReloader()))
+    assert ok and target.read_text() == SAMPLE_MANUAL and not files.unsettled()
+
+    # If PROXY_EXTRA_CONF_DIR is later unset while a pending record points to it,
+    # restore() quarantines each record under a unique name instead of wedging or overwriting.
+    files.begin("site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
+                target_dir=str(extra), filename="site.example.com.conf", mode=0o644)
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(files.pending).st_mode) == 0o600
+    without_extra = ProxyHostFiles(settings)
+    ok2, _out = asyncio.run(settle(without_extra, FakeReloader()))
+    assert ok2 and not without_extra.unsettled() and without_extra.has_invalid_pending()
+
+    # A second quarantined record does not overwrite the first one
+    files.begin("site2.example.com.conf", SAMPLE_MANUAL, "broken2\n", False,
+                target_dir=str(extra), filename="site2.example.com.conf", mode=0o644)
+    ok3, _out = asyncio.run(settle(without_extra, FakeReloader()))
+    assert ok3
+    quarantined = [f for f in os.listdir(tmp_path) if f.startswith("proxy-pending.invalid")]
+    assert len(quarantined) == 2
+
+    # Quarantine rename failure propagates rather than falsely reporting settlement success
+    files.begin("site3.example.com.conf", SAMPLE_MANUAL, "broken3\n", False,
+                target_dir=str(extra), filename="site3.example.com.conf", mode=0o644)
+    orig_replace = os.replace
+    try:
+        os.replace = lambda _a, _b: (_ for _ in ()).throw(OSError("quarantine failed"))
+        with pytest.raises(OSError, match="quarantine failed"):
+            without_extra.restore()
+    finally:
+        os.replace = orig_replace
+    assert without_extra.unsettled() == "site3.example.com.conf"
+
+
+def test_restore_propagates_permission_error_instead_of_dropping_record(settings, tmp_path, monkeypatch):
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    files = ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(extra)))
+    target = extra / "site.example.com.conf"
+    target.write_text("broken\n", newline="\n")
+    files.begin("site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
+                target_dir=str(extra), filename="site.example.com.conf", mode=0o644)
+
+    def denied(_path):
+        raise PermissionError("unreadable")
+
+    monkeypatch.setattr(files, "_read_for_restore", denied)
+    with pytest.raises(PermissionError):
+        files.restore()
+    assert files.unsettled() == "site.example.com.conf"
+
+
+def test_apply_manual_change_enforces_safeguards_under_lock(settings, tmp_path):
+    from openappsec_ui.proxy_hosts import apply_manual_change
+
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    files = ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(extra)))
+    ui_conf = extra / "ui.conf"
+    ui_text = "server {\n    server_name .example.com;\n}\n"
+    ui_conf.write_text(ui_text, newline="\n")
+    def_conf = extra / "00-default.conf"
+    def_text = "server {\n    listen 80 default_server;\n    server_name _;\n}\n"
+    def_conf.write_text(def_text, newline="\n")
+
+    with pytest.raises(ValueError, match="serves this UI"):
+        asyncio.run(apply_manual_change(files, FakeReloader(), "ui.conf", None,
+                                        expected=file_version(ui_text), ui_host="ui.example.com"))
+    with pytest.raises(ValueError, match="no longer matches"):
+        asyncio.run(apply_manual_change(files, FakeReloader(), "ui.conf", "server {\n    server_name other.example.com;\n}\n",
+                                        expected=file_version(ui_text), ui_host="ui.example.com"))
+    with pytest.raises(ValueError, match="default_server"):
+        asyncio.run(apply_manual_change(files, FakeReloader(), "00-default.conf", None,
+                                        expected=file_version(def_text), ui_host="ui.example.com"))
+
+
+def test_manual_symlink_listed_as_read_only_and_write_refused(settings, tmp_path):
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    real = tmp_path / "real.conf"
+    real.write_text("server {\n    server_name link.example.com;\n}\n", newline="\n")
+    link = extra / "link.example.com.conf"
+    try:
+        os.symlink(real, link)
+    except OSError:
+        pytest.skip("symlinks require privileges on this platform")
+    files = ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(extra)))
+    entries = files.manual_entries()
+    assert len(entries) == 1 and entries[0].is_symlink and not entries[0].writable
+    assert files.manual_entry("link.example.com.conf") is None
+    with pytest.raises(OSError, match="symlink"):
+        files._write(str(link), "server {}\n")

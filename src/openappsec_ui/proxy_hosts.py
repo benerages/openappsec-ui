@@ -16,6 +16,8 @@ import os
 import re
 import secrets
 import ssl
+import stat
+import regex
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, fields
 from functools import partial
@@ -47,7 +49,9 @@ UPSTREAM_RE = re.compile(
 BODY_RE = re.compile(r"[0-9]{1,6}[kmgKMG]?")
 CERT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 SNIPPET_RE = re.compile(r"/[A-Za-z0-9._/-]+")
+MANUAL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
 PENDING_FILE = "proxy-pending.json"  # in DATA_DIR: how to undo the change being applied
+INVALID_PENDING_PREFIX = "proxy-pending.invalid"
 
 PRIVATE_NETWORKS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1")
 
@@ -126,6 +130,23 @@ class Access:
     key: str
     label: str
     lines: str  # nginx directives for the location, "" for none
+
+
+@dataclass
+class ManualConfig:
+    """An existing hand-written nginx .conf file in PROXY_EXTRA_CONF_DIR."""
+    filename: str
+    server_names: list[str]
+    upstreams: list[str]
+    cert: str
+    access: str
+    max_body: str
+    version: str
+    writable: bool
+    editable_encoding: bool = True
+    is_default_server: bool = False
+    is_symlink: bool = False
+    regex_names: list[str] = field(default_factory=list)
 
 
 def certificates(settings: Settings) -> list[Certificate]:
@@ -268,15 +289,261 @@ def server_names(text: str) -> list[str]:
     return list(dict.fromkeys(n for n in names if _PLAIN_NAME.fullmatch(n)))
 
 
+def _directives(text: str) -> list[list[str]]:
+    """Simple directives (keyword + arguments) in an nginx config, comments stripped."""
+    result, current = [], []
+    for m in _TOKEN.finditer(text):
+        if m["mark"]:
+            if m["mark"] == ";" and current:
+                result.append(current)
+            current = []
+        elif m.lastgroup:
+            current.append(m[m.lastgroup])
+    return result
+
+
+def _cert_label(path: str) -> str:
+    parts = [p for p in path.strip().split("/") if p]
+    if not parts:
+        return ""
+    if len(parts) >= 2 and parts[-1] in ("fullchain.pem", "cert.pem", "certificate.pem"):
+        return parts[-2]
+    return parts[-1]
+
+
+def _is_valid_utf8(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _display_text(value: str) -> str:
+    """Replace any non-UTF-8 surrogateescape bytes so template rendering never raises UnicodeEncodeError."""
+    return value.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def nginx_name_matches(pattern: str, host: str) -> bool:
+    """Match a plain or wildcard nginx server_name against `host` using nginx wildcard rules:
+    exact match, leading dot (.example.com), leading wildcard (*.example.com, any subdomain depth),
+    and trailing wildcard (example.*)."""
+    pattern = pattern.strip().lower().rstrip(".")
+    host = host.strip().lower().rstrip(".")
+    if not pattern or not host or pattern == "_":
+        return False
+    if pattern == host:
+        return True
+    if pattern.startswith("*."):
+        suffix = pattern[2:]
+        return bool(suffix) and host.endswith("." + suffix)
+    if pattern.startswith("."):
+        suffix = pattern[1:]
+        return bool(suffix) and (host == suffix or host.endswith("." + suffix))
+    if pattern.endswith(".*"):
+        prefix = pattern[:-2]
+        return bool(prefix) and host.startswith(prefix + ".")
+    return False
+
+
+def regex_server_names(text: str) -> list[str]:
+    """Regex server_name patterns (~... / ~*...) declared in an nginx config."""
+    patterns: list[str] = []
+    for d in _directives(text):
+        if d[:1] == ["server_name"]:
+            for arg in d[1:]:
+                if arg.startswith("~") and arg not in patterns:
+                    patterns.append(arg)
+    return patterns
+
+
+def has_default_server(text: str) -> bool:
+    """Whether any listen directive in the config marks a default_server."""
+    return any(d[:1] == ["listen"] and "default_server" in d[1:] for d in _directives(text))
+
+
+def covers_host_config(text: str, host: str) -> bool:
+    """Whether an nginx config's plain, wildcard, or regex server_name entries match `host`."""
+    if not host:
+        return False
+    host = host.strip().lower().rstrip(".")
+    if any(nginx_name_matches(name, host) for name in server_names(text)):
+        return True
+    for raw in regex_server_names(text):
+        flags = regex.IGNORECASE if raw.startswith("~*") else 0
+        pattern = raw[2:] if raw.startswith("~*") else raw[1:]
+        try:
+            if regex.search(pattern, host, flags=flags, timeout=0.05) is not None:
+                return True
+        except (regex.error, TimeoutError):
+            continue
+    return False
+
+
+def parse_manual_config(text: str, filename: str, writable: bool,
+                        settings: Settings, *,
+                        snippet_labels: dict[str, str] | None = None) -> ManualConfig:
+    """Extract a summary of a hand-written nginx .conf file for display in the Proxy hosts list."""
+    directives = _directives(text)
+    raw_names = server_names(text)
+    named = [n for n in raw_names if n != "_"]
+    names = [_display_text(n) for n in (named or raw_names)]
+    rx_names = [_display_text(p) for p in regex_server_names(text)]
+
+    upstreams: list[str] = []
+    cert = ""
+    max_body = ""
+    includes: list[str] = []
+    has_deny_all = False
+    is_default = False
+
+    for d in directives:
+        kw = d[0]
+        if kw == "proxy_pass" and len(d) >= 2 and d[1] not in upstreams:
+            upstreams.append(d[1])
+        elif kw == "ssl_certificate" and len(d) >= 2 and not cert:
+            cert = _cert_label(d[1])
+        elif kw == "client_max_body_size" and len(d) >= 2 and not max_body:
+            max_body = d[1]
+        elif kw == "include" and len(d) >= 2:
+            includes.append(d[1])
+        elif kw == "deny" and len(d) >= 2 and d[1] == "all":
+            has_deny_all = True
+        elif kw == "listen" and "default_server" in d[1:]:
+            is_default = True
+
+    access = ""
+    if snippet_labels is None:
+        snippet_labels = {a.lines: a.label for a in access_choices(settings) if a.lines.startswith("include ")}
+    for inc in includes:
+        label = snippet_labels.get(f"include {inc};")
+        if label:
+            access = label
+            break
+    if not access:
+        if has_deny_all:
+            access = "Restricted"
+        elif upstreams:
+            access = "Public"
+
+    return ManualConfig(
+        filename=filename,
+        server_names=names,
+        upstreams=[_display_text(u) for u in upstreams],
+        cert=_display_text(cert),
+        access=_display_text(access),
+        max_body=_display_text(max_body),
+        version=file_version(text),
+        writable=writable,
+        editable_encoding=_is_valid_utf8(text),
+        is_default_server=is_default,
+        regex_names=rx_names,
+    )
+
+
+def normalize_manual_config(text: str) -> str:
+    """Normalize browser CRLF line endings to Unix LF and end non-empty configs with a newline."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    if normalized and not normalized.endswith("\n"):
+        normalized += "\n"
+    return normalized
+
+
+def validate_manual_config(text: str) -> list[str]:
+    """Quick structural check before writing and asking nginx -t to verify the full config."""
+    if not text.strip():
+        return ["Configuration cannot be empty."]
+    if "\x00" in text:
+        return ["Configuration contains a NUL byte."]
+    if text.split("\n", 1)[0].startswith(MARKER):
+        return ["A hand-written configuration must not start with the openappsec-ui marker line."]
+    errors: list[str] = []
+    line = 1
+    in_comment = False
+    quote: str | None = None
+    quote_line = 0
+    at_token_start = True
+    brace_lines: list[int] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if in_comment:
+            if c == "\n":
+                line += 1
+                in_comment = False
+                at_token_start = True
+            i += 1
+            continue
+        if quote is not None:
+            if c == "\\" and i + 1 < n:
+                if text[i + 1] == "\n":
+                    line += 1
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            elif c == "\n":
+                line += 1
+            i += 1
+            continue
+        if c in (" ", "\t", "\r", "\n"):
+            if c == "\n":
+                line += 1
+            at_token_start = True
+            i += 1
+            continue
+        if c == "#" and at_token_start:
+            in_comment = True
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            if text[i + 1] == "\n":
+                line += 1
+            at_token_start = False
+            i += 2
+            continue
+        if c == "$" and i + 1 < n and text[i + 1] == "{":
+            end = text.find("}", i + 2)
+            nl = text.find("\n", i + 2)
+            if end != -1 and (nl == -1 or end < nl):
+                at_token_start = False
+                i = end + 1
+                continue
+        if c in ('"', "'") and at_token_start:
+            quote = c
+            quote_line = line
+            at_token_start = False
+        elif c == "{":
+            brace_lines.append(line)
+            at_token_start = True
+        elif c == "}":
+            if not brace_lines:
+                errors.append(f"Unmatched '}}' on line {line}.")
+                break
+            brace_lines.pop()
+            at_token_start = True
+        elif c == ";":
+            at_token_start = True
+        else:
+            at_token_start = False
+        i += 1
+    if quote is not None:
+        errors.append(f"Unclosed {quote} quote starting on line {quote_line}.")
+    if brace_lines:
+        errors.append(f"Unclosed '{{' starting on line {brace_lines[-1]}.")
+    return errors
+
+
 def file_version(text: str) -> str:
     """Identifies the content of a host file, so a change applies only to what its author saw."""
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
-async def _in_thread(fn, *args):
+async def _in_thread(fn, *args, **kwargs):
     """Like asyncio.to_thread, but a cancelled caller goes on only after the thread has finished:
     a write still under way must not land after the change was undone or the lock released."""
-    future = asyncio.get_running_loop().run_in_executor(None, partial(fn, *args))
+    future = asyncio.get_running_loop().run_in_executor(None, partial(fn, *args, **kwargs))
     try:
         return await asyncio.shield(future)
     except asyncio.CancelledError:
@@ -298,19 +565,33 @@ _EXACT = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}
 
 
 class ProxyHostFiles:
-    """The UI's own files in PROXY_CONF_DIR."""
+    """The UI's own files in PROXY_CONF_DIR and optional existing configs in PROXY_EXTRA_CONF_DIR."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.dir = settings.proxy_conf_dir
+        self.extra_dir = settings.proxy_extra_conf_dir
         self.pending = os.path.join(settings.data_dir, PENDING_FILE)
         self.lock = asyncio.Lock()
         self.applying = False  # a change is in place and waits for its first answer
+
+    def _allowed_dirs(self) -> tuple[str, ...]:
+        dirs = [self.dir]
+        if self.extra_dir and self.extra_dir != self.dir:
+            dirs.append(self.extra_dir)
+        return tuple(dirs)
 
     def path(self, host: str) -> str:
         if not HOST_RE.fullmatch(host):
             raise ValueError(f"not a host name: {host!r}")
         return os.path.join(self.dir, f"{host}.conf")
+
+    def manual_path(self, filename: str) -> str:
+        if not self.extra_dir:
+            raise ValueError("PROXY_EXTRA_CONF_DIR is not configured")
+        if not MANUAL_NAME_RE.fullmatch(filename) or filename == MAP_FILE:
+            raise ValueError(f"not a valid configuration file name: {filename!r}")
+        return os.path.join(self.extra_dir, filename)
 
     def entries(self) -> list[tuple[ProxyHost, str]]:
         """The UI's hosts, each with the version of its file."""
@@ -330,6 +611,89 @@ class ProxyHostFiles:
         entry = self.entry(host)
         return entry[0] if entry is not None else None
 
+    def _read_regular(self, path: str) -> str | None:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        try:
+            with open(path, **_EXACT) as fh:
+                return fh.read()
+        except (FileNotFoundError, IsADirectoryError, PermissionError):
+            return None
+
+    def _read_for_restore(self, path: str) -> str | None:
+        """Read a rollback target, returning None only when absent or replaced by a non-regular entry.
+        PermissionError and other inspection errors propagate so recovery retries instead of dropping."""
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        try:
+            with open(path, **_EXACT) as fh:
+                return fh.read()
+        except FileNotFoundError:
+            return None
+
+    @staticmethod
+    def _is_writable(directory: str, path: str) -> bool:
+        return os.access(directory, os.W_OK | os.X_OK) and os.access(path, os.W_OK)
+
+    def _is_managed_in_extra(self, filename: str, text: str) -> bool:
+        if not self.extra_dir or os.path.realpath(self.extra_dir) != os.path.realpath(self.dir):
+            return False
+        stem = filename[: -len(".conf")]
+        return bool(HOST_RE.fullmatch(stem) and parse_host_file(text, stem) is not None)
+
+    def manual_entries(self) -> list[ManualConfig]:
+        """Hand-written .conf files in PROXY_EXTRA_CONF_DIR (explicit opt-in)."""
+        if not self.extra_dir or not os.path.isdir(self.extra_dir):
+            return []
+        try:
+            filenames = sorted(os.listdir(self.extra_dir))
+        except OSError:
+            return []
+        snippet_labels = {a.lines: a.label for a in access_choices(self.settings) if a.lines.startswith("include ")}
+        items: list[ManualConfig] = []
+        for filename in filenames:
+            if not MANUAL_NAME_RE.fullmatch(filename) or filename == MAP_FILE:
+                continue
+            path = os.path.join(self.extra_dir, filename)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                items.append(ManualConfig(
+                    filename=filename, server_names=[], upstreams=[], cert="", access="",
+                    max_body="", version="", writable=False, editable_encoding=False, is_symlink=True,
+                ))
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            text = self._read_regular(path)
+            if text is None or self._is_managed_in_extra(filename, text):
+                continue
+            items.append(parse_manual_config(
+                text, filename, self._is_writable(self.extra_dir, path),
+                self.settings, snippet_labels=snippet_labels,
+            ))
+        return items
+
+    def manual_entry(self, filename: str) -> tuple[ManualConfig, str] | None:
+        try:
+            path = self.manual_path(filename)
+        except ValueError:
+            return None
+        text = self._read_regular(path)
+        if text is None or self._is_managed_in_extra(filename, text):
+            return None
+        return parse_manual_config(text, filename, self._is_writable(self.extra_dir, path), self.settings), text
+
     def check_free(self, host: str) -> None:
         """For a new host: no file of that name, or one the UI wrote."""
         text = self.read_raw(host)
@@ -343,12 +707,23 @@ class ProxyHostFiles:
         except FileNotFoundError:
             return None
 
-    def _write(self, path: str, text: str) -> None:
+    def _write(self, path: str, text: str, mode: int = 0o644) -> None:
+        if os.path.islink(path):
+            raise OSError(f"refusing to overwrite symlink: {path}")
         tmp = f"{path}.tmp-{secrets.token_hex(4)}"
-        with open(tmp, "w", **_EXACT) as fh:
-            fh.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(tmp, flags, mode)
+        try:
+            with os.fdopen(fd, "w", **_EXACT) as fh:
+                fh.write(text)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
 
     def write_raw(self, host: str, text: str) -> None:
         self._write(self.path(host), text)
@@ -376,10 +751,20 @@ class ProxyHostFiles:
     # A change is recorded before it is made, and the record stays until nginx has confirmed the
     # change, or the files from before it. While there is a record, nginx may be running something
     # else than the files say (see settle).
-    def begin(self, host: str, old: str | None, new: str | None, map_written: bool) -> None:
-        self._write(self.pending, json.dumps({
+    def begin(self, host: str, old: str | None, new: str | None, map_written: bool, *,
+              target_dir: str = "", filename: str = "", mode: int = 0o644) -> None:
+        record: dict[str, object] = {
             "host": host, "old": old, "written": file_version(new) if new is not None else None,
-            "map_written": map_written}))
+            "map_written": map_written,
+        }
+        if target_dir:
+            record["dir"] = target_dir
+        if filename:
+            record["filename"] = filename
+        if mode != 0o644:
+            record["mode"] = mode
+        # Always keep the rollback record owner-only so credentials in manual configs are never widened.
+        self._write(self.pending, json.dumps(record), mode=0o600)
 
     def finish(self) -> None:
         with contextlib.suppress(FileNotFoundError):
@@ -397,6 +782,22 @@ class ProxyHostFiles:
         record = self._record()
         return record["host"] if record is not None else None
 
+    def has_invalid_pending(self) -> bool:
+        """Whether any older pending record was quarantined because its target dir became unavailable."""
+        parent = os.path.dirname(self.pending) or "."
+        try:
+            return any(name.startswith(INVALID_PENDING_PREFIX) and name.endswith(".json")
+                       for name in os.listdir(parent))
+        except OSError:
+            return False
+
+    def _pending_path(self, record: dict) -> str:
+        target_dir = record.get("dir") or self.dir
+        filename = record.get("filename") or f"{record['host']}.conf"
+        if target_dir not in self._allowed_dirs() or not MANUAL_NAME_RE.fullmatch(filename):
+            raise ValueError(f"invalid pending target: {target_dir}/{filename}")
+        return os.path.join(target_dir, filename)
+
     def restore(self) -> str | None:
         """Put back the files from before the recorded change, if they are still as the change wrote
         them (anything else was put there by someone else). Its host, or None without a record."""
@@ -404,14 +805,28 @@ class ProxyHostFiles:
         if record is None:
             return None
         host, old = record["host"], record["old"]
-        current = self.read_raw(host)
+        try:
+            path = self._pending_path(record)
+        except (ValueError, KeyError) as exc:
+            quarantine = os.path.join(
+                os.path.dirname(self.pending) or ".",
+                f"{INVALID_PENDING_PREFIX}-{secrets.token_hex(6)}.json",
+            )
+            log.error("pending proxy rollback record targets an unavailable path (%s); moving it to %s",
+                      exc, quarantine)
+            # Propagate rename errors: never report settlement success while proxy-pending.json remains.
+            os.replace(self.pending, quarantine)
+            return None
+        current = self._read_for_restore(path)
+        mode = record.get("mode", 0o644) if isinstance(record.get("mode"), int) else 0o644
         if current != old:
             if (file_version(current) if current is not None else None) != record["written"]:
-                log.warning("%s.conf was changed by someone else during an unfinished change; left as it is", host)
+                log.warning("%s was changed by someone else during an unfinished change; left as it is", path)
             elif old is None:
-                self.remove(host)
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
             else:
-                self.write_raw(host, old)
+                self._write(path, old, mode=mode)
         if record["map_written"] and _read_text(os.path.join(self.dir, MAP_FILE)) == MAP_TEXT \
                 and not self._map_used():
             self.remove_map()
@@ -543,3 +958,81 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
         elif not settled:
             output += "\nopenappsec-ui: reloading the previous files failed too:\n" + settle_output
         return False, output
+
+
+async def apply_manual_change(files: ProxyHostFiles, reloader, filename: str,
+                              text: str | None, *, expected: str | None = None,
+                              ui_host: str = "", check_writable: bool = False) -> tuple[bool, str]:
+    """Update or remove an existing hand-written nginx .conf file in PROXY_EXTRA_CONF_DIR with
+    nginx -t, reload and rollback."""
+    async with files.lock:
+        settled, output = await settle(files, reloader)
+        if not settled:
+            return False, output + ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that "
+                                    "it loaded the files from before it. No other change is made until it does.")
+        path = files.manual_path(filename)
+        old = await _in_thread(files._read_regular, path)
+        if old is None:
+            raise ProxyHostChanged(f"{filename} was removed or is no longer a regular file")
+        if files._is_managed_in_extra(filename, old):
+            raise ProxyHostChanged(f"{filename} is managed by openappsec-ui; edit it from the Proxy hosts list")
+        if expected is not None and file_version(old) != expected:
+            raise ProxyHostChanged(f"{filename} was changed since this page was opened")
+        if check_writable and not await _in_thread(files._is_writable, files.extra_dir, path):
+            raise PermissionError(f"{filename} is read-only")
+        if text is None:
+            if ui_host and covers_host_config(old, ui_host):
+                raise ValueError(f"{filename} serves this UI ({ui_host}) and cannot be removed from here")
+            if has_default_server(old):
+                raise ValueError(f"{filename} defines a default_server block and cannot be removed from here")
+        elif ui_host and covers_host_config(old, ui_host) and not covers_host_config(text, ui_host):
+            raise ValueError(
+                f"{filename} serves this UI ({ui_host}), and the edited configuration no longer matches {ui_host}")
+        mode = await _in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode) or 0o644)
+        # Only check server names newly added by this edit so existing catch-all (_) or pre-existing
+        # configs can still be edited safely.
+        old_names = set(server_names(old))
+        names = [n for n in server_names(text) if n != "_" and n not in old_names] if text is not None else []
+        files.applying = True
+        try:
+            await _in_thread(files.begin, filename, old, text, False,
+                             target_dir=files.extra_dir, filename=filename, mode=mode)
+            if text is None:
+                await _in_thread(os.remove, path)
+            else:
+                await _in_thread(files._write, path, text, mode)
+            ok, output = await reloader.reload(names)
+            if ok:
+                await _in_thread(files.finish)
+                return True, output
+        except BaseException:
+            try:
+                await _in_thread(files.restore)
+                await reloader.request()
+            except (OSError, ValueError):
+                log.exception("undoing the change of %s failed; it is tried again", filename)
+            raise
+        finally:
+            files.applying = False
+        clashes = [n for n in names if f'conflicting server name "{n}"' in output]
+        if clashes:
+            output += (f"\nopenappsec-ui: another server block uses the same host name ({', '.join(clashes)}), so "
+                       "nginx would ignore one of them. The change was undone.")
+        settled, settle_output = await settle(files, reloader)
+        if settled is None:
+            output += ("\nopenappsec-ui: the previous files are back, but the watcher did not answer, so nginx "
+                       "may still run the changed configuration. openappsec-ui keeps trying to reload it.")
+        elif not settled:
+            output += "\nopenappsec-ui: reloading the previous files failed too:\n" + settle_output
+        return False, output
+
+
+async def reload_nginx(files: ProxyHostFiles, reloader) -> tuple[bool, str]:
+    """Ask the watcher in the nginx container to run nginx -t and reload nginx."""
+    async with files.lock:
+        settled, output = await settle(files, reloader)
+        if not settled:
+            return False, output + ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that "
+                                    "it loaded the files from before it.")
+        ok, output = await reloader.reload()
+        return bool(ok), output

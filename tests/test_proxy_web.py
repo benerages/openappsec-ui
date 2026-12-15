@@ -257,3 +257,195 @@ def test_unconfirmed_undo_stays_visible_while_it_is_tried_again(pclient, conf):
     h = ProxyHost("app.example.com", "http://192.0.2.1:3000", "wild", "private")
     asyncio.run(apply_change(files, Looks(), h.host, render(h, pclient.app.state.settings), new=True))
     assert seen == [False, True]  # waiting for the first answer; refused and being undone
+
+
+# --- existing / manual nginx configs & reload button ---------------------------------------------
+MANUAL_VHOST = """\
+server {
+    listen 443 ssl;
+    server_name git.example.com;
+    ssl_certificate /etc/nginx/certs/live/wild/fullchain.pem;
+    location / {
+        include /etc/nginx/snippets/lan-only.conf;
+        proxy_pass http://127.0.0.1:3003;
+        client_max_body_size 512m;
+    }
+}
+"""
+
+UI_VHOST = """\
+server {
+    listen 443 ssl;
+    server_name appsec.example.com;
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+    }
+}
+"""
+
+
+@pytest.fixture
+def extra_conf(tmp_path):
+    d = tmp_path / "conf.d"
+    d.mkdir()
+    return d
+
+
+@pytest.fixture
+def mclient(make_client, conf, extra_conf):
+    c = make_client(
+        proxy_conf_dir=str(conf),
+        proxy_extra_conf_dir=str(extra_conf),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/etc/nginx/certs/live",
+        proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf",
+    )
+    c.app.state.reloader = FakeReloader()
+    return c
+
+
+def test_list_shows_existing_manual_configs_and_marks_ui_host(mclient, extra_conf):
+    (extra_conf / "git.example.com.conf").write_text(MANUAL_VHOST, newline="\n")
+    (extra_conf / "ui.conf").write_text(UI_VHOST, newline="\n")
+    (extra_conf / "00-default.conf").write_text(
+        "server {\n    listen 80 default_server;\n    server_name _;\n    return 444;\n}\n", newline="\n")
+    html = mclient.get("/proxy-hosts").text
+    assert "Existing nginx configurations" in html
+    assert "git.example.com.conf" in html and "http://127.0.0.1:3003" in html
+    assert "LAN only" in html and "max. body 512m" in html
+    assert "ui.conf" in html and "this UI" in html
+    assert "00-default.conf" in html and "default server" in html
+    assert 'action="/proxy-hosts/reload"' in html
+
+
+def test_manual_edit_validates_saves_and_rolls_back(mclient, extra_conf):
+    target = extra_conf / "git.example.com.conf"
+    target.write_text(MANUAL_VHOST, newline="\n")
+    ver = file_version(MANUAL_VHOST)
+
+    form_html = mclient.get("/proxy-hosts/manual/edit?name=git.example.com.conf").text
+    assert "proxy_pass http://127.0.0.1:3003;" in html_unescape(form_html)
+    assert f'name="version" value="{ver}"' in form_html
+    # Leading newline emitted right after <textarea ...> so HTML parsing preserves leading blank lines
+    assert re.search(r'<textarea[^>]*name="content"[^>]*>\nserver \{', form_html)
+
+    # Syntax check rejects unclosed brace before touching disk or reloading
+    bad = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+        "name": "git.example.com.conf", "version": ver,
+        "content": "server {\n    server_name git.example.com;\n",
+    })
+    assert bad.status_code == 400 and "Unclosed" in bad.text
+    assert mclient.app.state.reloader.calls == 0
+    assert target.read_text() == MANUAL_VHOST
+
+    # Failed nginx -t shows nginx output, rolls back file, and keeps edited text
+    mclient.app.state.reloader = RefusesOnce()
+    edited = MANUAL_VHOST.replace("3003", "3099")
+    fail = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+        "name": "git.example.com.conf", "version": ver, "content": edited,
+    })
+    assert fail.status_code == 502 and "broken" in fail.text
+    assert "3099" in fail.text
+    assert target.read_text() == MANUAL_VHOST
+
+    # Successful edit saves LF-normalized content and redirects
+    mclient.app.state.reloader = FakeReloader()
+    ok = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+        "name": "git.example.com.conf", "version": ver,
+        "content": edited.replace("\n", "\r\n"),
+    })
+    assert ok.status_code == 303 and ok.headers["location"] == "/proxy-hosts?done=saved&host=git.example.com.conf"
+    assert target.read_bytes() == edited.encode("utf-8")
+
+    # Stale version returns 409 without overwriting
+    stale = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+        "name": "git.example.com.conf", "version": ver, "content": MANUAL_VHOST,
+    })
+    assert stale.status_code == 409 and "changed since" in stale.text
+    assert "3099" in target.read_text()
+
+
+def test_manual_protects_ui_host_regex_and_default_server(mclient, extra_conf):
+    git_file = extra_conf / "git.example.com.conf"
+    ui_file = extra_conf / "ui.conf"
+    rx_ui_file = extra_conf / "ui-regex.conf"
+    default_file = extra_conf / "00-default.conf"
+    rx_ui_text = "server {\n    listen 443 ssl;\n    server_name ~^appsec\\.example\\.com$;\n}\n"
+    default_text = "server {\n    listen 80 default_server;\n    server_name _;\n    return 444;\n}\n"
+    git_file.write_text(MANUAL_VHOST, newline="\n")
+    ui_file.write_text(UI_VHOST, newline="\n")
+    rx_ui_file.write_text(rx_ui_text, newline="\n")
+    default_file.write_text(default_text, newline="\n")
+
+    # Removing the file serving this UI (exact or regex) or default_server is refused
+    r_ui = csrf_post(mclient, "/proxy-hosts/manual/delete", {
+        "name": "ui.conf", "version": file_version(UI_VHOST),
+    })
+    assert r_ui.status_code == 400 and "serves this UI" in r_ui.text and ui_file.exists()
+
+    r_rx = csrf_post(mclient, "/proxy-hosts/manual/delete", {
+        "name": "ui-regex.conf", "version": file_version(rx_ui_text),
+    })
+    assert r_rx.status_code == 400 and "serves this UI" in r_rx.text and rx_ui_file.exists()
+
+    r_def = csrf_post(mclient, "/proxy-hosts/manual/delete", {
+        "name": "00-default.conf", "version": file_version(default_text),
+    })
+    assert r_def.status_code == 400 and "default_server" in r_def.text and default_file.exists()
+
+    # Editing the UI's config to drop the UI host is refused (prevents self-lockout)
+    r_drop = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+        "name": "ui.conf", "version": file_version(UI_VHOST),
+        "content": UI_VHOST.replace("appsec.example.com", "other.example.com"),
+    })
+    assert r_drop.status_code == 400 and "no longer matches appsec.example.com" in r_drop.text
+    assert ui_file.read_text() == UI_VHOST
+
+    # Removing another manual config works and reloads nginx
+    r_git = csrf_post(mclient, "/proxy-hosts/manual/delete", {
+        "name": "git.example.com.conf", "version": file_version(MANUAL_VHOST),
+    })
+    assert r_git.status_code == 303 and not git_file.exists()
+
+
+def test_manual_non_utf8_file_is_view_only_and_never_500s(mclient, extra_conf):
+    raw = (
+        b"# latin1 \xff\n"
+        b"server {\n"
+        b"    server_name raw.example.com;\n"
+        b"    ssl_certificate /etc/nginx/certs/\xff/fullchain.pem;\n"
+        b"    location / {\n"
+        b"        proxy_pass http://127.0.0.1/\xff;\n"
+        b"    }\n"
+        b"}\n"
+    )
+    (extra_conf / "raw.example.com.conf").write_bytes(raw)
+    listing = mclient.get("/proxy-hosts")
+    assert listing.status_code == 200 and "raw.example.com.conf" in listing.text
+    r = mclient.get("/proxy-hosts/manual/edit?name=raw.example.com.conf")
+    assert r.status_code == 200 and "not valid UTF-8" in r.text and "<textarea" not in r.text
+    post = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+        "name": "raw.example.com.conf", "version": "x", "content": "server {}\n",
+    })
+    assert post.status_code == 400 and (extra_conf / "raw.example.com.conf").read_bytes() == raw
+
+
+def test_manual_reload_button(mclient):
+    r = csrf_post(mclient, "/proxy-hosts/reload", {})
+    assert r.status_code == 303 and r.headers["location"] == "/proxy-hosts?done=reloaded"
+    assert mclient.app.state.reloader.calls == 1
+    assert "nginx tested and reloaded" in mclient.get(r.headers["location"]).text
+
+    mclient.app.state.reloader = FakeReloader(False, "nginx: [emerg] bad config")
+    r_fail = csrf_post(mclient, "/proxy-hosts/reload", {})
+    assert r_fail.status_code == 502 and "bad config" in r_fail.text
+
+
+def test_manual_rejects_path_traversal_and_invalid_pending_banner(mclient, extra_conf):
+    assert mclient.get("/proxy-hosts/manual/edit?name=../etc/passwd").status_code == 404
+    assert mclient.get("/proxy-hosts/manual/edit?name=nope.conf").status_code == 404
+
+    # Invalid pending record banner shows on /proxy-hosts
+    files = mclient.app.state.proxy_files
+    (Path(files.pending).parent / "proxy-pending.invalid-abc123.json").write_text("{}")
+    assert "proxy-pending.invalid*.json" in mclient.get("/proxy-hosts").text
