@@ -6,8 +6,8 @@ on:
     paths: ["deploy/nginx-image/**", "deploy/nginx/**", ".github/workflows/nginx-image.yml"]
   workflow_dispatch:
     inputs:
-      nginx_version:
-        description: "NGINX version to try, for example of a new branch (empty: the default)"
+      nginx_branch:
+        description: "NGINX branch to try, for example 1.32 (empty: the default)"
 
 permissions:
   contents: read
@@ -20,8 +20,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build
         env:
-          VERSION: ${{ inputs.nginx_version }}
-        run: docker build ${VERSION:+--build-arg "NGINX_VERSION=$VERSION"} -t openappsec-nginx:test deploy/nginx-image
+          BRANCH: ${{ inputs.nginx_branch }}
+        run: docker build ${BRANCH:+--build-arg "NGINX_BRANCH=$BRANCH"} -t openappsec-nginx:test deploy/nginx-image
       - name: Test deploy/nginx with it
         run: |
           mkdir -p certs/appsec.example.com
