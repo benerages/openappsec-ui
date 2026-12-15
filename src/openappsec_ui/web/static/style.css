@@ -325,3 +325,8 @@ form.stack .row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: cen
 td.actions { white-space: nowrap; }
 td.actions form.inline { margin-left: 0.6rem; }
 textarea.conf-editor { width: 100%; box-sizing: border-box; font: 0.88rem/1.45 var(--mono); tab-size: 4; resize: vertical; }
+details.advanced { border: 1px solid var(--rule); background: var(--surface); padding: 0.75rem 1rem; margin: 0 0 1rem; max-width: 48rem; }
+details.advanced summary { cursor: pointer; font-weight: 600; }
+.advanced-body { display: grid; gap: 0.8rem; margin-top: 0.75rem; }
+.advanced-body p { margin: 0; }
+.advanced-body label code { color: var(--ink); }

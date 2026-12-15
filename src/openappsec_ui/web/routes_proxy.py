@@ -24,6 +24,7 @@ from ..proxy_hosts import (
     normalize_manual_config,
     reload_nginx,
     render,
+    template_custom_support,
     validate,
     validate_manual_config,
 )
@@ -58,7 +59,13 @@ def _files(request: Request):
 
 def _context(request: Request) -> dict:
     settings = request.app.state.settings
-    return {"certs": certificates(settings), "accesses": access_choices(settings)}
+    supports_loc, supports_srv = template_custom_support(settings)
+    return {
+        "certs": certificates(settings),
+        "accesses": access_choices(settings),
+        "supports_custom_location": supports_loc,
+        "supports_custom_server": supports_srv,
+    }
 
 
 async def _form(request: Request, h: ProxyHost, editing: bool, errors: list[str] | None = None,
@@ -74,8 +81,9 @@ async def _form(request: Request, h: ProxyHost, editing: bool, errors: list[str]
 
 
 def _host_from(host: str, upstream: str, cert: str, access: str, redirect_http: str, websockets: str,
-               max_body: str) -> ProxyHost:
-    return ProxyHost.from_form(host, upstream, cert, access, redirect_http == "1", websockets == "1", max_body)
+               max_body: str, custom_location: str = "", custom_server: str = "") -> ProxyHost:
+    return ProxyHost.from_form(host, upstream, cert, access, redirect_http == "1", websockets == "1",
+                               max_body, custom_location, custom_server)
 
 
 async def _list(request: Request, status_code: int = 200, **extra) -> Response:
@@ -175,20 +183,28 @@ async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, ver
 @router.post("/proxy-hosts")
 async def create(request: Request, host: str = Form(""), upstream: str = Form(""), cert: str = Form(""),
                  access: str = Form(""), redirect_http: str = Form(""), websockets: str = Form(""),
-                 max_body: str = Form(""), cert_picked: str = Form(""), csrf: str | None = Form(None)) -> Response:
+                 max_body: str = Form(""), custom_location: str = Form(""), custom_server: str = Form(""),
+                 cert_picked: str = Form(""), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    return await _save(request, _host_from(host, upstream, cert, access, redirect_http, websockets, max_body),
-                       editing=False, picked=cert_picked == "1")
+    return await _save(
+        request,
+        _host_from(host, upstream, cert, access, redirect_http, websockets, max_body, custom_location, custom_server),
+        editing=False, picked=cert_picked == "1",
+    )
 
 
 @router.post("/proxy-hosts/edit")
 async def edit(request: Request, host: str = Form(""), upstream: str = Form(""), cert: str = Form(""),
                access: str = Form(""), redirect_http: str = Form(""), websockets: str = Form(""),
-               max_body: str = Form(""), cert_picked: str = Form(""), version: str = Form(""),
+               max_body: str = Form(""), custom_location: str = Form(""), custom_server: str = Form(""),
+               cert_picked: str = Form(""), version: str = Form(""),
                csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    return await _save(request, _host_from(host, upstream, cert, access, redirect_http, websockets, max_body),
-                       editing=True, picked=cert_picked == "1", version=version)
+    return await _save(
+        request,
+        _host_from(host, upstream, cert, access, redirect_http, websockets, max_body, custom_location, custom_server),
+        editing=True, picked=cert_picked == "1", version=version,
+    )
 
 
 @router.post("/proxy-hosts/delete")
@@ -212,10 +228,11 @@ async def delete(request: Request, host: str = Form(""), version: str = Form("")
 @router.post("/proxy-hosts/preview")
 async def preview(request: Request, host: str = Form(""), upstream: str = Form(""), cert: str = Form(""),
                   access: str = Form(""), redirect_http: str = Form(""), websockets: str = Form(""),
-                  max_body: str = Form(""), csrf: str | None = Form(None)) -> Response:
+                  max_body: str = Form(""), custom_location: str = Form(""), custom_server: str = Form(""),
+                  csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     settings = request.app.state.settings
-    h = _host_from(host, upstream, cert, access, redirect_http, websockets, max_body)
+    h = _host_from(host, upstream, cert, access, redirect_http, websockets, max_body, custom_location, custom_server)
     errors = await in_thread(validate, h, settings)
     text = ""
     if not errors:

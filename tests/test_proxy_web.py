@@ -449,3 +449,54 @@ def test_manual_rejects_path_traversal_and_invalid_pending_banner(mclient, extra
     files = mclient.app.state.proxy_files
     (Path(files.pending).parent / "proxy-pending.invalid-abc123.json").write_text("{}")
     assert "proxy-pending.invalid*.json" in mclient.get("/proxy-hosts").text
+
+
+def test_create_preview_and_edit_with_advanced_custom_config(pclient, conf):
+    loc_cfg = "proxy_read_timeout 300s;\nproxy_buffering off;"
+    srv_cfg = "location /ws/ {\n    proxy_pass http://192.0.2.1:3001;\n}"
+
+    # New form has collapsed Advanced section
+    new_html = pclient.get("/proxy-hosts/new").text
+    assert '<details class="advanced">' in new_html
+    assert 'name="custom_location"' in new_html and 'name="custom_server"' in new_html
+
+    # Preview includes custom directives and catches unbalanced braces
+    prev = csrf_post(pclient, "/proxy-hosts/preview", form(custom_location=loc_cfg, custom_server=srv_cfg))
+    assert prev.status_code == 200
+    assert "proxy_read_timeout 300s;" in prev.text and "location /ws/ {" in prev.text
+    bad_prev = csrf_post(pclient, "/proxy-hosts/preview", form(custom_location="}\n"))
+    assert bad_prev.status_code == 200 and "Unmatched" in html_unescape(bad_prev.text)
+
+    # Create host with custom directives
+    r = csrf_post(pclient, "/proxy-hosts", form(custom_location=loc_cfg, custom_server=srv_cfg))
+    assert r.status_code == 303
+    written = (conf / "app.example.com.conf").read_text()
+    assert "proxy_read_timeout 300s;" in written and "location /ws/ {" in written
+    list_html = pclient.get("/proxy-hosts").text
+    assert "custom location" in list_html and "custom server (own access rules)" in list_html
+
+    # Edit form auto-opens Advanced section and preserves directives + access scope note
+    edit_html = pclient.get("/proxy-hosts/edit?host=app.example.com").text
+    assert '<details class="advanced" open>' in edit_html
+    assert "does not inherit" in edit_html
+    assert "proxy_read_timeout 300s;" in edit_html and "location /ws/ {" in edit_html
+
+    # Edit clears custom directives cleanly
+    r2 = csrf_post(pclient, "/proxy-hosts/edit", form(version=version(conf), custom_location="", custom_server=""))
+    assert r2.status_code == 303
+    cleared = (conf / "app.example.com.conf").read_text()
+    assert "proxy_read_timeout" not in cleared and "location /ws/" not in cleared
+    cleared_list = pclient.get("/proxy-hosts").text
+    assert "custom location" not in cleared_list and "custom server" not in cleared_list
+
+
+def test_custom_template_without_advanced_vars_warns_and_refuses(make_client, conf, tmp_path):
+    tpl = tmp_path / "plain.j2"
+    tpl.write_text("server {\n    server_name {{ host }};\n    location / { proxy_pass {{ upstream }}; }\n}\n")
+    c = make_client(proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS), proxy_template=str(tpl))
+    c.app.state.reloader = FakeReloader()
+
+    html = c.get("/proxy-hosts/new").text
+    assert "PROXY_TEMPLATE" in html and "custom_location" in html and "custom_server" in html
+    r = csrf_post(c, "/proxy-hosts", form(custom_location="proxy_buffering off;"))
+    assert r.status_code == 400 and "PROXY_TEMPLATE" in r.text and not (conf / "app.example.com.conf").exists()

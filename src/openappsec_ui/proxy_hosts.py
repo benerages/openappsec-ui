@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, fields
 from functools import partial
 
+from jinja2 import meta as jinja_meta
 from jinja2.sandbox import SandboxedEnvironment
 
 from .config import Settings
@@ -29,6 +30,8 @@ from .config import Settings
 log = logging.getLogger(__name__)
 
 MARKER = "# openappsec-ui proxy host "
+MARKER_CONT = "# openappsec-ui proxy host+ "
+_MARKER_CHUNK = 3000  # stay well below nginx's 4096-byte comment token buffer
 NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the Proxy hosts page."
 MAP_FILE = "00-openappsec-ui.conf"
 MAP_VARIABLE = "$openappsec_ui_connection"
@@ -50,6 +53,7 @@ BODY_RE = re.compile(r"[0-9]{1,6}[kmgKMG]?")
 CERT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 SNIPPET_RE = re.compile(r"/[A-Za-z0-9._/-]+")
 MANUAL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
+MAX_CUSTOM_LEN = 32768
 PENDING_FILE = "proxy-pending.json"  # in DATA_DIR: how to undo the change being applied
 INVALID_PENDING_PREFIX = "proxy-pending.invalid"
 
@@ -95,10 +99,29 @@ server {
 {% if max_body %}
         client_max_body_size {{ max_body }};
 {% endif %}
+{% if custom_location %}
+        {{ custom_location | indent(8) }}
+{% endif %}
         proxy_pass {{ upstream }};
     }
+{% if custom_server %}
+
+    {{ custom_server | indent(4) }}
+{% endif %}
 }
 """
+
+
+def normalize_custom_config(text: str) -> str:
+    """Normalize CRLF to LF and trim outer blank lines while preserving inner indentation."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    start = 0
+    end = len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return "\n".join(lines[start:end])
 
 
 @dataclass
@@ -110,13 +133,17 @@ class ProxyHost:
     redirect_http: bool = True
     websockets: bool = True
     max_body: str = ""
+    custom_location: str = ""
+    custom_server: str = ""
     rev: str = field(default="", compare=False)  # new with every save, so no two saved files are the same
 
     @classmethod
     def from_form(cls, host: str, upstream: str, cert: str, access: str, redirect_http: bool = True,
-                  websockets: bool = True, max_body: str = "") -> ProxyHost:
+                  websockets: bool = True, max_body: str = "",
+                  custom_location: str = "", custom_server: str = "") -> ProxyHost:
         return cls(host.strip().lower().rstrip("."), upstream.strip(), cert.strip(), access.strip(),
-                   redirect_http, websockets, max_body.strip())
+                   redirect_http, websockets, max_body.strip(),
+                   normalize_custom_config(custom_location), normalize_custom_config(custom_server))
 
 
 @dataclass
@@ -206,6 +233,20 @@ def access_choices(settings: Settings) -> list[Access]:
     return choices
 
 
+def template_custom_support(settings: Settings) -> tuple[bool, bool]:
+    """Whether the active proxy host template references custom_location and custom_server."""
+    if not settings.proxy_template:
+        return True, True
+    try:
+        with open(settings.proxy_template, encoding="utf-8") as fh:
+            source = fh.read()
+        env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+        vars_ = jinja_meta.find_undeclared_variables(env.parse(source))
+    except Exception:  # noqa: BLE001 - let render() report unreadable/broken templates
+        return True, True
+    return "custom_location" in vars_, "custom_server" in vars_
+
+
 def validate(h: ProxyHost, settings: Settings) -> list[str]:
     errors = []
     if not HOST_RE.fullmatch(h.host):
@@ -220,11 +261,36 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         errors.append("Access: pick one of the listed choices.")
     if h.max_body and not BODY_RE.fullmatch(h.max_body):
         errors.append("Maximum body size: a number with an optional k, m or g, for example 20m.")
+    if h.custom_location or h.custom_server:
+        supports_loc, supports_srv = template_custom_support(settings)
+        for var_name, value, label, supported in (
+            ("custom_location", h.custom_location, "Custom location configuration", supports_loc),
+            ("custom_server", h.custom_server, "Custom server configuration", supports_srv),
+        ):
+            if not value:
+                continue
+            if len(value.encode("utf-8")) > MAX_CUSTOM_LEN:
+                errors.append(f"{label}: at most {MAX_CUSTOM_LEN} bytes.")
+            else:
+                errors.extend(_validate_nginx_structure(value, label=label))
+            if not supported:
+                errors.append(f"{label}: your PROXY_TEMPLATE does not include {{{{ {var_name} }}}}; "
+                              "add it to the template or leave this field empty.")
     return errors
 
 
+_MARKER_OMIT_EMPTY = {"rev", "custom_location", "custom_server"}
+
+
+def _encode_marker(payload: str) -> str:
+    """Encode marker JSON across one or more bounded comment lines (< nginx's 4096-byte limit)."""
+    chunks = [payload[i:i + _MARKER_CHUNK] for i in range(0, len(payload), _MARKER_CHUNK)] or [""]
+    lines = [MARKER + chunks[0], *(MARKER_CONT + chunk for chunk in chunks[1:])]
+    return "\n".join(lines)
+
+
 def render(h: ProxyHost, settings: Settings) -> str:
-    """The file for a host: the marker line with its settings, a note, the server blocks."""
+    """The file for a host: the marker line(s) with its settings, a note, the server blocks."""
     access = next((a for a in access_choices(settings) if a.key == h.access), None)
     context = {
         "host": h.host,
@@ -236,6 +302,8 @@ def render(h: ProxyHost, settings: Settings) -> str:
         "redirect_http": h.redirect_http,
         "websockets": h.websockets,
         "max_body": h.max_body,
+        "custom_location": h.custom_location,
+        "custom_server": h.custom_server,
     }
     env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     try:
@@ -247,23 +315,30 @@ def render(h: ProxyHost, settings: Settings) -> str:
         body = env.from_string(source).render(**context)
     except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
         raise ValueError(f"the proxy host template could not be rendered: {exc}") from exc
-    marker = MARKER + json.dumps({k: v for k, v in asdict(h).items() if k != "rev" or v}, sort_keys=True)
-    return f"{marker}\n{NOTE}\n{body.rstrip()}\n"
+    payload = json.dumps({k: v for k, v in asdict(h).items() if k not in _MARKER_OMIT_EMPTY or v}, sort_keys=True)
+    return f"{_encode_marker(payload)}\n{NOTE}\n{body.rstrip()}\n"
 
 
 def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
-    """The settings on a file's marker line; None for a file the UI did not write, a marker of the
+    """The settings on a file's marker line(s); None for a file the UI did not write, a marker of the
     wrong shape, or (with `name`) one that names another host than its file."""
-    first = text.split("\n", 1)[0]
-    if not first.startswith(MARKER):
+    lines = text.split("\n")
+    if not lines or not lines[0].startswith(MARKER):
         return None
+    parts = [lines[0][len(MARKER):]]
+    for line in lines[1:]:
+        if line.startswith(MARKER_CONT):
+            parts.append(line[len(MARKER_CONT):])
+        else:
+            break
     try:
-        data = json.loads(first[len(MARKER):])
+        data = json.loads("".join(parts))
         h = ProxyHost(**{f.name: data[f.name] for f in fields(ProxyHost) if f.name in data})
     except (ValueError, TypeError, AttributeError):
         return None
-    types_ok = all(isinstance(getattr(h, f), str) for f in ("host", "upstream", "cert", "access", "max_body", "rev")) \
-        and isinstance(h.redirect_http, bool) and isinstance(h.websockets, bool)
+    types_ok = all(isinstance(getattr(h, f), str) for f in (
+        "host", "upstream", "cert", "access", "max_body", "custom_location", "custom_server", "rev"
+    )) and isinstance(h.redirect_http, bool) and isinstance(h.websockets, bool)
     if not types_ok or (name is not None and h.host != name):
         return None
     return h
@@ -449,14 +524,11 @@ def normalize_manual_config(text: str) -> str:
     return normalized
 
 
-def validate_manual_config(text: str) -> list[str]:
-    """Quick structural check before writing and asking nginx -t to verify the full config."""
-    if not text.strip():
-        return ["Configuration cannot be empty."]
+def _validate_nginx_structure(text: str, *, label: str = "") -> list[str]:
+    """Quick structural check (NUL bytes, balanced braces and quotes) before asking nginx -t."""
+    prefix = f"{label}: " if label else ""
     if "\x00" in text:
-        return ["Configuration contains a NUL byte."]
-    if text.split("\n", 1)[0].startswith(MARKER):
-        return ["A hand-written configuration must not start with the openappsec-ui marker line."]
+        return [f"{label or 'Configuration'} contains a NUL byte."]
     errors: list[str] = []
     line = 1
     in_comment = False
@@ -519,7 +591,7 @@ def validate_manual_config(text: str) -> list[str]:
             at_token_start = True
         elif c == "}":
             if not brace_lines:
-                errors.append(f"Unmatched '}}' on line {line}.")
+                errors.append(f"{prefix}Unmatched '}}' on line {line}.")
                 break
             brace_lines.pop()
             at_token_start = True
@@ -529,10 +601,21 @@ def validate_manual_config(text: str) -> list[str]:
             at_token_start = False
         i += 1
     if quote is not None:
-        errors.append(f"Unclosed {quote} quote starting on line {quote_line}.")
+        errors.append(f"{prefix}Unclosed {quote} quote starting on line {quote_line}.")
     if brace_lines:
-        errors.append(f"Unclosed '{{' starting on line {brace_lines[-1]}.")
+        errors.append(f"{prefix}Unclosed '{{' starting on line {brace_lines[-1]}.")
     return errors
+
+
+def validate_manual_config(text: str) -> list[str]:
+    """Quick structural check before writing and asking nginx -t to verify the full config."""
+    if not text.strip():
+        return ["Configuration cannot be empty."]
+    if "\x00" in text:
+        return ["Configuration contains a NUL byte."]
+    if text.split("\n", 1)[0].startswith((MARKER, MARKER_CONT)):
+        return ["A hand-written configuration must not start with the openappsec-ui marker line."]
+    return _validate_nginx_structure(text)
 
 
 def file_version(text: str) -> str:

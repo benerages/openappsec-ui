@@ -39,6 +39,26 @@
     <label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>
     <label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>
   </fieldset>
+  <details class="advanced"{% if h.custom_location or h.custom_server %} open{% endif %}>
+    <summary>Advanced: custom nginx configuration</summary>
+    <div class="advanced-body">
+      <p class="muted">Optional raw nginx directives merged into this host's HTTPS server block. Tested with <code>nginx -t</code> before loading; invalid directives are rolled back automatically.</p>
+      {% if not supports_custom_location or not supports_custom_server %}
+      <div class="note warn">Your custom <code>PROXY_TEMPLATE</code> does not include
+        {% if not supports_custom_location and not supports_custom_server %}<code>{% raw %}{{ custom_location }}{% endraw %}</code> or <code>{% raw %}{{ custom_server }}{% endraw %}</code>{% elif not supports_custom_location %}<code>{% raw %}{{ custom_location }}{% endraw %}</code>{% else %}<code>{% raw %}{{ custom_server }}{% endraw %}</code>{% endif %}.
+        Add the variable(s) to your template to use these fields.</div>
+      {% endif %}
+      <label><span>Directives inside <code>location /</code> (optional)</span>
+        <textarea name="custom_location" class="conf-editor" rows="5" spellcheck="false"
+                  placeholder="proxy_read_timeout 300s;&#10;proxy_buffering off;">{% if h.custom_location %}{{ '\n' ~ h.custom_location }}{% endif %}</textarea>
+      </label>
+      <label><span>Directives or extra <code>location</code> blocks inside <code>server</code> (optional)</span>
+        <textarea name="custom_server" class="conf-editor" rows="6" spellcheck="false"
+                  placeholder="location /api/ {&#10;    allow 10.0.0.0/8;&#10;    deny all;&#10;    proxy_pass http://127.0.0.1:4000;&#10;}">{% if h.custom_server %}{{ '\n' ~ h.custom_server }}{% endif %}</textarea>
+      </label>
+      <p class="muted">Note: the <strong>Access</strong> rule above is placed inside <code>location /</code> only. Any extra <code>location</code> block added at <code>server</code> level does not inherit it and needs its own access directives (<code>allow</code>/<code>deny</code> or snippet <code>include</code>).</p>
+    </div>
+  </details>
   <div class="row">
     <button type="submit">{{ 'Save and reload nginx' if editing else 'Add and reload nginx' }}</button>
     <button type="button" class="quiet" hx-post="/proxy-hosts/preview" hx-include="#proxy-form" hx-target="#preview">Preview configuration</button>

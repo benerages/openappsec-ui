@@ -1030,3 +1030,77 @@ def test_manual_symlink_listed_as_read_only_and_write_refused(settings, tmp_path
     assert files.manual_entry("link.example.com.conf") is None
     with pytest.raises(OSError, match="symlink"):
         files._write(str(link), "server {}\n")
+
+
+def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
+    from openappsec_ui.proxy_hosts import MAX_CUSTOM_LEN, normalize_custom_config, template_custom_support
+
+    assert normalize_custom_config("\r\n  \r\nproxy_buffering off;\r\n    # note\r\n\r\n") == "proxy_buffering off;\n    # note"
+    assert normalize_custom_config("   \n\t\n") == ""
+
+    # Empty custom fields are omitted from marker JSON (backwards compatible)
+    plain = host()
+    plain_text = render(plain, settings)
+    assert "custom_location" not in plain_text.splitlines()[0]
+    assert "custom_server" not in plain_text.splitlines()[0]
+    parsed_plain = parse_host_file(plain_text, plain.host)
+    assert parsed_plain == plain and parsed_plain.custom_location == "" and parsed_plain.custom_server == ""
+
+    # Populated custom_location and custom_server render indented and round-trip via marker
+    loc_cfg = "proxy_read_timeout 300s;\nproxy_buffering off;"
+    srv_cfg = "location /api/ {\n    proxy_pass http://127.0.0.1:4000;\n}"
+    h = ProxyHost.from_form(
+        "app.example.com", "http://127.0.0.1:3000", "wild", "private",
+        custom_location="\r\n" + loc_cfg + "\r\n\r\n",
+        custom_server="\n" + srv_cfg + "\n",
+    )
+    assert validate(h, settings) == []
+    rendered = render(h, settings)
+    assert "        proxy_read_timeout 300s;\n        proxy_buffering off;\n        proxy_pass http://127.0.0.1:3000;" in rendered
+    assert "\n    location /api/ {\n        proxy_pass http://127.0.0.1:4000;\n    }\n}" in rendered
+    parsed = parse_host_file(rendered, "app.example.com")
+    assert parsed == h and parsed.custom_location == loc_cfg and parsed.custom_server == srv_cfg
+
+    # Structural validation prevents breaking out of location/server blocks or unclosed quotes/NUL/oversized
+    bad_brace = host(custom_location="proxy_buffering off;\n}\nlocation /evil {")
+    assert any("Unmatched '}'" in e for e in validate(bad_brace, settings))
+    bad_unclosed = host(custom_server="location /x {\n    return 200 ok;")
+    assert any("Unclosed '{'" in e for e in validate(bad_unclosed, settings))
+    bad_quote = host(custom_location='add_header X-Test "oops;')
+    assert any('Unclosed "' in e for e in validate(bad_quote, settings))
+    bad_nul = host(custom_server="return 200;\x00")
+    assert any("NUL byte" in e for e in validate(bad_nul, settings))
+    too_big = host(custom_server="a" * (MAX_CUSTOM_LEN + 1))
+    assert any(str(MAX_CUSTOM_LEN) in e for e in validate(too_big, settings))
+
+    # Custom PROXY_TEMPLATE detection
+    tpl_without = tmp_path / "plain.j2"
+    tpl_without.write_text("server {\n    server_name {{ host }};\n    location / { proxy_pass {{ upstream }}; }\n}\n")
+    s_without = replace(settings, proxy_template=str(tpl_without))
+    assert template_custom_support(s_without) == (False, False)
+    errs = validate(h, s_without)
+    assert any("custom_location" in e for e in errs) and any("custom_server" in e for e in errs)
+
+    tpl_with = tmp_path / "custom.j2"
+    tpl_with.write_text(
+        "server {\n    server_name {{ host }};\n    location / {\n"
+        "{% if custom_location %}\n        {{ custom_location | indent(8) }}\n{% endif %}\n"
+        "        proxy_pass {{ upstream }};\n    }\n"
+        "{% if custom_server %}\n    {{ custom_server | indent(4) }}\n{% endif %}\n}\n"
+    )
+    s_with = replace(settings, proxy_template=str(tpl_with))
+    assert template_custom_support(s_with) == (True, True)
+    assert validate(h, s_with) == []
+    custom_rendered = render(h, s_with)
+    assert "proxy_read_timeout 300s;" in custom_rendered and "location /api/ {" in custom_rendered
+
+    # Large custom config splits marker across bounded comment lines (< nginx's 4096-byte buffer) and round-trips
+    big_cfg = ("# note\n" * 800) + "proxy_buffering off;"
+    h_big = host(custom_location=big_cfg)
+    assert validate(h_big, settings) == []
+    big_rendered = render(h_big, settings)
+    assert all(len(line.encode("utf-8")) < 4096 for line in big_rendered.splitlines())
+    assert parse_host_file(big_rendered, h_big.host) == h_big
+
+    # Leading/trailing blank line trimming handles many blank lines in linear time
+    assert normalize_custom_config("\n" * 10000 + "proxy_buffering off;" + "\n" * 10000) == "proxy_buffering off;"
