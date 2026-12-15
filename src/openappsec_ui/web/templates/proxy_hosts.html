@@ -31,6 +31,12 @@
   container and that <code>nginx -t</code> passes there.</div>{% endif %}
 {% if invalid_pending %}<div class="note warn">An unfinished rollback record pointed to a directory that is no longer configured and was moved to <code>proxy-pending.invalid*.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
+{% for u in (nginx.updates if nginx else []) %}
+<div class="note warn" role="status" data-update="{{ u.version }}"><strong>nginx {{ u.version }} is available</strong>{% if u.branch %}, a newer {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch{% endif %}. You run {{ nginx.running }}.
+  <a href="{{ u.changes }}" rel="noreferrer" target="_blank">What changed</a>
+  <details><summary>Before you update</summary>open-appsec's nginx module works only with the nginx version it was built for; with another one nginx does not start.
+  Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container.</details></div>
+{% endfor %}
 {% if rows %}
 <p class="row"><label>Search <input type="search" data-filter="#host-table" placeholder="name, upstream, certificate" autocomplete="off"></label></p>
 <div class="table-wrap">
@@ -96,6 +102,10 @@
 <p class="muted">To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>PROXY_EXTRA_CONF_DIR</code>.</p>
 {% endif %}
 
+{% if nginx %}<p class="muted" id="nginx-version">Running: nginx {{ nginx.running }}.
+  {% if not nginx.comparable %}The UI does not check for updates of this build.
+  {% elif nginx.checked %}{% if not nginx.updates %}No newer version. {% endif %}Last checked {{ nginx.checked|epochtime }}{% if nginx.failed %}; nginx.org did not answer the latest check{% endif %}.
+  {% elif nginx.failed %}The UI could not reach nginx.org to check for a newer version.{% endif %}</p>{% endif %}
 <p class="muted">New sites log to <code>&lt;host&gt;.access.log</code>, so the dashboard counts their requests.
   Attacks on them are inspected by the default rule until you add a rule on the Hosts page.</p>
 {% endif %}

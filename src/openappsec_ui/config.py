@@ -43,6 +43,7 @@ class Settings:
     proxy_log_dir: str = "/var/log/nginx"
     proxy_access: str = ""
     proxy_template: str = ""
+    nginx_update_check: bool = True
     tz: str = "Europe/Zurich"
 
     @classmethod
@@ -94,5 +95,6 @@ class Settings:
             proxy_log_dir=_dir(get("PROXY_LOG_DIR", defaults.proxy_log_dir)),
             proxy_access=get("PROXY_ACCESS", ""),
             proxy_template=get("PROXY_TEMPLATE", ""),
+            nginx_update_check=get("NGINX_UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
             tz=get("TZ", defaults.tz),
         )

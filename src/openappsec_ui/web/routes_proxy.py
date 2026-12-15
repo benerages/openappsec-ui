@@ -138,7 +138,8 @@ async def _list(request: Request, status_code: int = 200, **extra) -> Response:
         "ui_files": {m.filename for m in manual if _manual_covers_ui(m, host)},
         "adoptable": await in_thread(_adoptable, files, settings, manual),
         "extra_dir": settings.proxy_extra_conf_dir, "unsettled": unsettled, "invalid_pending": invalid_pending,
-        "labels": {a.key: a.label for a in ctx["accesses"]}, **extra,
+        "labels": {a.key: a.label for a in ctx["accesses"]},
+        "nginx": await in_thread(request.app.state.nginx_updates.status, request.app.state.store), **extra,
     }, status_code=status_code)
 
 

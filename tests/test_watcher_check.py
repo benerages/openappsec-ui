@@ -18,6 +18,7 @@ WATCHER = Path(__file__).parent.parent / "contrib" / "nginx-reload-watcher.sh"
 NGINX = """#!/bin/sh
 echo "$@" >> {calls}
 case $1 in
+-v) echo "nginx version: nginx/1.30.9" >&2; exit 0 ;;
 -V) echo "configure arguments: --prefix=/x --conf-path={etc}/nginx.conf --user=nginx" >&2; exit 0 ;;
 -t) [ "${{2:-}}" = -c ] || exit 0
     top=${{3%/nginx.conf}}
@@ -64,7 +65,8 @@ class Nginx:
         return self.run(lambda reloader: reloader.check(self.files, changes, names))
 
     def live(self):
-        return {str(p.relative_to(self.etc)): p.read_text() for p in self.etc.rglob("*") if p.is_file()}
+        return {str(p.relative_to(self.etc)): p.read_text() for p in self.etc.rglob("*")
+                if p.is_file() and p.name != ".nginx-version"}
 
 
 @pytest.fixture
@@ -179,3 +181,10 @@ def test_an_older_watcher_is_recognised_and_nothing_is_written(nginx, tmp_path):
     change = FileChange(str(nginx.own), "n.conf", None, "x;\n")
     ok, output = nginx.run(lambda reloader: apply_changes(nginx.files, reloader, "n", [change]), script=old)
     assert ok is False and "older than this UI" in output and not (nginx.own / "n.conf").exists()
+
+
+def test_the_watcher_says_which_nginx_runs(nginx):
+    (nginx.own / ".nginx-version").write_text("nginx/1.0.0\n")  # from the container before this one
+    nginx.check(FileChange(str(nginx.own), "new.conf", None, "server { new; }\n"))
+    assert (nginx.own / ".nginx-version").read_text() == "nginx/1.30.9\n"
+    assert not (nginx.own / ".nginx-version.tmp").exists()

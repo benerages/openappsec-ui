@@ -239,6 +239,8 @@ server {
 
 **HTTPS upstreams:** nginx does not verify the certificate of an `https://` upstream unless told to, so the connection is encrypted, but the other side is not authenticated. If the way to the upstream is not trusted, set `proxy_ssl_verify on;` and `proxy_ssl_trusted_certificate` (and `proxy_ssl_name` if needed) in the `http` block or in your own template.
 
+**New nginx versions:** the page shows which nginx runs and says when nginx.org has a newer release of the same branch (1.30.x), or a newer stable (or, if you run mainline, mainline) branch. For this the UI reads nginx.org's public download page twice a day; it sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the page says that it could not check. `NGINX_UPDATE_CHECK=0` turns it off. Builds of a distribution, such as `nginx/1.24.0 (Ubuntu)`, are not compared, because they get fixes without a new number. The UI never updates nginx itself: open-appsec's module must be built for exactly the version you run, otherwise nginx does not start.
+
 **Who you trust with this:** nginx includes every `*.conf` file in the directory, so whoever can write there can configure nginx, for all sites and not only for the hosts listed in the UI, and can also answer in the watcher's place. Give only the UI write access, and turn the feature on only if you accept that a compromised UI could change nginx's configuration. The checks in the form protect against mistakes and against values that add directives, not against someone who can write files there.
 
 1. Create the directory on the host, writable for the UI (UID 10001):
@@ -368,6 +370,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |
 | `PROXY_ACCESS` | empty | Access choices as `Label=/path/to/snippet.conf; ...`. Empty: private networks only, or public. |
 | `PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
+| `NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when the nginx tab is set up; `0` turns it off. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and dashboard periods. |
 
 ### Users and passwords

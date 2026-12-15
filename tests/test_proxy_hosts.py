@@ -256,7 +256,7 @@ def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
     fake = bindir / "nginx"
     log = tmp_path / "calls"
     proc_dir, start, stop = fake_nginx_processes(tmp_path)
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n'
+    fake.write_text(f'#!/bin/sh\n[ "$1" != -v ] || exit 0\necho "$@" >> {log}\n'
                     + ('if [ "$1" = "-t" ]; then echo "nginx: test ok"; exit 0; fi\n' if test_ok else
                        'if [ "$1" = "-t" ]; then echo "nginx: [emerg] broken" >&2; exit 1; fi\n')
                     + f"{replace_workers(start, stop)}\nexit 0\n")
@@ -375,7 +375,7 @@ def test_watcher_does_not_follow_a_planted_symlink(settings, tmp_path):
     bindir.mkdir()
     fake = bindir / "nginx"
     proc_dir, start, stop = fake_nginx_processes(tmp_path)
-    fake.write_text(f'#!/bin/sh\necho ok\n[ "$1" = "-t" ] || {{ {replace_workers(start, stop)}; }}\nexit 0\n')
+    fake.write_text(f'#!/bin/sh\n[ "$1" != -v ] || exit 0\necho ok\n[ "$1" = "-t" ] || {{ {replace_workers(start, stop)}; }}\nexit 0\n')
     fake.chmod(0o755)
     victim = tmp_path / "victim"
     victim.write_text("secret")
@@ -403,7 +403,7 @@ def run_watcher(settings, tmp_path, nginx, names=(), timeout=10, reload=None):
     log = tmp_path / "calls"
     log.write_text("")
     fake = bindir / "nginx"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n{nginx}\n'
+    fake.write_text(f'#!/bin/sh\n[ "$1" != -v ] || exit 0\necho "$@" >> {log}\n{nginx}\n'
                     f'[ "$1" = "-t" ] || {{ {reload}; }}\nexit 0\n')
     fake.chmod(0o755)
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1",

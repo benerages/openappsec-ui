@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
@@ -56,6 +57,8 @@ def policy_status(store, now: datetime | None = None) -> dict[str, str]:
 def make_templates(tz: str) -> Jinja2Templates:
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
     templates.env.filters["agenttime"] = lambda value: fmt_agent_time(value, tz)
+    templates.env.filters["epochtime"] = lambda value: datetime.fromtimestamp(value, ZoneInfo(tz)).strftime(
+        "%d.%m.%Y %H:%M")
     templates.env.filters["short_path"] = short_path
     templates.env.filters["attack_types"] = attack_types
     return templates

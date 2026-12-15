@@ -37,6 +37,7 @@ taken="$dir/.reload-request.taken"
 nl='
 '
 result="$dir/.reload-result"
+version_file="$dir/.nginx-version"
 umask 022
 export LC_ALL=C  # lengths in bytes
 proc=${WATCH_PROC:-/proc}
@@ -300,11 +301,23 @@ clashes() {
     return 1
 }
 
+# Says which nginx this container has, for the UI's hint about newer versions.
+tell_version() {
+    [ -d "$dir" ] || return 0
+    told=yes
+    rm -f "$version_file" "$version_file.tmp"
+    (set -C; nginx -v 2>&1 | sed -n 's/^nginx version: //p' > "$version_file.tmp") 2>/dev/null &&
+        mv -fT "$version_file.tmp" "$version_file" ||
+        echo "nginx-reload-watcher: could not write $version_file" >&2
+}
+
 if [ ! -d "$dir" ]; then
     echo "nginx-reload-watcher: $dir is not a directory; waiting for it" >&2
 fi
 
+told=
 while :; do
+    [ -n "$told" ] || tell_version
     if [ -f "$request" ] && [ ! -L "$request" ]; then
         # taken away first, so that a newer request is never removed unread
         mv -fT "$request" "$taken" 2>/dev/null || { sleep "$interval"; continue; }

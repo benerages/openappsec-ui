@@ -19,6 +19,7 @@ from ..config import Settings
 from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
+from ..nginx_version import UpdateCheck
 from ..proxy_hosts import ProxyHostFiles, Reloader, settle
 from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
@@ -42,6 +43,7 @@ log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_SECONDS = 24 * 3600
 SETTLE_INTERVAL_SECONDS = 60
+UPDATE_INTERVAL_SECONDS = 60
 
 
 def users_path(settings: Settings) -> str:
@@ -95,6 +97,17 @@ async def _settle_loop(app: FastAPI) -> None:
         await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
 
 
+async def _update_loop(check: UpdateCheck, store: Store) -> None:
+    """Ask nginx.org for new releases when it is time, see UpdateCheck.due."""
+    while True:
+        try:
+            if await asyncio.to_thread(check.due, store):
+                await check.fetch(store)
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            log.exception("checking for a newer nginx failed")
+        await asyncio.sleep(UPDATE_INTERVAL_SECONDS)
+
+
 def create_app(settings: Settings | None = None, *, start_background: bool = True) -> FastAPI:
     settings = settings or Settings.from_env(os.environ)
 
@@ -112,6 +125,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
             if app.state.proxy_files is not None:
                 tasks.append(asyncio.create_task(_settle_loop(app)))
+            if app.state.nginx_updates.enabled:
+                tasks.append(asyncio.create_task(_update_loop(app.state.nginx_updates, store)))
         try:
             yield
         finally:
@@ -137,6 +152,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.crowdsec = CrowdSecClient(settings)
     app.state.proxy_files = ProxyHostFiles(settings) if settings.proxy_conf_dir else None
     app.state.reloader = Reloader(settings.proxy_conf_dir) if settings.proxy_conf_dir else None
+    app.state.nginx_updates = UpdateCheck(settings)
     app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
