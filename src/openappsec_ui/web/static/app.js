@@ -37,3 +37,46 @@ document.addEventListener("input", function (event) {
     preview.innerHTML = '<p class="note">The inputs changed. Click "Preview change" again to see the new diff.</p>';
   }
 });
+
+// New exception: the suggested effect follows the Parameter and Value checkboxes (Skip with
+// either, Allow without) until the user picks an effect themselves.
+document.addEventListener("change", function (event) {
+  var target = event.target;
+  var form = target.closest && target.closest("#exception-form");
+  var effect = form && form.querySelector("fieldset.effect[data-auto]");
+  if (!effect) {
+    return;
+  }
+  if (target.name === "action") {
+    stopAuto(effect);
+    return;
+  }
+  if (target.name === "fields" && (target.value === "paramName" || target.value === "paramValue")) {
+    var named = form.querySelector('input[name="fields"][value="paramName"]:checked, input[name="fields"][value="paramValue"]:checked');
+    var choice = effect.querySelector('input[name="action"][value="' + (named ? "skip" : "accept") + '"]');
+    if (choice) {
+      choice.checked = true;
+    }
+  }
+});
+
+// Picking an effect, also the one already selected, ends the automatic suggestion; the hidden
+// "auto" field tells the server, so a rejected save keeps the user's choice.
+function stopAuto(effect) {
+  effect.removeAttribute("data-auto");
+  var auto = effect.querySelector('input[name="auto"]');
+  if (auto) {
+    auto.value = "0";
+  }
+}
+
+document.addEventListener("click", function (event) {
+  var target = event.target;
+  if (target.name !== "action" || !target.closest) {
+    return;
+  }
+  var effect = target.closest("#exception-form fieldset.effect");
+  if (effect) {
+    stopAuto(effect);
+  }
+});

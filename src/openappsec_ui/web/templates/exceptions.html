@@ -26,7 +26,7 @@
     <td><code>{{ e.name }}</code></td>
     <td>{% for h in e.hosts %}{{ 'Default rule' if h == 'Any' else h }}{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">not attached to a rule</span>{% endfor %}</td>
     <td>{% for key, values in e.conditions.items() %}<div>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endfor %}</td>
-    <td>{{ labels.get(e.action, e.action) }}</td>
+    <td>{{ labels.get(e.action, e.action) }}{% if e.name in broad %}<div class="warn-text" title="An Allow exception with a parameter or value condition lets the whole request through, also an attack in another parameter. Edit it and choose Skip inspection to leave only that parameter uninspected.">lets the whole request through</div>{% endif %}</td>
     <td>{{ e.comment }}</td>
     <td class="row">
       <a class="button quiet" href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>

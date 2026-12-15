@@ -1,10 +1,13 @@
 import hashlib
+from datetime import UTC, datetime, timedelta
+from html import unescape as html_unescape
 import re
 
 import pytest
 
 from conftest import csrf_post
 from openappsec_ui.events import Event
+from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.web.routes_exceptions import safe_back
 
 
@@ -20,7 +23,8 @@ def add_event(client, **kw):
                 matched_sample="1' or 1=1--", raw="{}")
     base.update(kw)
     store = client.app.state.store
-    store.insert_event("ts-" + base["path"], "h-" + base["path"] + base["host"], Event(**base))
+    store.insert_event("ts-" + base["path"],
+                       "h-" + base["path"] + base["host"] + base["event_time"] + base["source_ip"], Event(**base))
     return max(e.id for e in store.query_events(_all(), per_page=500)[0])
 
 
@@ -44,8 +48,9 @@ def test_form_prefilled(client, policy):
     for key in ("paramValue", "sourceIp"):
         assert "checked" not in checkbox(html, key)
     assert "/search.php" in html and "1&#39; or 1=1--" in html and "192.0.2.7" in html
-    assert 'name="action" value="accept" checked' in html
-    assert 'name="action" value="suppressLog"' in html
+    assert 'name="action" value="skip" checked' in html
+    for action in ("accept", "suppressLog", "drop"):
+        assert f'name="action" value="{action}"' in html
     assert f'name="sha256" value="{sha(policy)}"' in html
 
 
@@ -138,7 +143,7 @@ def test_create_requires_field(client, policy):
 
 def test_create_rejects_unoffered_action(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "drop", "comment": "",
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "block-all", "comment": "",
                                           "sha256": sha(policy)})
     assert r.status_code == 400
 
@@ -340,7 +345,7 @@ def test_edit_keeps_handwritten_action(client, policy):
     r = csrf_post(client, "/exceptions/edit", data)
     assert r.status_code == 303
     assert "      - 198.51.100.7\n" in policy.read_text()
-    data.update(action="drop", sha256=sha(policy))
+    data.update(action="block-all", sha256=sha(policy))
     assert csrf_post(client, "/exceptions/edit", data).status_code == 400
 
 
@@ -441,7 +446,9 @@ def test_events_fold_long_paths(client, policy):
     long_path = "/api/containers/" + "0123456789abcdef" * 4 + "/logs/stream"
     add_event(client, path=long_path)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert '<details class="clip">' in html and long_path in html
+    assert f'title="{long_path}' in html and "<code>/api/containers/…/logs/stream</code>" in html
+    listed = client.get("/events?from=2026-12-01&to=2026-12-31&view=list").text
+    assert '<details class="clip">' in listed and long_path in listed
 
 
 def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch):
@@ -474,7 +481,7 @@ def test_marker_and_warning_name_action_and_scope(client, policy):
     text = policy.read_text().replace(f"    action: accept\n", "    action: suppressLog\n", 1)
     policy.write_text(text)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert "Exception (stop logging only)" in html
+    assert "✓ Stop logging only" in html
     assert "whether the request is blocked does not change" in html
     assert "still blocked" not in html
     form = client.get(f"/exceptions/new?event={eid}").text
@@ -528,3 +535,429 @@ def test_events_page_says_when_policy_could_not_be_read(client, policy):
     policy.write_text("rules: [unclosed\n")
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "were not checked against its exceptions" in html
+
+
+def test_new_form_defaults_allow_without_parameter(client, policy):
+    eid = add_event(client, matched_parameter="", matched_sample="")
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert 'name="action" value="accept" checked' in html
+    assert 'value="skip" checked' not in html
+
+
+def test_new_form_explains_actions(client, policy):
+    eid = add_event(client)
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert "the checked parameter is not inspected, the rest of the request still is" in html
+    assert "the whole request passes, even an attack in another parameter" in html
+    assert "matching requests are always blocked, also harmless ones" in html
+
+
+def test_create_skip_exception_writes_action_skip(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
+                                          "comment": "", "sha256": sha(policy)})
+    assert r.status_code == 303
+    assert "    action: skip\n" in policy.read_text()
+
+
+def test_edit_offers_four_actions(client, policy):
+    name = created(client, policy)
+    html = client.get(f"/exceptions/edit?name={name}").text
+    for action in ("skip", "accept", "suppressLog", "drop"):
+        assert f'name="action" value="{action}"' in html
+    assert "(set in the policy file)" not in html
+
+
+def test_list_and_edit_warn_on_allow_with_parameter(client, policy):
+    eid = add_event(client)
+    name = _save(client, eid)  # accept with url + paramName
+    assert "lets the whole request through" in client.get("/exceptions").text
+    assert "lets the whole request through" in client.get(f"/exceptions/edit?name={name}").text
+    eid2 = add_event(client, path="/other")
+    r = csrf_post(client, "/exceptions", {"event": eid2, "fields": ["url", "paramName"], "action": "skip",
+                                          "comment": "", "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/exceptions").text
+    assert html.count('class="warn-text"') == 1
+
+
+def test_marker_effect_for_skip_parameter(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
+                                          "comment": "", "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "the matching parameter is not inspected; the rest of the request still is" in html
+
+
+# --- only without exception (v0.5) ------------------------------------------------------------
+def test_open_filter_hides_covered_groups(client, policy):
+    eid = add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    _save(client, eid)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1 and "/other" in html and "has-exception" not in html
+    assert '<input type="checkbox" name="open" value="1" checked>' in html
+    assert "1 group · 1 event" in html
+    assert client.get("/events?from=2026-12-01&to=2026-12-31").text.count('<div class="grp') == 2
+
+
+def test_open_filter_paginates_remaining(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, event_time="2026-12-14T08:15:00.000")
+    add_event(client, path="/b", event_time="2026-12-14T08:14:00.000")
+    add_event(client, path="/c", event_time="2026-12-14T08:13:00.000")
+    _save(client, eid)
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    first = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert first.count('<div class="grp') == 1 and "/b" in first
+    nxt = html_unescape(re.search(r'href="([^"]*page=2[^"]*)"', first).group(1))
+    assert "open=1" in nxt
+    second = client.get(nxt).text
+    assert second.count('<div class="grp') == 1 and "/c" in second
+    assert 'page=3' not in second
+
+
+def test_open_filter_budget_exhausted_keeps_groups_and_warns(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    _save(client, eid)
+    monkeypatch.setattr(routes_events, "OPEN_BUDGET_SECONDS", 0)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 2
+    assert "Not every event on this page was checked" in html
+
+
+def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert "Only the newest 1 groups were checked for exceptions" in html
+    assert html.count('<div class="grp') == 2  # the unchecked group stays visible
+
+
+def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, path="/old1", event_time="2026-12-07T10:00:00.000")
+    add_event(client, path="/old2", event_time="2026-12-08T10:00:00.000")
+    add_event(client, path="/new", event_time="2026-12-13T12:00:00.000")
+    add_event(client, path="/b", host="shop.example.com", http_host="shop.example.com",
+              event_time="2026-12-13T11:59:00.000")
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 3)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    # the three newest groups were checked and come first, by host; the fourth follows unchecked
+    assert html.index("/new</code>") < html.index("/old2</code>") < html.index("/b</code>") < html.index("/old1</code>")
+
+
+def test_view_switch_keeps_open_filter(client, policy):
+    add_event(client)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&open=1").text
+    grouped = html_unescape(re.search(r'<a href="([^"]*)"[^>]*>Grouped</a>', html).group(1))
+    assert "open=1" in grouped
+
+
+def test_open_filter_says_when_policy_unreadable(client, policy):
+    add_event(client)
+    policy.write_text("policies: [unclosed\n")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert "the filter “Only without exception” was not applied" in html
+
+
+def test_grouped_row_names_site_when_rule_differs(client, policy):
+    add_event(client, host="Any", http_host="blog.example.org")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "Default rule (Any)" in html and '<span class="site">blog.example.org</span>' in html
+
+
+def test_new_form_defaults_skip_for_value_only(client, policy):
+    eid = add_event(client)
+    from openappsec_ui.exception_builder import default_action
+    event = client.app.state.store.get_event(eid)
+    assert default_action(event, {"url", "paramValue"}) == "skip"
+
+
+def test_edit_skip_text_names_the_exception_parameter(client, policy):
+    name = created(client, policy)
+    html = client.get(f"/exceptions/edit?name={name}").text
+    assert "the parameter named in the exception is not inspected" in html
+    assert "the checked parameter" not in html
+
+
+def test_open_filter_clamps_page_after_groups_shrink(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, path="/a", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/b", event_time="2026-12-14T08:12:00.000")
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1&page=5").text
+    assert html.count('<div class="grp') == 1 and "/b</code>" in html and "page 2 of 2" in html
+
+
+def test_group_without_path_still_links(client, policy):
+    add_event(client, path="")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert re.search(r'<a class="path" href="/events\?view=list[^"]*"[^>]*><span class="muted">\(no path\)</span></a>', html)
+
+
+def test_host_filter_overrides_empty_asset(client, policy):
+    add_event(client)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&asset=&host=app.example.com").text
+    assert html.count('<tr class="event') == 1
+    assert "Only path" not in html
+
+
+def test_narrowed_banner_names_only_set_filters(client, policy):
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&asset=").text
+    assert "rule (none)" in html and "path <code>any</code>" not in html
+
+
+def test_list_filter_form_keeps_open(client, policy):
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&open=1").text
+    assert '<input type="hidden" name="open" value="1">' in html
+
+
+def test_edit_unoffered_action_keeps_its_own_radio(client, policy):
+    handwritten(policy)
+    policy.write_text(policy.read_text().replace("    action: skip\n", "    action: block-it\n", 1))
+    html = client.get("/exceptions/edit?name=allow-office").text
+    assert 'value="block-it" checked' in html and "block-it (set in the policy file)" in html
+
+
+# --- CodeRabbit round 1 -------------------------------------------------------------------------
+def test_narrowed_banner_keeps_code_markup(client, policy):
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&path=%2Fsearch&param=id").text
+    assert "Only path <code>/search</code>, parameter <code>id</code>." in html
+    escaped = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&path=%3Cb%3E").text
+    assert "path <code>&lt;b&gt;</code>" in escaped
+
+
+def test_rejected_save_keeps_automatic_effect(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "action": "accept", "auto": "1", "sha256": sha(policy)})
+    assert r.status_code == 400 and 'data-auto="1"' in r.text
+    r = csrf_post(client, "/exceptions", {"event": eid, "action": "accept", "auto": "0", "sha256": sha(policy)})
+    assert r.status_code == 400 and 'data-auto="1"' not in r.text
+
+
+def test_open_filter_keeps_group_with_an_uncovered_older_event(client, policy):
+    add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
+    eid = add_event(client, path="/search.php", source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000",
+                    ref_id="r-2")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "sourceIp"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 0
+
+
+def test_default_rule_scope_is_described_correctly(client, policy):
+    eid = add_event(client, host="blog.example.org", http_host="blog.example.org")
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert "applies to every host, also to hosts with their own rule" in html
+    assert "all hosts without their own rule" not in html
+    r = csrf_post(client, "/exceptions/preview", {"event": eid, "fields": ["url"], "action": "accept"})
+    assert "This exception applies to every host" in r.text
+    r = csrf_post(client, "/exceptions/preview", {"event": eid, "fields": ["hostName", "url"], "action": "accept"})
+    assert "This exception applies to every host" not in r.text
+
+
+def test_drop_that_would_block_the_ui_is_refused(client, policy):
+    eid = add_event(client, host="blog.example.org", http_host="blog.example.org")
+    before = policy.read_text()
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "drop", "sha256": sha(policy)})
+    assert r.status_code == 400 and "would also block this UI" in r.text
+    assert policy.read_text() == before
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url"], "action": "drop",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303
+    dropped = re.search(r"- name: (ui-\S+)", policy.read_text()).group(1)
+    # editing that one so it no longer names a host is refused as well
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, dropped, action="drop", cond_hostName=""))
+    assert r.status_code == 400 and "would also block this UI" in r.text
+    names = set(re.findall(r"- name: (ui-\S+)", policy.read_text()))
+    created(client, policy)  # app.example.com rule: does not cover the UI
+    (name,) = set(re.findall(r"- name: (ui-\S+)", policy.read_text())) - names
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, name, action="drop"))
+    assert r.status_code == 303
+
+
+
+# --- CodeRabbit round 2 -------------------------------------------------------------------------
+def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303  # covers both groups
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1 and "/old</code>" in html  # not checked, so not hidden
+    assert "1 group · 1 event" in html and "page=2" not in html
+
+
+def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
+    eid = add_event(client, source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303  # covers both variants
+    assert client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text.count('<div class="grp') == 0
+    monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1
+    assert "are shown without that check" in html
+
+
+
+def test_open_filter_unchecked_groups_survive_new_events(client, policy, monkeypatch):
+    """An event that arrives between the scan and the fetch of the unchecked groups must not swap
+    an unchecked group for a scanned one."""
+    from openappsec_ui.db import Store
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    real_variants = Store.group_variants
+
+    def variants_then_ingest(self, *args, **kwargs):
+        result = real_variants(self, *args, **kwargs)
+        add_event(client, path="/old", event_time="2026-12-14T08:20:00.000")  # /old is now the newest
+        return result
+
+    monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert html.count('<div class="grp') == 1 and "/old</code>" in html and "/new</code>" not in html
+
+
+def test_create_checks_the_version_it_writes(client, policy, monkeypatch):
+    """The checks must read the version that is written, not one changed in between."""
+    from dataclasses import replace as dc_replace
+
+    from openappsec_ui.policy import PolicyFile
+
+    eid = add_event(client)
+    before = policy.read_text()
+    real_read = PolicyFile.read
+    monkeypatch.setattr(PolicyFile, "read", lambda self: dc_replace(real_read(self), sha256="0" * 64))
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 409
+    assert policy.read_text() == before
+
+
+def test_edit_checks_the_version_it_writes(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_exceptions
+
+    name = created(client, policy)
+    before = policy.read_text()
+    real_existing = routes_exceptions._existing
+    monkeypatch.setattr(routes_exceptions, "_existing",
+                        lambda request, n: (real_existing(request, n)[0], "0" * 64))
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, name, action="skip"))
+    assert r.status_code == 409
+    assert policy.read_text() == before
+
+
+def test_open_filter_says_when_the_agent_has_not_loaded_the_policy(client, policy):
+    """The filter judges by the policy file; until the agent loads it, a hidden group may still be blocked."""
+    add_event(client)
+    store = client.app.state.store
+    store.set_state("policy_loaded_at", "2026-12-14T08:00:00.000")
+    assert "not loaded the newest policy yet" not in client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    store.set_state("policy_written_at", "2026-12-14T09:00:00.000")
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert "not loaded the newest policy yet" in html
+    assert "not loaded the newest policy yet" not in client.get("/events?from=2026-12-01&to=2026-12-31").text
+
+
+def test_open_filter_policy_note_follows_the_agent(client, policy):
+    """While the agent is loading, the note asks for updates and disappears once it has loaded."""
+    store = client.app.state.store
+    store.set_state("policy_loaded_at", "2026-12-14T08:00:00.000")
+    store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC)))
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert 'id="open-policy-note"' in html and 'hx-get="/_status/open-note"' in html
+    assert "not loaded the newest policy yet" in client.get("/_status/open-note").text
+    store.set_state("policy_loaded_at", to_agent_ts(datetime.now(UTC) + timedelta(seconds=1)))
+    fragment = client.get("/_status/open-note").text
+    assert "not loaded the newest policy yet" not in fragment and 'id="open-policy-note"' in fragment
+    assert "hx-get" not in fragment
+
+
+def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, monkeypatch):
+    """A new group arriving between the scan and the fetch must not push an unchecked group off the last page."""
+    from openappsec_ui.db import Store
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303  # covers /new only
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(routes_events, "PER_PAGE", 1)
+    real_variants = Store.group_variants
+
+    def variants_then_ingest(self, *args, **kwargs):
+        result = real_variants(self, *args, **kwargs)
+        add_event(client, path="/newer", event_time="2026-12-14T08:20:00.000")  # a new group
+        return result
+
+    monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
+    html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
+    assert "/newer</code>" in html and "page=2" in html  # /old is on the next page
+
+
+def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy):
+    """The header may still turn to "loaded" after the note saw "unconfirmed"; the note must follow."""
+    store = client.app.state.store
+    store.set_state("policy_loaded_at", "2026-12-14T08:00:00.000")
+    store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC) - timedelta(minutes=10)))
+    fragment = client.get("/_status/open-note").text
+    assert "not loaded the newest policy yet" in fragment and 'hx-get="/_status/open-note"' in fragment
+
+
+def test_open_filter_host_totals_skip_events_of_hidden_groups(client, policy, monkeypatch):
+    """An event added to a hidden (checked and covered) group during matching must not count
+    towards the host's unchecked groups."""
+    from openappsec_ui.db import Store
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303  # covers /new only
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    real_variants = Store.group_variants
+
+    def variants_then_ingest(self, *args, **kwargs):
+        result = real_variants(self, *args, **kwargs)
+        add_event(client, path="/new", event_time="2026-12-14T08:14:00.000")  # into the hidden group
+        return result
+
+    monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
+    html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
+    assert "/old</code>" in html and "/new</code>" not in html
+    assert "1 group · 1 event" in html

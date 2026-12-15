@@ -46,6 +46,36 @@ blocked (`403`, event `securityAction: Prevent`). The event reports
 With `url: /search` the request is still blocked (`403`), and the agent writes
 no event for it.
 
+## `action: skip`, `drop`, and `accept` with a parameter
+
+A second run used three requests to `/search`: `A` with the attack in `id`, `B` with a
+harmless `id=1` and the attack in `q`, and `C` without an attack (`q=hello`).
+
+| Exception | A | B | C | Events |
+|---|---|---|---|---|
+| none | 403 | 403 | 200 | `Prevent` for `id` and `q` |
+| `skip`, `paramName: id` | 200 | 403 | 200 | A: `Detect` / `waapOverride: Ignore`; B: `Prevent` for `q` |
+| `skip`, `paramName: id` + `paramValue: .*` | 200 | 403 | 200 | same as above |
+| `accept`, `paramName: id` | 200 | **200** | 200 | `Detect` / `Accept` for `id` and `q` |
+| `skip`, `url: /search` | 200 | 200 | 200 | `Detect` / `Ignore` |
+| `drop`, `url: /search` | 403 | 403 | **403** | `Prevent` / `Drop` |
+| `accept`, `sourceIdentifier: <client address>` | 200 | 200 | 200 | `Detect` / `Accept` |
+| `accept`, `url: [/nope, /search]` | 200 | 200 | 200 | `Detect` / `Accept` |
+| `accept`, `url: /nope` | 403 | 403 | 200 | `Prevent` |
+
+- `skip` with a parameter condition leaves only that parameter uninspected; an attack in
+  another parameter is still blocked. Without a parameter condition it skips the whole request.
+- `accept` with a parameter condition lets the whole request through as soon as a parameter
+  of that name is present, including an attack in another parameter.
+- `drop` blocks every matching request, harmless ones too.
+- Several values of one key match if any value matches ("in list"). The local policy has no
+  negated conditions ("not equals", "not in list") and no "key exists"; in the agent source
+  (`exceptions_section.cc`) an exception becomes `equals` conditions joined by `or` (values of
+  one key) and `and` (keys). A parameter that only has to be present can be written as
+  `paramName` plus `paramValue: .*`.
+- Without its own source identifier settings, `sourceIdentifier` is the client address, the
+  same as `sourceIp`.
+
 ## Conclusions for the UI
 
 - `hostName`, `url`, `paramName` and `paramValue` are matched as a regular
@@ -65,6 +95,9 @@ no event for it.
   preselects it).
 - `suppressLog` does not unblock a request; it only stops the logging. The UI
   labels it "Stop logging only".
+- The UI offers all four actions. With the event's parameter checked it suggests `skip`,
+  otherwise `accept`, and it marks `accept` exceptions with a parameter or value condition
+  as letting the whole request through.
 - The first requests after the agent starts may pass while the WAF warms up.
 
 ## Policy reload

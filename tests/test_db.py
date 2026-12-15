@@ -201,3 +201,132 @@ def test_last_agent_line_and_count_since(store):
     agent(store, 2, "2026-12-13T12:00:00.000", kind="text", name="")
     assert store.last_agent_line().log_time == "2026-12-13T12:00:00.000"
     assert store.count_agent_lines_since(datetime(2026, 12, 13, 11, tzinfo=UTC)) == 1
+
+
+def test_groups_ordered_by_host_activity(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", host="a.example.com", path="/a1"),
+         gev("2026-12-13T12:00:00.000", host="a.example.com", path="/a2"),
+         gev("2026-12-13T11:00:00.000", host="b.example.com", path="/b1"),
+         gev("2026-12-13T13:00:00.000", host="b.example.com", path="/b2"),
+         gev("2026-12-13T09:00:00.000", host="b.example.com", path="/b3"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None))
+    assert total == 5
+    assert [g.path for g in groups] == ["/b2", "/b1", "/b3", "/a2", "/a1"]
+
+
+def test_host_totals_counts_groups_and_events_under_filter(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", host="a.example.com"),
+         gev("2026-12-13T11:00:00.000", host="a.example.com"),
+         gev("2026-12-13T12:00:00.000", host="a.example.com", path="/other"),
+         gev("2026-12-13T12:00:00.000", host="b.example.com", action="Prevent"),
+         gev("2026-12-13T12:00:00.000", host="b.example.com", path="/x", action="Detect"))
+    assert store.host_totals(EventFilter(since=None, until=None)) == {
+        "a.example.com": (2, 3), "b.example.com": (2, 2)}
+    assert store.host_totals(EventFilter(since=None, until=None, action="Prevent")) == {"b.example.com": (1, 1)}
+
+
+def test_groups_recent_order_ignores_hosts(store):
+    fill(store,
+         gev("2026-12-07T10:00:00.000", host="a.example.com", path="/old1"),
+         gev("2026-12-08T10:00:00.000", host="a.example.com", path="/old2"),
+         gev("2026-12-13T12:00:00.000", host="a.example.com", path="/new"),
+         gev("2026-12-13T11:59:00.000", host="b.example.com", path="/b"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None), 1, 3, order="recent")
+    assert total == 4 and [g.path for g in groups] == ["/new", "/b", "/old2"]
+
+
+def test_group_variants_newest_first_with_count(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", ip="192.0.2.1"),
+         gev("2026-12-13T11:00:00.000", ip="192.0.2.2"),
+         gev("2026-12-13T12:00:00.000", ip="192.0.2.1"),
+         gev("2026-12-13T09:00:00.000", path="/other"))
+    key = ("a.example.com", "/search", "SQL Injection", "id")
+    variants = store.group_variants(EventFilter(since=None, until=None), limit=5, keys=[key, ("x", "/", "", "")])
+    ids, count = variants[key]
+    assert count == 2 and len(ids) == 2
+    events = store.get_events(ids)
+    assert [events[i].source_ip for i in ids] == ["192.0.2.1", "192.0.2.2"]
+    assert events[ids[0]].event_time == "2026-12-13T12:00:00.000"
+    ids, count = store.group_variants(EventFilter(since=None, until=None), limit=1, keys=[key])[key]
+    assert count == 2 and len(ids) == 1
+
+
+def test_group_variants_only_for_given_groups(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", ip="192.0.2.1"),
+         gev("2026-12-13T11:00:00.000", ip="192.0.2.2"),
+         gev("2026-12-13T09:00:00.000", path="/other"))
+    key = ("a.example.com", "/search", "SQL Injection", "id")
+    variants = store.group_variants(EventFilter(since=None, until=None), limit=1, keys=[key])
+    assert list(variants) == [key] and variants[key][1] == 2 and len(variants[key][0]) == 1
+
+
+def test_groups_offset(store):
+    fill(store, gev("2026-12-13T10:00:00.000", path="/a"), gev("2026-12-13T11:00:00.000", path="/b"),
+         gev("2026-12-13T12:00:00.000", path="/c"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None), per_page=5, order="recent", offset=1)
+    assert total == 3 and [g.path for g in groups] == ["/b", "/a"]
+
+
+def _plans(store, monkeypatch, call):
+    """The query plans of the statements `call` runs."""
+    statements = []
+    real_q = store._q
+
+    def record(sql, params=()):
+        statements.append((sql, params))
+        return real_q(sql, params)
+
+    monkeypatch.setattr(store, "_q", record)
+    call()
+    monkeypatch.undo()
+    return [" ".join(r[3] for r in store._q("EXPLAIN QUERY PLAN " + sql, params)) for sql, params in statements]
+
+
+def test_group_variants_looks_groups_up_by_their_key(store, monkeypatch):
+    """Without an index on the whole group key, each group scans its host's events: thousands of
+    groups on one host took seconds while holding the store lock."""
+    fill(store, gev("2026-12-13T10:00:00.000"))
+    key = ("a.example.com", "/search", "SQL Injection", "id")
+    plans = _plans(store, monkeypatch,
+                   lambda: store.group_variants(EventFilter(since=None, until=None), limit=5, keys=[key]))
+    assert any("events_group" in p for p in plans), plans
+
+
+def test_groups_exclude(store):
+    fill(store, gev("2026-12-13T10:00:00.000", path="/a"), gev("2026-12-13T11:00:00.000", path="/b"),
+         gev("2026-12-13T12:00:00.000", path="/c"))
+    groups, total = store.query_groups(EventFilter(since=None, until=None), per_page=5, order="recent",
+                                       exclude=[("a.example.com", "/b", "SQL Injection", "id")])
+    assert total == 2 and [g.path for g in groups] == ["/c", "/a"]
+
+
+def test_excluded_groups_are_looked_up_by_key(store):
+    """Comparing every group with every excluded key took seconds for 2,000 keys."""
+    fill(store, gev("2026-12-13T10:00:00.000", path="/a"), gev("2026-12-13T11:00:00.000", path="/b"))
+    statements = []
+    store._db.set_trace_callback(statements.append)
+    store.query_groups(EventFilter(since=None, until=None), per_page=5, order="recent",
+                       exclude=[("a.example.com", "/b", "SQL Injection", "id")])
+    store._db.set_trace_callback(None)
+    selects = [s for s in statements if s.lstrip().upper().startswith(("WITH", "SELECT"))]
+    plans = [" ".join(r[3] for r in store._db.execute("EXPLAIN QUERY PLAN " + s)) for s in selects]
+    assert len(plans) == 2 and all("SEARCH x USING PRIMARY KEY" in p for p in plans), plans
+    assert all("temp.excluded_groups x" in s for s in selects)
+
+
+def test_host_totals_exclude(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", host="a.example.com"),
+         gev("2026-12-13T11:00:00.000", host="a.example.com"),
+         gev("2026-12-13T12:00:00.000", host="a.example.com", path="/other"),
+         gev("2026-12-13T12:00:00.000", host="b.example.com", path="/x"))
+    f = EventFilter(since=None, until=None)
+    groups, _n = store.query_groups(f)
+    main = next(g for g in groups if g.host == "a.example.com" and g.path != "/other")
+    excluded = [(main.host, main.path, main.incident_type, main.matched_parameter)]
+    assert store.host_totals(f, exclude=excluded) == {"a.example.com": (1, 1), "b.example.com": (1, 1)}
+    assert store.host_totals(f) == {"a.example.com": (2, 3), "b.example.com": (1, 1)}

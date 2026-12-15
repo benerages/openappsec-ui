@@ -5,7 +5,7 @@
 {% if text|length > limit %}<details class="clip"><summary title="Click to show or hide the whole path"><code class="short">{{ text[:limit] }}…</code><code class="full">{{ text }}</code></summary></details>{% else %}<code>{{ text }}</code>{% endif %}
 {%- endmacro %}
 {% macro exceptions_badge(names) -%}
-{% if names %}<span class="covered">{% for x in names %}<a href="/exceptions/edit?name={{ x.name|urlencode }}" title="Matched by the exception {{ x.name }} in the saved policy: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.">Exception{{ ' ' ~ loop.index if names|length > 1 }}{% if x.action != 'accept' %} ({{ x.label|lower }}){% endif %}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+{% if names %}<span class="covered">{% for x in names %}<a href="/exceptions/edit?name={{ x.name|urlencode }}" title="Matched by the exception {{ x.name }} in the saved policy: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.">✓ {{ x.label }}</a>{% if not loop.last %} {% endif %}{% endfor %}</span>{% endif %}
 {%- endmacro %}
 <h1>Events</h1>
 
@@ -17,6 +17,7 @@
   {% if exact.param is not none %}<input type="hidden" name="param" value="{{ exact.param }}">{% endif %}
   {% if exact.itype is not none %}<input type="hidden" name="itype" value="{{ exact.itype }}">{% endif %}
   {% if exact.asset is not none %}<input type="hidden" name="asset" value="{{ exact.asset }}">{% endif %}
+  {% if view == 'list' and filters.open %}<input type="hidden" name="open" value="1">{% endif %}
   <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
   <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
   <label>Host
@@ -41,10 +42,14 @@
       <option value="detected"{% if filters.action == 'detected' %} selected{% endif %}>Detected only</option>
     </select>
   </label>
+  {% if view != 'list' %}<label class="check open-only"><input type="checkbox" name="open" value="1"{% if only_open %} checked{% endif %}> Only without exception</label>{% endif %}
   <button type="submit">Filter</button>
 </form>
+{% if variants_capped %}<div class="note warn">Groups whose events come from more than {{ variant_limit }} different sites, source addresses or values are shown without that check.</div>{% endif %}
+{% if only_open and not open_not_applied %}{% include "_open_policy_note.html" %}{% endif %}
+{% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions; older groups are shown after them without that check. Narrow the dates or filters to check the rest.</div>{% endif %}
 
-{% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions: {{ policy_unread }}</div>{% endif %}
+{% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and the filter “Only without exception” was not applied{% endif %}: {{ policy_unread }}</div>{% endif %}
 {% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
 
 {% for start, end in gaps %}
@@ -57,10 +62,12 @@
     <a href="{{ list_url }}"{% if view == 'list' %} aria-current="page"{% endif %}>Single events</a>
   </nav>
   {% if exact.path is not none or exact.param is not none or exact.itype is not none or exact.asset is not none %}
-  <span class="muted">Only path <code>{{ exact.path if exact.path is not none else 'any' }}</code>,
-  parameter <code>{{ (exact.param or '(none)') if exact.param is not none else 'any' }}</code>{% if exact.itype is not none %},
-  attack type {{ exact.itype or '(none)' }}{% endif %}{% if exact.asset is not none %},
-  rule {{ exact.asset or '(none)' }}{% endif %}.</span>
+  {% set sep = joiner(',') %}
+  <span class="muted">Only
+  {%- if exact.path is not none %}{{ sep() }} path <code>{{ exact.path or '(none)' }}</code>{% endif %}
+  {%- if exact.param is not none %}{{ sep() }} parameter <code>{{ exact.param or '(none)' }}</code>{% endif %}
+  {%- if exact.itype is not none %}{{ sep() }} attack type {{ exact.itype or '(none)' }}{% endif %}
+  {%- if exact.asset is not none %}{{ sep() }} rule {{ exact.asset or '(none)' }}{% endif %}.</span>
   <a href="{{ clear_url }}">Show all paths</a>
   {% endif %}
 </div>
@@ -72,32 +79,40 @@
 {% endif %}
 
 {% if groups %}
-<div class="scroll">
-<table>
-  <thead>
-    <tr><th>Host</th><th>Path</th><th>Parameter</th><th>Attack type</th><th class="num">Events</th><th>First seen</th><th>Last seen</th><th class="num">Source IPs</th><th>Last action</th><th></th></tr>
-  </thead>
-  <tbody>
-  {% for g in groups %}
+{% for s in sections %}
+<section class="host-section">
+  <h2 class="host-head">{{ s.label }} <span class="muted">{{ s.group_count }} group{{ '' if s.group_count == 1 else 's' }} · {{ s.event_count }} event{{ '' if s.event_count == 1 else 's' }}</span>
+    <a href="{{ s.events_url }}">All events of this host</a></h2>
+  <div class="groups">
+  {% for g in s.groups %}
   {% set names = covered.get(g.latest_id, []) %}
-  <tr class="group{{ ' has-exception' if names }}">
-    <td>{{ g.http_host or g.host }}</td>
-    <td>{{ long_path(g.path) }}</td>
-    <td>{% if g.matched_parameter %}<code>{{ g.matched_parameter }}</code>{% else %}<span class="muted">–</span>{% endif %}</td>
-    <td>{{ g.incident_type }}</td>
-    <td class="num">{{ g.count }}</td>
-    <td>{{ g.first_seen|agenttime }}</td>
-    <td>{{ g.last_seen|agenttime }}</td>
-    <td class="num">{{ g.source_ips }}</td>
-    <td><span class="{{ action_label(g.last_action) }}">{{ action_label(g.last_action) }}</span></td>
-    <td class="links"><a href="{{ group_url(g) }}">Show events</a>
-      <a href="/exceptions/new?event={{ g.latest_id }}&amp;n={{ g.count }}&amp;back={{ back_q }}">{{ 'Another exception' if names else 'Create exception' }}</a>
-      {{ exceptions_badge(names) }}</td>
-  </tr>
+  {% set types = g.incident_type|attack_types %}
+  {% set new_url = '/exceptions/new?event=' ~ g.latest_id ~ '&n=' ~ g.count ~ '&back=' ~ back_q %}
+  <div class="grp{{ ' has-exception' if names }}">
+    <div class="count">{{ g.count }}<small>{{ 'event' if g.count == 1 else 'events' }}</small></div>
+    <div class="what">
+      <a class="path" href="{{ group_url(g) }}" title="{{ (g.path ~ ' ') if g.path }}(show these events)">{% if g.path %}<code>{{ g.path|short_path }}</code>{% else %}<span class="muted">(no path)</span>{% endif %}</a>
+      <div class="meta">
+        {% if g.http_host and g.http_host != g.host %}<span class="site">{{ g.http_host }}</span>{% endif %}
+        {% if g.matched_parameter %}<code class="param">{{ g.matched_parameter }}</code>{% else %}<span class="muted">no parameter</span>{% endif %}
+        {% for t in types[:2] %}<span class="tag">{{ t }}</span>{% endfor %}
+        {% if types|length > 2 %}<span class="tag more" title="{{ types[2:]|join(', ') }}">+{{ types|length - 2 }} more</span>{% endif %}
+        {% if not types %}<span class="tag more">attack type unknown</span>{% endif %}
+      </div>
+    </div>
+    <div class="when">{{ g.last_seen|agenttime }}
+      <div class="muted">{% if g.count > 1 %}since {{ g.first_seen|agenttime }} · {% endif %}{{ g.source_ips }} IP{{ '' if g.source_ips == 1 else 's' }}</div></div>
+    <div class="state">
+      <span class="{{ action_label(g.last_action) }}">{{ action_label(g.last_action) }}</span>
+      {% if names %}{{ exceptions_badge(names) }}
+      <a class="more-link" href="{{ new_url }}">Another exception</a>
+      {% else %}<a class="button small" href="{{ new_url }}">Create exception</a>{% endif %}
+    </div>
+  </div>
   {% endfor %}
-  </tbody>
-</table>
-</div>
+  </div>
+</section>
+{% endfor %}
 {% elif view != 'list' %}
 <p class="muted">No events match these filters. Events appear here as soon as the agent reports an attack.</p>
 {% endif %}

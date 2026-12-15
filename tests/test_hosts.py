@@ -257,3 +257,10 @@ def test_policy_io_runs_off_the_event_loop(client, policy, monkeypatch):
     client.get("/tuning")
     csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
     assert on_loop and not any(on_loop)
+
+
+def test_hosts_event_count_links_single_events(client, policy):
+    with_tuning(client, stats_handler)
+    client.app.state.store.insert_event("1", "h1", event("app.example.com", "Prevent"))
+    app_row = row(client.get("/").text, "app.example.com")
+    assert 'href="/events?view=list&amp;host=app.example.com"' in app_row

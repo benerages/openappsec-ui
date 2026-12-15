@@ -4,7 +4,7 @@
 <p><a href="/events/{{ event.id }}?back={{ back_q }}">Back to the event</a></p>
 <h1>Exception for {{ event.incident_type or 'an event' }}</h1>
 <p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}. Attached to
-{{ 'the default rule (all hosts without their own rule)' if target == 'Any' else 'the rule for ' ~ target }}.</p>
+{{ 'the default rule, so it applies to every host, also to hosts with their own rule; keep the Host field to limit it' if target == 'Any' else 'the rule for ' ~ target }}.</p>
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
 {% if existing %}<div class="note warn" role="status">This event already matches an exception in the saved policy:
@@ -36,10 +36,12 @@ Edit that exception instead of adding another, unless you need a different one. 
     </table>
   </fieldset>
 
-  <fieldset>
+  <fieldset class="effect"{% if auto_action %} data-auto="1"{% endif %}>
     <legend>Effect</legend>
-    <label class="check"><input type="radio" name="action" value="accept"{% if action != 'suppressLog' %} checked{% endif %}> Allow: the request passes and is still logged</label>
-    <label class="check"><input type="radio" name="action" value="suppressLog"{% if action == 'suppressLog' %} checked{% endif %}> Stop logging only: the request is still blocked, but no longer logged</label>
+    <input type="hidden" name="auto" value="{{ '1' if auto_action else '0' }}">
+    {% for value, text in choices.items() %}
+    <label class="check"><input type="radio" name="action" value="{{ value }}"{% if value == action %} checked{% endif %}> {{ text }}</label>
+    {% endfor %}
   </fieldset>
 
   <label>Comment <input name="comment" value="{{ comment }}" size="50" placeholder="False positive in the search form"></label>

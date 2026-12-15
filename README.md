@@ -2,7 +2,7 @@
 
 Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.io/) (Docker, without the SaaS portal):
 
-- see security events: what was blocked, or what would have been blocked in detect mode, grouped by host, path, attack type and parameter
+- see security events: what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter, with a filter for the groups no exception covers yet and a link to each host's single events
 - create exceptions in `local_policy.yaml` straight from an event or a group, with a preview of the change, and edit them later; events an exception already matches are marked
 - switch the mode per host (prevent or detect, with or without learning, inactive)
 - review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
@@ -21,7 +21,16 @@ The UI is a single container (Python, FastAPI, SQLite).
 - **Tuning:** it talks to the `smartsync-tuning` service over HTTP.
 - **CrowdSec (optional):** with a bouncer key it shows whether an event's source address is banned.
 
-How the agent applies exceptions was tested and is described in [docs/agent-behavior.md](docs/agent-behavior.md).
+How the agent applies exceptions was tested and is described in [docs/agent-behavior.md](docs/agent-behavior.md). In short, an exception has one of four effects:
+
+| Effect | What the agent does with a matching request |
+|---|---|
+| Skip inspection (`skip`) | does not inspect the parameter named in the exception; the rest of the request is still inspected. Without a parameter condition, nothing in the request is inspected. |
+| Allow (`accept`) | lets the whole request through. With a parameter condition this also lets an attack in another parameter through, so the UI suggests Skip when you keep the event's parameter, and marks such Allow exceptions in the list. |
+| Stop logging only (`suppressLog`) | no longer logs it; whether it is blocked does not change. |
+| Drop (`drop`) | always blocks it, harmless requests too. |
+
+Several values in one field match if any of them matches; all filled-in fields must match.
 
 ## Requirements
 
@@ -79,7 +88,7 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
 
 Then add your applications: a server block per host in `nginx/conf.d/` (an example is in `openappsec-ui.conf`), `docker compose exec appsec-nginx nginx -s reload`, and a rule per host in the policy to give it its own mode and learning statistics. Hosts without a rule use the default rule.
 
-The UI is protected by the WAF as well. While a host is in a prevent mode, the WAF may block a form of the UI that contains code-like text, such as a regular expression in an exception. If that happens, give the UI's host its own rule in `detect-learn` mode.
+The UI is protected by the WAF as well. While a host is in a prevent mode, the WAF may block a form of the UI that contains code-like text, such as a regular expression in an exception. If that happens, give the UI's host its own rule in `detect-learn` mode. The UI refuses a Drop exception that could also hit its own host (attached to the default rule or the UI's rule without a Host condition that leaves the UI out). If a policy change locks you out anyway, copy the previous version back from the host: the backups are in `DATA_DIR/policy-backups`, the newest last, for example `docker compose cp openappsec-ui:/data/policy-backups/<file> ./local_policy.yaml`, then put that file in place of `local_policy.yaml` in the agent's config directory.
 
 NGINX starts once the agent's attachment is ready, which does not mean the policy is enforced yet: the first requests after an agent start may pass while it warms up (see [docs/agent-behavior.md](docs/agent-behavior.md)). The example policy only detects and learns anyway. If an application must be protected from its first request, keep it unreachable from outside after a start until a test attack is blocked: send one, for example `curl -s -o /dev/null -w '%{http_code}\n' "https://<host>/?q=%3Cscript%3Ealert(1)%3C/script%3E"`, and check both that it gets 403 (the default response) and that the Events page lists it as prevented. A 403 alone may come from the application itself.
 
