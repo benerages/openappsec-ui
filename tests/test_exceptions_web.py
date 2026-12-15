@@ -936,3 +936,28 @@ def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy)
     store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC) - timedelta(minutes=10)))
     fragment = client.get("/_status/open-note").text
     assert "not loaded the newest policy yet" in fragment and 'hx-get="/_status/open-note"' in fragment
+
+
+def test_open_filter_host_totals_skip_events_of_hidden_groups(client, policy, monkeypatch):
+    """An event added to a hidden (checked and covered) group during matching must not count
+    towards the host's unchecked groups."""
+    from openappsec_ui.db import Store
+    from openappsec_ui.web import routes_events
+
+    eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303  # covers /new only
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    real_variants = Store.group_variants
+
+    def variants_then_ingest(self, *args, **kwargs):
+        result = real_variants(self, *args, **kwargs)
+        add_event(client, path="/new", event_time="2026-12-14T08:14:00.000")  # into the hidden group
+        return result
+
+    monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
+    html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
+    assert "/old</code>" in html and "/new</code>" not in html
+    assert "1 group · 1 event" in html

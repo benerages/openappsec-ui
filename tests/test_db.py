@@ -316,3 +316,17 @@ def test_excluded_groups_are_looked_up_by_key(store):
     plans = [" ".join(r[3] for r in store._db.execute("EXPLAIN QUERY PLAN " + s)) for s in selects]
     assert len(plans) == 2 and all("SEARCH x USING PRIMARY KEY" in p for p in plans), plans
     assert all("temp.excluded_groups x" in s for s in selects)
+
+
+def test_host_totals_exclude(store):
+    fill(store,
+         gev("2026-12-13T10:00:00.000", host="a.example.com"),
+         gev("2026-12-13T11:00:00.000", host="a.example.com"),
+         gev("2026-12-13T12:00:00.000", host="a.example.com", path="/other"),
+         gev("2026-12-13T12:00:00.000", host="b.example.com", path="/x"))
+    f = EventFilter(since=None, until=None)
+    groups, _n = store.query_groups(f)
+    main = next(g for g in groups if g.host == "a.example.com" and g.path != "/other")
+    excluded = [(main.host, main.path, main.incident_type, main.matched_parameter)]
+    assert store.host_totals(f, exclude=excluded) == {"a.example.com": (1, 1), "b.example.com": (1, 1)}
+    assert store.host_totals(f) == {"a.example.com": (2, 3), "b.example.com": (1, 1)}

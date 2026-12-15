@@ -258,10 +258,9 @@ async def _open_groups(store, event_filter, exceptions, page: int, per_page: int
     for g in checked_open:
         add(g.host, 1, g.count)
     if unchecked:
-        for host, (n_groups, n_events) in (await in_thread(store.host_totals, event_filter)).items():
+        # the groups not scanned, counted by key: events added to a hidden group meanwhile stay out
+        for host, (n_groups, n_events) in (await in_thread(store.host_totals, event_filter, keys)).items():
             add(host, n_groups, n_events)
-        for g in scanned:
-            add(g.host, -1, -g.count)
     variants_capped = any(count > len(ids) for ids, count in members.values())
     return groups, total, totals, (covered_all, incomplete), unchecked > 0, variants_capped, page
 

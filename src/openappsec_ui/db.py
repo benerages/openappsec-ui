@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 
@@ -92,6 +93,15 @@ _AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
 _GROUP_KEY = "host, path, incident_type, matched_parameter"
 
 
+def _keep(exclude) -> str:
+    """SQL leaving out the groups in temp.excluded_groups; {t} names the table with the key."""
+    if not exclude:
+        return ""
+    # excluded keys go to a temporary table with a primary key, so each group is one lookup
+    x_cols = " AND ".join(f"x.{c} = {{t}}.{c}" for c in _GROUP_KEY.split(", "))
+    return f"AND NOT EXISTS (SELECT 1 FROM temp.excluded_groups x WHERE {x_cols})"
+
+
 def _where(f: EventFilter) -> tuple[str, list]:
     where, params = [], []
     if f.since:
@@ -131,6 +141,21 @@ class Store:
         with self._lock:
             return self._db.execute(sql, params).fetchall()
 
+    @contextmanager
+    def _excluding(self, exclude: list[tuple[str, str, str, str]] | None):
+        """Hold the lock with the group keys to leave out in temp.excluded_groups (see _keep)."""
+        with self._lock:
+            if exclude:
+                self._db.execute(f"CREATE TEMP TABLE IF NOT EXISTS excluded_groups ({_GROUP_KEY}, "
+                                 f"PRIMARY KEY ({_GROUP_KEY})) WITHOUT ROWID")
+                self._db.execute("DELETE FROM temp.excluded_groups")
+                self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
+            try:
+                yield
+            finally:
+                if exclude:
+                    self._db.execute("DELETE FROM temp.excluded_groups")
+
     # events
     def insert_event(self, docker_ts: str, line_hash: str, e: Event) -> bool:
         cols = ["docker_ts", "line_hash", *_EVENT_COLUMNS]
@@ -169,9 +194,7 @@ class Store:
         order_by = ("host_last DESC, ranked.host, last_seen DESC, id DESC" if order == "host"
                     else "last_seen DESC, id DESC")
         clause, params = _where(f)
-        # excluded keys go to a temporary table with a primary key, so each group is one lookup
-        x_cols = " AND ".join(f"x.{c} = {{t}}.{c}" for c in _GROUP_KEY.split(", "))
-        keep = (f"AND NOT EXISTS (SELECT 1 FROM temp.excluded_groups x WHERE {x_cols})" if exclude else "")
+        keep = _keep(exclude)
         count_sql = f"""
             WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
             SELECT count(*) FROM g WHERE 1 {keep.format(t="g")}"""
@@ -193,18 +216,9 @@ class Store:
             ORDER BY {order_by}
             LIMIT ? OFFSET ?"""
         rows_params = [*params, per_page, (page - 1) * per_page if offset is None else offset]
-        with self._lock:
-            if exclude:
-                self._db.execute(f"CREATE TEMP TABLE IF NOT EXISTS excluded_groups ({_GROUP_KEY}, "
-                                 f"PRIMARY KEY ({_GROUP_KEY})) WITHOUT ROWID")
-                self._db.execute("DELETE FROM temp.excluded_groups")
-                self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
-            try:
-                total = self._db.execute(count_sql, params).fetchone()[0]
-                rows = self._db.execute(rows_sql, rows_params).fetchall()
-            finally:
-                if exclude:
-                    self._db.execute("DELETE FROM temp.excluded_groups")
+        with self._excluding(exclude):
+            total = self._db.execute(count_sql, params).fetchone()[0]
+            rows = self._db.execute(rows_sql, rows_params).fetchall()
         return [EventGroup(*r) for r in rows], total
 
     def group_variants(self, f: EventFilter, limit: int,
@@ -237,13 +251,18 @@ class Store:
             ids.append(event_id)
         return result
 
-    def host_totals(self, f: EventFilter) -> dict[str, tuple[int, int]]:
-        """Host -> (groups, events) of the events matching the filter."""
+    def host_totals(self, f: EventFilter,
+                    exclude: list[tuple[str, str, str, str]] | None = None) -> dict[str, tuple[int, int]]:
+        """Host -> (groups, events) of the events matching the filter.
+        exclude: group keys (host, path, attack type, parameter) left out."""
         clause, params = _where(f)
-        rows = self._q(f"""
+        sql = f"""
             SELECT host, count(*), sum(n) FROM
-                (SELECT host, count(*) AS n FROM events {clause} GROUP BY {_GROUP_KEY})
-            GROUP BY host""", params)
+                (SELECT {_GROUP_KEY}, count(*) AS n FROM events {clause} GROUP BY {_GROUP_KEY}) g
+            WHERE 1 {_keep(exclude).format(t="g")}
+            GROUP BY host"""
+        with self._excluding(exclude):
+            rows = self._db.execute(sql, params).fetchall()
         return {r[0]: (r[1], r[2]) for r in rows}
 
     def get_event(self, event_id: int) -> StoredEvent | None:
