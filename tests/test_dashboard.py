@@ -182,3 +182,16 @@ def test_unreadable_traffic_does_not_break_the_dashboard(make_client, tmp_path, 
     assert "cannot read the traffic counts: database disk image is malformed" in t and "1 attack" in t
     # unavailable, not zero: no request numbers, chart or columns
     assert "0 requests" not in t and "Requests over time" not in r.text and ">Requests</th>" not in r.text
+
+
+def test_empty_sites_do_not_claim_zero_requests_when_counts_are_missing(make_client, tmp_path, policy, monkeypatch):
+    import sqlite3
+
+    client = make_client(nginx_log_dir=str(tmp_path))
+
+    def broken(*_args):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(client.app.state.store, "traffic_totals", broken)
+    t = text(client.get("/dashboard").text)
+    assert "No requests or attacks" not in t and "No attacks in this period" in t

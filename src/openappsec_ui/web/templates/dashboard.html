@@ -129,6 +129,6 @@
   </table>
   </div>
   <p class="muted">The links open the events page, which filters by whole days, so it can list a few more events than counted here.</p>
-  {% else %}<p class="muted">No requests or attacks in this period.</p>{% endif %}
+  {% else %}<p class="muted">{{ 'No requests or attacks' if traffic_counts else 'No attacks' }} in this period.</p>{% endif %}
 </section>
 {% endblock %}
