@@ -44,13 +44,14 @@ Several values in one field match if any of them matches; all filled-in fields m
 
 ## Installation
 
-[deploy/](deploy/) holds a complete stack: the open-appsec agent with the NGINX attachment, the local learning and tuning services, a read-only Docker socket proxy and the UI. Use it for a new installation, or take the two UI services from it for an existing one (see [below](#add-the-ui-to-an-existing-open-appsec-stack)).
+[deploy/](deploy/) holds a complete stack: the open-appsec agent, the official NGINX with open-appsec's attachment and Brotli, the local learning and tuning services, a read-only Docker socket proxy and the UI. Use it for a new installation, or take the two UI services from it for an existing one (see [below](#add-the-ui-to-an-existing-open-appsec-stack)).
 
 | File | Purpose |
 |---|---|
 | [deploy/compose.yaml](deploy/compose.yaml) | all services |
 | [deploy/.env.example](deploy/.env.example) | settings to copy to `.env` |
-| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | NGINX with the attachment module, HTTP redirects to HTTPS |
+| [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) | builds the NGINX image: official NGINX, attachment, Brotli (see [The nginx image](#the-nginx-image)) |
+| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the modules, turns compression on and redirects HTTP to HTTPS |
 | [deploy/nginx/conf.d/openappsec-ui.conf](deploy/nginx/conf.d/openappsec-ui.conf) | the UI's server block, and a commented one for an application |
 | [deploy/local_policy.yaml.example](deploy/local_policy.yaml.example) | starting policy in detect-learn mode |
 
@@ -99,14 +100,59 @@ NGINX starts once the agent's attachment is ready, which does not mean the polic
 ### Updating
 
 ```sh
-docker compose pull && docker compose up -d --wait
+docker compose pull --ignore-buildable && docker compose up -d --wait
 ```
+
+This does not update NGINX: its image is built on your server, see [The nginx image](#the-nginx-image).
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
 If you use the nginx tab, update the script in the nginx container too: take `contrib/nginx-reload-watcher.sh` from the same release, replace the old one and restart the nginx container, before you work with the new UI. From 0.11 on the UI needs a script that can test a change; with an older one it refuses every nginx change and says so, and nothing else is affected.
 
 From 0.4 on the UI always asks for a login and keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file; to manage them on the Account page instead, see [Users and passwords](#users-and-passwords). An installation without `AUTH_FILE` had no login so far: after the update, read the first user from the log with `docker compose logs openappsec-ui | grep -A4 "first start"`.
+
+### The nginx image
+
+open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but the NGINX in it lags behind the official releases and their fixes. Its module, the attachment, works only with the exact NGINX version it was built for. So [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) takes the official NGINX image (Alpine) and builds the attachment and [Brotli](https://github.com/google/ngx_brotli) for that version. `docker compose up` does this by itself. The first build takes several minutes and needs internet access; later starts use the finished image.
+
+`NGINX_VERSION` in `.env` sets the version, always in full, such as `1.30.9`. The build checks that the source is signed by an NGINX developer, and at the end that NGINX loads all three modules. If one of the two fails, there is no new image and the running container stays as it is.
+
+**Update within a branch**, for example from 1.30.9 to 1.30.10. The nginx page of the UI says when there is one, if the UI may reach nginx.org; otherwise look at [nginx.org](https://nginx.org/en/download.html).
+
+1. Set the new version in `.env`: `NGINX_VERSION=1.30.10`.
+2. Build the image. The running NGINX is not touched:
+
+   ```sh
+   docker compose build --pull appsec-nginx
+   ```
+
+3. Test your configuration with the new image:
+
+   ```sh
+   docker compose run --rm --no-deps appsec-nginx nginx -t
+   ```
+
+4. Start it. This interrupts the sites for a moment:
+
+   ```sh
+   docker compose up -d --wait appsec-nginx
+   ```
+
+To go back, set the previous version and run step 4 again; its image is still there. `docker image ls openappsec-nginx` lists the images, `docker image rm openappsec-nginx:<version>` removes an old one.
+
+**Change to another branch.** NGINX has two: *stable* with an even second number (1.30.x), which gets only fixes, and *mainline* with an odd one (1.31.x), which gets new features. About once a year mainline becomes the next stable branch, such as 1.32, and the old one normally gets no more fixes. Then move on:
+
+1. On [nginx.org](https://nginx.org/en/download.html), see which version stands under "Stable version", and read its [changes](https://nginx.org/en/CHANGES) for directives that were removed or behave differently.
+2. Set that version in `.env`, for example `NGINX_VERSION=1.32.0`, and follow steps 2 to 4 above. The official image for a new version can appear some hours after the release; until then the build says that it does not find it.
+3. Once it runs, look at your sites and send a test attack (the end of [New installation](#new-installation) has one), so that you know that open-appsec still sees the requests.
+
+The same way leads to mainline: set a 1.31.x version. Change the default in `compose.yaml` only if you keep your own copy of this repository; `.env` takes precedence.
+
+**If the attachment does not build for a new version**, open-appsec has probably adapted its source already. It has no releases, so the Dockerfile names one commit of [openappsec/attachment](https://github.com/openappsec/attachment), tested with `APPSEC_VERSION` 1.1.38, and one of ngx_brotli. Take a newer one from the repository's `main` branch and set it as `ATTACHMENT_REF` (or `NGX_BROTLI_REF`) in the Dockerfile. Until a build passes, stay on the version you have.
+
+**Fixes in Alpine.** The official image is rebuilt now and then with the same NGINX version, for example for OpenSSL. Repeat steps 2 to 4 without a new version once a month to get these fixes.
+
+**From `ghcr.io/openappsec/nginx-attachment` to this image:** copy `nginx-image/`, take the `appsec-nginx` service from the new `compose.yaml` (`image` and `build`), add `NGINX_VERSION` to `.env` and follow steps 2 to 4. The path of the attachment module stays the same, so your `nginx.conf` works as it is. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf).
 
 ### Add the UI to an existing open-appsec stack
 
@@ -213,7 +259,7 @@ The files are compared once more before they are written: a file that someone el
 
 "Test only" in the forms runs the first step and stops. The test finds what `nginx -t` finds: wrong directives and addresses, missing files and certificates, upstream names that do not resolve. It cannot know whether an upstream answers or whether a rule does what you meant. Warnings from nginx are shown after saving. An edit or removal based on an outdated page is refused. Connections that are already open, such as websockets, stay with the old worker processes until they are closed, as after every nginx reload; `worker_shutdown_timeout` limits how long.
 
-An include with `..` in its path, or with a pattern for hidden files such as `.*`, cannot be tested safely, so every change is refused while your configuration has one; write the full path instead. `nginx.conf` itself and files included outside of its `http` block cannot be changed through the UI at all: a configuration could load modules there. The copy is made in `/tmp` of the nginx container and removed after the test. If that is not writable there, set `WATCH_TMP` in its environment to a directory that is. The copy holds your configuration files for that moment, readable for root only; certificates and keys are linked, not copied. Log files keep their real paths, and `nginx -t` opens them: a test of a site with a new log file may leave that file behind, empty.
+An include with `..` in its path, or with a pattern for hidden files such as `.*`, cannot be tested safely, so every change is refused while your configuration has one; write the full path instead. `nginx.conf` itself and files included outside of its `http` and `stream` blocks cannot be changed through the UI at all: a configuration could load modules there. The copy is made in `/tmp` of the nginx container and removed after the test. If that is not writable there, set `WATCH_TMP` in its environment to a directory that is. The copy holds your configuration files for that moment, readable for root only; certificates and keys are linked, not copied. Log files keep their real paths, and `nginx -t` opens them: a test of a site with a new log file may leave that file behind, empty.
 
 A configuration can pass the test and still fail to load, for example because another process holds a port; nginx then keeps running the old one and writes the reason to its error log. The watcher waits 15 seconds for the new worker processes (`WATCH_RELOAD_TIMEOUT` in its environment; keep it well below the 45 seconds of the UI) and otherwise reports the change as not loaded, so it is undone. It looks for them in `/proc`, so it has to run in the nginx container.
 
@@ -243,7 +289,7 @@ server {
 
 **HTTPS upstreams:** nginx does not verify the certificate of an `https://` upstream unless told to, so the connection is encrypted, but the other side is not authenticated. If the way to the upstream is not trusted, set `proxy_ssl_verify on;` and `proxy_ssl_trusted_certificate` (and `proxy_ssl_name` if needed) in the `http` block or in your own template.
 
-**New nginx versions:** the page shows which nginx runs and says when nginx.org has a newer release of the same branch (1.30.x), or that the stable branch has moved on (1.30 to 1.32; for mainline, 1.31 to 1.33), after which the old branch normally gets no more fixes. For this the UI reads nginx.org's public download page twice a day; it sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the page says that it could not check. `NGINX_UPDATE_CHECK=0` turns it off. Builds of a distribution, such as `nginx/1.24.0 (Ubuntu)`, are not compared, because they get fixes without a new number. The UI never updates nginx itself: open-appsec's module must be built for exactly the version you run, otherwise nginx does not start.
+**New nginx versions:** the page shows which nginx runs and says when nginx.org has a newer release of the same branch (1.30.x), or that the stable branch has moved on (1.30 to 1.32; for mainline, 1.31 to 1.33), after which the old branch normally gets no more fixes. For this the UI reads nginx.org's public download page twice a day; it sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the page says that it could not check. `NGINX_UPDATE_CHECK=0` turns it off. Builds of a distribution, such as `nginx/1.24.0 (Ubuntu)`, are not compared, because they get fixes without a new number. The UI never updates nginx itself: open-appsec's module must be built for exactly the version you run, otherwise nginx does not start. [The nginx image](#the-nginx-image) describes the update.
 
 **Who you trust with this:** nginx includes every `*.conf` file in the directory, so whoever can write there can configure nginx, for all sites and not only for the hosts listed in the UI, and can also answer in the watcher's place. Give only the UI write access, and turn the feature on only if you accept that a compromised UI could change nginx's configuration. The checks in the form protect against mistakes and against values that add directives, not against someone who can write files there.
 

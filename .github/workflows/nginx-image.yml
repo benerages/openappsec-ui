@@ -1,0 +1,32 @@
+name: NGINX image
+
+# deploy/nginx-image is built on each server; this shows that it builds and that nginx loads the modules
+on:
+  pull_request:
+    paths: ["deploy/nginx-image/**", "deploy/nginx/**", ".github/workflows/nginx-image.yml"]
+  workflow_dispatch:
+    inputs:
+      nginx_version:
+        description: "NGINX version to try, for example of a new branch (empty: the default)"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        env:
+          VERSION: ${{ inputs.nginx_version }}
+        run: docker build ${VERSION:+--build-arg "NGINX_VERSION=$VERSION"} -t openappsec-nginx:test deploy/nginx-image
+      - name: Test deploy/nginx with it
+        run: |
+          mkdir -p certs/appsec.example.com
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=appsec.example.com \
+            -keyout certs/appsec.example.com/privkey.pem -out certs/appsec.example.com/fullchain.pem
+          docker run --rm -v "$PWD/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            -v "$PWD/deploy/nginx/conf.d:/etc/nginx/conf.d:ro" -v "$PWD/certs:/etc/nginx/certs:ro" \
+            openappsec-nginx:test nginx -t

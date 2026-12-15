@@ -2,12 +2,13 @@
 # service and openappsec-ui. See README.md, section "Installation".
 #
 #   cp .env.example .env              # then edit it
-#   docker compose up -d
+#   docker compose up -d              # builds the nginx image the first time, some minutes
 #
 # Directories next to this file (created on first start unless noted):
 #   appsec/localconfig/local_policy.yaml   policy, create it before the first start
 #   appsec/{config,data,logs,smartsync,db} agent and tuning state
 #   nginx/nginx.conf, nginx/conf.d/        NGINX configuration, nginx/certs/ for TLS
+#   nginx-image/Dockerfile                 how the NGINX image is built
 name: openappsec
 
 services:
@@ -47,7 +48,13 @@ services:
     networks: [default, appsec-backend]
 
   appsec-nginx:
-    image: ghcr.io/openappsec/nginx-attachment:${APPSEC_VERSION:-1.1.38}
+    # The official nginx with the open-appsec attachment and Brotli, built here: open-appsec's own
+    # image lags behind the official releases. NGINX_VERSION in .env sets the version and the branch.
+    image: openappsec-nginx:${NGINX_VERSION:-1.30.9}
+    build:
+      context: ./nginx-image
+      args:
+        NGINX_VERSION: ${NGINX_VERSION:-1.30.9}
     restart: unless-stopped
     ipc: "service:appsec-agent"
     security_opt: ["no-new-privileges:true"]
