@@ -961,3 +961,139 @@ def test_open_filter_host_totals_skip_events_of_hidden_groups(client, policy, mo
     html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
     assert "/old</code>" in html and "/new</code>" not in html
     assert "1 group · 1 event" in html
+
+
+# --- editable conditions on create, pattern suggestions, delete host filter ---------------------
+def test_new_form_has_editable_condition_inputs(client, policy):
+    eid = add_event(client)
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert re.search(r'<textarea[^>]*name="cond_url"[^>]*>\^/search\\\.php\$</textarea>', html)
+    assert re.search(r'<textarea[^>]*name="cond_paramName"[^>]*>\^id\$</textarea>', html)
+    assert re.search(r'<textarea[^>]*name="cond_sourceIp"[^>]*>192\.0\.2\.7</textarea>', html)
+    assert "Similar events found" not in html
+
+
+def test_create_saves_edited_regex_and_multiline_conditions(client, policy):
+    eid = add_event(client, path="/org/repo/_edit/main/compose.yaml", matched_parameter="content")
+    r = csrf_post(client, "/exceptions", {
+        "event": eid,
+        "fields": ["hostName", "url", "paramName"],
+        "cond_hostName": r"^app\.example\.com$",
+        "cond_url": r"^/org/repo/_(edit|new)/.*$",
+        "cond_paramName": "^content$\n^title$",
+        "cond_sourceIp": "not-an-ip-but-unchecked",
+        "action": "skip",
+        "comment": "gitea editor",
+        "sha256": sha(policy),
+    })
+    assert r.status_code == 303
+    text = policy.read_text()
+    assert "      - ^/org/repo/_(edit|new)/.*$\n" in text
+    assert "      - ^content$\n      - ^title$\n" in text
+    assert "not-an-ip-but-unchecked" not in text
+    assert "    action: skip\n" in text
+
+
+def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, policy):
+    eid = add_event(client)
+    before = policy.read_text()
+    r = csrf_post(client, "/exceptions", {
+        "event": eid,
+        "fields": ["url"],
+        "cond_url": "^(/broken$",
+        "action": "accept",
+        "sha256": sha(policy),
+    })
+    assert r.status_code == 400
+    assert "^(/broken$" in r.text
+    assert policy.read_text() == before
+
+    r2 = csrf_post(client, "/exceptions", {
+        "event": eid,
+        "fields": ["url"],
+        "cond_url": "   ",
+        "action": "accept",
+        "sha256": sha(policy),
+    })
+    assert r2.status_code == 400
+    assert "URL is checked but has no value" in r2.text
+    assert policy.read_text() == before
+
+
+def test_preview_uses_edited_regex_and_warns_when_event_not_matched(client, policy):
+    eid = add_event(client, path="/org/repo/_edit/main/compose.yaml", matched_parameter="content")
+    ok = csrf_post(client, "/exceptions/preview", {
+        "event": eid,
+        "fields": ["url", "paramName"],
+        "cond_url": r"^/org/repo/_edit/.*$",
+        "cond_paramName": "^content$",
+        "action": "skip",
+    })
+    assert ok.status_code == 200
+    assert r"^/org/repo/_edit/.*$" in ok.text
+    assert "do not match this event" not in ok.text
+
+    # Missing .*$ -> whole-value match fails for this event
+    miss = csrf_post(client, "/exceptions/preview", {
+        "event": eid,
+        "fields": ["url", "paramName"],
+        "cond_url": r"^/org/repo/_edit/",
+        "cond_paramName": "^content$",
+        "action": "skip",
+    })
+    assert miss.status_code == 200
+    assert "do not match this event" in miss.text
+
+
+def test_new_form_suggests_broader_url_and_param_patterns(client, policy):
+    eid = add_event(client, path="/Clustered0509/homelab/_edit/main/nginx/compose.yaml",
+                    matched_parameter="content", event_time="2026-12-14T08:10:00.000")
+    add_event(client, path="/Clustered0509/homelab/_edit/main/nginx/sub/Dockerfile",
+              matched_parameter="content", event_time="2026-12-14T08:11:00.000")
+    add_event(client, path="/Clustered0509/homelab/_new/main/nginx",
+              matched_parameter="content", event_time="2026-12-14T08:12:00.000")
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert "Similar events found" in html
+    assert 'data-apply-field="url"' in html
+    assert "^/Clustered0509/homelab/_edit/main/nginx/.*$" in html
+    assert "^/Clustered0509/homelab/.*$" in html
+    assert "Matches any URL under /Clustered0509/homelab/" in html
+    assert "Use in URL" in html
+
+    # Parameter suggestion when multiple parameters hit the exact same path
+    p_eid = add_event(client, path="/Clustered0509/homelab/tree-view/branch/main/",
+                      matched_parameter="sub_path", event_time="2026-12-14T09:00:00.000")
+    add_event(client, path="/Clustered0509/homelab/tree-view/branch/main/",
+              matched_parameter="tree_path", event_time="2026-12-14T09:01:00.000")
+    p_html = client.get(f"/exceptions/new?event={p_eid}").text
+    assert 'data-apply-field="paramName"' in p_html
+    assert "Use in Parameter" in p_html
+    assert "^sub_path$" in p_html and "^tree_path$" in p_html
+
+
+def test_delete_keeps_host_filter(client, policy):
+    handwritten(policy)
+    html = client.get("/exceptions?host=app.example.com").text
+    assert '<input type="hidden" name="host" value="app.example.com">' in html
+
+    # Conflict preserves the selected host filter
+    old = sha(policy)
+    policy.write_text(policy.read_text() + "# x\n")
+    conflict = csrf_post(client, "/exceptions/delete", {
+        "name": "allow-office", "sha256": old, "host": "app.example.com",
+    })
+    assert conflict.status_code == 409
+    assert '<option value="app.example.com" selected>' in conflict.text
+
+    # Successful delete redirects back with ?host=app.example.com
+    r = csrf_post(client, "/exceptions/delete", {
+        "name": "allow-office", "sha256": sha(policy), "host": "app.example.com",
+    })
+    assert r.status_code == 303
+    assert r.headers["location"] == "/exceptions?host=app.example.com"
+
+    # Without a host filter, redirects to /exceptions
+    name = created(client, policy)
+    r2 = csrf_post(client, "/exceptions/delete", {"name": name, "sha256": sha(policy), "host": ""})
+    assert r2.status_code == 303
+    assert r2.headers["location"] == "/exceptions"

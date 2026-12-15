@@ -30,11 +30,50 @@ document.addEventListener("submit", function (event) {
 });
 
 // A preview shows one set of inputs: clear it as soon as the exception form changes.
+// Editing an unchecked condition checks its field automatically.
 document.addEventListener("input", function (event) {
-  var form = event.target.closest && event.target.closest("#exception-form");
+  var target = event.target;
+  var form = target.closest && target.closest("#exception-form");
+  if (!form) {
+    return;
+  }
+  if (target.name && target.name.indexOf("cond_") === 0 && target.value.trim()) {
+    var key = target.name.slice(5);
+    var box = form.querySelector('input[name="fields"][value="' + key + '"]');
+    if (box && !box.disabled && !box.checked) {
+      box.checked = true;
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
   var preview = document.getElementById("preview");
-  if (form && preview && preview.innerHTML) {
+  if (preview && preview.innerHTML) {
     preview.innerHTML = '<p class="note">The inputs changed. Click "Preview change" again to see the new diff.</p>';
+  }
+});
+
+// New exception: apply a suggested pattern into the matching condition field.
+document.addEventListener("click", function (event) {
+  var button = event.target.closest && event.target.closest("button[data-apply-field]");
+  if (!button) {
+    return;
+  }
+  var form = document.getElementById("exception-form");
+  if (!form) {
+    return;
+  }
+  var key = button.dataset.applyField;
+  var value = button.dataset.applyValue || "";
+  var field = form.querySelector('textarea[name="cond_' + key + '"]');
+  var box = form.querySelector('input[name="fields"][value="' + key + '"]');
+  if (field) {
+    field.value = value;
+    field.rows = Math.max(value.split("\n").length, 1);
+    field.focus();
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  if (box && !box.disabled && !box.checked) {
+    box.checked = true;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
   }
 });
 

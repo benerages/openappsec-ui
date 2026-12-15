@@ -4,7 +4,7 @@ Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.i
 
 - a dashboard with requests (from the nginx access logs), attacks, agent actions, top attacking addresses and sites, and a table per site, for the last 24 hours, 7 days or 30 days
 - see security events: what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter, with a filter for the groups no exception covers yet and a link to each host's single events
-- create exceptions in `local_policy.yaml` straight from an event or a group, with a preview of the change, and edit them later; events an exception already matches are marked
+- create exceptions in `local_policy.yaml` straight from an event or a group — editing the condition patterns directly, with suggested broader rules when similar events appear, a preview of the change, and editing later; events an exception already matches are marked
 - add nginx proxy hosts (host name, upstream, certificate, access) in a form; nginx tests every change before it is loaded
 - switch the mode per host (prevent or detect, with or without learning, inactive)
 - review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
