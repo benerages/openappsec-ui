@@ -151,6 +151,29 @@ def test_a_list_follows_the_admin_list(c, dirs):
     assert "198.51.100.8" in path.read_text() and "could not be updated" not in c.get("/nginx/access").text
 
 
+def test_a_form_save_does_not_let_in_an_address_removed_during_the_test(c, dirs):
+    store, path = c.app.state.store, dirs / "snippets" / "lan.conf"
+    store.replace_admin_list([("192.0.2.0/24", ""), ("198.51.100.1", "")])
+
+    class Removes(FakeReloader):
+        async def check(self, files, changes, names=()):
+            store.replace_admin_list([("192.0.2.0/24", "")])
+            return await super().check(files, changes, names)
+    c.app.state.reloader = Removes()
+    r = csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1"))
+    assert r.status_code == 409 and "admin list was changed" in r.text and path.read_text() == LAN
+    assert csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1")).status_code == 303
+    assert "198.51.100.1" not in path.read_text()
+
+
+def test_undoing_a_move_leaves_a_link_alone(c, dirs):
+    files, site = c.app.state.proxy_files, dirs / "conf.d" / "ui.conf"
+    files.begin("ui", [FileChange(files.extra_dir, "ui.conf", UI_SITE, None)])
+    site.unlink()
+    site.symlink_to("/nowhere")  # what someone else put there since
+    assert files.restore() == "ui" and site.is_symlink()
+
+
 def test_two_changes_of_the_admin_list_at_once(c, dirs):
     path = dirs / "snippets" / "lan.conf"
     assert csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1")).status_code == 303
@@ -247,7 +270,7 @@ def test_the_move_page_warns_when_the_order_of_the_files_matters(c, dirs):
         return "default_server" in c.get("/nginx/files/move?name=ui.conf").text
     default, ui = dirs / "conf.d" / "default.conf", dirs / "conf.d" / "ui.conf"
     assert warns()
-    for listen, warned in (("80", True), ("[::]:443", True), ("127.0.0.1:443", True), ("443", False), ("*:443", False),
+    for listen, warned in (("80", True), ("[::]:443", True), ("127.0.0.1:443", True), ("443 quic", True), ("443", False), ("*:443", False),
                            ("0.0.0.0:443", False)):
         default.write_text(f"server {{ listen {listen} default_server; }}\n")
         assert warns() is warned, listen

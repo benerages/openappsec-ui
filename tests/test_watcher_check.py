@@ -186,7 +186,15 @@ def test_nothing_outside_of_the_http_block_is_tested(nginx):
             (nginx.own / ".reload-candidate.1").write_text("load_module /x.so;\n")
             return await reloader._answer(await reloader._ask(["", f"write any {path}"], CHECK_FILE), CHECK_FILE)
         status, output = nginx.run(ask)
-        assert status == "refused" and f"{path} is at the top level" in output and "-t" not in nginx.calls.read_text()
+        assert status == "refused" and f"{path} is outside of the http" in output and "-t" not in nginx.calls.read_text()
+        # also in a block that is not one of sites
+        (nginx.own / ".reload-candidate.1").write_text("x;\n")
+        if path == modules / "a.conf":
+            before = conf.read_text()
+            conf.write_text(f"events {{ include {path}; }}\nstream {{ include {nginx.own}/*.conf; }}\n"
+                            + before.replace(f"include {modules}/*.conf;\n", ""))
+            assert "is outside of the http" in nginx.run(ask)[1]
+            conf.write_text(before)
         # also if an earlier include of it is in the http block
         conf.write_text(f"http {{ include {nginx.snippets}/inner.conf; }}\n" + conf.read_text())
     (nginx.own / ".reload-candidate.1").unlink()

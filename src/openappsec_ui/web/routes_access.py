@@ -14,6 +14,7 @@ from ..access import effective_allow, normalize_network
 from ..access_changes import ListItem, apply_access_change, behind, follow_admins, list_item, list_items
 from ..access_lists import AccessList, Entry
 from ..csrf import verify_csrf
+from ..proxy_hosts import ProxyHostChanged
 from .common import in_thread, render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files
 
@@ -142,6 +143,7 @@ async def _save(request: Request, name: str, rows: list[tuple[str, str, str]], d
                 follow: bool, item: ListItem | None, *, version: str = "", confirmed: bool = False,
                 test: bool = False) -> Response:
     files = required_files(request)
+    admins: list[tuple[str, str]] = []
     access, errors = access_lists.from_rows(name, [] if follow else rows, "deny" if follow else default, description)
     if follow:
         admins = await in_thread(admin_entries, request.app)
@@ -153,9 +155,15 @@ async def _save(request: Request, name: str, rows: list[tuple[str, str, str]], d
         errors.insert(0, "Name: small letters, digits, dots, dashes and underscores, for example lan-only.")
     if errors:
         return await _form(request, shown, item=item, version=version, errors=errors, status_code=400)
+
+    def same_admins() -> None:  # an address removed during the test must not be let in
+        if follow and admin_entries(request.app) != admins:
+            raise ProxyHostChanged("The admin list was changed meanwhile")
+
     result = await attempt(files, apply_access_change(
         files, request.app.state.reloader, name, access, new=item is None, expected=version if item else None,
-        ui_host=ui_host(request), client=request.state.client_ip, confirmed=confirmed, test_only=test), test=test)
+        ui_host=ui_host(request), client=request.state.client_ip, confirmed=confirmed, test_only=test,
+        guard=same_admins), test=test)
     if not result.ok or test:
         return await _form(request, shown, item=item, version=version, errors=result.errors, risk=result.risk,
                            tested=TESTED if result.ok else "", status_code=result.status,

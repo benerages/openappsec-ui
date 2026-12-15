@@ -973,6 +973,9 @@ class ProxyHostFiles:
             old, current = item["old"], self._read_for_restore(path)
             if current == old:
                 continue
+            if current is None and os.path.lexists(path):
+                log.warning("%s is a link or a directory now; left as it is", path)
+                continue
             if (file_version(current) if current is not None else None) != item["written"]:
                 log.warning("%s was changed by someone else during an unfinished change; left as it is", path)
             elif old is not None:

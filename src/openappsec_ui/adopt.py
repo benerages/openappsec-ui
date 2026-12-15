@@ -71,8 +71,13 @@ def _without(text: str, start: int, end: int, removed: Sequence[Statement]) -> s
     return normalize_custom_config(textwrap.dedent("\n".join(tidy)))
 
 
-def _listener(value: str) -> str:
-    """The address and port a listen directive stands for, in one spelling."""
+def _listener(value: str, options: Sequence[str]) -> str:
+    """The address and port a listen directive stands for, in one spelling. nginx keeps the default
+    servers for QUIC apart."""
+    return _address(value) + ("/quic" if "quic" in options else "")
+
+
+def _address(value: str) -> str:
     if value.startswith("unix:"):
         return value
     if value.isdigit():
@@ -93,9 +98,9 @@ def _listeners(text: str, snippets: dict[str, str]) -> tuple[set[str], set[str],
             if s.values[0] == "server" and s.body is not None or s.values[0] == "http":
                 collect(s.children, seen)
             elif s.values[0] == "listen" and len(s.values) > 1:
-                found.add(_listener(s.values[1]))
+                found.add(_listener(s.values[1], s.values[2:]))
                 if "default_server" in s.values[2:]:
-                    defaults.add(_listener(s.values[1]))
+                    defaults.add(_listener(s.values[1], s.values[2:]))
             elif s.values[0] == "include" and len(s.values) == 2:
                 paths = [path for path in snippets if include_matches(s.values[1], path)]
                 # a pattern may also match files the UI skips, such as links

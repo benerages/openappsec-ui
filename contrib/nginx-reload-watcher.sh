@@ -29,7 +29,7 @@
 # this script, often run as root, writes only to the directory and to a private temporary one for the
 # copy. It neither reads nor writes through links in the directory, takes only characters of host
 # names and plain paths from the request, and refuses an include that could lead out of the copy. It
-# also refuses to test another nginx.conf, or another file that is included outside of the http block:
+# also refuses to test another nginx.conf, or another file that is included outside of the http and stream blocks:
 # there a configuration could load a module, code that would then run as the user of this script.
 #
 # Usage: nginx-reload-watcher.sh /etc/nginx/openappsec-ui
@@ -146,7 +146,7 @@ read_own() {
 }
 
 # Copies one configuration file; its includes point into the copy ("root") and are listed in "list",
-# with "top" for those outside of any block if this file is at the top level itself ("top").
+# with "top" for those outside of the http and stream blocks if this file is so itself ("top").
 # Splits the file as nginx does, so that "include" in a comment or a quoted text is left alone.
 # Paths are listed in one form, without // and /./. One with .. could lead out of the copy, also as a
 # pattern that matches it (.*, .?, .[.]; a leading dot is only matched by a dot). One with a quote, backslash or control character could not be written back safely: status 3, and the
@@ -165,10 +165,11 @@ function flush(   path) {
         }
         gsub(/\/+/, "/", path)
         while (sub(/\/\.\//, "/", path)) ;
-        print (top && !depth ? "top" : "below"), path >> list
+        print (top && !(depth && block ~ /^(http|stream)$/) ? "top" : "below"), path >> list
         word = "\"" root path "\""
         including = 0
     } else if (!words && word ~ /^(include|"include"|\047include\047)$/) including = 1
+    if (!words) directive = word
     words++; out = out word; word = ""
 }
 {
@@ -186,7 +187,7 @@ function flush(   path) {
         } else if (c == " " || c == "\t" || c == "\r" || c == "\n") { flush(); out = out c }
         else if (c == ";" || (c == "{" && word !~ /\$$/) || (c == "}" && word == "")) {
             flush(); out = out c; words = 0; including = 0
-            if (c == "{") depth++
+            if (c == "{" && !depth++) block = directive
             else if (c == "}") depth--
         }
         else if (word == "" && c == "#") { out = out substr(line, i, len - i); i = len - 1 }
@@ -255,14 +256,14 @@ include_file() {
 copy_configuration() {
     queue=$conf
     copied=
-    top_files=$nl$conf  # what is outside of the http block
+    top_files=$nl$conf  # what is outside of the http and stream blocks
     found=  # the numbers of the changes nginx would see
     while [ -n "$queue" ]; do
         file=${queue%%"$nl"*}
         case $queue in *"$nl"*) queue=${queue#*"$nl"} ;; *) queue= ;; esac
         top=
         case "$top_files$nl" in *"$nl$file$nl"*) top=top ;; esac
-        # a second time if it turns out later that it is at the top level too
+        # a second time if it turns out later that it is outside of them too
         case "$nl$copied$nl" in *"$nl$top:$file$nl"* | *"${nl}top:$file$nl"*) continue ;; esac
         copied="$copied$nl$top:$file"
         source=$file
@@ -273,7 +274,7 @@ copy_configuration() {
         set -- $(candidate "$file")
         found="$found ${1:-} "
         if [ -n "$top" ] && [ -n "${1:-}" ]; then
-            echo "nginx-reload-watcher: $file is at the top level of nginx's configuration, outside of the http block. It can only be changed by hand."
+            echo "nginx-reload-watcher: $file is outside of the http and stream blocks of nginx's configuration. It can only be changed by hand."
             return 1
         fi
         # also for a removed file: without its directory in the copy, the real one would be linked
