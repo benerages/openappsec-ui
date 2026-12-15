@@ -239,3 +239,44 @@ def test_failed_database_write_is_reported(follower, logs, monkeypatch):
     assert len(calls) == 2  # the other site is still counted
     status = follower.store.get_state("traffic_status")
     assert "cannot count a.example.com.access.log" in status and "database or disk is full" in status
+
+
+def test_copytruncate_between_start_and_lines_is_not_counted_twice(follower, logs, monkeypatch):
+    """A copytruncate after the start of the file was checked but before the lines are read must
+    not count lines of the new file at the old position: the new file is read from its start."""
+    from openappsec_ui import traffic
+
+    log = logs / "a.example.com.access.log"
+    log.write_text(line(ip="192.0.2.1") * 2)
+    follower.poll_once()
+    with log.open("a") as fh:
+        fh.write(line(ip="192.0.2.1"))  # lost with the old file, as with any copytruncate
+    real_open = open
+
+    class Racing:
+        def __init__(self, fh):
+            self.fh = fh
+
+        def __getattr__(self, name):
+            return getattr(self.fh, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.fh.close()
+
+        def read(self, size=-1):
+            data = self.fh.read(size)
+            if 0 < size < traffic.CHUNK_BYTES:  # the start was read: now nginx gets a fresh file
+                with real_open(log, "r+") as w:
+                    w.truncate(0)
+                    w.write(line(ip="192.0.2.2") * 4)
+            return data
+
+    monkeypatch.setattr(traffic, "open", lambda *a, **k: Racing(real_open(*a, **k)), raising=False)
+    follower.poll_once()
+    monkeypatch.undo()
+    while follower.poll_once():
+        pass
+    assert follower.store.traffic_totals(SINCE) == (6, 2)  # 2 old lines, the 4 new ones once

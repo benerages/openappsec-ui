@@ -98,8 +98,8 @@ class AccessLogFollower:
         with open(path, "rb") as fh:
             st = os.fstat(fh.fileno())
             inode, offset, head = _position(self.store.get_state(key))
-            # the start of the file is read before the lines, so the fingerprint stored with the new
-            # position never describes a file that replaced the one the lines came from
+            # the start of the file is read before the lines and compared again after them, so the
+            # lines counted and the fingerprint stored with the new position come from the same file
             prefix = _start(fh, offset)
             if inode != st.st_ino or st.st_size < offset or (offset and head and _fingerprint(prefix) != head):
                 offset, prefix = 0, b""
@@ -112,6 +112,8 @@ class AccessLogFollower:
                 if len(data) < CHUNK_BYTES:
                     return False  # a line still being written
                 end = len(data)  # one line longer than a chunk: read on; its start is counted if it parses
+            if offset and _start(fh, offset) != prefix:
+                return True  # replaced while reading: count nothing, the next poll starts it over
             new_head = _fingerprint((prefix + data[:end])[:HEAD_BYTES])  # what the next poll compares
         counts: dict[tuple[str, str, str], tuple[int, int, int]] = {}
         for text in data[:end].decode("utf-8", "replace").splitlines():
