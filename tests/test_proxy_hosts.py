@@ -14,12 +14,14 @@ from openappsec_ui.proxy_hosts import (
     MAP_FILE,
     MARKER,
     ProxyHost,
+    ProxyHostChanged,
     ProxyHostFiles,
     Reloader,
     access_choices,
     apply_change,
     certificates,
     covers,
+    file_version,
     parse_host_file,
     render,
     validate,
@@ -34,7 +36,7 @@ def settings(tmp_path):
     conf = tmp_path / "conf"
     conf.mkdir()
     return Settings(base_url="https://ui.example.com", proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS),
-                    proxy_cert_path="/etc/nginx/certs/live")
+                    proxy_cert_path="/etc/nginx/certs/live", data_dir=str(tmp_path))
 
 
 def host(**kw):
@@ -60,7 +62,7 @@ def test_host_names_are_lowercased():
 
 
 @pytest.mark.parametrize("upstream", ["http://127.0.0.1:3000", "https://backend:8443", "http://[::1]:80",
-                                      "http://app.internal:8080/sub/path"])
+                                      "http://backend.example.com:8080/sub/path"])
 def test_good_upstreams(settings, upstream):
     assert validate(host(upstream=upstream), settings) == []
 
@@ -173,14 +175,15 @@ class FakeReloader:
     def __init__(self, ok=True, output="nginx: configuration file test is successful"):
         self.ok, self.output, self.calls = ok, output, 0
 
-    async def reload(self):
+    async def reload(self, host=""):
         self.calls += 1
         return self.ok, self.output
 
 
 def test_apply_writes_file_and_map(settings):
     files = ProxyHostFiles(settings)
-    ok, output = asyncio.run(apply_change(files, FakeReloader(), "app.example.com", render(host(), settings)))
+    ok, output = asyncio.run(apply_change(files, FakeReloader(), "app.example.com", render(host(), settings),
+                                          new=True))
     assert ok
     assert files.get("app.example.com") == host()
     assert "map $http_upgrade $openappsec_ui_connection" in Path(settings.proxy_conf_dir, MAP_FILE).read_text()
@@ -198,7 +201,8 @@ def test_failed_test_restores_the_old_file(settings):
 
 def test_failed_new_host_is_removed_with_the_map(settings):
     files = ProxyHostFiles(settings)
-    ok, _out = asyncio.run(apply_change(files, FakeReloader(False, "x"), "app.example.com", render(host(), settings)))
+    ok, _out = asyncio.run(apply_change(files, FakeReloader(False, "x"), "app.example.com", render(host(), settings),
+                                        new=True))
     assert not ok and os.listdir(settings.proxy_conf_dir) == []
 
 
@@ -245,14 +249,20 @@ def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
 
 # --- review fixes --------------------------------------------------------------------------------
 class RaisingReloader:
-    async def reload(self):
-        raise OSError("disk full")
+    def __init__(self, error=None):
+        self.error, self.requests = error or OSError("disk full"), 0
+
+    async def reload(self, host=""):
+        raise self.error
+
+    async def request(self, host=""):
+        self.requests += 1
 
 
 def test_new_file_is_rolled_back_when_asking_for_the_reload_fails(settings):
     files = ProxyHostFiles(settings)
     with pytest.raises(OSError):
-        asyncio.run(apply_change(files, RaisingReloader(), "app.example.com", render(host(), settings)))
+        asyncio.run(apply_change(files, RaisingReloader(), "app.example.com", render(host(), settings), new=True))
     assert os.listdir(settings.proxy_conf_dir) == []
 
 
@@ -260,7 +270,7 @@ class SequenceReloader:
     def __init__(self, *answers):
         self.answers, self.calls = list(answers), 0
 
-    async def reload(self):
+    async def reload(self, host=""):
         self.calls += 1
         return self.answers.pop(0)
 
@@ -268,7 +278,7 @@ class SequenceReloader:
 def test_after_no_answer_the_restored_config_is_reloaded_again(settings):
     files = ProxyHostFiles(settings)
     reloader = SequenceReloader((None, "no answer"), (True, "ok"))
-    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings)))
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings), new=True))
     assert ok is False and reloader.calls == 2 and "no answer" in output
     assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
 
@@ -276,17 +286,25 @@ def test_after_no_answer_the_restored_config_is_reloaded_again(settings):
 def test_without_any_answer_the_state_is_reported_as_unknown(settings):
     files = ProxyHostFiles(settings)
     reloader = SequenceReloader((None, "no answer"), (None, "no answer"))
-    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings)))
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings), new=True))
     assert ok is False and "may still run" in output
 
 
-def test_conflicting_server_name_counts_as_a_failure(settings):
+def test_conflicting_server_name_is_explained(settings):
     files = ProxyHostFiles(settings)
     warn = 'nginx: [warn] conflicting server name "app.example.com" on 0.0.0.0:443, ignored\nnginx: test is successful'
-    reloader = SequenceReloader((True, warn), (True, "ok"))
-    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings)))
-    assert ok is False and "conflicting server name" in output and reloader.calls == 2
+    reloader = SequenceReloader((False, warn))  # refused by the watcher before loading: no second reload
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings), new=True))
+    assert ok is False and "another server block uses the same host name" in output
     assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
+
+
+def test_name_clash_of_other_hosts_does_not_matter(settings):
+    files = ProxyHostFiles(settings)
+    warn = 'nginx: [warn] conflicting server name "other.example.com" on 0.0.0.0:443, ignored'
+    ok, _out = asyncio.run(apply_change(files, FakeReloader(True, warn), "app.example.com", render(host(), settings),
+                                        new=True))
+    assert ok and files.get("app.example.com") == host()
 
 
 def test_new_host_checked_again_under_the_lock(settings):
@@ -341,3 +359,106 @@ def test_watcher_does_not_follow_a_planted_symlink(settings, tmp_path):
         proc.wait(5)
     assert ok
     assert victim.read_text() == "secret" and stat.S_IMODE(victim.stat().st_mode) == 0o600
+
+
+def run_watcher(settings, tmp_path, nginx, host="", timeout=10):
+    """One reload request answered by the real script with a fake nginx; (answer, nginx calls)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "calls"
+    log.write_text("")
+    fake = bindir / "nginx"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n{nginx}\nexit 0\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1"}
+    proc = subprocess.Popen(["sh", str(WATCHER), settings.proxy_conf_dir], env=env, stderr=subprocess.DEVNULL)
+    try:
+        answer = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=timeout, interval=0.05).reload(host))
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    return answer, log.read_text().splitlines()
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("name, loaded", [("app.example.com", False), ("other.example.com", True), ("", True)])
+def test_watcher_refuses_a_name_clash_before_loading(settings, tmp_path, name, loaded):
+    nginx = """[ "$1" = "-t" ] && echo 'nginx: [warn] conflicting server name "app.example.com" on 0.0.0.0:443, ignored'"""
+    (ok, output), calls = run_watcher(settings, tmp_path, nginx, name)
+    assert ok is loaded and "conflicting server name" in output
+    assert ("-s reload" in calls) is loaded
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_does_not_write_through_a_linked_result(settings, tmp_path):
+    """The link appears while nginx tests, after any earlier cleanup of the result."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    result = Path(settings.proxy_conf_dir, ".reload-result")
+    (ok, _out), _calls = run_watcher(settings, tmp_path, f'[ -L {result} ] || ln -s {elsewhere} {result}')
+    assert ok and list(elsewhere.iterdir()) == []
+    assert result.is_file() and not result.is_symlink()
+
+
+def test_edit_and_delete_check_the_version_under_the_lock(settings):
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    opened = render(host(), settings)
+    now = render(host(access="public"), settings)
+    path.write_text(now)
+    for text in (render(host(upstream="http://127.0.0.1:9"), settings), None):
+        with pytest.raises(ProxyHostChanged):
+            asyncio.run(apply_change(files, FakeReloader(), "app.example.com", text, expected=file_version(opened)))
+    assert path.read_text() == now
+
+
+@pytest.mark.parametrize("content", [None, "server { }\n"])
+def test_edit_and_delete_need_a_file_of_the_ui(settings, content):
+    """Removed, or replaced by a file written by hand, while the change waited for the lock."""
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    if content is not None:
+        path.write_text(content)
+    for text in (render(host(), settings), None):
+        with pytest.raises(ProxyHostChanged):
+            asyncio.run(apply_change(files, FakeReloader(), "app.example.com", text))
+    assert (path.read_text() if path.exists() else None) == content
+
+
+@pytest.mark.parametrize("error", [OSError("disk full"), asyncio.CancelledError()])
+def test_interrupted_change_asks_for_a_reload_of_the_restored_files(settings, error):
+    files = ProxyHostFiles(settings)
+    reloader = RaisingReloader(error)
+    with pytest.raises(type(error)):
+        asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings), new=True))
+    assert os.listdir(settings.proxy_conf_dir) == [] and reloader.requests == 1
+    assert files.recover() is None  # nothing left to undo
+
+
+class Killed:
+    """Stands for a process that dies while it waits: nothing after reload() runs."""
+
+    def __init__(self, files):
+        self.files, self.left = files, None
+
+    async def reload(self, host=""):
+        self.left = Path(self.files.pending).read_text()
+        return True, ""
+
+
+@pytest.mark.parametrize("existed", [True, False])
+def test_change_cut_off_by_a_crash_is_undone(settings, existed):
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    old = render(host(), settings)
+    if existed:
+        path.write_text(old)
+    killed = Killed(files)
+    new = render(host(upstream="http://127.0.0.1:9"), settings)
+    asyncio.run(apply_change(files, killed, "app.example.com", new, new=not existed))
+    assert files.recover() is None and path.read_text() == new  # a finished change leaves no record
+    Path(files.pending).write_text(killed.left)  # as if the process had died while waiting
+    assert files.recover() == "app.example.com"
+    assert (path.read_text() if path.exists() else None) == (old if existed else None)
+    assert Path(settings.proxy_conf_dir, MAP_FILE).exists() is False
+    assert files.recover() is None

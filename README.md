@@ -200,7 +200,11 @@ The site of a request is the name of its log file; for events it is the requeste
 
 ### Proxy hosts
 
-The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory that belongs to the UI, plus `00-openappsec-ui.conf` with the websocket `map`. It never reads or changes files it did not write, so hosts you configured by hand stay as they are. The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container, and when the UI asks, it runs `nginx -t` and reloads only if the test passes. If the test fails, or no answer comes within 20 seconds, the UI puts the previous file back and shows nginx's message; if nginx may already have loaded the change (no answer, or a host name that another server block uses too), the UI asks for a reload of the restored files as well. Warnings from a successful test are shown after saving.
+The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory that belongs to the UI, plus `00-openappsec-ui.conf` with the websocket `map`. It never reads or changes files it did not write, so hosts you configured by hand stay as they are. The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container, and when the UI asks, it runs `nginx -t` and reloads only if the test passes and no other server block uses the same host name. If the change is refused, or no answer comes within 20 seconds, the UI puts the previous file back and shows nginx's message; if nginx may already have loaded the change (no answer, or the request was interrupted), the UI asks for a reload of the restored files as well. A change cut off by a crash of the UI is undone at its next start. Warnings from a successful test are shown after saving. An edit or removal based on an outdated page is refused.
+
+"Accepted" means that the test passed and nginx took the reload signal. If nginx then fails to apply the configuration, it keeps running the old one and says so in its error log; the UI does not see that.
+
+**Who you trust with this:** nginx includes every `*.conf` file in the directory, so whoever can write there can configure nginx, for all sites and not only for the hosts listed in the UI, and can also answer in the watcher's place. Give only the UI write access, and turn the feature on only if you accept that a compromised UI could change nginx's configuration. The checks in the form protect against mistakes and against values that add directives, not against someone who can write files there.
 
 1. Create the directory on the host, writable for the UI (UID 10001):
 
@@ -218,7 +222,7 @@ The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory th
        command: ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/openappsec-ui & exec nginx -g 'daemon off;'"]
    ```
 
-   If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher treats the directory as untrusted: it does not follow links and writes its answer to a fresh file.
+   If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher neither reads nor writes through links in the directory, so it cannot be used to overwrite files elsewhere in the container.
 
    ```nginx
    http {

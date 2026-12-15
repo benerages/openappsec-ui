@@ -8,6 +8,8 @@
 
 <form id="proxy-form" class="stack" method="post" action="{{ '/proxy-hosts/edit' if editing else '/proxy-hosts' }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if editing %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
+  <input type="hidden" name="cert_picked" value="{{ '1' if picked }}">
   <fieldset>
     <label>Host name
       <input name="host" value="{{ h.host }}" class="mono" size="40" required autocomplete="off"
@@ -18,7 +20,7 @@
              placeholder="http://127.0.0.1:3000">
     </label>
     <label>Certificate
-      <select name="cert" required>
+      <select name="cert" required{% if picked %} data-picked="1"{% endif %}>
         <option value=""{% if not h.cert %} selected{% endif %}>Pick a certificate</option>
         {% for c in certs %}<option value="{{ c.name }}" data-names="{{ c.names|join(' ') }}"{% if c.name == h.cert %} selected{% endif %}>{{ c.name }}{% if c.names %} ({{ c.names|join(', ') }}){% endif %}</option>{% endfor %}
       </select>

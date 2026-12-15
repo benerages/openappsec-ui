@@ -8,13 +8,24 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
-from ..proxy_hosts import ProxyHost, access_choices, apply_change, certificates, covers, render, validate
+from ..proxy_hosts import (
+    ProxyHost,
+    ProxyHostChanged,
+    access_choices,
+    apply_change,
+    certificates,
+    covers,
+    render,
+    validate,
+)
 from .common import in_thread, render_async
 
 router = APIRouter()
 
-DONE = {"added": "Added and loaded by nginx.", "saved": "Saved and loaded by nginx.",
-        "removed": "Removed; nginx was reloaded."}
+DONE = {"added": "Added; nginx accepted the configuration and was told to reload.",
+        "saved": "Saved; nginx accepted the configuration and was told to reload.",
+        "removed": "Removed; nginx was told to reload."}
+CHANGED = "{}. Nothing was changed: open the host again from the list to work on its current version."
 
 
 def _files(request: Request):
@@ -27,12 +38,14 @@ def _context(request: Request) -> dict:
 
 
 async def _form(request: Request, h: ProxyHost, editing: bool, errors: list[str] | None = None,
-                nginx_output: str = "", status_code: int = 200) -> Response:
+                nginx_output: str = "", status_code: int = 200, version: str = "", picked: bool = False) -> Response:
+    """version: the file the edit is based on. picked: the user chose the certificate, do not suggest one."""
     ctx = await in_thread(_context, request)
     if not h.cert and h.host:
         h.cert = suggested_cert(ctx["certs"], h.host)
     return await render_async(request, "proxy_host_form.html", {
         **ctx, "h": h, "editing": editing, "errors": errors or [], "nginx_output": nginx_output,
+        "version": version, "picked": picked,
     }, status_code=status_code)
 
 
@@ -43,10 +56,11 @@ def _host_from(host: str, upstream: str, cert: str, access: str, redirect_http: 
 
 async def _list(request: Request, status_code: int = 200, **extra) -> Response:
     files = _files(request)
-    hosts = await in_thread(files.list)
+    entries = await in_thread(files.entries)
     ctx = await in_thread(_context, request)
     return await render_async(request, "proxy_hosts.html", {
-        "enabled": True, "hosts": hosts, "labels": {a.key: a.label for a in ctx["accesses"]}, **extra,
+        "enabled": True, "hosts": [h for h, _v in entries], "versions": {h.host: v for h, v in entries},
+        "labels": {a.key: a.label for a in ctx["accesses"]}, **extra,
     }, status_code=status_code)
 
 
@@ -70,13 +84,14 @@ async def new_form(request: Request) -> Response:
 @router.get("/proxy-hosts/edit")
 async def edit_form(request: Request, host: str = "") -> Response:
     files = _files(request)
-    h = await in_thread(files.get, host) if files is not None else None
-    if h is None:
+    entry = await in_thread(files.entry, host) if files is not None else None
+    if entry is None:
         raise HTTPException(404, "No proxy host of that name was written by this UI.")
-    return await _form(request, h, editing=True)
+    return await _form(request, entry[0], editing=True, version=entry[1])
 
 
-async def _save(request: Request, h: ProxyHost, editing: bool) -> Response:
+async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, version: str = "") -> Response:
+    again = {"version": version, "picked": picked}  # what an error page hands back to the form
     files = _files(request)
     if files is None:
         raise HTTPException(404, "Proxy hosts are not set up.")
@@ -95,18 +110,21 @@ async def _save(request: Request, h: ProxyHost, editing: bool) -> Response:
                 except ValueError as exc:
                     errors.append(f"{exc}.")
     if errors:
-        return await _form(request, h, editing, errors, status_code=400)
+        return await _form(request, h, editing, errors, status_code=400, **again)
     try:
         text = await in_thread(render, h, settings)
-        ok, output = await apply_change(files, request.app.state.reloader, h.host, text, new=not editing)
+        ok, output = await apply_change(files, request.app.state.reloader, h.host, text, new=not editing,
+                                        expected=version if editing else None)
+    except ProxyHostChanged as exc:
+        return await _form(request, h, editing, [CHANGED.format(exc)], status_code=409, **again)
     except ValueError as exc:
-        return await _form(request, h, editing, [f"Not saved: {exc}."], status_code=400)
+        return await _form(request, h, editing, [f"Not saved: {exc}."], status_code=400, **again)
     except OSError as exc:
-        return await _form(request, h, editing, [f"Not saved: {exc}"], status_code=500)
+        return await _form(request, h, editing, [f"Not saved: {exc}"], status_code=500, **again)
     if not ok:
         return await _form(request, h, editing,
                            ["nginx did not accept the change, so the configuration was not changed: the "
-                            "previous version is back in place."], nginx_output=output, status_code=502)
+                            "previous version is back in place."], nginx_output=output, status_code=502, **again)
     done = "saved" if editing else "added"
     if "[warn]" in output:  # loaded, but nginx has something to say: show it instead of redirecting
         return await _list(request, done=DONE[done], done_host=h.host,
@@ -117,27 +135,32 @@ async def _save(request: Request, h: ProxyHost, editing: bool) -> Response:
 @router.post("/proxy-hosts")
 async def create(request: Request, host: str = Form(""), upstream: str = Form(""), cert: str = Form(""),
                  access: str = Form(""), redirect_http: str = Form(""), websockets: str = Form(""),
-                 max_body: str = Form(""), csrf: str | None = Form(None)) -> Response:
+                 max_body: str = Form(""), cert_picked: str = Form(""), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    return await _save(request, _host_from(host, upstream, cert, access, redirect_http, websockets, max_body), False)
+    return await _save(request, _host_from(host, upstream, cert, access, redirect_http, websockets, max_body),
+                       editing=False, picked=cert_picked == "1")
 
 
 @router.post("/proxy-hosts/edit")
 async def edit(request: Request, host: str = Form(""), upstream: str = Form(""), cert: str = Form(""),
                access: str = Form(""), redirect_http: str = Form(""), websockets: str = Form(""),
-               max_body: str = Form(""), csrf: str | None = Form(None)) -> Response:
+               max_body: str = Form(""), cert_picked: str = Form(""), version: str = Form(""),
+               csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    return await _save(request, _host_from(host, upstream, cert, access, redirect_http, websockets, max_body), True)
+    return await _save(request, _host_from(host, upstream, cert, access, redirect_http, websockets, max_body),
+                       editing=True, picked=cert_picked == "1", version=version)
 
 
 @router.post("/proxy-hosts/delete")
-async def delete(request: Request, host: str = Form(""), csrf: str | None = Form(None)) -> Response:
+async def delete(request: Request, host: str = Form(""), version: str = Form(""), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     files = _files(request)
     if files is None or await in_thread(files.get, host) is None:
         raise HTTPException(404, "No proxy host of that name was written by this UI.")
     try:
-        ok, output = await apply_change(files, request.app.state.reloader, host, None)
+        ok, output = await apply_change(files, request.app.state.reloader, host, None, expected=version)
+    except ProxyHostChanged as exc:
+        return await _list(request, 409, error=CHANGED.format(exc))
     except OSError as exc:
         ok, output = False, str(exc)
     if not ok:

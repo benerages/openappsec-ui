@@ -105,5 +105,6 @@ document.addEventListener("input", function (event) {
 document.addEventListener("change", function (event) {
   if (event.target.name === "cert" && event.target.closest && event.target.closest("#proxy-form")) {
     event.target.dataset.picked = "1";
+    event.target.form.elements.cert_picked.value = "1"; // sent along, so an error page keeps the choice
   }
 });

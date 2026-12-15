@@ -33,6 +33,7 @@
       <form class="inline confirm" method="post" action="/proxy-hosts/delete" data-confirm="Remove the proxy host {{ h.host }}? nginx stops serving it.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ h.host }}">
+        <input type="hidden" name="version" value="{{ versions[h.host] }}">
         <button type="submit" class="danger quiet">Remove</button>
       </form>
     </td>

@@ -4,9 +4,14 @@
 # This script answers: it runs `nginx -t`, reloads only when the test passes, and writes the result
 # for the UI. It needs nothing beyond a POSIX shell (busybox is fine).
 #
-# The directory is writable by the UI, so nothing in it is trusted: links are not followed, the
-# token is reduced to letters and digits, and the result is created fresh (it refuses to write
-# through an existing name).
+# The request has two lines: a token for the answer, and the host name being added or changed (may
+# be empty). If nginx reports that another server block uses that name too, the change is refused
+# before it is loaded. "ok" means: the test passed and nginx accepted the reload signal.
+#
+# Whoever can write to the directory can configure nginx (it includes the files there) and can
+# answer in this script's place, so only the UI should have write access. What the checks here do:
+# this script, often run as root, never writes outside the directory, because it neither reads nor
+# writes through links, and only letters, digits, dots and hyphens are taken from the request.
 #
 # Usage: nginx-reload-watcher.sh /etc/nginx/openappsec-ui
 set -u
@@ -22,10 +27,19 @@ fi
 
 while :; do
     if [ -f "$request" ] && [ ! -L "$request" ]; then
-        token=$(head -c 64 "$request" | tr -cd 'A-Za-z0-9')
+        data=$(head -c 400 "$request")
+        token=$(printf '%s\n' "$data" | sed -n 1p | tr -cd 'A-Za-z0-9')
+        name=$(printf '%s\n' "$data" | sed -n 2p | tr -cd 'a-z0-9.-')
         rm -f "$request"
         if output=$(nginx -t 2>&1); then
-            if reload=$(nginx -s reload 2>&1); then
+            clash=
+            if [ -n "$name" ]; then
+                case $output in *"conflicting server name \"$name\""*) clash=1 ;; esac
+            fi
+            if [ -n "$clash" ]; then
+                status=failed
+                reload=
+            elif reload=$(nginx -s reload 2>&1); then
                 status=ok
             else
                 status=failed
@@ -37,7 +51,9 @@ $reload"
         fi
         rm -f "$result.tmp"
         if (set -C; printf '%s %s\n%s\n' "$token" "$status" "$output" > "$result.tmp") 2>/dev/null; then
-            mv -f "$result.tmp" "$result"
+            # -T: never move into a directory, also when the name is a link to one
+            rm -f "$result"
+            mv -fT "$result.tmp" "$result" || echo "nginx-reload-watcher: could not write $result" >&2
         else
             echo "nginx-reload-watcher: could not write $result.tmp" >&2
         fi
