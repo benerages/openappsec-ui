@@ -3,6 +3,7 @@ import os
 import shutil
 import stat
 import subprocess
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -196,7 +197,7 @@ def test_failed_test_restores_the_old_file(settings):
     old = render(host(), settings)
     Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(old)
     ok, output = asyncio.run(apply_change(files, FakeReloader(False, "nginx: [emerg] bad"), "app.example.com",
-                                          render(host(upstream="http://127.0.0.1:9"), settings)))
+                                          render(host(upstream="http://192.0.2.1:9"), settings)))
     assert not ok and "[emerg] bad" in output
     assert Path(settings.proxy_conf_dir, "app.example.com.conf").read_text() == old
 
@@ -314,7 +315,7 @@ def test_new_host_checked_again_under_the_lock(settings):
     Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
     with pytest.raises(ValueError):
         asyncio.run(apply_change(files, FakeReloader(), "app.example.com",
-                                 render(host(upstream="http://127.0.0.1:9"), settings), new=True))
+                                 render(host(upstream="http://192.0.2.1:9"), settings), new=True))
     assert "127.0.0.1:3000" in Path(settings.proxy_conf_dir, "app.example.com.conf").read_text()
 
 
@@ -414,7 +415,7 @@ def test_edit_and_delete_check_the_version_under_the_lock(settings):
     opened = render(host(), settings)
     now = render(host(access="public"), settings)
     path.write_text(now)
-    for text in (render(host(upstream="http://127.0.0.1:9"), settings), None):
+    for text in (render(host(upstream="http://192.0.2.1:9"), settings), None):
         with pytest.raises(ProxyHostChanged):
             asyncio.run(apply_change(files, FakeReloader(), "app.example.com", text, expected=file_version(opened)))
     assert path.read_text() == now
@@ -471,7 +472,7 @@ def cut_off(files, settings, text, old=None, **kw):
 
 def test_crash_is_undone_for_new_changed_and_removed_hosts(settings):
     files = ProxyHostFiles(settings)
-    old, new = render(host(), settings), render(host(upstream="http://127.0.0.1:9"), settings)
+    old, new = render(host(), settings), render(host(upstream="http://192.0.2.1:9"), settings)
     path = cut_off(files, settings, new, new=True)
     assert settled(files, FakeReloader())[0] and os.listdir(settings.proxy_conf_dir) == []
     for text in (new, None):
@@ -481,7 +482,7 @@ def test_crash_is_undone_for_new_changed_and_removed_hosts(settings):
 
 def test_undoing_leaves_files_alone_that_changed_since(settings):
     files = ProxyHostFiles(settings)
-    old, new = render(host(), settings), render(host(upstream="http://127.0.0.1:9"), settings)
+    old, new = render(host(), settings), render(host(upstream="http://192.0.2.1:9"), settings)
     for text, kw in ((new, {"new": True}), (new, {"old": old}), (None, {"old": old})):
         path = cut_off(files, settings, text, **kw)
         Path(settings.proxy_conf_dir, MAP_FILE).write_text("# by hand\n")
@@ -521,6 +522,18 @@ server {
                 ~^x(.*)$;
 }"""
     assert server_names(text) == ["app.example.com", "*.example.com", "www.example.com"]
+
+
+@pytest.mark.parametrize("text, names", [
+    ("server { server_name \"app.example.com\" 'www.example.com'; }", ["app.example.com", "www.example.com"]),
+    ("server { # it's; a comment\n server_name # more; text\n app.example.com; }", ["app.example.com"]),
+    ("""add_header X "a; server_name no.example.com;"; server_name app.example.com;""", ["app.example.com"]),
+    (r'add_header X "say \"hi\" {"; server_name app.example.com;', ["app.example.com"]),
+    ("set $x ${host}; server_name app.example.com;", ["app.example.com"]),
+    ("server_name_in_redirect off; server_name app.example.com;", ["app.example.com"]),
+])
+def test_server_names_follow_nginx_quoting_and_comments(text, names):
+    assert server_names(text) == names
 
 
 def test_clash_of_another_name_in_a_template_is_explained(settings, tmp_path):
@@ -564,3 +577,57 @@ def test_files_by_hand_need_not_be_utf8(settings):
     files = ProxyHostFiles(settings)
     Path(settings.proxy_conf_dir, "hand.example.com.conf").write_bytes(b"# caf\xe9\nserver { }\n")
     assert files.list() == [] and files.get("hand.example.com") is None
+
+
+def test_undoing_keeps_the_map_while_another_file_needs_it(settings):
+    files = ProxyHostFiles(settings)
+    new = render(host(), settings)
+    path = cut_off(files, settings, new, new=True)
+    path.write_text(new + "# edited by hand\n")  # kept, and it uses the map the change created
+    assert settled(files, FakeReloader())[0]
+    assert path.exists() and Path(settings.proxy_conf_dir, MAP_FILE).exists()
+
+
+@pytest.mark.parametrize("step", ["write_raw", "remove"])
+def test_cancelled_change_waits_for_the_write_in_progress(settings, step):
+    """The worker thread cannot be stopped: its write must land before the change is undone."""
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    old = render(host(), settings)
+    path.write_text(old)
+    started, go_on = threading.Event(), threading.Event()
+    real = getattr(files, step)
+
+    def slow(*args):
+        setattr(files, step, real)
+        started.set()
+        go_on.wait(5)
+        real(*args)
+
+    setattr(files, step, slow)
+
+    async def main():
+        text = render(host(access="public"), settings) if step == "write_raw" else None
+        task = asyncio.create_task(apply_change(files, RaisingReloader(), "app.example.com", text))
+        await asyncio.to_thread(started.wait, 5)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0.05)
+        assert files.lock.locked() and not task.done()
+        go_on.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(main())
+    assert path.read_text() == old and files.unsettled()
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_checks_long_name_lists_and_refuses_too_long_ones(settings, tmp_path):
+    nginx = """[ "$1" = "-t" ] && echo 'nginx: [warn] conflicting server name "z.example.com" on 0.0.0.0:80, ignored'"""
+    many = [f"a{i:04}.example.com" for i in range(1000)]
+    (ok, output), calls = run_watcher(settings, tmp_path, nginx, [*many, "z.example.com"])
+    assert ok is False and "conflicting" in output and calls == ["-t"]
+    shutil.rmtree(tmp_path / "bin")
+    (ok, output), calls = run_watcher(settings, tmp_path, nginx, many * 5)
+    assert ok is False and "too long" in output and calls == []

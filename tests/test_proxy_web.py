@@ -201,3 +201,33 @@ def test_unfinished_change_is_settled_in_the_background(pclient, conf, monkeypat
     monkeypatch.setattr(app_module, "SETTLE_INTERVAL_SECONDS", 0.01)
     asyncio.run(asyncio.wait_for(main(), 5))
     assert not (conf / "app.example.com.conf").exists()
+
+
+def test_unconfirmed_undo_stays_visible_while_it_is_tried_again(pclient, conf):
+    """During a retry the lock is held; a change waiting for its first answer is not reported."""
+    import asyncio
+
+    from openappsec_ui.proxy_hosts import apply_change, render, settle
+
+    files, seen = pclient.app.state.proxy_files, []
+
+    class Looks:
+        async def reload(self, names=()):
+            seen.append("has not confirmed" in (await asyncio.to_thread(pclient.get, "/proxy-hosts")).text)
+            return len(seen) > 1, ""
+
+    async def retry():
+        async with files.lock:
+            await settle(files, Looks())
+
+    leave_unfinished(conf, files)
+    asyncio.run(retry())
+    assert seen == [True]
+    files.finish()
+    (conf / "app.example.com.conf").unlink(missing_ok=True)
+    seen.clear()
+    from openappsec_ui.proxy_hosts import ProxyHost
+
+    h = ProxyHost("app.example.com", "http://192.0.2.1:3000", "wild", "private")
+    asyncio.run(apply_change(files, Looks(), h.host, render(h, pclient.app.state.settings), new=True))
+    assert seen == [False, True]  # waiting for the first answer; refused and being undone

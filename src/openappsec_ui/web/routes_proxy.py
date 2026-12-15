@@ -58,8 +58,8 @@ def _host_from(host: str, upstream: str, cert: str, access: str, redirect_http: 
 async def _list(request: Request, status_code: int = 200, **extra) -> Response:
     files = _files(request)
     entries = await in_thread(files.entries)
-    # while a change is being applied it is recorded too; then there is nothing to report yet
-    unsettled = await in_thread(files.unsettled) if not files.lock.locked() else None
+    # a change that waits for its first answer is recorded too, but there is nothing to report yet
+    unsettled = await in_thread(files.unsettled) if not files.applying else None
     ctx = await in_thread(_context, request)
     return await render_async(request, "proxy_hosts.html", {
         "enabled": True, "hosts": [h for h, _v in entries], "versions": {h.host: v for h, v in entries},

@@ -18,6 +18,7 @@ import secrets
 import ssl
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, fields
+from functools import partial
 
 from jinja2.sandbox import SandboxedEnvironment
 
@@ -28,6 +29,7 @@ log = logging.getLogger(__name__)
 MARKER = "# openappsec-ui proxy host "
 NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the Proxy hosts page."
 MAP_FILE = "00-openappsec-ui.conf"
+MAP_VARIABLE = "$openappsec_ui_connection"
 MAP_TEXT = f"""{NOTE}
 # Connection header for websockets, used by the proxy hosts in this directory.
 map $http_upgrade $openappsec_ui_connection {{
@@ -246,20 +248,44 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
     return h
 
 
-_SERVER_NAME = re.compile(r"(?:^|[{};])\s*server_name\s+([^;]+);", re.MULTILINE)
+# nginx configuration as nginx splits it: comments, quoted words, the marks ; { } and other words
+_TOKEN = re.compile(r"""#[^\n]*|"(?P<dq>(?:\\.|[^"\\])*)"|'(?P<sq>(?:\\.|[^'\\])*)'|(?P<mark>[;{}])"""
+                    r"""|(?P<word>(?:\\.|\$\{[^}]*\}|[^\s;{\\])+)""", re.DOTALL)
 _PLAIN_NAME = re.compile(r"[a-z0-9.*_-]+")
 
 
 def server_names(text: str) -> list[str]:
     """The names the server blocks of a file answer to (a template may use more than the host);
     regular expressions are left out, nginx does not report clashes between them and names."""
-    names = (n.lower() for group in _SERVER_NAME.findall(text) for n in group.split())
+    names, directive = [], []
+    for m in _TOKEN.finditer(text):
+        if m["mark"]:
+            if directive[:1] == ["server_name"]:
+                names += (n.lower() for n in directive[1:])
+            directive = []
+        elif m.lastgroup:  # not a comment
+            directive.append(m[m.lastgroup])
     return list(dict.fromkeys(n for n in names if _PLAIN_NAME.fullmatch(n)))
 
 
 def file_version(text: str) -> str:
     """Identifies the content of a host file, so a change applies only to what its author saw."""
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+async def _in_thread(fn, *args):
+    """Like asyncio.to_thread, but a cancelled caller goes on only after the thread has finished:
+    a write still under way must not land after the change was undone or the lock released."""
+    future = asyncio.get_running_loop().run_in_executor(None, partial(fn, *args))
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        while not future.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait([future])
+        if not future.cancelled():
+            future.exception()  # seen; the cancellation counts
+        raise
 
 
 class ProxyHostChanged(ValueError):
@@ -279,6 +305,7 @@ class ProxyHostFiles:
         self.dir = settings.proxy_conf_dir
         self.pending = os.path.join(settings.data_dir, PENDING_FILE)
         self.lock = asyncio.Lock()
+        self.applying = False  # a change is in place and waits for its first answer
 
     def path(self, host: str) -> str:
         if not HOST_RE.fullmatch(host):
@@ -385,9 +412,14 @@ class ProxyHostFiles:
                 self.remove(host)
             else:
                 self.write_raw(host, old)
-        if record["map_written"] and _read_text(os.path.join(self.dir, MAP_FILE)) == MAP_TEXT:
+        if record["map_written"] and _read_text(os.path.join(self.dir, MAP_FILE)) == MAP_TEXT \
+                and not self._map_used():
             self.remove_map()
         return host
+
+    def _map_used(self) -> bool:
+        return any(MAP_VARIABLE in _read_text(os.path.join(self.dir, name)) for name in os.listdir(self.dir)
+                   if name.endswith(".conf") and name != MAP_FILE)
 
 
 class Reloader:
@@ -402,8 +434,8 @@ class Reloader:
         token = secrets.token_hex(16)
         request = os.path.join(self.dir, REQUEST_FILE)
         tmp = f"{request}.tmp"
-        await asyncio.to_thread(_write_text, tmp, f"{token}\n{' '.join(names)}\n")
-        await asyncio.to_thread(os.replace, tmp, request)
+        await _in_thread(_write_text, tmp, f"{token}\n{' '.join(names)}\n")
+        await _in_thread(os.replace, tmp, request)
         return token
 
     async def reload(self, names: Sequence[str] = ()) -> tuple[bool | None, str]:
@@ -446,11 +478,11 @@ async def settle(files: ProxyHostFiles, reloader) -> tuple[bool | None, str]:
     record is removed only when the watcher confirms. It answers requests one after the other, so
     then no earlier request is still at work. To be called with files.lock held.
     (True, ...) settled or nothing to do, otherwise the answer of Reloader.reload."""
-    if await asyncio.to_thread(files.restore) is None:
+    if await _in_thread(files.restore) is None:
         return True, ""
     ok, output = await reloader.reload()
     if ok:
-        await asyncio.to_thread(files.finish)
+        await _in_thread(files.finish)
     return ok, output
 
 
@@ -467,7 +499,7 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
         if not settled:
             return False, output + ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that "
                                     "it loaded the files from before it. No other change is made until it does.")
-        old = await asyncio.to_thread(files.read_raw, host)
+        old = await _in_thread(files.read_raw, host)
         managed = old is not None and parse_host_file(old, host) is not None
         if new and old is not None:
             raise ValueError(f"{host} already exists" if managed else
@@ -478,24 +510,27 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
             raise ProxyHostChanged(f"{host} was changed since this page was opened")
         map_needed = text is not None and not os.path.exists(os.path.join(files.dir, MAP_FILE))
         names = server_names(text) if text is not None else []  # a removal cannot cause a name clash
-        await asyncio.to_thread(files.begin, host, old, text, map_needed)
+        files.applying = True
         try:
+            await _in_thread(files.begin, host, old, text, map_needed)
             if text is None:
-                await asyncio.to_thread(files.remove, host)
+                await _in_thread(files.remove, host)
             else:
-                await asyncio.to_thread(files.ensure_map)
-                await asyncio.to_thread(files.write_raw, host, text)
+                await _in_thread(files.ensure_map)
+                await _in_thread(files.write_raw, host, text)
             ok, output = await reloader.reload(names)
             if ok:
-                await asyncio.to_thread(files.finish)
+                await _in_thread(files.finish)
                 return True, output
         except BaseException:
             try:  # at once, as far as possible; the record stays until settle() has a confirmation
-                await asyncio.to_thread(files.restore)
+                await _in_thread(files.restore)
                 await reloader.request()
             except OSError:
                 log.exception("undoing the change of %s failed; it is tried again", host)
             raise
+        finally:
+            files.applying = False
         clashes = [n for n in names if f'conflicting server name "{n}"' in output]
         if clashes:
             output += (f"\nopenappsec-ui: another server block uses the same host name ({', '.join(clashes)}), so "

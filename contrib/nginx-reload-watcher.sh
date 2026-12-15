@@ -28,11 +28,15 @@ fi
 
 while :; do
     if [ -f "$request" ] && [ ! -L "$request" ]; then
-        data=$(head -c 8000 "$request")
+        size=$(head -c 65537 "$request" | wc -c)
+        data=$(head -c 65536 "$request")
         token=$(printf '%s\n' "$data" | sed -n 1p | tr -cd 'A-Za-z0-9')
         names=$(printf '%s\n' "$data" | sed -n 2p | tr -cd 'a-z0-9.*_ -')
         rm -f "$request"
-        if output=$(nginx -t 2>&1); then
+        if [ "$size" -gt 65536 ]; then
+            status=failed
+            output="nginx-reload-watcher: the list of server names is too long to check"
+        elif output=$(nginx -t 2>&1); then
             clash=
             for name in $names; do
                 case $output in *"conflicting server name \"$name\""*) clash=1 ;; esac
