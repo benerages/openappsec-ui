@@ -190,6 +190,7 @@ async def dashboard(request: Request) -> Response:
         follower = getattr(request.app.state, "access_log_follower", None)
         traffic_status = getattr(follower, "status", None) or await in_thread(store.get_state, "traffic_status")
     requests, addresses, by_hour, by_site = 0, 0, {}, {}
+    traffic_read = True
     if traffic_on:
         try:
             requests, addresses = await in_thread(store.traffic_totals, bs.since)
@@ -199,6 +200,7 @@ async def dashboard(request: Request) -> Response:
             log.warning("cannot read the traffic counts: %s", exc)
             requests, addresses, by_hour, by_site = 0, 0, {}, {}
             traffic_status = f"cannot read the traffic counts: {exc}"
+            traffic_read = False
 
     n = len(bs.starts)
     attack_values = [[0, 0, 0] for _ in range(n)]
@@ -257,6 +259,7 @@ async def dashboard(request: Request) -> Response:
         "ranges": [(key, label) for key, (label, _l, _u) in RANGES.items()],
         "range_key": range_key,
         "traffic_on": traffic_on,
+        "traffic_counts": traffic_on and traffic_read,  # unavailable counts are left out, not shown as 0
         "traffic_error": traffic_status if traffic_status and traffic_status != "reading" else "",
         "requests": requests,
         "addresses": addresses,

@@ -180,3 +180,5 @@ def test_unreadable_traffic_does_not_break_the_dashboard(make_client, tmp_path, 
     assert r.status_code == 200
     t = text(r.text)
     assert "cannot read the traffic counts: database disk image is malformed" in t and "1 attack" in t
+    # unavailable, not zero: no request numbers, chart or columns
+    assert "0 requests" not in t and "Requests over time" not in r.text and ">Requests</th>" not in r.text
