@@ -150,9 +150,15 @@ The same way leads to mainline: set a 1.31.x version. Change the default in `com
 
 **If the attachment does not build for a new version**, open-appsec has probably adapted its source already. It has no releases, so the Dockerfile names one commit of [openappsec/attachment](https://github.com/openappsec/attachment), tested with `APPSEC_VERSION` 1.1.38, and one of ngx_brotli. Take a newer one from the repository's `main` branch and set it as `ATTACHMENT_REF` (or `NGX_BROTLI_REF`) in the Dockerfile. Until a build passes, stay on the version you have.
 
-**Fixes in Alpine.** The official image is rebuilt now and then with the same NGINX version, for example for OpenSSL. Repeat steps 2 to 4 without a new version once a month to get these fixes.
+**Fixes in Alpine.** The official image is rebuilt now and then with the same NGINX version, for example for OpenSSL. Repeat steps 2 to 4 without a new version once a month to get these fixes. The new image then takes the name of the old one, so keep the old one under another name first:
 
-**From `ghcr.io/openappsec/nginx-attachment` to this image:** copy `nginx-image/`, take the `appsec-nginx` service from the new `compose.yaml` (`image` and `build`), add `NGINX_VERSION` to `.env` and follow steps 2 to 4. The path of the attachment module stays the same, so your `nginx.conf` works as it is. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf).
+```sh
+docker image tag openappsec-nginx:1.30.9 openappsec-nginx:1.30.9-previous
+```
+
+To go back, swap the two arguments, run the command again and then step 4.
+
+**From `ghcr.io/openappsec/nginx-attachment` to this image:** copy `nginx-image/`, take the `appsec-nginx` service from the new `compose.yaml` (`image` and `build`), add `NGINX_VERSION` to `.env` and follow steps 2 to 4. The path of the attachment module stays the same, so your `nginx.conf` works as it is. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf), and take them out again if you ever return to an image without Brotli: NGINX does not start with them there.
 
 ### Add the UI to an existing open-appsec stack
 

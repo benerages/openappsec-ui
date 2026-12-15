@@ -1,5 +1,6 @@
 import asyncio
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -152,6 +153,30 @@ def test_a_file_removed_right_before_its_turn_does_not_come_back(files):
     files.put = put
     with pytest.raises(ProxyHostChanged):
         move(files)
+    assert not old.exists() and not new.exists()
+
+
+def test_the_same_when_the_move_is_cancelled(files):
+    old, new = Path(files.extra_dir, "git.conf"), Path(files.dir, "git.example.com.conf")
+    real, reached, go_on = files.put, threading.Event(), threading.Event()
+
+    def put(change):
+        if change.new is None:
+            old.unlink()
+            reached.set()
+            go_on.wait(5)
+        real(change)
+    files.put = put
+
+    async def main():
+        task = asyncio.create_task(apply_adoption(files, FakeReloader(), "git.conf", file_version(SITE)))
+        await asyncio.to_thread(reached.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        go_on.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(main())
     assert not old.exists() and not new.exists()
 
 

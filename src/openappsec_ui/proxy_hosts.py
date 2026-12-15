@@ -894,6 +894,16 @@ class ProxyHostFiles:
             with contextlib.suppress(FileNotFoundError):
                 os.remove(path)
 
+    def put_all(self, label: str, changes: Sequence[FileChange]) -> None:
+        """Make the recorded changes. If someone else was faster with one, the record is cut down to
+        those made so far: what others did is not ours to undo."""
+        for number, change in enumerate(changes):
+            try:
+                self.put(change)
+            except ProxyHostChanged:
+                self.begin(label, changes[:number])
+                raise
+
     def map_change(self) -> list[FileChange]:
         """The shared websocket map, if it is missing."""
         if os.path.exists(os.path.join(self.dir, MAP_FILE)):
@@ -1143,12 +1153,7 @@ async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Se
     files.applying = True
     try:
         await _in_thread(files.begin, label, changes)
-        for number, change in enumerate(changes):
-            try:
-                await _in_thread(files.put, change)
-            except ProxyHostChanged:  # someone was faster: what they did is not ours to undo
-                await _in_thread(files.begin, label, changes[:number])
-                raise
+        await _in_thread(files.put_all, label, changes)
         ok, output = await reloader.reload(names)
         if ok:
             await _in_thread(files.finish)
