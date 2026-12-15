@@ -175,7 +175,7 @@ def test_unreadable_traffic_does_not_break_the_dashboard(make_client, tmp_path, 
     def broken(*_args):
         raise sqlite3.DatabaseError("database disk image is malformed")
 
-    monkeypatch.setattr(client.app.state.store, "traffic_totals", broken)
+    monkeypatch.setattr(client.app.state.store, "traffic_summary", broken)
     r = client.get("/dashboard")
     assert r.status_code == 200
     t = text(r.text)
@@ -192,6 +192,6 @@ def test_empty_sites_do_not_claim_zero_requests_when_counts_are_missing(make_cli
     def broken(*_args):
         raise sqlite3.DatabaseError("database disk image is malformed")
 
-    monkeypatch.setattr(client.app.state.store, "traffic_totals", broken)
+    monkeypatch.setattr(client.app.state.store, "traffic_summary", broken)
     t = text(client.get("/dashboard").text)
     assert "No requests or attacks" not in t and "No attacks in this period" in t

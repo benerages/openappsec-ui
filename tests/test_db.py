@@ -474,3 +474,26 @@ def test_failed_commit_leaves_no_open_transaction(store):
     store._db = real
     assert not real.in_transaction
     assert store.traffic_totals(datetime(2026, 1, 1, tzinfo=UTC)) == (0, 0)
+
+
+def test_traffic_summary_reads_all_aggregates_under_one_lock(store):
+    """Totals, hours and sites of one dashboard come from the same state of the table."""
+    store.add_traffic({("2026-12-14T08", "a.example.com", "192.0.2.1"): (3, 1, 0),
+                       ("2026-12-14T09", "b.example.com", "192.0.2.2"): (5, 0, 1)}, {})
+    real_lock = store._lock
+    acquired = []
+
+    class CountingLock:
+        def __enter__(self):
+            acquired.append(1)
+            return real_lock.__enter__()
+
+        def __exit__(self, *exc):
+            return real_lock.__exit__(*exc)
+
+    store._lock = CountingLock()
+    summary = store.traffic_summary(datetime(2026, 12, 14, tzinfo=UTC))
+    store._lock = real_lock
+    assert len(acquired) == 1
+    assert summary == ((8, 2), {"2026-12-14T08": 3, "2026-12-14T09": 5},
+                       {"a.example.com": (3, 1, 0), "b.example.com": (5, 0, 1)})

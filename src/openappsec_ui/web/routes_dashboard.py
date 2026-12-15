@@ -193,9 +193,7 @@ async def dashboard(request: Request) -> Response:
     traffic_read = True
     if traffic_on:
         try:
-            requests, addresses = await in_thread(store.traffic_totals, bs.since)
-            by_hour = await in_thread(store.traffic_by_hour, bs.since)
-            by_site = await in_thread(store.traffic_by_site, bs.since)
+            (requests, addresses), by_hour, by_site = await in_thread(store.traffic_summary, bs.since)
         except sqlite3.Error as exc:  # the attacks do not depend on the traffic counts
             log.warning("cannot read the traffic counts: %s", exc)
             requests, addresses, by_hour, by_site = 0, 0, {}, {}

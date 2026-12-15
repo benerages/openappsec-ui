@@ -172,17 +172,27 @@ Mount the log directory read-only into the UI and point `NGINX_LOG_DIR` at it:
       - /path/to/nginx/logs:/nginx-logs:ro
 ```
 
-The UI must be able to read the files (UID 10001; for example `chmod o+r` on the logs, or a group the UI joins with `group_add`). It reads new lines every 15 seconds and remembers its position and the first bytes of each file, so a restart neither loses nor repeats lines as long as the files stay in place. A file that is replaced or truncated (log rotation, also `copytruncate`) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. If a file cannot be read (for example after a rotation that creates it without read access for the UI), the dashboard says so. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `RETENTION_DAYS`.
+The UI must be able to read the files (UID 10001). Give it a group that may read the logs with `group_add` (for example the group nginx writes them with, often `adm`), rather than making the logs readable for every user on the host: they contain source addresses and request lines. It reads new lines every 15 seconds and remembers its position and the first bytes of each file, so a restart neither loses nor repeats lines as long as the files stay in place. A file that is replaced or truncated (log rotation, also `copytruncate`) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. If a file cannot be read (for example after a rotation that creates it without read access for the UI), the dashboard says so. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `RETENTION_DAYS`.
 
 The dashboard does not mark periods it could not read: requests in a log that was unreadable and then rotated away are missing from the counts without a note once the new file can be read.
 
-The counts are per site, hour and source address. Going back to a version before 0.6 keeps them in the database without purging them after `RETENTION_DAYS`. To remove them in that case, together with the read positions (so a later update counts the logs again from their start, as on a first start):
+The counts are per site, hour and source address. Going back to a version before 0.6 keeps them in the database without purging them after `RETENTION_DAYS`. To remove them in that case, together with the read positions (so a later update counts the logs again from their start, as on a first start), run this against the running UI:
 
 ```sh
-docker compose exec openappsec-ui python -c "import os, sqlite3; p = os.path.join(os.environ.get('DATA_DIR', '/data'), 'openappsec-ui.db'); print(p); c = sqlite3.connect(f'file:{p}?mode=rw', uri=True); c.execute('DROP TABLE IF EXISTS traffic'); c.execute(\"DELETE FROM state WHERE key LIKE 'accesslog:%' OR key = 'traffic_status'\"); c.commit()"
+docker compose exec -T openappsec-ui python - <<'EOF'
+import os, pathlib, sqlite3
+db = pathlib.Path(os.environ.get("DATA_DIR", "/data"), "openappsec-ui.db").resolve()
+print(db)
+# mode=rw: fail instead of creating an empty database; both changes in one transaction
+c = sqlite3.connect(db.as_uri() + "?mode=rw", uri=True, isolation_level=None)
+c.execute("BEGIN IMMEDIATE")
+c.execute("DROP TABLE IF EXISTS traffic")
+c.execute("DELETE FROM state WHERE key LIKE 'accesslog:%' OR key = 'traffic_status'")
+c.execute("COMMIT")
+EOF
 ```
 
-It uses the database of the running UI (in its `DATA_DIR`), prints its path, and fails instead of creating an empty database if there is none.
+It uses the database in the UI's `DATA_DIR` and prints its path. Either both the counts and the read positions are removed, or neither.
 
 The site of a request is the name of its log file; for events it is the requested host name, or the rule when the event has none. Events count as "let through by exception" when the agent overrode its verdict because of an exception (`waapOverride` Accept or Ignore), as "blocked" when it prevented the request, and as "detected only" otherwise.
 

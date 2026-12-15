@@ -450,22 +450,33 @@ class Store:
     def _hour(since: datetime) -> str:
         return since.astimezone(UTC).strftime("%Y-%m-%dT%H")
 
+    _TRAFFIC_TOTALS = "SELECT coalesce(sum(requests), 0), count(DISTINCT ip) FROM traffic WHERE hour >= ?"
+    _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic WHERE hour >= ? GROUP BY hour"
+    _TRAFFIC_BY_SITE = "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic WHERE hour >= ? GROUP BY site"
+
     def traffic_totals(self, since: datetime) -> tuple[int, int]:
         """(requests, distinct source addresses) from the hour of `since` on."""
-        row = self._q("SELECT coalesce(sum(requests), 0), count(DISTINCT ip) FROM traffic WHERE hour >= ?",
-                      (self._hour(since),))[0]
+        row = self._q(self._TRAFFIC_TOTALS, (self._hour(since),))[0]
         return row[0], row[1]
 
     def traffic_by_hour(self, since: datetime) -> dict[str, int]:
-        rows = self._q("SELECT hour, sum(requests) FROM traffic WHERE hour >= ? GROUP BY hour",
-                       (self._hour(since),))
-        return {r[0]: r[1] for r in rows}
+        return {r[0]: r[1] for r in self._q(self._TRAFFIC_BY_HOUR, (self._hour(since),))}
 
     def traffic_by_site(self, since: datetime) -> dict[str, tuple[int, int, int]]:
         """Site -> (requests, 4xx, 5xx)."""
-        rows = self._q("SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic WHERE hour >= ? GROUP BY site",
-                       (self._hour(since),))
-        return {r[0]: (r[1], r[2], r[3]) for r in rows}
+        return {r[0]: (r[1], r[2], r[3]) for r in self._q(self._TRAFFIC_BY_SITE, (self._hour(since),))}
+
+    def traffic_summary(self, since: datetime) -> tuple[tuple[int, int], dict[str, int],
+                                                       dict[str, tuple[int, int, int]]]:
+        """traffic_totals, traffic_by_hour and traffic_by_site read under one lock, so the
+        headline and its breakdown never see different states of the table."""
+        params = (self._hour(since),)
+        with self._lock:
+            totals = self._db.execute(self._TRAFFIC_TOTALS, params).fetchone()
+            by_hour = self._db.execute(self._TRAFFIC_BY_HOUR, params).fetchall()
+            by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
+        return ((totals[0], totals[1]), {r[0]: r[1] for r in by_hour},
+                {r[0]: (r[1], r[2], r[3]) for r in by_site})
 
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = self._hour((now or datetime.now(UTC)) - timedelta(days=days))
