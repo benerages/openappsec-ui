@@ -330,3 +330,19 @@ details.advanced summary { cursor: pointer; font-weight: 600; }
 .advanced-body { display: grid; gap: 0.8rem; margin-top: 0.75rem; }
 .advanced-body p { margin: 0; }
 .advanced-body label code { color: var(--ink); }
+.dash-head .tabs { margin-left: 0; }
+.dash-head .head-actions { margin-left: auto; }
+.small-text { font-size: 0.82rem; white-space: pre-line; }
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); gap: 0 1rem; }
+.compare section { min-width: 0; }
+.fields-stack { display: grid; gap: 0.8rem; margin-bottom: 0.8rem; }
+.fields-stack input.mono, .fields-stack textarea { max-width: 36rem; }
+table.rows { width: auto; }
+table.rows td { border-bottom: 0; padding: 0.2rem 0.7rem 0.2rem 0; }
+table.rows th { background: transparent; padding: 0 0.7rem 0 0; }
+#access-form .own-only > label { width: max-content; }
+#access-form:has(input[name="follow"]:checked) .own-only,
+#access-form:not(:has(input[name="follow"]:checked)) .follow-only { display: none; }
+#host-table .tag { white-space: nowrap; }
+#host-table td:nth-child(2) code { white-space: nowrap; }
+input[data-filter] { width: min(100%, 20rem); }

@@ -147,3 +147,47 @@ document.addEventListener("change", function (event) {
     event.target.form.elements.cert_picked.value = "1"; // sent along, so an error page keeps the choice
   }
 });
+
+// Lists with a search field: show the rows that contain every word.
+document.addEventListener("input", function (event) {
+  var selector = event.target.dataset && event.target.dataset.filter;
+  if (!selector) {
+    return;
+  }
+  var words = event.target.value.toLowerCase().split(/\s+/);
+  document.querySelectorAll(selector + " tbody tr").forEach(function (row) {
+    var text = row.textContent.toLowerCase();
+    row.hidden = !words.every(function (word) { return text.indexOf(word) >= 0; });
+  });
+});
+
+// Access list form: add, remove and move rows. Without scripts the empty rows do.
+document.addEventListener("DOMContentLoaded", function () {
+  document.querySelectorAll("button[data-row]").forEach(function (button) { button.hidden = false; });
+});
+document.addEventListener("click", function (event) {
+  var button = event.target.closest && event.target.closest("button[data-row]");
+  if (!button) {
+    return;
+  }
+  var body = button.form.querySelector("table.rows tbody");
+  var row = button.closest("tr");
+  if (button.dataset.row === "up") {
+    if (row.previousElementSibling) {
+      body.insertBefore(row, row.previousElementSibling);
+      button.focus();
+    }
+    return;
+  }
+  if (button.dataset.row === "remove" && body.rows.length > 1) {
+    row.remove();
+    return;
+  }
+  var target = button.dataset.row === "add" ? body.rows[0].cloneNode(true) : row;
+  target.querySelectorAll("input").forEach(function (input) { input.value = ""; });
+  target.querySelector("select").value = "allow";
+  if (button.dataset.row === "add") {
+    body.appendChild(target);
+    target.querySelector('input[name="address"]').focus();
+  }
+});

@@ -35,11 +35,15 @@ class Settings:
     nginx_log_dir: str = ""
     proxy_conf_dir: str = ""
     proxy_extra_conf_dir: str = ""
+    proxy_extra_conf_path: str = "/etc/nginx/conf.d"
+    proxy_access_dir: str = ""
+    proxy_access_path: str = "/etc/nginx/snippets"
     proxy_cert_dir: str = ""
     proxy_cert_path: str = ""
     proxy_log_dir: str = "/var/log/nginx"
     proxy_access: str = ""
     proxy_template: str = ""
+    nginx_update_check: bool = True
     tz: str = "Europe/Zurich"
 
     @classmethod
@@ -83,10 +87,14 @@ class Settings:
             nginx_log_dir=_dir(get("NGINX_LOG_DIR", "")),
             proxy_conf_dir=_dir(get("PROXY_CONF_DIR", "")),
             proxy_extra_conf_dir=_dir(get("PROXY_EXTRA_CONF_DIR", "")),
+            proxy_extra_conf_path=_dir(get("PROXY_EXTRA_CONF_PATH", "") or defaults.proxy_extra_conf_path),
+            proxy_access_dir=_dir(get("PROXY_ACCESS_DIR", "")),
+            proxy_access_path=_dir(get("PROXY_ACCESS_PATH", "") or defaults.proxy_access_path),
             proxy_cert_dir=_dir(get("PROXY_CERT_DIR", "")),
             proxy_cert_path=_dir(get("PROXY_CERT_PATH", "")),
             proxy_log_dir=_dir(get("PROXY_LOG_DIR", defaults.proxy_log_dir)),
             proxy_access=get("PROXY_ACCESS", ""),
             proxy_template=get("PROXY_TEMPLATE", ""),
+            nginx_update_check=get("NGINX_UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
             tz=get("TZ", defaults.tz),
         )

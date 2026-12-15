@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from conftest import csrf_post
+from conftest import ChecksPass, csrf_post, pending_from_0_10
 from openappsec_ui.proxy_hosts import REQUEST_FILE, file_version, parse_host_file
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
 
 
-class FakeReloader:
+class FakeReloader(ChecksPass):
     def __init__(self, ok=True, output="nginx: the configuration file syntax is ok"):
         self.ok, self.output, self.calls = ok, output, 0
 
@@ -45,13 +45,13 @@ def version(conf, host="app.example.com"):
 
 
 def test_tab_and_setup_note_when_off(client):
-    html = client.get("/proxy-hosts").text
-    assert 'href="/proxy-hosts"' in html and "PROXY_CONF_DIR" in html
+    html = client.get("/nginx").text
+    assert 'href="/nginx"' in html and "PROXY_CONF_DIR" in html
 
 
 def test_create_writes_and_reloads(pclient, conf):
-    r = csrf_post(pclient, "/proxy-hosts", form())
-    assert r.status_code == 303 and r.headers["location"].startswith("/proxy-hosts?done=")
+    r = csrf_post(pclient, "/nginx", form())
+    assert r.status_code == 303 and r.headers["location"].startswith("/nginx?done=")
     assert pclient.app.state.reloader.calls == 1
     h = parse_host_file((conf / "app.example.com.conf").read_text())
     assert h.upstream == "http://192.0.2.1:3000" and h.access == "private"
@@ -60,24 +60,24 @@ def test_create_writes_and_reloads(pclient, conf):
 
 
 def test_create_invalid_shows_errors_and_writes_nothing(pclient, conf):
-    r = csrf_post(pclient, "/proxy-hosts", form(upstream="http://x:1; deny all"))
+    r = csrf_post(pclient, "/nginx", form(upstream="http://x:1; deny all"))
     assert r.status_code == 400 and "Upstream:" in r.text
     assert list(conf.iterdir()) == [] and pclient.app.state.reloader.calls == 0
     assert 'value="app.example.com"' in r.text  # input kept
 
 
 def test_create_refuses_existing_host(pclient, conf):
-    csrf_post(pclient, "/proxy-hosts", form())
-    r = csrf_post(pclient, "/proxy-hosts", form(upstream="http://192.0.2.1:9"))
+    csrf_post(pclient, "/nginx", form())
+    r = csrf_post(pclient, "/nginx", form(upstream="http://192.0.2.1:9"))
     assert r.status_code == 400 and "already" in r.text
     (conf / "hand.example.com.conf").write_text("server {}\n")
-    r = csrf_post(pclient, "/proxy-hosts", form(host="hand.example.com"))
+    r = csrf_post(pclient, "/nginx", form(host="hand.example.com"))
     assert r.status_code == 400 and "not written by openappsec-ui" in r.text
 
 
 def test_failed_nginx_test_is_shown_and_rolled_back(pclient, conf):
     pclient.app.state.reloader = FakeReloader(False, 'nginx: [emerg] host not found in upstream "x"')
-    r = csrf_post(pclient, "/proxy-hosts", form())
+    r = csrf_post(pclient, "/nginx", form())
     assert r.status_code == 502
     assert "host not found in upstream" in html_unescape(r.text)
     # the fake refuses the reload of the previous files too
@@ -93,10 +93,10 @@ class RefusesOnce(FakeReloader):
         return self.calls > 1, "nginx: [emerg] broken"
 
 
-@pytest.mark.parametrize("path", ["/proxy-hosts/edit", "/proxy-hosts/delete"])
+@pytest.mark.parametrize("path", ["/nginx/edit", "/nginx/delete"])
 @pytest.mark.parametrize("confirmed", [True, False])
 def test_a_refused_change_says_whether_nginx_confirmed_the_previous_files(pclient, conf, path, confirmed):
-    csrf_post(pclient, "/proxy-hosts", form())
+    csrf_post(pclient, "/nginx", form())
     pclient.app.state.reloader = RefusesOnce() if confirmed else FakeReloader(False, "nginx: [emerg] broken")
     r = csrf_post(pclient, path, form(access="public", version=version(conf)))
     error = re.search(r'role="alert">(.*?)</div>', r.text, re.S).group(1)
@@ -106,38 +106,38 @@ def test_a_refused_change_says_whether_nginx_confirmed_the_previous_files(pclien
 
 
 def test_form_says_that_upstream_certificates_are_not_verified(pclient):
-    assert "does not check the certificate" in pclient.get("/proxy-hosts/new").text
+    assert "does not check the certificate" in pclient.get("/nginx/new").text
 
 
 def test_edit_and_delete(pclient, conf):
-    csrf_post(pclient, "/proxy-hosts", form())
-    html = pclient.get("/proxy-hosts/edit?host=app.example.com").text
+    csrf_post(pclient, "/nginx", form())
+    html = pclient.get("/nginx/edit?host=app.example.com").text
     assert 'value="http://192.0.2.1:3000"' in html and "readonly" in html
-    r = csrf_post(pclient, "/proxy-hosts/edit", form(upstream="http://192.0.2.1:4000", websockets="",
+    r = csrf_post(pclient, "/nginx/edit", form(upstream="http://192.0.2.1:4000", websockets="",
                                                          version=version(conf)))
     assert r.status_code == 303
     h = parse_host_file((conf / "app.example.com.conf").read_text())
     assert h.upstream == "http://192.0.2.1:4000" and h.websockets is False
-    r = csrf_post(pclient, "/proxy-hosts/delete", {"host": "app.example.com", "version": version(conf)})
+    r = csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": version(conf)})
     assert r.status_code == 303 and not (conf / "app.example.com.conf").exists()
 
 
 def test_edit_unknown_host(pclient):
-    assert pclient.get("/proxy-hosts/edit?host=nope.example.com").status_code == 404
-    r = csrf_post(pclient, "/proxy-hosts/edit", form(host="nope.example.com"))
+    assert pclient.get("/nginx/edit?host=nope.example.com").status_code == 404
+    r = csrf_post(pclient, "/nginx/edit", form(host="nope.example.com"))
     assert r.status_code == 404
 
 
 def test_preview(pclient):
-    r = csrf_post(pclient, "/proxy-hosts/preview", form(max_body="20m"))
+    r = csrf_post(pclient, "/nginx/preview", form(max_body="20m"))
     text = html_unescape(r.text)
     assert "server_name app.example.com;" in text and "client_max_body_size 20m;" in text
-    r = csrf_post(pclient, "/proxy-hosts/preview", form(host="bad host"))
+    r = csrf_post(pclient, "/nginx/preview", form(host="bad host"))
     assert "Host name:" in r.text and "server_name" not in r.text
 
 
 def test_form_lists_certificates_with_names_and_access(pclient):
-    html = pclient.get("/proxy-hosts/new").text
+    html = pclient.get("/nginx/new").text
     assert re.search(r'<option value="wild"[^>]*data-names="example.com \*.example.com"', html)
     assert ">Private networks</option>" in html or "Private networks" in html
     assert 'name="redirect_http" value="1" checked' in html
@@ -147,59 +147,59 @@ def test_watcher_not_running_message(pclient, conf):
     from openappsec_ui.proxy_hosts import Reloader
 
     pclient.app.state.reloader = Reloader(str(conf), timeout=0.2, interval=0.05)
-    r = csrf_post(pclient, "/proxy-hosts", form())
+    r = csrf_post(pclient, "/nginx", form())
     assert r.status_code == 502 and "reload watcher" in r.text
     assert not (conf / "app.example.com.conf").exists()
 
 
 def test_warnings_after_a_successful_apply_are_shown(pclient):
     pclient.app.state.reloader = FakeReloader(True, 'nginx: [warn] "ssl_stapling" ignored, no OCSP responder URL\nok')
-    r = csrf_post(pclient, "/proxy-hosts", form())
+    r = csrf_post(pclient, "/nginx", form())
     assert r.status_code == 200 and "ssl_stapling" in html_unescape(r.text) and "Added; nginx tested and loaded the configuration" in r.text
 
 
 def test_stale_edit_and_delete_are_refused(pclient, conf):
-    csrf_post(pclient, "/proxy-hosts", form())
+    csrf_post(pclient, "/nginx", form())
     opened = version(conf)
-    assert f'name="version" value="{opened}"' in pclient.get("/proxy-hosts/edit?host=app.example.com").text
-    assert f'name="version" value="{opened}"' in pclient.get("/proxy-hosts").text
-    csrf_post(pclient, "/proxy-hosts/edit", form(access="public", version=opened))  # another operator
+    assert f'name="version" value="{opened}"' in pclient.get("/nginx/edit?host=app.example.com").text
+    assert f'name="version" value="{opened}"' in pclient.get("/nginx").text
+    csrf_post(pclient, "/nginx/edit", form(access="public", version=opened))  # another operator
     now = (conf / "app.example.com.conf").read_text()
     for stale in (opened, ""):
-        r = csrf_post(pclient, "/proxy-hosts/edit", form(upstream="http://192.0.2.1:9", version=stale))
+        r = csrf_post(pclient, "/nginx/edit", form(upstream="http://192.0.2.1:9", version=stale))
         assert r.status_code == 409 and "changed since" in r.text
         assert "http://192.0.2.1:9" in r.text  # the input is kept
-        r = csrf_post(pclient, "/proxy-hosts/delete", {"host": "app.example.com", "version": stale})
+        r = csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": stale})
         assert r.status_code == 409 and "changed since" in r.text
     assert (conf / "app.example.com.conf").read_text() == now
 
 
 def test_picked_certificate_stays_picked_after_an_error(pclient):
-    r = csrf_post(pclient, "/proxy-hosts", form(upstream="nope", cert="other", cert_picked="1"))
+    r = csrf_post(pclient, "/nginx", form(upstream="nope", cert="other", cert_picked="1"))
     assert r.status_code == 400 and 'data-picked="1"' in r.text and 'name="cert_picked" value="1"' in r.text
-    r = csrf_post(pclient, "/proxy-hosts", form(upstream="nope", cert="wild", cert_picked=""))
+    r = csrf_post(pclient, "/nginx", form(upstream="nope", cert="wild", cert_picked=""))
     assert 'data-picked="1"' not in r.text and 'name="cert_picked" value=""' in r.text
 
 
 def test_recreated_host_is_another_version(pclient, conf):
     """Deleted and created again with the same values: an old page must not apply to the new one."""
-    csrf_post(pclient, "/proxy-hosts", form())
+    csrf_post(pclient, "/nginx", form())
     opened = version(conf)
-    csrf_post(pclient, "/proxy-hosts/delete", {"host": "app.example.com", "version": opened})
-    assert csrf_post(pclient, "/proxy-hosts", form()).status_code == 303
+    csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": opened})
+    assert csrf_post(pclient, "/nginx", form()).status_code == 303
     assert version(conf) != opened
-    assert csrf_post(pclient, "/proxy-hosts/delete", {"host": "app.example.com", "version": opened}).status_code == 409
+    assert csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": opened}).status_code == 409
 
 
 def leave_unfinished(conf, files):
     (conf / "app.example.com.conf").write_text("half done")
-    files.begin("app.example.com", None, "half done", False)
+    pending_from_0_10(files, "app.example.com", None, "half done", False)
 
 
 def test_unconfirmed_undo_is_shown(pclient, conf):
-    assert "has not confirmed" not in pclient.get("/proxy-hosts").text
+    assert "has not confirmed" not in pclient.get("/nginx").text
     leave_unfinished(conf, pclient.app.state.proxy_files)
-    assert "has not confirmed" in pclient.get("/proxy-hosts").text
+    assert "has not confirmed" in pclient.get("/nginx").text
 
 
 def test_unfinished_change_is_settled_in_the_background(pclient, conf, monkeypatch):
@@ -211,15 +211,17 @@ def test_unfinished_change_is_settled_in_the_background(pclient, conf, monkeypat
     leave_unfinished(conf, files)
     answers = [(None, "no answer"), OSError("disk full"), (True, "ok")]
 
-    class Reloader:
+    class Reloader(ChecksPass):
         async def reload(self, names=()):
             answer = answers.pop(0)
             if isinstance(answer, Exception):
                 raise answer
             return answer
 
+    pclient.app.state.reloader = Reloader()
+
     async def main():
-        task = asyncio.create_task(app_module._settle_loop(files, Reloader()))
+        task = asyncio.create_task(app_module._settle_loop(pclient.app))
         while answers or files.unsettled():
             await asyncio.sleep(0.01)
         task.cancel()
@@ -237,9 +239,9 @@ def test_unconfirmed_undo_stays_visible_while_it_is_tried_again(pclient, conf):
 
     files, seen = pclient.app.state.proxy_files, []
 
-    class Looks:
+    class Looks(ChecksPass):
         async def reload(self, names=()):
-            seen.append("has not confirmed" in (await asyncio.to_thread(pclient.get, "/proxy-hosts")).text)
+            seen.append("has not confirmed" in (await asyncio.to_thread(pclient.get, "/nginx")).text)
             return len(seen) > 1, ""
 
     async def retry():
@@ -309,13 +311,13 @@ def test_list_shows_existing_manual_configs_and_marks_ui_host(mclient, extra_con
     (extra_conf / "ui.conf").write_text(UI_VHOST, newline="\n")
     (extra_conf / "00-default.conf").write_text(
         "server {\n    listen 80 default_server;\n    server_name _;\n    return 444;\n}\n", newline="\n")
-    html = mclient.get("/proxy-hosts").text
-    assert "Existing nginx configurations" in html
+    html = mclient.get("/nginx").text
+    assert 'data-manual="git.example.com.conf"' in html
     assert "git.example.com.conf" in html and "http://127.0.0.1:3003" in html
     assert "LAN only" in html and "max. body 512m" in html
     assert "ui.conf" in html and "this UI" in html
     assert "00-default.conf" in html and "default server" in html
-    assert 'action="/proxy-hosts/reload"' in html
+    assert 'action="/nginx/reload"' in html
 
 
 def test_manual_edit_validates_saves_and_rolls_back(mclient, extra_conf):
@@ -323,14 +325,14 @@ def test_manual_edit_validates_saves_and_rolls_back(mclient, extra_conf):
     target.write_text(MANUAL_VHOST, newline="\n")
     ver = file_version(MANUAL_VHOST)
 
-    form_html = mclient.get("/proxy-hosts/manual/edit?name=git.example.com.conf").text
+    form_html = mclient.get("/nginx/files/edit?name=git.example.com.conf").text
     assert "proxy_pass http://127.0.0.1:3003;" in html_unescape(form_html)
     assert f'name="version" value="{ver}"' in form_html
     # Leading newline emitted right after <textarea ...> so HTML parsing preserves leading blank lines
     assert re.search(r'<textarea[^>]*name="content"[^>]*>\nserver \{', form_html)
 
     # Syntax check rejects unclosed brace before touching disk or reloading
-    bad = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+    bad = csrf_post(mclient, "/nginx/files/edit", {
         "name": "git.example.com.conf", "version": ver,
         "content": "server {\n    server_name git.example.com;\n",
     })
@@ -341,7 +343,7 @@ def test_manual_edit_validates_saves_and_rolls_back(mclient, extra_conf):
     # Failed nginx -t shows nginx output, rolls back file, and keeps edited text
     mclient.app.state.reloader = RefusesOnce()
     edited = MANUAL_VHOST.replace("3003", "3099")
-    fail = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+    fail = csrf_post(mclient, "/nginx/files/edit", {
         "name": "git.example.com.conf", "version": ver, "content": edited,
     })
     assert fail.status_code == 502 and "broken" in fail.text
@@ -350,15 +352,15 @@ def test_manual_edit_validates_saves_and_rolls_back(mclient, extra_conf):
 
     # Successful edit saves LF-normalized content and redirects
     mclient.app.state.reloader = FakeReloader()
-    ok = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+    ok = csrf_post(mclient, "/nginx/files/edit", {
         "name": "git.example.com.conf", "version": ver,
         "content": edited.replace("\n", "\r\n"),
     })
-    assert ok.status_code == 303 and ok.headers["location"] == "/proxy-hosts?done=saved&host=git.example.com.conf"
+    assert ok.status_code == 303 and ok.headers["location"] == "/nginx?done=saved&host=git.example.com.conf"
     assert target.read_bytes() == edited.encode("utf-8")
 
     # Stale version returns 409 without overwriting
-    stale = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+    stale = csrf_post(mclient, "/nginx/files/edit", {
         "name": "git.example.com.conf", "version": ver, "content": MANUAL_VHOST,
     })
     assert stale.status_code == 409 and "changed since" in stale.text
@@ -378,23 +380,23 @@ def test_manual_protects_ui_host_regex_and_default_server(mclient, extra_conf):
     default_file.write_text(default_text, newline="\n")
 
     # Removing the file serving this UI (exact or regex) or default_server is refused
-    r_ui = csrf_post(mclient, "/proxy-hosts/manual/delete", {
+    r_ui = csrf_post(mclient, "/nginx/files/delete", {
         "name": "ui.conf", "version": file_version(UI_VHOST),
     })
     assert r_ui.status_code == 400 and "serves this UI" in r_ui.text and ui_file.exists()
 
-    r_rx = csrf_post(mclient, "/proxy-hosts/manual/delete", {
+    r_rx = csrf_post(mclient, "/nginx/files/delete", {
         "name": "ui-regex.conf", "version": file_version(rx_ui_text),
     })
     assert r_rx.status_code == 400 and "serves this UI" in r_rx.text and rx_ui_file.exists()
 
-    r_def = csrf_post(mclient, "/proxy-hosts/manual/delete", {
+    r_def = csrf_post(mclient, "/nginx/files/delete", {
         "name": "00-default.conf", "version": file_version(default_text),
     })
     assert r_def.status_code == 400 and "default_server" in r_def.text and default_file.exists()
 
     # Editing the UI's config to drop the UI host is refused (prevents self-lockout)
-    r_drop = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+    r_drop = csrf_post(mclient, "/nginx/files/edit", {
         "name": "ui.conf", "version": file_version(UI_VHOST),
         "content": UI_VHOST.replace("appsec.example.com", "other.example.com"),
     })
@@ -402,7 +404,7 @@ def test_manual_protects_ui_host_regex_and_default_server(mclient, extra_conf):
     assert ui_file.read_text() == UI_VHOST
 
     # Removing another manual config works and reloads nginx
-    r_git = csrf_post(mclient, "/proxy-hosts/manual/delete", {
+    r_git = csrf_post(mclient, "/nginx/files/delete", {
         "name": "git.example.com.conf", "version": file_version(MANUAL_VHOST),
     })
     assert r_git.status_code == 303 and not git_file.exists()
@@ -420,35 +422,35 @@ def test_manual_non_utf8_file_is_view_only_and_never_500s(mclient, extra_conf):
         b"}\n"
     )
     (extra_conf / "raw.example.com.conf").write_bytes(raw)
-    listing = mclient.get("/proxy-hosts")
+    listing = mclient.get("/nginx")
     assert listing.status_code == 200 and "raw.example.com.conf" in listing.text
-    r = mclient.get("/proxy-hosts/manual/edit?name=raw.example.com.conf")
+    r = mclient.get("/nginx/files/edit?name=raw.example.com.conf")
     assert r.status_code == 200 and "not valid UTF-8" in r.text and "<textarea" not in r.text
-    post = csrf_post(mclient, "/proxy-hosts/manual/edit", {
+    post = csrf_post(mclient, "/nginx/files/edit", {
         "name": "raw.example.com.conf", "version": "x", "content": "server {}\n",
     })
     assert post.status_code == 400 and (extra_conf / "raw.example.com.conf").read_bytes() == raw
 
 
 def test_manual_reload_button(mclient):
-    r = csrf_post(mclient, "/proxy-hosts/reload", {})
-    assert r.status_code == 303 and r.headers["location"] == "/proxy-hosts?done=reloaded"
+    r = csrf_post(mclient, "/nginx/reload", {})
+    assert r.status_code == 303 and r.headers["location"] == "/nginx?done=reloaded"
     assert mclient.app.state.reloader.calls == 1
     assert "nginx tested and reloaded" in mclient.get(r.headers["location"]).text
 
     mclient.app.state.reloader = FakeReloader(False, "nginx: [emerg] bad config")
-    r_fail = csrf_post(mclient, "/proxy-hosts/reload", {})
+    r_fail = csrf_post(mclient, "/nginx/reload", {})
     assert r_fail.status_code == 502 and "bad config" in r_fail.text
 
 
 def test_manual_rejects_path_traversal_and_invalid_pending_banner(mclient, extra_conf):
-    assert mclient.get("/proxy-hosts/manual/edit?name=../etc/passwd").status_code == 404
-    assert mclient.get("/proxy-hosts/manual/edit?name=nope.conf").status_code == 404
+    assert mclient.get("/nginx/files/edit?name=../etc/passwd").status_code == 404
+    assert mclient.get("/nginx/files/edit?name=nope.conf").status_code == 404
 
-    # Invalid pending record banner shows on /proxy-hosts
+    # Invalid pending record banner shows on /nginx
     files = mclient.app.state.proxy_files
     (Path(files.pending).parent / "proxy-pending.invalid-abc123.json").write_text("{}")
-    assert "proxy-pending.invalid*.json" in mclient.get("/proxy-hosts").text
+    assert "proxy-pending.invalid*.json" in mclient.get("/nginx").text
 
 
 def test_create_preview_and_edit_with_advanced_custom_config(pclient, conf):
@@ -456,37 +458,37 @@ def test_create_preview_and_edit_with_advanced_custom_config(pclient, conf):
     srv_cfg = "location /ws/ {\n    proxy_pass http://192.0.2.1:3001;\n}"
 
     # New form has collapsed Advanced section
-    new_html = pclient.get("/proxy-hosts/new").text
+    new_html = pclient.get("/nginx/new").text
     assert '<details class="advanced">' in new_html
     assert 'name="custom_location"' in new_html and 'name="custom_server"' in new_html
 
     # Preview includes custom directives and catches unbalanced braces
-    prev = csrf_post(pclient, "/proxy-hosts/preview", form(custom_location=loc_cfg, custom_server=srv_cfg))
+    prev = csrf_post(pclient, "/nginx/preview", form(custom_location=loc_cfg, custom_server=srv_cfg))
     assert prev.status_code == 200
     assert "proxy_read_timeout 300s;" in prev.text and "location /ws/ {" in prev.text
-    bad_prev = csrf_post(pclient, "/proxy-hosts/preview", form(custom_location="}\n"))
+    bad_prev = csrf_post(pclient, "/nginx/preview", form(custom_location="}\n"))
     assert bad_prev.status_code == 200 and "Unmatched" in html_unescape(bad_prev.text)
 
     # Create host with custom directives
-    r = csrf_post(pclient, "/proxy-hosts", form(custom_location=loc_cfg, custom_server=srv_cfg))
+    r = csrf_post(pclient, "/nginx", form(custom_location=loc_cfg, custom_server=srv_cfg))
     assert r.status_code == 303
     written = (conf / "app.example.com.conf").read_text()
     assert "proxy_read_timeout 300s;" in written and "location /ws/ {" in written
-    list_html = pclient.get("/proxy-hosts").text
+    list_html = pclient.get("/nginx").text
     assert "custom location" in list_html and "custom server (own access rules)" in list_html
 
     # Edit form auto-opens Advanced section and preserves directives + access scope note
-    edit_html = pclient.get("/proxy-hosts/edit?host=app.example.com").text
+    edit_html = pclient.get("/nginx/edit?host=app.example.com").text
     assert '<details class="advanced" open>' in edit_html
     assert "does not inherit" in edit_html
     assert "proxy_read_timeout 300s;" in edit_html and "location /ws/ {" in edit_html
 
     # Edit clears custom directives cleanly
-    r2 = csrf_post(pclient, "/proxy-hosts/edit", form(version=version(conf), custom_location="", custom_server=""))
+    r2 = csrf_post(pclient, "/nginx/edit", form(version=version(conf), custom_location="", custom_server=""))
     assert r2.status_code == 303
     cleared = (conf / "app.example.com.conf").read_text()
     assert "proxy_read_timeout" not in cleared and "location /ws/" not in cleared
-    cleared_list = pclient.get("/proxy-hosts").text
+    cleared_list = pclient.get("/nginx").text
     assert "custom location" not in cleared_list and "custom server" not in cleared_list
 
 
@@ -496,7 +498,7 @@ def test_custom_template_without_advanced_vars_warns_and_refuses(make_client, co
     c = make_client(proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS), proxy_template=str(tpl))
     c.app.state.reloader = FakeReloader()
 
-    html = c.get("/proxy-hosts/new").text
+    html = c.get("/nginx/new").text
     assert "PROXY_TEMPLATE" in html and "custom_location" in html and "custom_server" in html
-    r = csrf_post(c, "/proxy-hosts", form(custom_location="proxy_buffering off;"))
+    r = csrf_post(c, "/nginx", form(custom_location="proxy_buffering off;"))
     assert r.status_code == 400 and "PROXY_TEMPLATE" in r.text and not (conf / "app.example.com.conf").exists()

@@ -5,7 +5,7 @@ Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.i
 - a dashboard with requests (from the nginx access logs), attacks, agent actions, top attacking addresses and sites, and a table per site, for the last 24 hours, 7 days or 30 days
 - see security events: what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter, with a filter for the groups no exception covers yet and a link to each host's single events
 - create exceptions in `local_policy.yaml` straight from an event or a group — editing the condition patterns directly, with suggested broader rules when similar events appear, a preview of the change, and editing later; events an exception already matches are marked
-- add nginx proxy hosts (host name, upstream, certificate, access) in a form, view and edit existing hand-written nginx `.conf` files directly, and reload nginx on demand; nginx tests every change before it is loaded
+- add and edit nginx hosts (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use; nginx tests every change in a copy of its configuration before any file is written
 - switch the mode per host (prevent or detect, with or without learning, inactive)
 - review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
 - see whether the agent has loaded the policy after a change, and restore earlier versions
@@ -22,7 +22,7 @@ The UI is a single container (Python, FastAPI, SQLite).
 - **Policy:** it edits `local_policy.yaml` (schema v1beta1) in place. Comments, order and formatting are kept; only the changed lines differ. Before each write it checks that the file has not changed since the page was loaded, saves a backup (the last 30 are kept), validates the result and replaces the file atomically. The agent picks up the change by itself (`autoPolicyLoad`).
 - **Tuning:** it talks to the `smartsync-tuning` service over HTTP.
 - **Traffic (optional):** with `NGINX_LOG_DIR` it reads the nginx access logs and keeps hourly request counts per site and source address for `RETENTION_DAYS`.
-- **Proxy hosts (optional):** with `PROXY_CONF_DIR` it writes nginx server blocks into a directory of its own; a small script in the nginx container tests and reloads them.
+- **nginx (optional):** with `PROXY_CONF_DIR` it writes nginx server blocks into a directory of its own, and with two more settings it edits existing sites and access lists; a small script in the nginx container tests and loads every change.
 - **CrowdSec (optional):** with a bouncer key it shows whether an event's source address is banned.
 
 How the agent applies exceptions was tested and is described in [docs/agent-behavior.md](docs/agent-behavior.md). In short, an exception has one of four effects:
@@ -44,13 +44,14 @@ Several values in one field match if any of them matches; all filled-in fields m
 
 ## Installation
 
-[deploy/](deploy/) holds a complete stack: the open-appsec agent with the NGINX attachment, the local learning and tuning services, a read-only Docker socket proxy and the UI. Use it for a new installation, or take the two UI services from it for an existing one (see [below](#add-the-ui-to-an-existing-open-appsec-stack)).
+[deploy/](deploy/) holds a complete stack: the open-appsec agent, the official NGINX with open-appsec's attachment and Brotli, the local learning and tuning services, a read-only Docker socket proxy and the UI. Use it for a new installation, or take the two UI services from it for an existing one (see [below](#add-the-ui-to-an-existing-open-appsec-stack)).
 
 | File | Purpose |
 |---|---|
 | [deploy/compose.yaml](deploy/compose.yaml) | all services |
 | [deploy/.env.example](deploy/.env.example) | settings to copy to `.env` |
-| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | NGINX with the attachment module, HTTP redirects to HTTPS |
+| [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) | builds the NGINX image: official NGINX, attachment, Brotli (see [The nginx image](#the-nginx-image)) |
+| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the modules, turns compression on and redirects HTTP to HTTPS |
 | [deploy/nginx/conf.d/openappsec-ui.conf](deploy/nginx/conf.d/openappsec-ui.conf) | the UI's server block, and a commented one for an application |
 | [deploy/local_policy.yaml.example](deploy/local_policy.yaml.example) | starting policy in detect-learn mode |
 
@@ -66,7 +67,7 @@ Several values in one field match if any of them matches; all filled-in fields m
    cp .env.example .env
    ```
 
-2. Edit `.env`: `BASE_URL` (the address as typed in the browser), `ADMIN_ALLOW` (your admin addresses or network) and `POSTGRES_PASSWORD`.
+2. Edit `.env`: `BASE_URL` (the address as typed in the browser), `ADMIN_ALLOW` (your admin addresses or network) and `POSTGRES_PASSWORD`. Use only letters and digits for the password (`openssl rand -hex 32`): open-appsec's tuning service cannot connect with characters such as `/`, `#`, `?` or `%`, and Compose replaces `$`. The database takes the password over on its first start only; to change it later, set it in the database too (`docker compose exec appsec-db psql -U postgres`, then `\password`) and run `docker compose up -d` after both, so that the tuning service is recreated with the new one; a restart is not enough.
 
 3. Let the UI (UID 10001) write the policy. It writes a temporary file next to the policy and renames it, so it needs the directory:
 
@@ -99,12 +100,65 @@ NGINX starts once the agent's attachment is ready, which does not mean the polic
 ### Updating
 
 ```sh
-docker compose pull && docker compose up -d --wait
+docker compose pull --ignore-buildable && docker compose up -d --wait
 ```
+
+This does not update NGINX: its image is built on your server, see [The nginx image](#the-nginx-image).
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
+If you use the nginx tab, update the script in the nginx container too: take `contrib/nginx-reload-watcher.sh` from the same release, replace the old one and restart the nginx container, before you work with the new UI. From 0.11 on the UI needs a script that can test a change; with an older one it refuses every nginx change and says so, and nothing else is affected.
+
 From 0.4 on the UI always asks for a login and keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file; to manage them on the Account page instead, see [Users and passwords](#users-and-passwords). An installation without `AUTH_FILE` had no login so far: after the update, read the first user from the log with `docker compose logs openappsec-ui | grep -A4 "first start"`.
+
+### The nginx image
+
+open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but the NGINX in it lags behind the official releases and their fixes. Its module, the attachment, works only with the exact NGINX version it was built for. So [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) takes the official NGINX image (Alpine) and builds the attachment and [Brotli](https://github.com/google/ngx_brotli) for that version. `docker compose up` does this by itself. The first build takes several minutes and needs internet access; later starts use the finished image.
+
+`NGINX_VERSION` in `.env` sets the version, always in full, such as `1.30.9`. The build checks that the source is signed by an NGINX developer, and at the end that NGINX loads all three modules. If one of the two fails, there is no new image and the running container stays as it is.
+
+**Update within a branch**, for example from 1.30.9 to 1.30.10. The nginx page of the UI says when there is one, if the UI may reach nginx.org; otherwise look at [nginx.org](https://nginx.org/en/download.html).
+
+1. Set the new version in `.env`: `NGINX_VERSION=1.30.10`.
+2. Build the image. The running NGINX is not touched:
+
+   ```sh
+   docker compose build --pull appsec-nginx
+   ```
+
+3. Test your configuration with the new image:
+
+   ```sh
+   docker compose run --rm --no-deps appsec-nginx nginx -t
+   ```
+
+4. Start it. This interrupts the sites for a moment:
+
+   ```sh
+   docker compose up -d --wait appsec-nginx
+   ```
+
+To go back, set the previous version and run step 4 again; its image is still there. `docker image ls openappsec-nginx` lists the images, `docker image rm openappsec-nginx:<version>` removes an old one.
+
+**Change to another branch.** NGINX has two: *stable* with an even second number (1.30.x), which gets only fixes, and *mainline* with an odd one (1.31.x), which gets new features. About once a year mainline becomes the next stable branch, such as 1.32, and the old one normally gets no more fixes. Then move on:
+
+1. On [nginx.org](https://nginx.org/en/download.html), see which version stands under "Stable version", and read its [changes](https://nginx.org/en/CHANGES) for directives that were removed or behave differently.
+2. Set that version in `.env`, for example `NGINX_VERSION=1.32.0`, and follow steps 2 to 4 above. The official image for a new version can appear some hours after the release; until then the build says that it does not find it.
+3. Once it runs, look at your sites and send a test attack (the end of [New installation](#new-installation) has one), so that you know that open-appsec still sees the requests.
+
+The same way leads to mainline: set a 1.31.x version. Change the default in `compose.yaml` only if you keep your own copy of this repository; `.env` takes precedence.
+
+**If the attachment does not build for a new version**, open-appsec has probably adapted its source already. It has no releases, so the Dockerfile names one commit of [openappsec/attachment](https://github.com/openappsec/attachment), tested with `APPSEC_VERSION` 1.1.38, and one of ngx_brotli. Take a newer one from the repository's `main` branch and set it as `ATTACHMENT_REF` (or `NGX_BROTLI_REF`) in the Dockerfile. Until a build passes, stay on the version you have.
+
+**Fixes in Alpine.** The official image is rebuilt now and then with the same NGINX version, for example for OpenSSL. Repeat steps 2 to 4 without a new version once a month to get these fixes. The new image then takes the name of the old one, so keep the old one under another name first:
+
+```sh
+docker image tag openappsec-nginx:1.30.9 openappsec-nginx:1.30.9-previous
+```
+
+To go back, swap the two arguments, run the command again and then step 4.
+
+**From `ghcr.io/openappsec/nginx-attachment` to this image:** copy `nginx-image/`, take the `appsec-nginx` service from the new `compose.yaml` (`image` and `build`), add `NGINX_VERSION` to `.env` and follow steps 2 to 4. The path of the attachment module stays the same, so your `nginx.conf` works as it is. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf), and take them out again if you ever return to an image without Brotli: NGINX does not start with them there.
 
 ### Add the UI to an existing open-appsec stack
 
@@ -198,22 +252,31 @@ It uses the database in the UI's `DATA_DIR` and prints its path. Either both the
 
 The site of a request is the name of its log file; for events it is the requested host name, or the rule when the event has none. Events count as "let through by exception" when the agent overrode its verdict because of an exception (`waapOverride` Accept or Ignore), as "blocked" when it prevented the request, and as "detected only" otherwise.
 
-### Proxy hosts
+### nginx
 
-The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory that belongs to the UI, plus `00-openappsec-ui.conf` with the websocket `map`. It never changes files it did not write, so hosts you configured by hand stay as they are. The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container, and when the UI asks, it runs `nginx -t`, reloads only if the test passes and no other server block uses the same host name, and then checks that nginx replaced its worker processes the way it does when it loads a configuration. If the change is refused or not loaded, or no answer comes within 45 seconds, the UI puts the previous file back, has nginx reload it and shows nginx's message. The same happens with a change cut off by a crash of the UI, at its next start; give both containers a restart policy, so that nginx comes up again once the file is back. Until the watcher confirms that reload, the UI keeps trying, says so on the page and makes no other change. Files that someone else changed in the meantime are left as they are.
+The nginx tab has two parts: the hosts, and the access lists they use. A host added in the form is one file, `<host>.conf`, in a directory that belongs to the UI, beside `00-openappsec-ui.conf` with the websocket `map`. Existing files and access lists are only touched if you mount their directories and change them in the UI.
 
-nginx can only test a change that is already in the directory. If something else reloads or restarts nginx before the answer, or after a crash before the UI is back, nginx may serve a change that is then refused and undone, or not start at all if the change is invalid (for example an upstream name that does not resolve); the reload that follows ends this for new connections. Connections that are already open, such as websockets, stay with the old worker processes until they are closed, as after every nginx reload; `worker_shutdown_timeout` limits how long. Warnings from a successful test are shown after saving. An edit or removal based on an outdated page is refused.
+The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container and does two things for every change:
+
+1. **Test first.** It copies the whole configuration, as nginx reads it from `nginx.conf` on, into a temporary directory, puts the change in and runs `nginx -t` on the copy. It refuses a change that does not pass, one that gives two server blocks the same host name, and one to a file nginx does not load. No file nginx reads has been touched until then, so a restart of nginx at that moment finds only the old, working files.
+2. **Then load.** Only after that the UI writes the files. The watcher runs `nginx -t` again, reloads, and checks that nginx replaced its worker processes the way it does when it loads a configuration. If nginx does not load the change, or no answer comes within 45 seconds, the UI puts the previous files back, has nginx reload them and shows nginx's message. The same happens with a change cut off by a crash of the UI, at its next start; give both containers a restart policy. Until the watcher confirms that reload, the UI keeps trying, says so on the page and makes no other change. Files that someone else changed in the meantime are left as they are.
+
+The files are compared once more before they are written: a file that someone else edited during the test is left as it is, and the change is refused.
+
+"Test only" in the forms runs the first step and stops. The test finds what `nginx -t` finds: wrong directives and addresses, missing files and certificates, upstream names that do not resolve. It cannot know whether an upstream answers or whether a rule does what you meant. Warnings from nginx are shown after saving. An edit or removal based on an outdated page is refused. Connections that are already open, such as websockets, stay with the old worker processes until they are closed, as after every nginx reload; `worker_shutdown_timeout` limits how long.
+
+An include with `..` in its path, or with a pattern for hidden files such as `.*`, cannot be tested safely, so every change is refused while your configuration has one; write the full path instead. `nginx.conf` itself and files included outside of its `http` and `stream` blocks cannot be changed through the UI at all: a configuration could load modules there. The copy is made in `/tmp` of the nginx container and removed after the test. If that is not writable there, set `WATCH_TMP` in its environment to a directory that is. The copy holds your configuration files for that moment, readable for root only; certificates and keys are linked, not copied. Log files keep their real paths, and `nginx -t` opens them: a test of a site with a new log file may leave that file behind, empty.
 
 A configuration can pass the test and still fail to load, for example because another process holds a port; nginx then keeps running the old one and writes the reason to its error log. The watcher waits 15 seconds for the new worker processes (`WATCH_RELOAD_TIMEOUT` in its environment; keep it well below the 45 seconds of the UI) and otherwise reports the change as not loaded, so it is undone. It looks for them in `/proc`, so it has to run in the nginx container.
 
-**Going back to a version without this tab:** the older UI does not know about a change that nginx has not confirmed yet, and would leave it in the directory. Stop the UI, so that nothing new is saved, and look for the record of such a change:
+**Going back to an older version:** an older UI may not know about a change that nginx has not confirmed yet, and would leave it in the directory. Stop the UI, so that nothing new is saved, and look for the record of such a change:
 
 ```sh
 docker compose stop openappsec-ui
 docker compose run --rm --no-deps openappsec-ui sh -c 'd="${DATA_DIR:-/data}"; ls "$d" || exit 1; for p in "$d/proxy-pending.json" "$d"/proxy-pending.invalid*.json; do [ -e "$p" ] && exit 1; done; echo "nothing pending"'
 ```
 
-If it does not print `nothing pending`, check whether a `proxy-pending.invalid*.json` record exists (a rollback whose directory was no longer configured) and inspect/resolve your nginx files first; for `proxy-pending.json`, start the same version again, wait until the Proxy hosts page shows no unfinished change, and repeat. If the older version is already running, start the newer one once more and do the same. Finished proxy hosts are plain nginx files and keep working without the UI.
+If it does not print `nothing pending`, check whether a `proxy-pending.invalid*.json` record exists (a rollback whose directory was no longer configured) and inspect/resolve your nginx files first; for `proxy-pending.json`, start the same version again, wait until the nginx page shows no unfinished change, and repeat. If the older version is already running, start the newer one once more and do the same. Finished hosts are plain nginx files and keep working without the UI. Versions before 0.11 write changes without the test in a copy, and they do not know hosts that were moved to the form: do not edit those there. Access lists that follow the admin list stop following it and keep the addresses they have. So check before you stop the UI that the Settings page does not call a list "not up to date", and change the lists by hand afterwards.
 
 **Existing sites:** a server block for an exact host name takes precedence over one with a wildcard or a regular expression. If such a block of yours serves `app.example.com` today, a proxy host of that name takes over its traffic, with the upstream and the access rule chosen in the form. nginx does not warn about this; it only reports two blocks with the same name. The other way round, removing a proxy host removes only its block: if such a block (or nginx's default server) matches the name, it answers again, with its own upstream and access rule. To take a name offline, also check those blocks and the DNS entry.
 
@@ -232,6 +295,8 @@ server {
 
 **HTTPS upstreams:** nginx does not verify the certificate of an `https://` upstream unless told to, so the connection is encrypted, but the other side is not authenticated. If the way to the upstream is not trusted, set `proxy_ssl_verify on;` and `proxy_ssl_trusted_certificate` (and `proxy_ssl_name` if needed) in the `http` block or in your own template.
 
+**New nginx versions:** the page shows which nginx runs and says when nginx.org has a newer release of the same branch (1.30.x), or that the stable branch has moved on (1.30 to 1.32; for mainline, 1.31 to 1.33), after which the old branch normally gets no more fixes. For this the UI reads nginx.org's public download page twice a day; it sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the page says that it could not check. `NGINX_UPDATE_CHECK=0` turns it off. Builds of a distribution, such as `nginx/1.24.0 (Ubuntu)`, are not compared, because they get fixes without a new number. The UI never updates nginx itself: open-appsec's module must be built for exactly the version you run, otherwise nginx does not start. [The nginx image](#the-nginx-image) describes the update.
+
 **Who you trust with this:** nginx includes every `*.conf` file in the directory, so whoever can write there can configure nginx, for all sites and not only for the hosts listed in the UI, and can also answer in the watcher's place. Give only the UI write access, and turn the feature on only if you accept that a compromised UI could change nginx's configuration. The checks in the form protect against mistakes and against values that add directives, not against someone who can write files there.
 
 1. Create the directory on the host, writable for the UI (UID 10001):
@@ -239,6 +304,8 @@ server {
    ```sh
    mkdir -p /path/to/nginx/openappsec-ui && chown 10001 /path/to/nginx/openappsec-ui
    ```
+
+   The watcher writes its answers there too. If your nginx container runs with `cap_drop: ALL`, its root user may not write to a directory of another user, so share the directory through the group instead: `chown 10001:0 /path/to/nginx/openappsec-ui && chmod 2775 /path/to/nginx/openappsec-ui`.
 
 2. nginx: mount the directory and the watcher, include the directory in the `http` block, and start the watcher next to nginx:
 
@@ -250,7 +317,7 @@ server {
        command: ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/openappsec-ui & exec nginx -g 'daemon off;'"]
    ```
 
-   If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher neither reads nor writes through links in the directory, so it cannot be used to overwrite files elsewhere in the container.
+   If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher neither reads nor writes through links in the directory, so it cannot be used to overwrite files elsewhere in the container; apart from the directory it writes only the temporary copy for the test.
 
    ```nginx
    http {
@@ -299,14 +366,35 @@ To also see and edit existing hand-written `.conf` files (for example in nginx's
       - /path/to/nginx/conf.d:/nginx-conf-d    # :ro for view-only, or writable for UID 10001 to edit
 ```
 
-Existing files are edited as raw nginx configuration (keeping custom directives and comments intact). Every save runs a basic syntax check, then asks the reload watcher in the nginx container to run `nginx -t` and reload, restoring the previous file automatically on any failure. Notes on editing existing files:
-- nginx must mount and `include` the same directory as `PROXY_EXTRA_CONF_DIR`; otherwise `nginx -t` will not validate files edited there.
+Existing files are edited as text, with their comments. Notes:
+- If nginx sees the directory somewhere else than `/etc/nginx/conf.d`, set `PROXY_EXTRA_CONF_PATH` to that path. If it is wrong, the test says that nginx does not load the file, and nothing is written.
 - Editing requires UID 10001 to have write access to both the directory and the file; saved files are replaced atomically (becoming owned by UID 10001, keeping the file mode, with Unix LF line endings).
 - Symlinks in `PROXY_EXTRA_CONF_DIR` (such as a `sites-enabled` layout) are listed as read-only (`symlink`) and never read or overwritten.
 - Files serving the UI's own host or defining `default_server` cannot be removed from the UI, and edits that remove the UI's host are refused.
-- Before downgrading to an older UI version, ensure neither `DATA_DIR/proxy-pending.json` nor any `DATA_DIR/proxy-pending.invalid*.json` exists (inspect and resolve any quarantined record first).
 
-The Proxy hosts page also includes a "Reload nginx" button to test and reload nginx on demand.
+**Moving a site to the form:** "Move to form" shows the existing file and the new one side by side. The new file has exactly the same directives in the same blocks. The form then holds the host name, upstream, certificate, access list and body limit; everything else (listeners, headers, log files, further locations, includes the UI does not know) stays as it was written, in the fields for custom directives, and `PROXY_TEMPLATE` is not used for such a host. The UI moves one site at a time, and only when you confirm it. It refuses, and says why, if the form cannot hold a file: more than one server block or host name, a default server, a certificate outside `PROXY_CERT_PATH`, or access rules that are not one of the access lists. nginx answers a name it does not know with the first server block it loads, unless one is marked `default_server`; moving a file can change which one is first, so the page warns if it does not see such a mark for every address and port of the site.
+
+**Access lists:** these are files that hold nothing but `allow` and `deny` lines, for a site to `include` in `location /`. To see and edit them, mount their directory into the UI as well:
+
+```yaml
+  nginx:
+    volumes:
+      - /path/to/nginx/snippets:/etc/nginx/snippets:ro
+  openappsec-ui:
+    environment:
+      PROXY_ACCESS_DIR: /nginx-snippets
+      PROXY_ACCESS_PATH: /etc/nginx/snippets   # the same directory as nginx sees it (this is the default)
+    volumes:
+      - /path/to/nginx/snippets:/nginx-snippets   # writable for UID 10001 to edit
+```
+
+- The page shows each list with its addresses, notes and the sites that use it. A change counts for all of these sites. A list that is used cannot be removed. Other files in the directory are not listed and not changed.
+- Saving writes the file anew: the comments above the first rule become its description, a comment beside or above a rule becomes its note.
+- Every list can be picked under Access in the form, besides those from `PROXY_ACCESS`.
+- A change that would deny your own address is refused if the site of the UI uses the list. If the UI does not see that, because its site is configured somewhere else, it asks before it saves a list that stops allowing you. It also asks if you give the host of the UI another access list whose rules it cannot read.
+- A list can follow the admin list on the Settings page: it then allows the same addresses, denies everyone else, and changes with it. While a list does not have the newest addresses yet, this page and the Settings page say so; if nginx does not take the change over, the UI tries again every minute. An empty admin list is not taken over, it would deny everyone.
+
+Whoever can sign in to the UI can change these files, and with them who reaches your sites.
 
 ### Environment variables
 
@@ -328,13 +416,17 @@ The Proxy hosts page also includes a "Reload nginx" button to test and reload ng
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the dashboard. Empty: the dashboard shows attacks only. |
-| `PROXY_CONF_DIR` | empty | Directory the UI writes proxy hosts into (read-write mount, included by nginx). Empty: the Proxy hosts tab only explains the setup. |
+| `PROXY_CONF_DIR` | empty | Directory the UI writes its hosts into (read-write mount, included by nginx). Empty: the nginx tab only explains the setup. |
 | `PROXY_EXTRA_CONF_DIR` | empty | Optional second directory of existing hand-written nginx `.conf` files (for example `conf.d`) to view and, when writable for UID 10001, edit and reload via the watcher. |
+| `PROXY_EXTRA_CONF_PATH` | `/etc/nginx/conf.d` | The same directory as nginx sees it. |
+| `PROXY_ACCESS_DIR` | empty | Optional directory with access lists (files with only `allow` and `deny` lines) to view and, when writable for UID 10001, edit. |
+| `PROXY_ACCESS_PATH` | `/etc/nginx/snippets` | The same directory as nginx sees it, used in `include`. |
 | `PROXY_CERT_DIR` | empty | Directory with one subdirectory per certificate holding `fullchain.pem` (certbot's `live/`), as the UI sees it. |
 | `PROXY_CERT_PATH` | `PROXY_CERT_DIR` | The same directory as nginx sees it, used in `ssl_certificate`. |
 | `PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |
 | `PROXY_ACCESS` | empty | Access choices as `Label=/path/to/snippet.conf; ...`. Empty: private networks only, or public. |
 | `PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
+| `NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when the nginx tab is set up; `0` turns it off. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and dashboard periods. |
 
 ### Users and passwords

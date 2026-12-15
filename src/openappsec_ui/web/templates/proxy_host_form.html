@@ -1,15 +1,19 @@
 {% extends "base.html" %}
-{% block title %}{{ 'Edit ' ~ h.host if editing else 'Add a proxy host' }}{% endblock %}
+{% block title %}{{ 'Edit ' ~ h.host if editing else 'Add a host' }}{% endblock %}
 {% block content %}
-<h1>{% if editing %}Edit <code>{{ h.host }}</code>{% else %}Add a proxy host{% endif %}</h1>
+<h1>{% if editing %}Edit <code>{{ h.host }}</code>{% else %}Add a host{% endif %}</h1>
 
+{% if is_ui_host %}<div class="note warn" role="status">This host serves this UI. A change that denies your address ({{ client_ip }}) is refused, but a wrong upstream can still lock you out.</div>{% endif %}
+{% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
 {% for e in errors %}<div class="note error" role="alert">{{ e }}</div>{% endfor %}
 {% if nginx_output %}<h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre>{% endif %}
 
-<form id="proxy-form" class="stack" method="post" action="{{ '/proxy-hosts/edit' if editing else '/proxy-hosts' }}">
+<form id="proxy-form" class="stack" method="post" action="{{ '/nginx/edit' if editing else '/nginx' }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if editing %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
   <input type="hidden" name="cert_picked" value="{{ '1' if picked }}">
+  {% if risk %}<div class="note warn" role="alert">{{ risk }}
+    <label class="check"><input type="checkbox" name="confirmed" value="1"> Save it anyway</label></div>{% endif %}
   <fieldset>
     <label>Host name
       <input name="host" value="{{ h.host }}" class="mono" size="40" required autocomplete="off"
@@ -36,13 +40,15 @@
     <label>Maximum request body (optional)
       <input name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m">
     </label>
+    {% if h.adopted %}<p class="muted">This host was moved here from an existing file. Its listeners, headers and log files are under Advanced, as they were written.</p>{% else %}
     <label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>
     <label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>
+    {% endif %}
   </fieldset>
   <details class="advanced"{% if h.custom_location or h.custom_server %} open{% endif %}>
     <summary>Advanced: custom nginx configuration</summary>
     <div class="advanced-body">
-      <p class="muted">Optional raw nginx directives merged into this host's HTTPS server block. Tested with <code>nginx -t</code> before loading; invalid directives are rolled back automatically.</p>
+      <p class="muted">Optional raw nginx directives merged into this host's HTTPS server block.</p>
       {% if not supports_custom_location or not supports_custom_server %}
       <div class="note warn">Your custom <code>PROXY_TEMPLATE</code> does not include
         {% if not supports_custom_location and not supports_custom_server %}<code>{% raw %}{{ custom_location }}{% endraw %}</code> or <code>{% raw %}{{ custom_server }}{% endraw %}</code>{% elif not supports_custom_location %}<code>{% raw %}{{ custom_location }}{% endraw %}</code>{% else %}<code>{% raw %}{{ custom_server }}{% endraw %}</code>{% endif %}.
@@ -61,11 +67,12 @@
   </details>
   <div class="row">
     <button type="submit">{{ 'Save and reload nginx' if editing else 'Add and reload nginx' }}</button>
-    <button type="button" class="quiet" hx-post="/proxy-hosts/preview" hx-include="#proxy-form" hx-target="#preview">Preview configuration</button>
-    <a href="/proxy-hosts">Cancel</a>
+    <button type="submit" class="quiet" name="test" value="1">Test only</button>
+    <button type="button" class="quiet" hx-post="/nginx/preview" hx-include="#proxy-form" hx-target="#preview">Preview configuration</button>
+    <a href="/nginx">Cancel</a>
   </div>
 </form>
-<p class="muted">nginx tests the configuration before loading it. If the test fails, the previous configuration stays in place and nginx's message is shown here.</p>
+<p class="muted">nginx tests the change in a copy of its configuration before any file is written. If the test fails, nothing is changed and nginx's message is shown here.</p>
 {% if not editing %}<p class="muted">If a server block with a wildcard (such as <code>*.example.com</code>) or a regular expression serves this name today, the new host takes over its traffic.</p>{% endif %}
 <div id="preview"></div>
 {% endblock %}

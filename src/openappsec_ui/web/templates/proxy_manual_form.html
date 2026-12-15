@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ ('Edit ' if item.writable and item.editable_encoding else 'View ') ~ item.filename }}{% endblock %}
 {% block content %}
-<p><a href="/proxy-hosts">Back to proxy hosts</a></p>
+<p><a href="/nginx">Back to the hosts</a></p>
 <h1>{{ 'Edit' if item.writable and item.editable_encoding else 'View' }} <code>{{ item.filename }}</code></h1>
 <p class="muted">
   File in <code>{{ source_dir }}</code>
@@ -12,15 +12,17 @@
 {% if is_ui_host %}
 <div class="note warn" role="status">This file serves this UI (<code>{{ ui_host }}</code>). Removing or breaking its routing can lock you out of openappsec-ui; edits that drop <code>{{ ui_host }}</code> are refused.</div>
 {% endif %}
+{% if item.writable and not item.is_default_server %}<p><a href="/nginx/files/move?name={{ item.filename|urlencode }}">Move this site to the form</a></p>{% endif %}
 {% if item.is_default_server %}
 <div class="note warn" role="status">This file defines a <code>default_server</code> block (catch-all / default redirect). Review changes carefully.</div>
 {% endif %}
 
+{% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
 {% for e in errors %}<div class="note error" role="alert">{{ e }}</div>{% endfor %}
 {% if nginx_output %}<h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre>{% endif %}
 
 {% if item.writable and item.editable_encoding %}
-<form method="post" action="/proxy-hosts/manual/edit" id="manual-proxy-form">
+<form method="post" action="/nginx/files/edit" id="manual-proxy-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="name" value="{{ item.filename }}">
   <input type="hidden" name="version" value="{{ version }}">
@@ -29,11 +31,12 @@
 {{ content }}</textarea>
   </label>
   <div class="row actions">
-    <button type="submit">Save, test and reload nginx</button>
-    <a href="/proxy-hosts">Cancel</a>
+    <button type="submit">Save and reload nginx</button>
+    <button type="submit" class="quiet" name="test" value="1">Test only</button>
+    <a href="/nginx">Cancel</a>
   </div>
 </form>
-<p class="muted">Before activating changes, openappsec-ui checks basic syntax and then asks nginx to run <code>nginx -t</code> and reload. If the test fails or nginx does not confirm the reload, the previous file is restored automatically. Saved files use Unix (LF) line endings.</p>
+<p class="muted">nginx tests the change in a copy of its configuration before the file is written. If nginx then does not confirm the reload, the previous file is restored automatically. Saved files use Unix (LF) line endings.</p>
 {% else %}
 {% if not item.editable_encoding %}
 <div class="note warn" role="status">This file is not valid UTF-8 and cannot be edited in the browser.</div>

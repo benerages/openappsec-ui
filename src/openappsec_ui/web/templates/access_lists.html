@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Access lists{% endblock %}
+{% block content %}
+<div class="dash-head">
+  <h1>nginx</h1>
+  {% with tab = 'access' %}{% include "_nginx_tabs.html" %}{% endwith %}
+  {% if enabled %}<div class="head-actions"><a class="button" href="/nginx/access/new">Add an access list</a></div>{% endif %}
+</div>
+
+{% if not enabled %}
+<p>An access list says which addresses may open a site. Hosts use it by its name, so a change counts for all of them at once.</p>
+<div class="note">To turn this on, set up nginx hosts first, then mount the directory with your access lists
+  (files that hold only <code>allow</code> and <code>deny</code> lines) read-write into the UI and set
+  <code>PROXY_ACCESS_DIR</code>, and <code>PROXY_ACCESS_PATH</code> if nginx sees it somewhere else than
+  <code>/etc/nginx/snippets</code>. The README describes the setup.</div>
+{% else %}
+{% if done %}<div class="note ok" role="status">{% if done_name %}<code>{{ done_name }}</code>: {% endif %}{{ done }}</div>{% endif %}
+{% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
+{% for name, output in failed.items() %}
+<div class="note warn" role="status"><code>{{ name }}</code> follows the admin list but could not be updated. The UI tries again every minute.
+  <details><summary>Why</summary><pre class="raw">{{ output }}</pre></details></div>
+{% endfor %}
+{% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
+{% if items %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>List</th><th>Addresses</th><th>Everyone else</th><th>Used by</th><th></th></tr></thead>
+  <tbody>
+  {% for i in items %}
+  {% set a = i.access %}
+  <tr data-list="{{ a.name }}">
+    <td><code>{{ a.name }}</code>{% if a.follows_admins %} <span class="tag">follows the admin list</span>{% endif %}{% if a.name in behind %} <span class="tag warn-text">not up to date</span>{% endif %}{% if not i.writable %} <span class="tag">read-only</span>{% endif %}
+      {% if a.description %}<div class="muted small-text">{{ a.description }}</div>{% endif %}</td>
+    <td>{% if a.entries|length > 6 %}<details><summary>{{ a.entries|length }} addresses</summary>{% endif %}
+      {% for e in a.entries %}<div>{% if e.action == 'deny' %}<span class="warn-text">deny</span> {% endif %}<code>{{ e.address }}</code>{% if e.note %} <span class="muted">{{ e.note }}</span>{% endif %}</div>{% else %}<span class="muted">none</span>{% endfor %}
+      {% if a.entries|length > 6 %}</details>{% endif %}</td>
+    <td>{{ 'denied' if a.everyone_else == 'deny' else 'allowed' }}</td>
+    <td>{% for f in i.usage.files %}<div><code>{{ f }}</code></div>{% else %}<span class="muted">not used</span>{% endfor %}</td>
+    <td class="actions">
+      {% if i.writable %}
+      <a href="/nginx/access/edit?name={{ a.name|urlencode }}">Edit</a>
+      {% if not i.usage.files %}
+      <form class="inline confirm" method="post" action="/nginx/access/delete" data-confirm="Remove the access list {{ a.name }}?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ a.name }}">
+        <input type="hidden" name="version" value="{{ i.version }}">
+        <button type="submit" class="danger quiet">Remove</button>
+      </form>
+      {% endif %}
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">No access lists yet. Add one, then pick it under Access in a host.</p>
+{% endif %}
+<p class="muted">These are the files in <code>{{ directory }}</code> that hold nothing but <code>allow</code> and
+  <code>deny</code> lines. A list that a site uses cannot be removed.</p>
+{% endif %}
+{% endblock %}

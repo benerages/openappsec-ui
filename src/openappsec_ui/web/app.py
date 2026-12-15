@@ -19,11 +19,13 @@ from ..config import Settings
 from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..ingest import LogFollower
+from ..nginx_version import UpdateCheck
 from ..proxy_hosts import ProxyHostFiles, Reloader, settle
 from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
 from ..users import UserFile, ensure_user_file
 from . import (
+    routes_access,
     routes_account,
     routes_agent,
     routes_auth,
@@ -41,6 +43,7 @@ log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_SECONDS = 24 * 3600
 SETTLE_INTERVAL_SECONDS = 60
+UPDATE_INTERVAL_SECONDS = 60
 
 
 def users_path(settings: Settings) -> str:
@@ -73,9 +76,11 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
         await asyncio.sleep(PURGE_INTERVAL_SECONDS)
 
 
-async def _settle_loop(files: ProxyHostFiles, reloader) -> None:
-    """Undo a proxy host change the last run did not finish, or one nginx has not confirmed undoing
-    yet, and keep asking until nginx runs what the files say."""
+async def _settle_loop(app: FastAPI) -> None:
+    """Undo a change the last run did not finish, or one nginx has not confirmed undoing yet, and
+    keep asking until nginx runs what the files say. Then bring the access lists that follow the
+    admin list up to date, if that failed when the admin list was changed."""
+    files, reloader = app.state.proxy_files, app.state.reloader
     while True:
         try:
             if await asyncio.to_thread(files.unsettled) is not None:
@@ -83,11 +88,24 @@ async def _settle_loop(files: ProxyHostFiles, reloader) -> None:
                     host = await asyncio.to_thread(files.unsettled)  # it may have been settled meanwhile
                     ok, output = await settle(files, reloader)
                 if host is not None:
-                    log.warning("undoing an unfinished change of the proxy host %s: %s", host,
+                    log.warning("undoing an unfinished change of %s: %s", host,
                                 "done" if ok else output)
         except Exception:  # noqa: BLE001 - keep the loop alive
-            log.exception("undoing an unfinished proxy host change failed")
+            log.exception("undoing an unfinished nginx change failed")
+        else:
+            await routes_access.sync_followers(app)
         await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
+
+
+async def _update_loop(check: UpdateCheck, store: Store) -> None:
+    """Ask nginx.org for new releases when it is time, see UpdateCheck.due."""
+    while True:
+        try:
+            if await asyncio.to_thread(check.due, store):
+                await check.fetch(store)
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            log.exception("checking for a newer nginx failed")
+        await asyncio.sleep(UPDATE_INTERVAL_SECONDS)
 
 
 def create_app(settings: Settings | None = None, *, start_background: bool = True) -> FastAPI:
@@ -106,7 +124,9 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
                 app.state.access_log_follower = AccessLogFollower(settings, store)
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
             if app.state.proxy_files is not None:
-                tasks.append(asyncio.create_task(_settle_loop(app.state.proxy_files, app.state.reloader)))
+                tasks.append(asyncio.create_task(_settle_loop(app)))
+            if app.state.nginx_updates.enabled:
+                tasks.append(asyncio.create_task(_update_loop(app.state.nginx_updates, store)))
         try:
             yield
         finally:
@@ -132,10 +152,14 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.crowdsec = CrowdSecClient(settings)
     app.state.proxy_files = ProxyHostFiles(settings) if settings.proxy_conf_dir else None
     app.state.reloader = Reloader(settings.proxy_conf_dir) if settings.proxy_conf_dir else None
+    app.state.nginx_updates = UpdateCheck(settings)
+    app.state.follow_lock = asyncio.Lock()
+    app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_hosts.router)
+    app.include_router(routes_access.router)
     app.include_router(routes_proxy.router)
     app.include_router(routes_events.router)
     app.include_router(routes_exceptions.router)
