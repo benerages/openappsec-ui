@@ -694,6 +694,18 @@ def test_watcher_does_not_take_a_respawned_worker_for_a_reload(settings, tmp_pat
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_counts_a_worker_without_its_title_as_an_old_one(settings, tmp_path):
+    """Worker 10 has no title of its own yet. It dies, 9 replaces it, and then the old worker 8
+    stops, all with the previous configuration."""
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    nginx = (f"cp -r {proc_dir}/7 {proc_dir}/10; sed -i 's/^PPid:.*/PPid: 7/' {proc_dir}/10/status")
+    reload = f"[ -d {proc_dir}/9 ] || {{ rm -r {proc_dir}/10; {replace_workers(start, stop)}; }}"
+    (ok, output), calls = run_watcher(settings, tmp_path, f'[ "$1" = "-t" ] && {{ {nginx}; }}', reload=reload)
+    assert ok is False and "did not replace its worker processes" in output
+    assert calls == ["-t", "-s reload", "-s reload"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
 def test_watcher_reloads_again_when_it_missed_the_replacement(settings, tmp_path):
     """On a busy machine the moment with old and new workers can pass unseen."""
     proc_dir, start, _stop = fake_nginx_processes(tmp_path)

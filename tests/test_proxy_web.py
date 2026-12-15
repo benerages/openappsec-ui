@@ -79,8 +79,34 @@ def test_failed_nginx_test_is_shown_and_rolled_back(pclient, conf):
     pclient.app.state.reloader = FakeReloader(False, 'nginx: [emerg] host not found in upstream "x"')
     r = csrf_post(pclient, "/proxy-hosts", form())
     assert r.status_code == 502
-    assert "host not found in upstream" in html_unescape(r.text) and "not changed" in r.text
+    assert "host not found in upstream" in html_unescape(r.text)
+    # the fake refuses the reload of the previous files too
+    assert "has not confirmed" in r.text and "nginx runs the previous" not in r.text
     assert not (conf / "app.example.com.conf").exists()
+
+
+class RefusesOnce(FakeReloader):
+    """Refuses the change and confirms the reload of the previous files."""
+
+    async def reload(self, names=()):
+        await super().reload(names)
+        return self.calls > 1, "nginx: [emerg] broken"
+
+
+@pytest.mark.parametrize("path", ["/proxy-hosts/edit", "/proxy-hosts/delete"])
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_refused_change_says_whether_nginx_confirmed_the_previous_files(pclient, conf, path, confirmed):
+    csrf_post(pclient, "/proxy-hosts", form())
+    pclient.app.state.reloader = RefusesOnce() if confirmed else FakeReloader(False, "nginx: [emerg] broken")
+    r = csrf_post(pclient, path, form(access="public", version=version(conf)))
+    error = re.search(r'role="alert">(.*?)</div>', r.text, re.S).group(1)
+    assert r.status_code == 502 and "was not applied" in error
+    assert ("nginx runs the previous" in error) is confirmed
+    assert ("has not confirmed" in error) is not confirmed
+
+
+def test_form_says_that_upstream_certificates_are_not_verified(pclient):
+    assert "does not check the certificate" in pclient.get("/proxy-hosts/new").text
 
 
 def test_edit_and_delete(pclient, conf):

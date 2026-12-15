@@ -63,12 +63,16 @@ compare() {
     now=$(nginx_processes)
     printf '%s\n' "$1" "--" "$now" "-- $2" | awk '
         $1 == "--" { part++; for (i = 2; i <= NF; i++) seen[$i] = 1; next }
-        !part { before[$1] = 1; if ($3 == "worker") { old[$1] = $2; olds[$2]++ }; next }
+        !part { before[$1] = $2; was[$1] = $3; next }
         { parent[$1] = $2; kind[$1] = $3 }
         END {
-            for (p in old) if (p in kind && kind[p] != "master") {
-                here[old[p]]++
-                if (kind[p] == "worker") busy[old[p]] = 1
+            for (p in before) {
+                m = before[p]
+                # a child with the title of a master is a worker that has no title yet
+                if (was[p] == "draining" || !(m in before)) continue
+                olds[m]++
+                if (p in kind) here[m]++
+                if (p in kind && kind[p] != "draining") busy[m] = 1
             }
             answer = "wait"
             for (p in kind) {

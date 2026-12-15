@@ -19,6 +19,8 @@
       <input name="upstream" value="{{ h.upstream }}" class="mono" size="40" required autocomplete="off"
              placeholder="http://127.0.0.1:3000">
     </label>
+    <p class="muted">With <code>https://</code>, nginx encrypts the connection but does not check the certificate of the
+      upstream unless you set that up. The README says how.</p>
     <label>Certificate
       <select name="cert" required{% if picked %} data-picked="1"{% endif %}>
         <option value=""{% if not h.cert %} selected{% endif %}>Pick a certificate</option>

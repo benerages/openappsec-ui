@@ -94,6 +94,14 @@ async def edit_form(request: Request, host: str = "") -> Response:
     return await _form(request, entry[0], editing=True, version=entry[1])
 
 
+async def _not_applied(files: ProxyHostFiles) -> str:
+    """What to say about a change that failed: whether nginx is known to run the previous files."""
+    if await in_thread(files.unsettled) is None:
+        return "The change was not applied; nginx runs the previous configuration."
+    return ("The change was not applied, but nginx has not confirmed yet that it loaded the previous configuration, "
+            "so it may still run the changed one. The UI keeps trying; the Proxy hosts page shows when it is done.")
+
+
 async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, version: str = "") -> Response:
     again = {"version": version, "picked": picked}  # what an error page hands back to the form
     files = _files(request)
@@ -125,11 +133,10 @@ async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, ver
     except ValueError as exc:
         return await _form(request, h, editing, [f"Not saved: {exc}."], status_code=400, **again)
     except OSError as exc:
-        return await _form(request, h, editing, [f"Not saved: {exc}"], status_code=500, **again)
+        return await _form(request, h, editing, [f"{exc}. {await _not_applied(files)}"], status_code=500, **again)
     if not ok:
-        return await _form(request, h, editing,
-                           ["nginx did not accept the change, so the configuration was not changed: the "
-                            "previous version is back in place."], nginx_output=output, status_code=502, **again)
+        return await _form(request, h, editing, [await _not_applied(files)], nginx_output=output, status_code=502,
+                           **again)
     done = "saved" if editing else "added"
     if "[warn]" in output:  # loaded, but nginx has something to say: show it instead of redirecting
         return await _list(request, done=DONE[done], done_host=h.host,
@@ -169,7 +176,7 @@ async def delete(request: Request, host: str = Form(""), version: str = Form("")
     except OSError as exc:
         ok, output = False, str(exc)
     if not ok:
-        return await _list(request, 502, error=f"{host} was not removed: nginx did not accept the change.",
+        return await _list(request, 502, error=f"{host} was not removed. {await _not_applied(files)}",
                            nginx_output=output)
     return RedirectResponse("/proxy-hosts?" + urlencode({"done": "removed", "host": host}), status_code=303)
 
