@@ -6,7 +6,7 @@ import ipaddress
 import os
 import posixpath
 import stat
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 
@@ -153,7 +153,8 @@ def list_item(files: ProxyHostFiles, name: str, ui_host: str) -> ListItem | None
 async def apply_access_change(files: ProxyHostFiles, reloader, name: str, access: AccessList | None, *,
                               new: bool = False, expected: str | None = None, ui_host: str = "",
                               client: IPAddress | None = None, confirmed: bool = False,
-                              test_only: bool = False) -> tuple[bool, str]:
+                              test_only: bool = False,
+                              guard: Callable[[], None] | None = None) -> tuple[bool, str]:
     """Create, change or (with access None) remove an access list, see apply_changes.
 
     With `client`, a change is refused if it would deny that address and the UI's own site uses the
@@ -194,7 +195,7 @@ async def apply_access_change(files: ProxyHostFiles, reloader, name: str, access
         text = access_lists.render(access) if access is not None else None
         change = FileChange(files.access_dir, filename, old, text, mode,
                             need="unused" if access is None else "loaded" if used.files else "any")
-        return await apply_changes(files, reloader, name, [change], test_only=test_only)
+        return await apply_changes(files, reloader, name, [change], test_only=test_only, guard=guard)
 
 
 def behind(directory: str, admins: Sequence[tuple[str, str]]) -> list[tuple[AccessList, str]]:
@@ -203,17 +204,26 @@ def behind(directory: str, admins: Sequence[tuple[str, str]]) -> list[tuple[Acce
             if access.follows_admins and access_lists.with_admins(access, admins) != access]
 
 
-async def follow_admins(files: ProxyHostFiles, reloader, admins: Sequence[tuple[str, str]]) -> dict[str, str]:
+async def follow_admins(files: ProxyHostFiles, reloader,
+                        admins_now: Callable[[], Sequence[tuple[str, str]]]) -> dict[str, str]:
     """Bring the lists that follow the admin list up to date; {name: what went wrong}. An empty admin
-    list is not taken over, it would deny everyone."""
+    list is not taken over, it would deny everyone. The admin list is asked for again after the test,
+    so that an address removed from it meanwhile is not allowed after all."""
     failed: dict[str, str] = {}
+    admins = await _in_thread(admins_now)
+
+    def still_wanted() -> None:
+        if list(admins_now()) != list(admins):
+            raise ProxyHostChanged("the admin list was changed meanwhile")
+
     for access, text in await _in_thread(behind, files.access_dir, admins):
         if not admins:
             failed[access.name] = "The admin list is empty. The list was left as it is, or it would deny everyone."
             continue
         wanted = access_lists.with_admins(access, admins)
         try:
-            ok, output = await apply_access_change(files, reloader, access.name, wanted, expected=file_version(text))
+            ok, output = await apply_access_change(files, reloader, access.name, wanted, expected=file_version(text),
+                                                   guard=still_wanted)
         except (OSError, ValueError) as exc:
             ok, output = False, str(exc)
         if not ok:

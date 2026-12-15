@@ -128,7 +128,7 @@ def test_a_list_nginx_loads_in_some_way_is_not_removed(nginx, include):
     change = FileChange(str(nginx.snippets), "unused.conf", "deny all;\n", None, need="unused")
     assert nginx.check(change)[0] is True
     conf = nginx.etc / "nginx.conf"
-    conf.write_text(conf.read_text() + f"include {include.format(snippets=nginx.snippets)};\n")
+    conf.write_text(conf.read_text() + f"http {{ include {include.format(snippets=nginx.snippets)}; }}\n")
     ok, output = nginx.check(change)
     assert ok is False and f"still loads {nginx.snippets}/unused.conf" in output
 
@@ -157,11 +157,40 @@ def test_a_file_is_found_through_links_to_it(nginx):
 
 def test_a_directory_that_is_a_link(nginx):
     os.symlink(nginx.conf_d, nginx.etc / "enabled")
-    (nginx.etc / "nginx.conf").write_text(f"include {nginx.etc}/enabled/*.conf;\n")
+    (nginx.etc / "nginx.conf").write_text(f"http {{ include {nginx.etc}/enabled/*.conf; }}\n")
     ok, output = nginx.check(FileChange(str(nginx.conf_d), "a.conf", "x", "new;\n"))
     assert ok is True and "== ./enabled/a.conf\nnew;" in output
     ok, output = nginx.check(FileChange(str(nginx.conf_d), "a.conf", "x", None))
     assert ok is True and "a.conf" not in output
+
+
+def test_a_new_file_in_a_directory_that_is_included_through_a_link(nginx):
+    os.symlink(nginx.own, nginx.etc / "enabled")
+    (nginx.etc / "nginx.conf").write_text(f"http {{ include {nginx.etc}/enab*/*.conf; }}\n")
+    ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, "new;\n"))
+    assert ok is True and "== ./enabled/n.conf\nnew;" in output
+    assert "does not load" in nginx.check(FileChange(str(nginx.own), "n.txt", None, "new;\n"))[1]
+
+
+def test_nothing_outside_of_the_http_block_is_tested(nginx):
+    """Whoever may write requests could have code loaded there."""
+    modules = nginx.etc / "modules"
+    modules.mkdir()
+    (modules / "a.conf").write_text("include snippets/inner.conf;\n")
+    (nginx.snippets / "inner.conf").write_text("x;\n")
+    conf = nginx.etc / "nginx.conf"
+    conf.write_text(f"# }} {{\ninclude {modules}/*.conf;\n" + conf.read_text())
+
+    for path in (conf, modules / "a.conf", modules / "new.conf", nginx.snippets / "inner.conf"):
+        async def ask(reloader, path=path):
+            (nginx.own / ".reload-candidate.1").write_text("load_module /x.so;\n")
+            return await reloader._answer(await reloader._ask(["", f"write any {path}"], CHECK_FILE), CHECK_FILE)
+        status, output = nginx.run(ask)
+        assert status == "refused" and f"{path} is at the top level" in output and "-t" not in nginx.calls.read_text()
+        # also if an earlier include of it is in the http block
+        conf.write_text(f"http {{ include {nginx.snippets}/inner.conf; }}\n" + conf.read_text())
+    (nginx.own / ".reload-candidate.1").unlink()
+    assert nginx.check(FileChange(str(nginx.snippets), "lan.conf", "x", "y;\n"))[0] is True
 
 
 def test_a_file_someone_edits_during_the_test_is_left_alone(nginx):
@@ -316,10 +345,10 @@ def test_a_changed_file_is_found_however_it_is_included(nginx, include):
 
 
 def test_a_new_file_below_a_pattern_for_directories(nginx):
-    (nginx.etc / "nginx.conf").write_text(f"include {nginx.etc}/o*/*.conf;\n")
+    (nginx.etc / "nginx.conf").write_text(f"http {{ include {nginx.etc}/o*/*.conf; }}\n")
     ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, "new;\n"))
     assert ok is True and "== ./own/n.conf" in output
-    (nginx.etc / "nginx.conf").write_text(f"include {nginx.etc}/*.conf;\n")  # * does not match a slash
+    (nginx.etc / "nginx.conf").write_text(f"http {{ include {nginx.etc}/mime*.conf; include {nginx.etc}/o*.conf; }}\n")  # * does not match a slash
     assert "does not load" in nginx.check(FileChange(str(nginx.own), "n.conf", None, "new;\n"))[1]
 
 

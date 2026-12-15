@@ -28,7 +28,9 @@
 # answer in this script's place, so only the UI should have write access. What the checks here do:
 # this script, often run as root, writes only to the directory and to a private temporary one for the
 # copy. It neither reads nor writes through links in the directory, takes only characters of host
-# names and plain paths from the request, and refuses an include that could lead out of the copy.
+# names and plain paths from the request, and refuses an include that could lead out of the copy. It
+# also refuses to test another nginx.conf, or another file that is included outside of the http block:
+# there a configuration could load a module, code that would then run as the user of this script.
 #
 # Usage: nginx-reload-watcher.sh /etc/nginx/openappsec-ui
 set -uf  # -f: a name like *.example.com is not a file pattern
@@ -143,7 +145,8 @@ read_own() {
     } 3< "$dir/$1"
 }
 
-# Copies one configuration file; its includes point into the copy ("root") and are listed in "list".
+# Copies one configuration file; its includes point into the copy ("root") and are listed in "list",
+# with "top" for those outside of any block if this file is at the top level itself ("top").
 # Splits the file as nginx does, so that "include" in a comment or a quoted text is left alone.
 # Paths are listed in one form, without // and /./. One with .. could lead out of the copy, also as a
 # pattern that matches it (.*, .?, .[.]; a leading dot is only matched by a dot). One with a quote, backslash or control character could not be written back safely: status 3, and the
@@ -162,7 +165,7 @@ function flush(   path) {
         }
         gsub(/\/+/, "/", path)
         while (sub(/\/\.\//, "/", path)) ;
-        print path >> list
+        print (top && !depth ? "top" : "below"), path >> list
         word = "\"" root path "\""
         including = 0
     } else if (!words && word ~ /^(include|"include"|\047include\047)$/) including = 1
@@ -183,6 +186,8 @@ function flush(   path) {
         } else if (c == " " || c == "\t" || c == "\r" || c == "\n") { flush(); out = out c }
         else if (c == ";" || (c == "{" && word !~ /\$$/) || (c == "}" && word == "")) {
             flush(); out = out c; words = 0; including = 0
+            if (c == "{") depth++
+            else if (c == "}") depth--
         }
         else if (word == "" && c == "#") { out = out substr(line, i, len - i); i = len - 1 }
         else if (word == "" && (c == "\"" || c == "\047")) { quote = c; word = c }
@@ -199,7 +204,7 @@ plain_path() { sed -e 's|//*|/|g' -e ':again' -e 's|/\./|/|' -e 't again'; }
 # this one is a link to (as from sites-enabled to sites-available)
 candidate() {
     change=$(printf '%s\n' "$changes" | awk -v path="$1" '$3 == path { print NR, $1; exit }')
-    if [ -z "$change" ] && real=$(readlink -f "$1" 2>/dev/null); then
+    if [ -z "$change" ] && real=$(real_path "$1"); then
         change=$(printf '%s\n' "$targets" | awk -v path="$real" '$3 == path { print $1, $2; exit }')
     fi
     [ -z "$change" ] || echo "$change"
@@ -207,42 +212,59 @@ candidate() {
 
 add_to_queue() { queue="$queue${queue:+$nl}$1"; }
 
-# matches <path> <pattern>: as a file pattern, where * does not match a slash
-matches() {
-    [ "$(printf '%s' "$1" | tr -cd /)" = "$(printf '%s' "$2" | tr -cd /)" ] || return 1
-    # shellcheck disable=SC2254 # a pattern on purpose
-    case $1 in $2) return 0 ;; esac
-    return 1
+# real_path <path>: with links followed; the file itself need not exist
+real_path() {
+    if [ -e "$1" ]; then readlink -f "$1" 2>/dev/null; return; fi
+    real_dir=$(readlink -f "${1%/*}/" 2>/dev/null) && [ -d "$real_dir" ] && echo "${real_dir%/}/${1##*/}"
 }
 
 # queue_includes: adds the files the patterns in $work/list stand for, changed ones included
 queue_includes() {
-    while IFS= read -r pattern; do
+    while read -r level pattern; do
         set +f
         IFS=$nl
         for file in $pattern; do
-            if [ -e "$file" ] || [ -L "$file" ]; then add_to_queue "$file"; fi
+            if [ -e "$file" ] || [ -L "$file" ]; then include_file "$file"; fi
+        done
+        # new files: the directory is there already, maybe under another name
+        for directory in ${pattern%/*}/; do
+            directory=${directory%/}
+            real=$(readlink -f "$directory/" 2>/dev/null) && [ -d "$real" ] || continue
+            unset IFS
+            while read -r _ action path; do
+                [ "$action" = write ] && [ "${path%/*}" = "${real%/}" ] || continue
+                # shellcheck disable=SC2254 # a pattern on purpose
+                case ${path##*/} in ${pattern##*/}) include_file "$directory/${path##*/}" ;; esac
+            done <<TARGETS
+$targets
+TARGETS
+            IFS=$nl
         done
         unset IFS
         set -f
-        while read -r action _ path; do
-            [ "$action" = write ] && matches "$path" "$pattern" && add_to_queue "$path"
-        done <<CHANGES
-$changes
-CHANGES
     done < "$work/list"
+}
+
+# include_file <path>: one that is included at $level
+include_file() {
+    add_to_queue "$1"
+    [ "$level" != top ] || top_files="$top_files$nl$1"
 }
 
 # copy_configuration: follows the includes from nginx.conf and copies every file to $root
 copy_configuration() {
     queue=$conf
     copied=
+    top_files=$nl$conf  # what is outside of the http block
     found=  # the numbers of the changes nginx would see
     while [ -n "$queue" ]; do
         file=${queue%%"$nl"*}
         case $queue in *"$nl"*) queue=${queue#*"$nl"} ;; *) queue= ;; esac
-        case "$nl$copied$nl" in *"$nl$file$nl"*) continue ;; esac
-        copied="$copied$nl$file"
+        top=
+        case "$top_files$nl" in *"$nl$file$nl"*) top=top ;; esac
+        # a second time if it turns out later that it is at the top level too
+        case "$nl$copied$nl" in *"$nl$top:$file$nl"* | *"${nl}top:$file$nl"*) continue ;; esac
+        copied="$copied$nl$top:$file"
         source=$file
         case "$file/" in  # never outside of $root, whatever a pattern matched
             */../* | */./*) echo "nginx-reload-watcher: $file cannot be tested safely; write the full path."; return 1 ;;
@@ -250,6 +272,10 @@ copy_configuration() {
         # shellcheck disable=SC2046 # two words without special characters
         set -- $(candidate "$file")
         found="$found ${1:-} "
+        if [ -n "$top" ] && [ -n "${1:-}" ]; then
+            echo "nginx-reload-watcher: $file is at the top level of nginx's configuration, outside of the http block. It can only be changed by hand."
+            return 1
+        fi
         # also for a removed file: without its directory in the copy, the real one would be linked
         # there, with the file still in it
         mkdir -p "$root${file%/*}" && : > "$work/list" || return 1
@@ -266,7 +292,7 @@ copy_configuration() {
             echo "nginx-reload-watcher: $file is included, but it is not a file"
             return 1
         fi
-        awk -v root="$root" -v prefix="$prefix" -v list="$work/list" "$copy_program" "$source" > "$root$file"
+        awk -v root="$root" -v prefix="$prefix" -v list="$work/list" -v top="$top" "$copy_program" "$source" > "$root$file"
         case $? in
             0) ;;
             3) echo "nginx-reload-watcher: $file includes $(cat "$work/list.refused"). A path with .., a pattern that starts with a dot, a quote or a backslash cannot be tested safely; write the full path."
@@ -299,7 +325,7 @@ check_changes() {
     esac
     prefix=${conf%/*}
     number=0
-    targets=  # "<number> <write|remove> <path>" with links followed, for the files that exist
+    targets=  # "<number> <write|remove> <path>" with links followed
     while read -r action need path extra; do
         number=$((number + 1))
         case "$action $need" in "write loaded" | "write any" | "remove loaded" | "remove any" | "remove unused") ;; *) path= ;; esac
@@ -309,9 +335,7 @@ check_changes() {
             echo "nginx-reload-watcher: the list of changed files is not valid"
             return 1
         fi
-        if [ -e "$path" ] && real=$(readlink -f "$path" 2>/dev/null); then
-            targets="$targets$number $action $real$nl"
-        fi
+        real=$(real_path "$path") && targets="$targets$number $action $real$nl"
         [ "$action" = write ] || continue
         if ! read_own ".reload-candidate.$number" 4194305 > "$work/$number" 2>/dev/null ||
             [ "$(wc -c < "$work/$number")" -gt 4194304 ]; then

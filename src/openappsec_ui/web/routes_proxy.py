@@ -10,9 +10,9 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from .. import access_lists
-from ..access_changes import IPAddress, LockoutRisk, site_texts
+from ..access_changes import IPAddress, LockoutRisk
 from ..access_lists import AccessList
-from ..adopt import adopt, apply_adoption
+from ..adopt import adopt, apply_adoption, load_order_matters
 from ..config import Settings
 from ..csrf import verify_csrf
 from ..proxy_hosts import (
@@ -24,7 +24,6 @@ from ..proxy_hosts import (
     certificates,
     covers,
     covers_host_config,
-    has_default_server,
     nginx_name_matches,
     normalize_manual_config,
     reload_nginx,
@@ -382,9 +381,8 @@ async def _move_page(request: Request, item: ManualConfig, text: str, *, errors:
         reason = str(exc)
     shown = text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
     labels = {a.key: a.label for a in await in_thread(access_choices, settings)}
-    sites = await in_thread(site_texts, required_files(request))
     return await render_async(request, "proxy_move.html", {
-        "default_server": any(has_default_server(site) for _name, site in sites),
+        "order_matters": await in_thread(load_order_matters, required_files(request), text),
         "item": item, "h": h, "old": shown, "new": _body(new),
         "reason": reason, "access_label": labels.get(h.access, "") if h else "", "errors": errors or [],
         "nginx_output": nginx_output, "tested": tested,

@@ -883,7 +883,11 @@ class ProxyHostFiles:
         return self._read_for_restore(path) == change.old
 
     def put(self, change: FileChange) -> None:
+        """Make the change. Checked right before, because an editor knows no lock of ours; the moment
+        in between is as short as it is for any two programs that save the same file."""
         path = os.path.join(change.dir, change.filename)
+        if not self.unchanged(change):
+            raise ProxyHostChanged(f"{change.filename} was changed by someone else meanwhile")
         if change.new is not None:
             self._write(path, change.new, change.mode)
         else:
@@ -1114,13 +1118,14 @@ def _with_clashes(output: str, names: Sequence[str]) -> str:
 
 
 async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Sequence[FileChange],
-                        names: Sequence[str] = (), test_only: bool = False) -> tuple[bool, str]:
+                        names: Sequence[str] = (), test_only: bool = False,
+                        guard: Callable[[], None] | None = None) -> tuple[bool, str]:
     """Test the changes in a copy of the configuration, then write them and have nginx load them.
     If the test fails, nothing is written. Without a confirmation, and on any error, the files are
     put back (see settle). Returns (ok, nginx output). With `test_only` it ends after the test.
 
     `names`: host names that no other server block may use. To be called with files.lock held and
-    earlier changes settled."""
+    earlier changes settled. `guard` is called after the test and raises if the change is no longer wanted."""
     changes = sorted(changes, key=lambda c: c.new is None)  # a host that moves is there before it goes
     ok, output = await reloader.check(files, changes, names)
     if not ok or test_only:
@@ -1128,6 +1133,8 @@ async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Se
     for change in changes:  # the test took a moment, and others may edit these files too
         if not await _in_thread(files.unchanged, change):
             raise ProxyHostChanged(f"{change.filename} was changed by someone else during the test")
+    if guard is not None:
+        await _in_thread(guard)
     files.applying = True
     try:
         await _in_thread(files.begin, label, changes)

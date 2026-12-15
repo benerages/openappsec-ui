@@ -7,12 +7,13 @@ only if the result has exactly the same directives in the same blocks."""
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import stat
 import textwrap
 from collections.abc import Sequence
 
-from .access_changes import include_matches, snippet_files
+from .access_changes import include_matches, site_texts, snippet_files
 from .config import Settings
 from .nginx_syntax import ParseError, Statement, parse
 from .proxy_hosts import (
@@ -68,6 +69,54 @@ def _without(text: str, start: int, end: int, removed: Sequence[Statement]) -> s
     # at most one empty line in a row, where directives were taken out
     tidy = [line for i, line in enumerate(lines) if line.strip() or (i and lines[i - 1].strip())]
     return normalize_custom_config(textwrap.dedent("\n".join(tidy)))
+
+
+def _listener(value: str) -> str:
+    """The address and port a listen directive stands for, in one spelling."""
+    if value.startswith("unix:"):
+        return value
+    if value.isdigit():
+        return f"*:{value}"
+    if not re.search(r":[0-9]+$", value) or value.endswith("]"):
+        value += ":80"
+    return re.sub(r"^0\.0\.0\.0:", "*:", value)
+
+
+def _listeners(text: str, snippets: dict[str, str]) -> tuple[set[str], set[str], bool]:
+    """(listeners of the server blocks, those marked as default, whether that is all of them). An
+    include the UI cannot read may hold more."""
+    found, defaults, complete = set(), set(), True
+
+    def collect(statements: Sequence[Statement], seen: frozenset[str]) -> None:
+        nonlocal complete
+        for s in statements:
+            if s.values[0] == "server" and s.body is not None or s.values[0] == "http":
+                collect(s.children, seen)
+            elif s.values[0] == "listen" and len(s.values) > 1:
+                found.add(_listener(s.values[1]))
+                if "default_server" in s.values[2:]:
+                    defaults.add(_listener(s.values[1]))
+            elif s.values[0] == "include" and len(s.values) == 2:
+                paths = [path for path in snippets if include_matches(s.values[1], path)]
+                complete &= bool(paths)
+                for path in paths:
+                    if path not in seen:
+                        collect(parse(snippets[path]), seen | {path})
+    try:
+        collect(parse(text), frozenset())
+    except ParseError:
+        complete = False
+    return found, defaults, complete
+
+
+def load_order_matters(files: ProxyHostFiles, text: str) -> bool:
+    """Whether a site listens where no site the UI can read is marked as default_server. nginx then
+    answers unknown names with the first server block it loads. Also true if the UI cannot tell."""
+    root = files.settings.proxy_access_path
+    snippets = {f"{root}/{name}": t for name, t in snippet_files(files)} if files.access_dir else {}
+    found, _defaults, complete = _listeners(text, snippets)
+    defaults = {d for _name, site in site_texts(files) for d in _listeners(site, snippets)[1]}
+    return not complete or not (found or {"*:80"}) <= defaults
 
 
 def _one(statements: Sequence[Statement], keyword: str, where: str) -> Statement:

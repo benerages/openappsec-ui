@@ -174,7 +174,7 @@ def test_an_empty_admin_list_is_reported_and_not_taken_over(c, dirs):
     assert "Not up to date" not in c.get("/settings").text and "not up to date" not in c.get("/nginx/access").text
     c.app.state.store.replace_admin_list([("192.0.2.0/24", ""), ("198.51.100.9", "")])  # not followed yet
     assert "Not up to date" in c.get("/settings").text and "not up to date" in c.get("/nginx/access").text
-    assert asyncio.run(follow_admins(c.app.state.proxy_files, c.app.state.reloader, [])).keys() == {"lan"}
+    assert asyncio.run(follow_admins(c.app.state.proxy_files, c.app.state.reloader, lambda: [])).keys() == {"lan"}
     assert path.read_text() == before
 
 
@@ -236,9 +236,20 @@ def test_a_lost_record_is_not_hidden_by_a_failed_change(c, dirs):
 
 
 def test_the_move_page_warns_when_the_order_of_the_files_matters(c, dirs):
-    assert "default_server" in c.get("/nginx/files/move?name=ui.conf").text
-    (dirs / "conf.d" / "default.conf").write_text("server { listen 443 default_server; }\n")
-    assert "default_server" not in c.get("/nginx/files/move?name=ui.conf").text
+    def warns():
+        return "default_server" in c.get("/nginx/files/move?name=ui.conf").text
+    default, ui = dirs / "conf.d" / "default.conf", dirs / "conf.d" / "ui.conf"
+    assert warns()
+    for listen, warned in (("80", True), ("[::]:443", True), ("127.0.0.1:443", True), ("443", False), ("*:443", False),
+                           ("0.0.0.0:443", False)):
+        default.write_text(f"server {{ listen {listen} default_server; }}\n")
+        assert warns() is warned, listen
+    ui.write_text(UI_SITE.replace("listen 443 ssl;", "listen 443 ssl; listen [::]:443 ssl;"))
+    assert warns()
+    ui.write_text(UI_SITE.replace("listen 443 ssl;", "include /etc/nginx/snippets/listen.conf;"))
+    assert warns()  # nobody knows what is in there
+    (dirs / "snippets" / "listen.conf").write_text("listen 443 ssl;\n")
+    assert not warns()
 
 
 def test_move_a_site_to_the_form(c, dirs):

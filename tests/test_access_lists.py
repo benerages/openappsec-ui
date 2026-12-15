@@ -183,16 +183,16 @@ def test_a_list_follows_the_admins(files):
     path = Path(files.access_dir, "lan.conf")
     path.write_text(render(replace(parse("lan", LAN), follows_admins=True)))
     admins = [("192.0.2.5", "laptop"), ("2001:db8::/64", "")]
-    assert "empty" in asyncio.run(follow_admins(files, FakeReloader(), []))["lan"]
+    assert "empty" in asyncio.run(follow_admins(files, FakeReloader(), lambda: []))["lan"]
     assert "192.0.2.0/24" in path.read_text()  # an empty admin list is not taken over
-    assert "lan" in asyncio.run(follow_admins(files, FakeReloader(False), admins))
+    assert "lan" in asyncio.run(follow_admins(files, FakeReloader(False), lambda: admins))
     files.finish()
-    assert asyncio.run(follow_admins(files, FakeReloader(), admins)) == {}
+    assert asyncio.run(follow_admins(files, FakeReloader(), lambda: admins)) == {}
     followed = parse("lan", path.read_text())
     assert followed.follows_admins and followed.description == "Internal networks only"
     assert followed.entries == [Entry("allow", "192.0.2.5", "laptop"), Entry("allow", "2001:db8::/64")]
     before = path.stat().st_mtime_ns
-    assert asyncio.run(follow_admins(files, FakeReloader(False), admins)) == {}  # nothing to do
+    assert asyncio.run(follow_admins(files, FakeReloader(False), lambda: admins)) == {}  # nothing to do
     assert path.stat().st_mtime_ns == before
     assert Path(files.access_dir, "spare.conf").read_text() == "deny all;\n"
 
@@ -251,3 +251,19 @@ def test_the_name_of_the_map_is_taken(files):
     files.put(target)
     files.restore()
     assert not Path(files.access_dir, "00-openappsec-ui.conf").exists()
+
+
+def test_an_address_removed_during_the_test_is_not_let_in(files):
+    path = Path(files.access_dir, "lan.conf")
+    path.write_text(render(replace(parse("lan", LAN), follows_admins=True)))
+    before, admins = path.read_text(), [("192.0.2.5", ""), ("192.0.2.6", "")]
+
+    class Removes(FakeReloader):
+        async def check(self, files, changes, names=()):
+            admins.pop()
+            return await super().check(files, changes, names)
+
+    assert "changed meanwhile" in asyncio.run(follow_admins(files, Removes(), lambda: tuple(admins)))["lan"]
+    assert path.read_text() == before and files.unsettled() is None
+    assert asyncio.run(follow_admins(files, FakeReloader(), lambda: admins)) == {}
+    assert "192.0.2.6" not in path.read_text()
