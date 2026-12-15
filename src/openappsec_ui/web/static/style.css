@@ -343,3 +343,6 @@ table.rows th { background: transparent; padding: 0 0.7rem 0 0; }
 #access-form .own-only > label { width: max-content; }
 #access-form:has(input[name="follow"]:checked) .own-only,
 #access-form:not(:has(input[name="follow"]:checked)) .follow-only { display: none; }
+#host-table .tag { white-space: nowrap; }
+#host-table td:nth-child(2) code { white-space: nowrap; }
+input[data-filter] { width: min(100%, 20rem); }

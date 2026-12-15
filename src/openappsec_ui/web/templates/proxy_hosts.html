@@ -44,7 +44,7 @@
     <td><code>{{ r.upstream }}</code></td>
     <td>{{ r.cert }}</td>
     <td>{{ labels.get(r.access, r.access) }}</td>
-    <td class="muted">{{ ['HTTP → HTTPS' if r.redirect_http, 'websockets' if r.websockets, ('max. body ' ~ r.max_body) if r.max_body, 'custom location' if r.custom_location, ('custom server' if r.adopted else 'custom server (own access rules)') if r.custom_server]|select|join(', ') or '–' }}</td>
+    <td class="muted">{{ ['HTTP → HTTPS' if r.redirect_http, 'websockets' if r.websockets, ('max. body ' ~ r.max_body) if r.max_body, 'moved from a file' if r.adopted, 'custom location' if r.custom_location and not r.adopted, 'custom server (own access rules)' if r.custom_server and not r.adopted]|select|join(', ') or '–' }}</td>
     <td class="actions">
       <a href="/nginx/edit?host={{ r.host|urlencode }}">Edit</a>
       {% if r.host != ui_host %}
@@ -60,7 +60,7 @@
   {% else %}
   {% set is_ui = r.filename in ui_files %}
   <tr data-manual="{{ r.filename }}">
-    <td>{% for n in r.server_names %}<code>{{ n }}</code>{% if not loop.last %}, {% endif %}{% else %}<span class="muted">no name</span>{% endfor %}
+    <td>{% for n in r.server_names %}{% if n == '_' %}<span class="muted">any other name</span>{% else %}<code>{{ n }}</code>{% endif %}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">no name</span>{% endfor %}
       {% if is_ui %} <span class="tag">this UI</span>{% endif %}{% if r.is_default_server %} <span class="tag">default server</span>{% endif %}{% if r.is_symlink %} <span class="tag">symlink</span>{% elif not r.writable %} <span class="tag">read-only</span>{% endif %}
       <div class="muted small-text">file <code>{{ r.filename }}</code></div></td>
     <td>{% for u in r.upstreams %}<code>{{ u }}</code>{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">–</span>{% endfor %}</td>
