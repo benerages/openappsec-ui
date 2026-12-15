@@ -4,7 +4,7 @@
 <p><a href="/events/{{ event.id }}?back={{ back_q }}">Back to the event</a></p>
 <h1>Exception for {{ event.incident_type or 'an event' }}</h1>
 <p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}. Attached to
-{{ 'the default rule, so it applies to every host, also to hosts with their own rule; keep the Host field to limit it' if target == 'Any' else 'the rule for ' ~ target }}.</p>
+{{ 'the default rule, so it applies to every host, also to hosts with their own rule; keep a single-host Host condition to limit it' if target == 'Any' else 'the rule for ' ~ target }}.</p>
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
 {% if existing %}<div class="note warn" role="status">This event already matches an exception in the saved policy:
@@ -15,6 +15,27 @@ Edit that exception instead of adding another, unless you need a different one. 
 {% if match_incomplete %}<div class="note warn" role="status">Not every exception in the policy was checked against this event: a pattern takes too long to match. The event may already be covered by one that is not listed here.</div>{% endif %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
+{% if suggestions %}
+<section class="panel suggestions" aria-label="Suggested patterns from similar events">
+  <h2>Similar events found</h2>
+  <p class="muted">Instead of creating a separate exception for every single path or parameter, you can apply one of these patterns to the form below and adjust it as needed:</p>
+  <ul class="suggestion-list">
+  {% for s in suggestions %}
+    <li class="suggestion">
+      <div class="suggestion-head">
+        <strong>{{ s.summary }}</strong>
+        {% if s.broad %}<span class="warn-text">broad pattern</span>{% endif %}
+        <button type="button" class="quiet small" data-apply-field="{{ s.field }}" data-apply-value="{{ s.value }}">Use in {{ 'URL' if s.field == 'url' else 'Parameter' }}</button>
+      </div>
+      <pre class="mono suggestion-pattern">{{ s.value }}</pre>
+      <p class="suggestion-explain">{{ s.explanation }}</p>
+      <p class="muted suggestion-examples">Matched examples: {% for ex in s.examples %}<code>{{ ex }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if s.matched_count > s.examples|length %} and {{ s.matched_count - s.examples|length }} more{% endif %}</p>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <form method="post" action="/exceptions" id="exception-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="event" value="{{ event.id }}">
@@ -24,12 +45,23 @@ Edit that exception instead of adding another, unless you need a different one. 
 
   <fieldset>
     <legend>Apply only when all checked fields match</legend>
-    <table>
+    <p class="muted">Host, URL, parameter and value are regular expressions matched against the whole value;
+    the UI fills them in escaped and anchored, for example <code>^/search\.php$</code>. Edit a field directly
+    to match a pattern (for example <code>^/org/repo/_edit/.*$</code>). Source IP takes an address or a network.
+    One value per line; any line may match.</p>
+    <table class="cond-table">
       <tbody>
       {% for r in rows %}
       <tr>
-        <td><label class="check"><input type="checkbox" name="fields" value="{{ r.key }}"{% if r.checked %} checked{% endif %}{% if not r.value %} disabled{% endif %}> {{ r.label }}</label></td>
-        <td>{% if r.value %}<code>{{ r.value }}</code>{% else %}<span class="muted">not in this event</span>{% endif %}</td>
+        <td class="cond-key"><label class="check"><input type="checkbox" name="fields" value="{{ r.key }}"{% if r.checked %} checked{% endif %}{% if r.disabled %} disabled{% endif %}> {{ r.label }}</label></td>
+        <td>
+          {% if not r.disabled %}
+          <textarea name="cond_{{ r.key }}" rows="{{ [r.text.count('\n') + 1, 1]|max }}" class="mono cond-input" spellcheck="false" aria-label="{{ r.label }} pattern">{{ r.text }}</textarea>
+          {% if r.value %}<div class="event-val muted">Event: <code>{{ r.value }}</code></div>{% endif %}
+          {% else %}
+          <span class="muted">not in this event</span>
+          {% endif %}
+        </td>
       </tr>
       {% endfor %}
       </tbody>

@@ -191,6 +191,21 @@ pre.diff span.del { color: var(--prevent); }
 /* edit exception */
 .conditions { display: grid; gap: 0.6rem; }
 .conditions textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.cond-table td.cond-key { white-space: nowrap; width: 1%; }
+textarea.cond-input { width: 100%; box-sizing: border-box; resize: vertical; }
+.event-val { font-size: 0.82rem; margin-top: 0.2rem; }
+
+/* pattern suggestions on new exception */
+.suggestions { margin: 0 0 1rem; border-left: 4px solid var(--learn); }
+.suggestion-list { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; gap: 0.75rem; }
+.suggestion { border-top: 1px solid var(--rule); padding-top: 0.65rem; }
+.suggestion:first-child { border-top: 0; padding-top: 0; }
+.suggestion-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin-bottom: 0.35rem; }
+.suggestion-head button { margin-left: auto; }
+button.small { font-size: 0.85rem; padding: 0.2rem 0.6rem; }
+pre.suggestion-pattern { margin: 0 0 0.35rem; padding: 0.35rem 0.55rem; background: var(--bg); border: 1px solid var(--rule); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; }
+.suggestion-explain { margin: 0 0 0.25rem; }
+.suggestion-examples { margin: 0; font-size: 0.82rem; }
 
 /* grouped events */
 .viewbar { align-items: center; gap: 1rem; margin: 0 0 0.5rem; }

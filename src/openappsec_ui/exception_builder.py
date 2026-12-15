@@ -14,7 +14,8 @@ import re
 import time
 
 import regex
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 
 from .events import Event
@@ -37,12 +38,30 @@ FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
 REGEX_KEYS: frozenset[str] = frozenset({"hostName", "url", "paramName", "paramValue"})
 
 _META = set("\\.^$|?*+()[]{}")
+_LINE_ESCAPES = {
+    "\n": r"\n",
+    "\r": r"\r",
+    "\x0b": r"\x0b",
+    "\x0c": r"\x0c",
+    "\x1c": r"\x1c",
+    "\x1d": r"\x1d",
+    "\x1e": r"\x1e",
+    "\x85": r"\x85",
+}
 _NAME_MAX = 60
 
 
 def regex_literal(value: str) -> str:
-    """Escape regex metacharacters only; other characters stay as they are."""
-    return "".join("\\" + c if c in _META else c for c in value)
+    """Escape regex metacharacters and line breaks; other characters stay as they are."""
+    out = []
+    for c in value:
+        if c in _LINE_ESCAPES:
+            out.append(_LINE_ESCAPES[c])
+        elif c in _META:
+            out.append("\\" + c)
+        else:
+            out.append(c)
+    return "".join(out)
 
 
 def _slug(text: str, limit: int) -> str:
@@ -51,11 +70,25 @@ def _slug(text: str, limit: int) -> str:
     return slug or "event"
 
 
+def default_condition_text(e: Event, key: str) -> str:
+    """Default form text for one condition key derived from the event."""
+    getters = {k: getter for k, _label, getter in FIELDS}
+    getter = getters.get(key)
+    if getter is None:
+        raise ValueError(f"unknown field: {key}")
+    value = getter(e)
+    if not value:
+        return ""
+    return "^" + regex_literal(value) + "$" if key in REGEX_KEYS else value
+
+
 def build_exception(
     e: Event, selected: set[str], action: str, comment: str, now: datetime, *,
     taken: Collection[str] = (),
+    overrides: Mapping[str, list[str]] | None = None,
 ) -> PolicyException:
     getters = {key: getter for key, _label, getter in FIELDS}
+    labels = {key: label for key, label, _getter in FIELDS}
     unknown = set(selected) - set(getters)
     if unknown:
         raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
@@ -64,16 +97,24 @@ def build_exception(
     if not selected:
         raise ValueError("select at least one field")
 
-    conditions: dict[str, list[str]] = {}
+    raw_conditions: dict[str, list[str]] = {}
     for key, _label, getter in FIELDS:
         if key not in selected:
+            continue
+        if overrides is not None and key in overrides:
+            lines = [v for v in overrides[key] if v.strip()]
+            if not lines:
+                raise ValueError(f"{labels[key]} is checked but has no value.")
+            raw_conditions[key] = overrides[key]
             continue
         value = getter(e)
         if not value:
             continue
         if key in REGEX_KEYS:
             value = "^" + regex_literal(value) + "$"
-        conditions[key] = [value]
+        raw_conditions[key] = [value]
+
+    conditions = validate_conditions(raw_conditions) if raw_conditions else {}
 
     prefix = f"ui-{now:%Y%m%d-%H%M%S}-"
     name = prefix + _slug(e.incident_type, _NAME_MAX - len(prefix))
@@ -252,3 +293,253 @@ def covering(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudge
         if matches(e, exc, budget):
             names.append(exc.name)
     return names
+
+
+@dataclass(frozen=True)
+class ConditionSuggestion:
+    """A suggested generalized condition derived from similar stored events."""
+    field: str
+    value: str
+    summary: str
+    explanation: str
+    matched_count: int
+    event_count: int
+    examples: tuple[str, ...]
+    broad: bool = False
+
+
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_DIGITS_RE = re.compile(r"[0-9]+")
+_HEX_LOWER_RE = re.compile(r"[0-9a-f]{8,}")
+_HEX_ANY_RE = re.compile(r"[0-9a-fA-F]{8,}")
+
+
+def _segment_wildcard(values: set[str]) -> tuple[str, str]:
+    """(regex token, human placeholder) for a path segment that varies across similar events."""
+    if all(_DIGITS_RE.fullmatch(v) for v in values):
+        return "[0-9]+", "<number>"
+    if all(_UUID_RE.fullmatch(v) for v in values):
+        return "[0-9a-fA-F-]+", "<UUID>"
+    if all(_HEX_LOWER_RE.fullmatch(v) for v in values):
+        return "[0-9a-f]+", "<hex ID>"
+    if all(_HEX_ANY_RE.fullmatch(v) for v in values):
+        return "[0-9a-fA-F]+", "<hex ID>"
+    return "[^/]+", "<segment>"
+
+
+def _examples(items: list[str], current: str, limit: int = 4) -> tuple[str, ...]:
+    ordered = [current] + [item for item in items if item != current]
+    return tuple(ordered[:limit])
+
+
+def _similarity_context(e: Event) -> str:
+    site = e.http_host or e.host or "this host"
+    if e.matched_parameter:
+        return f"on {site} with parameter {e.matched_parameter}"
+    if e.incident_type:
+        return f"on {site} with attack type {e.incident_type}"
+    return f"on {site}"
+
+
+def _build_segment_suggestion(
+    e: Event,
+    target_segs: list[str],
+    cohort: list[tuple[str, int, list[str]]],
+    all_paths: list[tuple[str, int]],
+) -> tuple[ConditionSuggestion, frozenset[str]] | None:
+    if len(cohort) < 2:
+        return None
+    parts: list[str] = []
+    human_parts: list[str] = []
+    varying = 0
+    fixed_non_empty = 0
+    for idx, seg in enumerate(target_segs):
+        vals = {segs[idx] for _p, _c, segs in cohort}
+        if len(vals) == 1:
+            parts.append(regex_literal(seg))
+            human_parts.append(seg)
+            if seg:
+                fixed_non_empty += 1
+        else:
+            if "" in vals:
+                return None  # do not mix trailing slashes / empty segments into [^/]+
+            token, placeholder = _segment_wildcard(vals)
+            parts.append(token)
+            human_parts.append(placeholder)
+            varying += 1
+    if varying == 0 or fixed_non_empty == 0:
+        return None
+    pattern = "^/" + "/".join(parts) + "$"
+    compiled = _compiled(pattern)
+    if compiled is None or compiled.fullmatch(e.path, timeout=MATCH_TIMEOUT_SECONDS) is None:
+        return None
+    matched = [(p, c) for p, c in all_paths if compiled.fullmatch(p, timeout=MATCH_TIMEOUT_SECONDS) is not None]
+    if len(matched) < 2:
+        return None
+    matched_paths = [p for p, _c in matched]
+    human_path = "/" + "/".join(human_parts)
+    broad = fixed_non_empty == 1
+    ctx = _similarity_context(e)
+    n_paths = len(matched)
+    n_events = sum(c for _p, c in matched)
+    explanation = (
+        f"Matches {human_path} — keeps the fixed parts of the URL and allows any changing segment "
+        f"in the placeholder{'s' if varying > 1 else ''}. "
+        f"Covers {n_paths} similar paths ({n_events} {'event' if n_events == 1 else 'events'}) {ctx}."
+    )
+    if broad:
+        explanation += " Broad pattern: only the first path segment stays fixed."
+    return (
+        ConditionSuggestion(
+            field="url",
+            value=pattern,
+            summary=f"Match {human_path}",
+            explanation=explanation,
+            matched_count=n_paths,
+            event_count=n_events,
+            examples=_examples(matched_paths, e.path),
+            broad=broad,
+        ),
+        frozenset(matched_paths),
+    )
+
+
+def suggest_url_patterns(
+    e: Event,
+    path_counts: Iterable[tuple[str, int]],
+    *,
+    limit: int = 3,
+) -> list[ConditionSuggestion]:
+    """Suggest generalized URL regexes when similar events hit multiple paths on the same host.
+
+    Candidates are ordered from narrowest to broadest and deduplicated: a broader suggestion is
+    kept only when it covers at least one additional observed path.
+    """
+    if not e.path or not e.path.startswith("/"):
+        return []
+    merged: dict[str, int] = {}
+    for path, count in path_counts:
+        if path and path.startswith("/"):
+            merged[path] = merged.get(path, 0) + max(count, 1)
+    if e.path not in merged:
+        merged[e.path] = 1
+    if len(merged) < 2:
+        return []
+
+    all_paths = list(merged.items())
+    target_segs = e.path.split("/")[1:]
+    if not target_segs or not target_segs[0]:
+        return []
+
+    candidates: list[tuple[ConditionSuggestion, frozenset[str]]] = []
+
+    # 1. Fixed-depth segment wildcarding (e.g. /api/containers/<hex ID>/logs/stream)
+    same_depth = [
+        (p, c, segs) for p, c in all_paths
+        if len(segs := p.split("/")[1:]) == len(target_segs) and segs[0] == target_segs[0]
+    ]
+    if len(same_depth) >= 2:
+        diff_1 = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs)) <= 1]
+        cand = _build_segment_suggestion(e, target_segs, diff_1, all_paths)
+        if cand is not None:
+            candidates.append(cand)
+        max_diff = max(1, len(target_segs) // 2)
+        if max_diff > 1:
+            diff_multi = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs)) <= max_diff]
+            if len(diff_multi) > len(diff_1):
+                cand = _build_segment_suggestion(e, target_segs, diff_multi, all_paths)
+                if cand is not None:
+                    candidates.append(cand)
+
+    # 2. Common directory prefix wildcard (e.g. ^/org/repo/_edit/.*$) for variable-depth paths
+    ctx = _similarity_context(e)
+    for prefix_len in range(len(target_segs) - 1, 0, -1):
+        prefix_segs = target_segs[:prefix_len]
+        if any(not s for s in prefix_segs):
+            continue
+        pattern = "^/" + "/".join(regex_literal(s) for s in prefix_segs) + "/.*$"
+        compiled = _compiled(pattern)
+        if compiled is None or compiled.fullmatch(e.path, timeout=MATCH_TIMEOUT_SECONDS) is None:
+            continue
+        matched = [(p, c) for p, c in all_paths if compiled.fullmatch(p, timeout=MATCH_TIMEOUT_SECONDS) is not None]
+        if len(matched) < 2:
+            continue
+        matched_paths = [p for p, _c in matched]
+        prefix_display = "/" + "/".join(prefix_segs) + "/"
+        n_paths = len(matched)
+        n_events = sum(c for _p, c in matched)
+        broad = prefix_len == 1
+        explanation = (
+            f"Matches any URL under {prefix_display} (at any depth), instead of only this single file or path. "
+            f"Covers {n_paths} similar paths ({n_events} {'event' if n_events == 1 else 'events'}) {ctx}."
+        )
+        if broad:
+            explanation += f" Broad pattern: covers everything under {prefix_display}."
+        candidates.append((
+            ConditionSuggestion(
+                field="url",
+                value=pattern,
+                summary=f"Any path under {prefix_display}",
+                explanation=explanation,
+                matched_count=n_paths,
+                event_count=n_events,
+                examples=_examples(matched_paths, e.path),
+                broad=broad,
+            ),
+            frozenset(matched_paths),
+        ))
+
+    # Deduplicate: keep a broader candidate only if it covers paths not covered by narrower ones.
+    kept: list[ConditionSuggestion] = []
+    seen_values: set[str] = set()
+    covered: set[str] = set()
+    for suggestion, matched_set in candidates:
+        if suggestion.value in seen_values:
+            continue
+        if matched_set <= covered:
+            continue
+        seen_values.add(suggestion.value)
+        covered |= matched_set
+        kept.append(suggestion)
+
+    if len(kept) <= limit:
+        return kept
+    # Keep the narrowest suggestions plus the broadest one that covers the most paths.
+    return [*kept[: limit - 1], kept[-1]]
+
+
+def suggest_param_patterns(
+    e: Event,
+    param_counts: Iterable[tuple[str, int]],
+    *,
+    max_params: int = 5,
+) -> list[ConditionSuggestion]:
+    """Suggest combining exact parameter names when several parameters triggered on the same path."""
+    if not e.matched_parameter or not e.path:
+        return []
+    merged: dict[str, int] = {}
+    for param, count in param_counts:
+        if param:
+            merged[param] = merged.get(param, 0) + max(count, 1)
+    if e.matched_parameter not in merged:
+        merged[e.matched_parameter] = 1
+    if not (2 <= len(merged) <= max_params):
+        return []
+    ordered = [e.matched_parameter] + [p for p in merged if p != e.matched_parameter]
+    value = "\n".join("^" + regex_literal(p) + "$" for p in ordered)
+    n_events = sum(merged.values())
+    site = e.http_host or e.host or "this host"
+    names = ", ".join(ordered)
+    return [ConditionSuggestion(
+        field="paramName",
+        value=value,
+        summary=f"All {len(ordered)} parameters seen on this path",
+        explanation=(
+            f"Matches any of these exact parameter names ({names}) on {e.path} — one regex per line. "
+            f"Covers {len(ordered)} parameters ({n_events} {'event' if n_events == 1 else 'events'}) on {site}."
+        ),
+        matched_count=len(ordered),
+        event_count=n_events,
+        examples=tuple(ordered),
+        broad=False,
+    )]

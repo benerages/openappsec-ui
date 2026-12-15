@@ -330,3 +330,148 @@ def test_drop_that_would_block_the_ui():
     assert not blocks_ui(exc("drop", ["Any"], hostName=["^app\\.example\\.com$"]), ui)
     assert not blocks_ui(exc("drop", ["app.example.com"], url=["^/search$"]), ui)
     assert not blocks_ui(exc("accept", ["Any"], url=["^/search$"]), ui)
+
+
+def test_default_condition_text(ev):
+    from openappsec_ui.exception_builder import default_condition_text
+
+    assert default_condition_text(ev, "url") == r"^/search\.php$"
+    assert default_condition_text(ev, "sourceIp") == "192.0.2.7"
+    assert default_condition_text(replace(ev, matched_parameter=""), "paramName") == ""
+    with pytest.raises(ValueError, match="unknown"):
+        default_condition_text(ev, "nope")
+
+
+def test_build_exception_with_overrides(ev):
+    x = build_exception(
+        ev,
+        {"hostName", "url", "paramName"},
+        "skip",
+        "gitea",
+        NOW,
+        overrides={"url": [r"^/org/repo/_edit/.*$"], "paramName": ["^content$", "^title$"], "sourceIp": ["bad-ip"]},
+    )
+    assert x.conditions == {
+        "hostName": [r"^app\.example\.com$"],
+        "url": [r"^/org/repo/_edit/.*$"],
+        "paramName": ["^content$", "^title$"],
+    }
+
+
+def test_build_exception_rejects_empty_or_invalid_override(ev):
+    with pytest.raises(ValueError, match="URL is checked but has no value"):
+        build_exception(ev, {"url"}, "accept", "", NOW, overrides={"url": ["", "  "]})
+    with pytest.raises(ValueError, match="not a valid regular expression"):
+        build_exception(ev, {"url"}, "accept", "", NOW, overrides={"url": ["^(/bad$"]})
+    with pytest.raises(ValueError, match="not an IP address"):
+        build_exception(ev, {"sourceIp"}, "accept", "", NOW, overrides={"sourceIp": ["999.0.0.1"]})
+
+
+def test_suggest_url_patterns_none_for_single_or_root_path(ev):
+    from openappsec_ui.exception_builder import suggest_url_patterns
+
+    assert suggest_url_patterns(ev, [(ev.path, 3)]) == []
+    assert suggest_url_patterns(replace(ev, path="/"), [("/", 2), ("/other", 1)]) == []
+    assert suggest_url_patterns(replace(ev, path=""), [("/a", 1), ("/b", 1)]) == []
+
+
+def test_suggest_url_patterns_segment_wildcards(ev):
+    from openappsec_ui.exception_builder import suggest_url_patterns
+
+    # Hex container IDs
+    e_hex = replace(ev, path="/api/containers/0123456789abcdef/logs/stream")
+    sugs = suggest_url_patterns(e_hex, [
+        ("/api/containers/0123456789abcdef/logs/stream", 2),
+        ("/api/containers/fedcba9876543210/logs/stream", 3),
+        ("/api/users/42/profile/avatar", 1),  # unrelated same-depth path must not pollute cohort
+    ])
+    assert sugs[0].value == r"^/api/containers/[0-9a-f]+/logs/stream$"
+    assert sugs[0].matched_count == 2
+    assert sugs[0].event_count == 5
+    assert not sugs[0].broad
+    assert "<hex ID>" in sugs[0].explanation
+
+    # Numeric IDs
+    e_num = replace(ev, path="/projects/12/issues/45")
+    sugs_num = suggest_url_patterns(e_num, [("/projects/12/issues/45", 1), ("/projects/12/issues/89", 2)])
+    assert [s.value for s in sugs_num] == [r"^/projects/12/issues/[0-9]+$"]
+
+    # UUIDs
+    e_uuid = replace(ev, path="/items/11111111-2222-3333-4444-555555555555/edit")
+    sugs_uuid = suggest_url_patterns(e_uuid, [
+        (e_uuid.path, 1),
+        ("/items/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/edit", 1),
+    ])
+    assert [s.value for s in sugs_uuid] == [r"^/items/[0-9a-fA-F-]+/edit$"]
+
+
+def test_regex_literal_escapes_line_breaks(ev):
+    from openappsec_ui.exception_builder import default_condition_text, suggest_param_patterns
+
+    assert regex_literal("first\nsecond\rthird\x0bfourth") == r"first\nsecond\rthird\x0bfourth"
+    sample_ev = replace(ev, matched_sample="first\nsecond")
+    text = default_condition_text(sample_ev, "paramValue")
+    assert text == r"^first\nsecond$"
+    assert "\n" not in text
+    assert re.fullmatch(text, "first\nsecond")
+
+    param_ev = replace(ev, matched_parameter="a\nb", path="/form")
+    sugs = suggest_param_patterns(param_ev, [("a\nb", 1), ("other", 1)])
+    assert len(sugs) == 1
+    assert sugs[0].value.split("\n") == [r"^a\nb$", "^other$"]
+
+
+def test_suggest_url_patterns_variable_depth_prefixes(ev):
+    from openappsec_ui.exception_builder import suggest_url_patterns
+
+    e_git = replace(
+        ev,
+        host="git.example.com",
+        http_host="git.example.com",
+        path="/acme/infra/_edit/main/proxy/nginx/compose.yaml",
+        matched_parameter="content",
+    )
+    paths = [
+        ("/acme/infra/_edit/main/proxy/nginx/compose.yaml", 2),
+        ("/acme/infra/_edit/main/proxy/nginx/nginx-image/Dockerfile", 1),
+        ("/acme/infra/_new/main/proxy/nginx", 1),
+    ]
+    sugs = suggest_url_patterns(e_git, paths)
+    assert [s.value for s in sugs] == [
+        r"^/acme/infra/_edit/main/proxy/nginx/.*$",
+        r"^/acme/infra/.*$",
+    ]
+    assert sugs[0].matched_count == 2 and sugs[0].event_count == 3 and not sugs[0].broad
+    assert sugs[1].matched_count == 3 and sugs[1].event_count == 4 and not sugs[1].broad
+    assert "git.example.com" in sugs[1].explanation and "content" in sugs[1].explanation
+    # Every suggested pattern matches the event's own path as a whole-value regex.
+    for s in sugs:
+        assert re.fullmatch(s.value, e_git.path)
+
+
+def test_suggest_url_patterns_never_suggests_root_wildcard_and_flags_broad(ev):
+    from openappsec_ui.exception_builder import suggest_url_patterns
+
+    e1 = replace(ev, path="/a/one")
+    sugs = suggest_url_patterns(e1, [("/a/one", 1), ("/b/two", 1)])
+    assert sugs == []
+
+    sugs2 = suggest_url_patterns(e1, [("/a/one", 1), ("/a/sub/two", 1)])
+    assert [s.value for s in sugs2] == [r"^/a/.*$"]
+    assert sugs2[0].broad
+    assert "Broad pattern" in sugs2[0].explanation
+
+
+def test_suggest_param_patterns(ev):
+    from openappsec_ui.exception_builder import suggest_param_patterns
+
+    e_tree = replace(ev, path="/org/repo/tree-view/branch/main/", matched_parameter="sub_path")
+    assert suggest_param_patterns(e_tree, [("sub_path", 2)]) == []
+    sugs = suggest_param_patterns(e_tree, [("sub_path", 2), ("tree_path", 3)])
+    assert len(sugs) == 1
+    assert sugs[0].field == "paramName"
+    assert sugs[0].value == "^sub_path$\n^tree_path$"
+    assert sugs[0].matched_count == 2 and sugs[0].event_count == 5
+    # Too many distinct parameters -> do not suggest
+    many = [(f"p{i}", 1) for i in range(6)]
+    assert suggest_param_patterns(e_tree, many) == []

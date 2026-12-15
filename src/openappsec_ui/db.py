@@ -343,6 +343,46 @@ class Store:
         )
         return {r[0]: (r[1], r[2] or 0) for r in rows}
 
+    def similar_paths(self, host: str, http_host: str, matched_parameter: str,
+                      incident_type: str, limit: int = 200) -> list[tuple[str, int]]:
+        """Distinct paths seen on the same rule/site with the same parameter (or, without one,
+        the same attack type), newest first, with their event counts."""
+        site = http_host or host
+        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path != ''"]
+        params: list[object] = [host, site]
+        if matched_parameter:
+            where.append("matched_parameter = ?")
+            params.append(matched_parameter)
+        elif incident_type:
+            where.append("incident_type = ?")
+            params.append(incident_type)
+        else:
+            return []
+        rows = self._q(
+            f"SELECT path, count(*) AS n FROM events WHERE {' AND '.join(where)} "
+            "GROUP BY path ORDER BY max(event_time) DESC, n DESC LIMIT ?",
+            [*params, limit],
+        )
+        return [(r[0], r[1]) for r in rows]
+
+    def similar_parameters(self, host: str, http_host: str, path: str,
+                           incident_type: str, limit: int = 10) -> list[tuple[str, int]]:
+        """Distinct matched parameters seen on the same rule/site and exact path, newest first."""
+        if not path:
+            return []
+        site = http_host or host
+        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path = ?", "matched_parameter != ''"]
+        params: list[object] = [host, site, path]
+        if incident_type:
+            where.append("incident_type = ?")
+            params.append(incident_type)
+        rows = self._q(
+            f"SELECT matched_parameter, count(*) AS n FROM events WHERE {' AND '.join(where)} "
+            "GROUP BY matched_parameter ORDER BY max(event_time) DESC, n DESC LIMIT ?",
+            [*params, limit],
+        )
+        return [(r[0], r[1]) for r in rows]
+
     def last_docker_ts(self) -> str | None:
         rows = self._q("SELECT max(docker_ts) FROM events")
         return rows[0][0]
