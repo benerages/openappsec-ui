@@ -103,7 +103,7 @@ NGINX starts once the agent's attachment is ready, which does not mean the polic
 docker compose pull --ignore-buildable && docker compose up -d --wait
 ```
 
-This does not update NGINX: its image is built on your server, see [The nginx image](#the-nginx-image).
+This does not update NGINX: its image is built on your server, see [The nginx image](#the-nginx-image). It does start an NGINX image that you have built and not started yet, so finish such an update first.
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
@@ -119,10 +119,10 @@ open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but 
 
 **Update within a branch**, for example from 1.30.9 to 1.30.10. The nginx page of the UI says when there is a new release, if the UI may reach nginx.org; otherwise look at [nginx.org](https://nginx.org/en/download.html). Do the same once a month without a new release: the official image is rebuilt now and then with fixes for Alpine, for example for OpenSSL.
 
-1. Keep the present image under a second name. The new one takes over the name of the branch:
+1. Keep the image that runs now under the name `previous`:
 
    ```sh
-   docker image tag openappsec-nginx:1.30 openappsec-nginx:previous
+   docker image tag "$(docker inspect -f '{{.Image}}' "$(docker compose ps -aq appsec-nginx)")" openappsec-nginx:previous
    ```
 
 2. Build the image. The running NGINX is not touched:
@@ -137,33 +137,31 @@ open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but 
    docker compose run --rm --no-deps appsec-nginx sh -c 'nginx -v && nginx -t'
    ```
 
+   If this fails, set `NGINX_BRANCH=previous` in `.env` until you have found the reason. The new image already has the name of the branch, so any `docker compose up` would start it otherwise.
+
 4. Start it. This interrupts the sites for a moment:
 
    ```sh
    docker compose up -d --wait appsec-nginx
    ```
 
-To go back, give the kept image its name again and repeat step 4:
-
-```sh
-docker image tag openappsec-nginx:previous openappsec-nginx:1.30
-```
+To go back, set `NGINX_BRANCH=previous` in `.env` and repeat step 4. Set the branch again before you build the next time.
 
 To stay on one release, set it in full, such as `NGINX_BRANCH=1.30.9`.
 
 **Change to another branch.** NGINX has two: *stable* with an even second number (1.30.x), which gets only fixes, and *mainline* with an odd one (1.31.x), which gets new features. About once a year mainline becomes the next stable branch, such as 1.32, and the old one normally gets no more fixes. Then move on:
 
 1. On [nginx.org](https://nginx.org/en/download.html), see which version stands under "Stable version", and read its [changes](https://nginx.org/en/CHANGES) for directives that were removed or behave differently.
-2. Set the new branch in `.env`, for example `NGINX_BRANCH=1.32`, and follow steps 2 to 4 above. The official image for a new branch can appear some hours after the release; until then the build says that it does not find it.
+2. Set the new branch in `.env`, for example `NGINX_BRANCH=1.32`, and follow steps 1 to 4 above. The official image for a new branch can appear some hours after the release; until then the build says that it does not find it.
 3. Once it runs, look at your sites and send a test attack (the end of [New installation](#new-installation) has one), so that you know that open-appsec still sees the requests.
 
-To go back, set the old branch and repeat step 4; each branch has an image of its own. The same way leads to mainline: set `NGINX_BRANCH=1.31`. Change the default in `compose.yaml` only if you keep your own copy of this repository; `.env` takes precedence.
+Going back works as above. The same way leads to mainline: set `NGINX_BRANCH=1.31`. Change the default in `compose.yaml` only if you keep your own copy of this repository; `.env` takes precedence.
 
 **If the attachment does not build for a new version**, open-appsec has probably adapted its source already. It has no releases, so the Dockerfile names one commit of [openappsec/attachment](https://github.com/openappsec/attachment), tested with `APPSEC_VERSION` 1.1.38, and one of ngx_brotli. Take a newer one from the repository's `main` branch and set it as `ATTACHMENT_REF` (or `NGX_BROTLI_REF`) in the Dockerfile. Until a build passes, stay on the version you have.
 
-**From the example of 0.11.0**, which had `NGINX_VERSION` with a full version: take `nginx-image/` and the `appsec-nginx` service from the new `compose.yaml`, replace `NGINX_VERSION` in `.env` with `NGINX_BRANCH=1.30` and follow steps 2 to 4. Take over the `logging` limits of `appsec-shared-storage` and `appsec-tuning-svc` as well: both write a lot, and without a limit their logs can grow by hundreds of megabytes a day.
+**From the example of 0.11.0**, which had `NGINX_VERSION` with a full version: take `nginx-image/` and the `appsec-nginx` service from the new `compose.yaml`, replace `NGINX_VERSION` in `.env` with `NGINX_BRANCH=1.30` and follow steps 1 to 4. Take over the `logging` limits of `appsec-shared-storage` and `appsec-tuning-svc` as well: both write a lot, and without a limit their logs can grow by hundreds of megabytes a day.
 
-**From `ghcr.io/openappsec/nginx-attachment` to this image:** copy `nginx-image/`, take the `appsec-nginx` service from the new `compose.yaml` (`image` and `build`), add `NGINX_BRANCH` to `.env` and follow steps 2 to 4. The path of the attachment module stays the same, so your `nginx.conf` works as it is. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf), and take them out again if you ever return to an image without Brotli: NGINX does not start with them there.
+**From `ghcr.io/openappsec/nginx-attachment` to this image:** copy `nginx-image/`, take the `appsec-nginx` service from the new `compose.yaml` (`image` and `build`), add `NGINX_BRANCH` to `.env` and follow steps 1 to 4. The path of the attachment module stays the same, so your `nginx.conf` works as it is. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf), and take them out again if you ever return to an image without Brotli: NGINX does not start with them there.
 
 ### Add the UI to an existing open-appsec stack
 
