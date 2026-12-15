@@ -1093,3 +1093,14 @@ def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
     assert validate(h, s_with) == []
     custom_rendered = render(h, s_with)
     assert "proxy_read_timeout 300s;" in custom_rendered and "location /api/ {" in custom_rendered
+
+    # Large custom config splits marker across bounded comment lines (< nginx's 4096-byte buffer) and round-trips
+    big_cfg = ("# note\n" * 800) + "proxy_buffering off;"
+    h_big = host(custom_location=big_cfg)
+    assert validate(h_big, settings) == []
+    big_rendered = render(h_big, settings)
+    assert all(len(line.encode("utf-8")) < 4096 for line in big_rendered.splitlines())
+    assert parse_host_file(big_rendered, h_big.host) == h_big
+
+    # Leading/trailing blank line trimming handles many blank lines in linear time
+    assert normalize_custom_config("\n" * 10000 + "proxy_buffering off;" + "\n" * 10000) == "proxy_buffering off;"

@@ -472,11 +472,13 @@ def test_create_preview_and_edit_with_advanced_custom_config(pclient, conf):
     assert r.status_code == 303
     written = (conf / "app.example.com.conf").read_text()
     assert "proxy_read_timeout 300s;" in written and "location /ws/ {" in written
-    assert "custom config" in pclient.get("/proxy-hosts").text
+    list_html = pclient.get("/proxy-hosts").text
+    assert "custom location" in list_html and "custom server (own access rules)" in list_html
 
-    # Edit form auto-opens Advanced section and preserves directives
+    # Edit form auto-opens Advanced section and preserves directives + access scope note
     edit_html = pclient.get("/proxy-hosts/edit?host=app.example.com").text
     assert '<details class="advanced" open>' in edit_html
+    assert "does not inherit" in edit_html
     assert "proxy_read_timeout 300s;" in edit_html and "location /ws/ {" in edit_html
 
     # Edit clears custom directives cleanly
@@ -484,7 +486,8 @@ def test_create_preview_and_edit_with_advanced_custom_config(pclient, conf):
     assert r2.status_code == 303
     cleared = (conf / "app.example.com.conf").read_text()
     assert "proxy_read_timeout" not in cleared and "location /ws/" not in cleared
-    assert "custom config" not in pclient.get("/proxy-hosts").text
+    cleared_list = pclient.get("/proxy-hosts").text
+    assert "custom location" not in cleared_list and "custom server" not in cleared_list
 
 
 def test_custom_template_without_advanced_vars_warns_and_refuses(make_client, conf, tmp_path):

@@ -30,6 +30,8 @@ from .config import Settings
 log = logging.getLogger(__name__)
 
 MARKER = "# openappsec-ui proxy host "
+MARKER_CONT = "# openappsec-ui proxy host+ "
+_MARKER_CHUNK = 3000  # stay well below nginx's 4096-byte comment token buffer
 NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the Proxy hosts page."
 MAP_FILE = "00-openappsec-ui.conf"
 MAP_VARIABLE = "$openappsec_ui_connection"
@@ -113,11 +115,13 @@ server {
 def normalize_custom_config(text: str) -> str:
     """Normalize CRLF to LF and trim outer blank lines while preserving inner indentation."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    while lines and not lines[0].strip():
-        lines.pop(0)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return "\n".join(lines)
+    start = 0
+    end = len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return "\n".join(lines[start:end])
 
 
 @dataclass
@@ -278,8 +282,15 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
 _MARKER_OMIT_EMPTY = {"rev", "custom_location", "custom_server"}
 
 
+def _encode_marker(payload: str) -> str:
+    """Encode marker JSON across one or more bounded comment lines (< nginx's 4096-byte limit)."""
+    chunks = [payload[i:i + _MARKER_CHUNK] for i in range(0, len(payload), _MARKER_CHUNK)] or [""]
+    lines = [MARKER + chunks[0], *(MARKER_CONT + chunk for chunk in chunks[1:])]
+    return "\n".join(lines)
+
+
 def render(h: ProxyHost, settings: Settings) -> str:
-    """The file for a host: the marker line with its settings, a note, the server blocks."""
+    """The file for a host: the marker line(s) with its settings, a note, the server blocks."""
     access = next((a for a in access_choices(settings) if a.key == h.access), None)
     context = {
         "host": h.host,
@@ -304,18 +315,24 @@ def render(h: ProxyHost, settings: Settings) -> str:
         body = env.from_string(source).render(**context)
     except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
         raise ValueError(f"the proxy host template could not be rendered: {exc}") from exc
-    marker = MARKER + json.dumps({k: v for k, v in asdict(h).items() if k not in _MARKER_OMIT_EMPTY or v}, sort_keys=True)
-    return f"{marker}\n{NOTE}\n{body.rstrip()}\n"
+    payload = json.dumps({k: v for k, v in asdict(h).items() if k not in _MARKER_OMIT_EMPTY or v}, sort_keys=True)
+    return f"{_encode_marker(payload)}\n{NOTE}\n{body.rstrip()}\n"
 
 
 def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
-    """The settings on a file's marker line; None for a file the UI did not write, a marker of the
+    """The settings on a file's marker line(s); None for a file the UI did not write, a marker of the
     wrong shape, or (with `name`) one that names another host than its file."""
-    first = text.split("\n", 1)[0]
-    if not first.startswith(MARKER):
+    lines = text.split("\n")
+    if not lines or not lines[0].startswith(MARKER):
         return None
+    parts = [lines[0][len(MARKER):]]
+    for line in lines[1:]:
+        if line.startswith(MARKER_CONT):
+            parts.append(line[len(MARKER_CONT):])
+        else:
+            break
     try:
-        data = json.loads(first[len(MARKER):])
+        data = json.loads("".join(parts))
         h = ProxyHost(**{f.name: data[f.name] for f in fields(ProxyHost) if f.name in data})
     except (ValueError, TypeError, AttributeError):
         return None
@@ -596,7 +613,7 @@ def validate_manual_config(text: str) -> list[str]:
         return ["Configuration cannot be empty."]
     if "\x00" in text:
         return ["Configuration contains a NUL byte."]
-    if text.split("\n", 1)[0].startswith(MARKER):
+    if text.split("\n", 1)[0].startswith((MARKER, MARKER_CONT)):
         return ["A hand-written configuration must not start with the openappsec-ui marker line."]
     return _validate_nginx_structure(text)
 

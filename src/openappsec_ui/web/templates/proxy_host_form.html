@@ -54,8 +54,9 @@
       </label>
       <label><span>Directives or extra <code>location</code> blocks inside <code>server</code> (optional)</span>
         <textarea name="custom_server" class="conf-editor" rows="6" spellcheck="false"
-                  placeholder="location /api/ {&#10;    proxy_pass http://127.0.0.1:4000;&#10;}">{% if h.custom_server %}{{ '\n' ~ h.custom_server }}{% endif %}</textarea>
+                  placeholder="location /api/ {&#10;    allow 10.0.0.0/8;&#10;    deny all;&#10;    proxy_pass http://127.0.0.1:4000;&#10;}">{% if h.custom_server %}{{ '\n' ~ h.custom_server }}{% endif %}</textarea>
       </label>
+      <p class="muted">Note: the <strong>Access</strong> rule above is placed inside <code>location /</code> only. Any extra <code>location</code> block added at <code>server</code> level does not inherit it and needs its own access directives (<code>allow</code>/<code>deny</code> or snippet <code>include</code>).</p>
     </div>
   </details>
   <div class="row">
