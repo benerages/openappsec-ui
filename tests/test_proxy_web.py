@@ -409,8 +409,19 @@ def test_manual_protects_ui_host_regex_and_default_server(mclient, extra_conf):
 
 
 def test_manual_non_utf8_file_is_view_only_and_never_500s(mclient, extra_conf):
-    raw = b"# latin1 \xff\nserver {\n    server_name raw.example.com;\n}\n"
+    raw = (
+        b"# latin1 \xff\n"
+        b"server {\n"
+        b"    server_name raw.example.com;\n"
+        b"    ssl_certificate /etc/nginx/certs/\xff/fullchain.pem;\n"
+        b"    location / {\n"
+        b"        proxy_pass http://127.0.0.1/\xff;\n"
+        b"    }\n"
+        b"}\n"
+    )
     (extra_conf / "raw.example.com.conf").write_bytes(raw)
+    listing = mclient.get("/proxy-hosts")
+    assert listing.status_code == 200 and "raw.example.com.conf" in listing.text
     r = mclient.get("/proxy-hosts/manual/edit?name=raw.example.com.conf")
     assert r.status_code == 200 and "not valid UTF-8" in r.text and "<textarea" not in r.text
     post = csrf_post(mclient, "/proxy-hosts/manual/edit", {
@@ -436,5 +447,5 @@ def test_manual_rejects_path_traversal_and_invalid_pending_banner(mclient, extra
 
     # Invalid pending record banner shows on /proxy-hosts
     files = mclient.app.state.proxy_files
-    Path(files.invalid_pending).write_text("{}")
-    assert "proxy-pending.invalid.json" in mclient.get("/proxy-hosts").text
+    (Path(files.pending).parent / "proxy-pending.invalid-abc123.json").write_text("{}")
+    assert "proxy-pending.invalid*.json" in mclient.get("/proxy-hosts").text

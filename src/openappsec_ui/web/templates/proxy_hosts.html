@@ -28,7 +28,7 @@
   has not confirmed yet that it loaded the previous configuration, so it may run something else than the list below
   says. The UI keeps trying and makes no other change until then. Check that the reload watcher runs in the nginx
   container and that <code>nginx -t</code> passes there.</div>{% endif %}
-{% if invalid_pending %}<div class="note warn">An unfinished rollback record pointed to a directory that is no longer configured and was moved to <code>proxy-pending.invalid.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove that file once verified.</div>{% endif %}
+{% if invalid_pending %}<div class="note warn">An unfinished rollback record pointed to a directory that is no longer configured and was moved to <code>proxy-pending.invalid*.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
 {% if hosts %}
 <div class="table-wrap">

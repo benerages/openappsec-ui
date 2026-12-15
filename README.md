@@ -210,10 +210,10 @@ A configuration can pass the test and still fail to load, for example because an
 
 ```sh
 docker compose stop openappsec-ui
-docker compose run --rm --no-deps openappsec-ui sh -c 'ls "${DATA_DIR:-/data}" && ! ls "${DATA_DIR:-/data}/proxy-pending.json" 2>/dev/null && echo "nothing pending"'
+docker compose run --rm --no-deps openappsec-ui sh -c 'ls "${DATA_DIR:-/data}" && ! ls "${DATA_DIR:-/data}/proxy-pending.json" "${DATA_DIR:-/data}"/proxy-pending.invalid*.json 2>/dev/null && echo "nothing pending"'
 ```
 
-If it does not print `nothing pending`, start the same version again, wait until the Proxy hosts page shows no unfinished change, and repeat. If the older version is already running, start the newer one once more and do the same. Finished proxy hosts are plain nginx files and keep working without the UI.
+If it does not print `nothing pending`, check whether a `proxy-pending.invalid*.json` record exists (a rollback whose directory was no longer configured) and inspect/resolve your nginx files first; for `proxy-pending.json`, start the same version again, wait until the Proxy hosts page shows no unfinished change, and repeat. If the older version is already running, start the newer one once more and do the same. Finished proxy hosts are plain nginx files and keep working without the UI.
 
 **Existing sites:** a server block for an exact host name takes precedence over one with a wildcard or a regular expression. If such a block of yours serves `app.example.com` today, a proxy host of that name takes over its traffic, with the upstream and the access rule chosen in the form. nginx does not warn about this; it only reports two blocks with the same name. The other way round, removing a proxy host removes only its block: if such a block (or nginx's default server) matches the name, it answers again, with its own upstream and access rule. To take a name offline, also check those blocks and the DNS entry.
 
@@ -286,9 +286,12 @@ If your server blocks look different (own `listen` snippets, HTTP/3, security he
 
 The UI serializes its changes within its process; run it with one worker (as the image does).
 
-To also see and edit existing hand-written `.conf` files (for example in nginx's `conf.d/`), mount that directory and set `PROXY_EXTRA_CONF_DIR` (explicit opt-in; without it, the UI continues to touch only files it created):
+To also see and edit existing hand-written `.conf` files (for example in nginx's `conf.d/`), mount that directory into **both** nginx (included in `http { ... }`, so `nginx -t` actually tests every edit) and the UI, and set `PROXY_EXTRA_CONF_DIR` (explicit opt-in; without it, the UI continues to touch only files it created):
 
 ```yaml
+  nginx:
+    volumes:
+      - /path/to/nginx/conf.d:/etc/nginx/conf.d:ro   # included in nginx.conf (`include /etc/nginx/conf.d/*.conf;`)
   openappsec-ui:
     environment:
       PROXY_EXTRA_CONF_DIR: /nginx-conf-d
@@ -297,10 +300,11 @@ To also see and edit existing hand-written `.conf` files (for example in nginx's
 ```
 
 Existing files are edited as raw nginx configuration (keeping custom directives and comments intact). Every save runs a basic syntax check, then asks the reload watcher in the nginx container to run `nginx -t` and reload, restoring the previous file automatically on any failure. Notes on editing existing files:
+- nginx must mount and `include` the same directory as `PROXY_EXTRA_CONF_DIR`; otherwise `nginx -t` will not validate files edited there.
 - Editing requires UID 10001 to have write access to both the directory and the file; saved files are replaced atomically (becoming owned by UID 10001, keeping the file mode, with Unix LF line endings).
 - Symlinks in `PROXY_EXTRA_CONF_DIR` (such as a `sites-enabled` layout) are listed as read-only (`symlink`) and never read or overwritten.
 - Files serving the UI's own host or defining `default_server` cannot be removed from the UI, and edits that remove the UI's host are refused.
-- Before downgrading to an older UI version, ensure no change is pending (`DATA_DIR/proxy-pending.json` absent).
+- Before downgrading to an older UI version, ensure neither `DATA_DIR/proxy-pending.json` nor any `DATA_DIR/proxy-pending.invalid*.json` exists (inspect and resolve any quarantined record first).
 
 The Proxy hosts page also includes a "Reload nginx" button to test and reload nginx on demand.
 

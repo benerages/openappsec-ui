@@ -20,6 +20,7 @@ from ..proxy_hosts import (
     certificates,
     covers,
     covers_host_config,
+    nginx_name_matches,
     normalize_manual_config,
     reload_nginx,
     render,
@@ -44,7 +45,7 @@ def _ui_host(request: Request) -> str:
 def _manual_covers_ui(item: ManualConfig, host: str) -> bool:
     if not host or item.is_symlink:
         return False
-    if covers(item.server_names, host):
+    if any(nginx_name_matches(name, host) for name in item.server_names):
         return True
     if not item.regex_names:
         return False
@@ -272,10 +273,12 @@ async def manual_edit(request: Request, name: str = Form(""), content: str = For
         return await _manual_form(request, item, content, version=version, errors=errors, status_code=400)
     try:
         ok, output = await apply_manual_change(files, request.app.state.reloader, name, normalized,
-                                               expected=version)
+                                               expected=version, ui_host=host, check_writable=True)
     except ProxyHostChanged as exc:
         return await _manual_form(request, item, content, version=version, errors=[CHANGED.format(exc)],
                                   status_code=409)
+    except PermissionError as exc:
+        return await _manual_form(request, item, content, version=version, errors=[f"{exc}."], status_code=403)
     except ValueError as exc:
         return await _manual_form(request, item, content, version=version, errors=[f"Not saved: {exc}."],
                                   status_code=400)
@@ -308,9 +311,12 @@ async def manual_delete(request: Request, name: str = Form(""), version: str = F
     if item.is_default_server:
         return await _list(request, 400, error=f"{name} defines a default_server block and cannot be removed from here.")
     try:
-        ok, output = await apply_manual_change(files, request.app.state.reloader, name, None, expected=version)
+        ok, output = await apply_manual_change(files, request.app.state.reloader, name, None,
+                                               expected=version, ui_host=host, check_writable=True)
     except ProxyHostChanged as exc:
         return await _list(request, 409, error=CHANGED.format(exc))
+    except PermissionError as exc:
+        return await _list(request, 403, error=f"{exc}.")
     except ValueError as exc:
         return await _list(request, 400, error=f"Not removed: {exc}.")
     except OSError as exc:

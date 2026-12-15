@@ -816,6 +816,14 @@ def test_parse_manual_config(settings):
     assert covers_host_config(rx_conf, "appsec.example.com")
     assert not covers_host_config(rx_conf, "other.example.com")
 
+    # nginx wildcard semantics: leading dot, multi-label leading *, trailing *
+    assert covers_host_config("server {\n    server_name .example.com;\n}\n", "ui.example.com")
+    assert covers_host_config("server {\n    server_name .example.com;\n}\n", "example.com")
+    assert covers_host_config("server {\n    server_name *.example.com;\n}\n", "ui.a.example.com")
+    assert not covers_host_config("server {\n    server_name *.example.com;\n}\n", "example.com")
+    assert covers_host_config("server {\n    server_name ui.example.*;\n}\n", "ui.example.org")
+    assert not covers_host_config("server {\n    server_name _;\n}\n", "ui.example.com")
+
 
 def test_validate_and_normalize_manual_config():
     from openappsec_ui.proxy_hosts import normalize_manual_config, validate_manual_config
@@ -934,12 +942,76 @@ def test_manual_crash_recovery_and_disallowed_pending_dir(settings, tmp_path):
     assert ok and target.read_text() == SAMPLE_MANUAL and not files.unsettled()
 
     # If PROXY_EXTRA_CONF_DIR is later unset while a pending record points to it,
-    # restore() moves the stale record aside instead of wedging every future change.
+    # restore() quarantines each record under a unique name instead of wedging or overwriting.
     files.begin("site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
                 target_dir=str(extra), filename="site.example.com.conf", mode=0o644)
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(files.pending).st_mode) == 0o600
     without_extra = ProxyHostFiles(settings)
     ok2, _out = asyncio.run(settle(without_extra, FakeReloader()))
     assert ok2 and not without_extra.unsettled() and without_extra.has_invalid_pending()
+
+    # A second quarantined record does not overwrite the first one
+    files.begin("site2.example.com.conf", SAMPLE_MANUAL, "broken2\n", False,
+                target_dir=str(extra), filename="site2.example.com.conf", mode=0o644)
+    ok3, _out = asyncio.run(settle(without_extra, FakeReloader()))
+    assert ok3
+    quarantined = [f for f in os.listdir(tmp_path) if f.startswith("proxy-pending.invalid")]
+    assert len(quarantined) == 2
+
+    # Quarantine rename failure propagates rather than falsely reporting settlement success
+    files.begin("site3.example.com.conf", SAMPLE_MANUAL, "broken3\n", False,
+                target_dir=str(extra), filename="site3.example.com.conf", mode=0o644)
+    orig_replace = os.replace
+    try:
+        os.replace = lambda _a, _b: (_ for _ in ()).throw(OSError("quarantine failed"))
+        with pytest.raises(OSError, match="quarantine failed"):
+            without_extra.restore()
+    finally:
+        os.replace = orig_replace
+    assert without_extra.unsettled() == "site3.example.com.conf"
+
+
+def test_restore_propagates_permission_error_instead_of_dropping_record(settings, tmp_path, monkeypatch):
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    files = ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(extra)))
+    target = extra / "site.example.com.conf"
+    target.write_text("broken\n", newline="\n")
+    files.begin("site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
+                target_dir=str(extra), filename="site.example.com.conf", mode=0o644)
+
+    def denied(_path):
+        raise PermissionError("unreadable")
+
+    monkeypatch.setattr(files, "_read_for_restore", denied)
+    with pytest.raises(PermissionError):
+        files.restore()
+    assert files.unsettled() == "site.example.com.conf"
+
+
+def test_apply_manual_change_enforces_safeguards_under_lock(settings, tmp_path):
+    from openappsec_ui.proxy_hosts import apply_manual_change
+
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    files = ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(extra)))
+    ui_conf = extra / "ui.conf"
+    ui_text = "server {\n    server_name .example.com;\n}\n"
+    ui_conf.write_text(ui_text, newline="\n")
+    def_conf = extra / "00-default.conf"
+    def_text = "server {\n    listen 80 default_server;\n    server_name _;\n}\n"
+    def_conf.write_text(def_text, newline="\n")
+
+    with pytest.raises(ValueError, match="serves this UI"):
+        asyncio.run(apply_manual_change(files, FakeReloader(), "ui.conf", None,
+                                        expected=file_version(ui_text), ui_host="ui.example.com"))
+    with pytest.raises(ValueError, match="no longer matches"):
+        asyncio.run(apply_manual_change(files, FakeReloader(), "ui.conf", "server {\n    server_name other.org;\n}\n",
+                                        expected=file_version(ui_text), ui_host="ui.example.com"))
+    with pytest.raises(ValueError, match="default_server"):
+        asyncio.run(apply_manual_change(files, FakeReloader(), "00-default.conf", None,
+                                        expected=file_version(def_text), ui_host="ui.example.com"))
 
 
 def test_manual_symlink_listed_as_read_only_and_write_refused(settings, tmp_path):
