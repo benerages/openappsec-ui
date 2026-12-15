@@ -319,7 +319,9 @@ table.sites td.num, table.sites th.num { font-variant-numeric: tabular-nums; }
 
 /* proxy hosts */
 .note.ok { border-color: var(--ok); }
+.head-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 form.stack fieldset { display: grid; gap: 0.8rem; max-width: 36rem; }
 form.stack .row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
 td.actions { white-space: nowrap; }
 td.actions form.inline { margin-left: 0.6rem; }
+textarea.conf-editor { width: 100%; box-sizing: border-box; font: 0.88rem/1.45 var(--mono); tab-size: 4; resize: vertical; }

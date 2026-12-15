@@ -5,7 +5,7 @@ Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.i
 - a dashboard with requests (from the nginx access logs), attacks, agent actions, top attacking addresses and sites, and a table per site, for the last 24 hours, 7 days or 30 days
 - see security events: what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter, with a filter for the groups no exception covers yet and a link to each host's single events
 - create exceptions in `local_policy.yaml` straight from an event or a group — editing the condition patterns directly, with suggested broader rules when similar events appear, a preview of the change, and editing later; events an exception already matches are marked
-- add nginx proxy hosts (host name, upstream, certificate, access) in a form; nginx tests every change before it is loaded
+- add nginx proxy hosts (host name, upstream, certificate, access) in a form, view and edit existing hand-written nginx `.conf` files directly, and reload nginx on demand; nginx tests every change before it is loaded
 - switch the mode per host (prevent or detect, with or without learning, inactive)
 - review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
 - see whether the agent has loaded the policy after a change, and restore earlier versions
@@ -286,6 +286,24 @@ If your server blocks look different (own `listen` snippets, HTTP/3, security he
 
 The UI serializes its changes within its process; run it with one worker (as the image does).
 
+To also see and edit existing hand-written `.conf` files (for example in nginx's `conf.d/`), mount that directory and set `PROXY_EXTRA_CONF_DIR` (explicit opt-in; without it, the UI continues to touch only files it created):
+
+```yaml
+  openappsec-ui:
+    environment:
+      PROXY_EXTRA_CONF_DIR: /nginx-conf-d
+    volumes:
+      - /path/to/nginx/conf.d:/nginx-conf-d    # :ro for view-only, or writable for UID 10001 to edit
+```
+
+Existing files are edited as raw nginx configuration (keeping custom directives and comments intact). Every save runs a basic syntax check, then asks the reload watcher in the nginx container to run `nginx -t` and reload, restoring the previous file automatically on any failure. Notes on editing existing files:
+- Editing requires UID 10001 to have write access to both the directory and the file; saved files are replaced atomically (becoming owned by UID 10001, keeping the file mode, with Unix LF line endings).
+- Symlinks in `PROXY_EXTRA_CONF_DIR` (such as a `sites-enabled` layout) are listed as read-only (`symlink`) and never read or overwritten.
+- Files serving the UI's own host or defining `default_server` cannot be removed from the UI, and edits that remove the UI's host are refused.
+- Before downgrading to an older UI version, ensure no change is pending (`DATA_DIR/proxy-pending.json` absent).
+
+The Proxy hosts page also includes a "Reload nginx" button to test and reload nginx on demand.
+
 ### Environment variables
 
 | Variable | Default | Meaning |
@@ -307,6 +325,7 @@ The UI serializes its changes within its process; run it with one worker (as the
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the dashboard. Empty: the dashboard shows attacks only. |
 | `PROXY_CONF_DIR` | empty | Directory the UI writes proxy hosts into (read-write mount, included by nginx). Empty: the Proxy hosts tab only explains the setup. |
+| `PROXY_EXTRA_CONF_DIR` | empty | Optional second directory of existing hand-written nginx `.conf` files (for example `conf.d`) to view and, when writable for UID 10001, edit and reload via the watcher. |
 | `PROXY_CERT_DIR` | empty | Directory with one subdirectory per certificate holding `fullchain.pem` (certbot's `live/`), as the UI sees it. |
 | `PROXY_CERT_PATH` | `PROXY_CERT_DIR` | The same directory as nginx sees it, used in `ssl_certificate`. |
 | `PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |

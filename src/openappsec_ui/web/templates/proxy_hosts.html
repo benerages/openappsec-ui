@@ -3,7 +3,15 @@
 {% block content %}
 <div class="dash-head">
   <h1>Proxy hosts</h1>
-  {% if enabled %}<a class="button" href="/proxy-hosts/new">Add a proxy host</a>{% endif %}
+  {% if enabled %}
+  <div class="head-actions">
+    <a class="button" href="/proxy-hosts/new">Add a proxy host</a>
+    <form class="inline" method="post" action="/proxy-hosts/reload">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="quiet">Reload nginx</button>
+    </form>
+  </div>
+  {% endif %}
 </div>
 
 {% if not enabled %}
@@ -11,14 +19,16 @@
   configuration by hand. nginx checks every change with <code>nginx -t</code> before it is loaded.</p>
 <div class="note">To turn this on, give the UI a directory of its own that nginx includes, set
   <code>PROXY_CONF_DIR</code> and <code>PROXY_CERT_DIR</code>, and run <code>contrib/nginx-reload-watcher.sh</code>
-  in the nginx container. The README describes the setup. The UI only edits the files it wrote there.</div>
+  in the nginx container. The README describes the setup. Set <code>PROXY_EXTRA_CONF_DIR</code> as well to view and
+  edit existing nginx files from another directory (such as <code>conf.d</code>).</div>
 {% else %}
-{% if done %}<div class="note ok" role="status"><code>{{ done_host }}</code>: {{ done }}</div>{% endif %}
+{% if done %}<div class="note ok" role="status">{% if done_host %}<code>{{ done_host }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% if unsettled %}<div class="note warn">A change of <code>{{ unsettled }}</code> was not finished and is being undone, but nginx
   has not confirmed yet that it loaded the previous configuration, so it may run something else than the list below
   says. The UI keeps trying and makes no other change until then. Check that the reload watcher runs in the nginx
   container and that <code>nginx -t</code> passes there.</div>{% endif %}
+{% if invalid_pending %}<div class="note warn">An unfinished rollback record pointed to a directory that is no longer configured and was moved to <code>proxy-pending.invalid.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove that file once verified.</div>{% endif %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
 {% if hosts %}
 <div class="table-wrap">
@@ -47,8 +57,50 @@
 </table>
 </div>
 {% else %}
-<p class="muted">No proxy hosts yet. Hosts you configured by hand are not listed here and are never changed.</p>
+<p class="muted">No managed proxy hosts yet.</p>
 {% endif %}
+
+{% if manual %}
+<h2>Existing nginx configurations</h2>
+<p class="muted">Hand-written <code>.conf</code> files. Editing checks the configuration with <code>nginx -t</code>
+  and reloads nginx automatically, restoring the previous file on error.</p>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>File</th><th>Server name(s)</th><th>Upstream</th><th>Certificate</th><th>Access</th><th>Options</th><th></th></tr></thead>
+  <tbody>
+  {% for m in manual %}
+  {% set is_ui = m.filename in ui_files %}
+  <tr data-manual="{{ m.filename }}">
+    <td><code>{{ m.filename }}</code>{% if is_ui %} <span class="tag">this UI</span>{% endif %}{% if m.is_default_server %} <span class="tag">default server</span>{% endif %}{% if m.is_symlink %} <span class="tag">symlink</span>{% elif not m.writable %} <span class="tag">read-only</span>{% endif %}</td>
+    <td>{% if m.server_names %}{% for n in m.server_names %}<code>{{ n }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">–</span>{% endif %}</td>
+    <td>{% if m.upstreams %}{% for u in m.upstreams %}<code>{{ u }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">–</span>{% endif %}</td>
+    <td>{{ m.cert or '–' }}</td>
+    <td>{{ m.access or '–' }}</td>
+    <td class="muted">{{ ('max. body ' ~ m.max_body) if m.max_body else '–' }}</td>
+    <td class="actions">
+      {% if m.is_symlink %}
+      <span class="muted">not editable</span>
+      {% else %}
+      <a href="/proxy-hosts/manual/edit?name={{ m.filename|urlencode }}">{{ 'Edit' if m.writable and m.editable_encoding else 'View' }}</a>
+      {% if m.writable and not is_ui and not m.is_default_server %}
+      <form class="inline confirm" method="post" action="/proxy-hosts/manual/delete" data-confirm="Remove {{ m.filename }}? nginx will reload without this file.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ m.filename }}">
+        <input type="hidden" name="version" value="{{ m.version }}">
+        <button type="submit" class="danger quiet">Remove</button>
+      </form>
+      {% endif %}
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif not extra_dir %}
+<p class="muted">To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>PROXY_EXTRA_CONF_DIR</code>.</p>
+{% endif %}
+
 <p class="muted">New sites log to <code>&lt;host&gt;.access.log</code>, so the dashboard counts their requests.
   Attacks on them are inspected by the default rule until you add a rule on the Hosts page.</p>
 {% endif %}
