@@ -940,8 +940,10 @@ class ProxyHostFiles:
         try:
             return any(name.startswith(INVALID_PENDING_PREFIX) and name.endswith(".json")
                        for name in os.listdir(parent))
-        except OSError:
+        except FileNotFoundError:
             return False
+        except OSError:  # unknown, so do not say that all is well
+            return True
 
     def _pending_path(self, item: dict) -> str:
         directory, filename = item["dir"], item["filename"]

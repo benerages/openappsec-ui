@@ -235,6 +235,13 @@ def test_a_lost_record_is_not_hidden_by_a_failed_change(c, dirs):
     assert r.status_code == 502 and "not known whether" in r.text and "runs the previous" not in r.text
 
 
+def test_a_directory_that_cannot_be_listed_may_hold_a_lost_record(c, monkeypatch):
+    def refused(_path):
+        raise PermissionError
+    monkeypatch.setattr("openappsec_ui.proxy_hosts.os.listdir", refused)
+    assert c.app.state.proxy_files.has_invalid_pending()
+
+
 def test_the_move_page_warns_when_the_order_of_the_files_matters(c, dirs):
     def warns():
         return "default_server" in c.get("/nginx/files/move?name=ui.conf").text
