@@ -122,7 +122,7 @@ open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but 
 1. Keep the image that runs now under the name `previous`:
 
    ```sh
-   docker image tag "$(docker inspect -f '{{.Image}}' "$(docker compose ps -aq appsec-nginx)")" openappsec-nginx:previous
+   docker image tag "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q appsec-nginx)")" openappsec-nginx:previous
    ```
 
 2. Build the image. The running NGINX is not touched:
@@ -137,7 +137,7 @@ open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but 
    docker compose run --rm --no-deps appsec-nginx sh -c 'nginx -v && nginx -t'
    ```
 
-   If this fails, set `NGINX_BRANCH=previous` in `.env` until you have found the reason. The new image already has the name of the branch, so any `docker compose up` would start it otherwise.
+   If step 2 or 3 fails, set `NGINX_BRANCH=previous` in `.env` until you have found the reason. Otherwise any later `docker compose up` would start the new image, or build it first, without this test.
 
 4. Start it. This interrupts the sites for a moment:
 
@@ -145,7 +145,7 @@ open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but 
    docker compose up -d --wait appsec-nginx
    ```
 
-To go back, set `NGINX_BRANCH=previous` in `.env` and repeat step 4. Set the branch again before you build the next time.
+To go back, set `NGINX_BRANCH=previous` in `.env` and repeat step 4. Set the branch again before you build the next time. A variable `NGINX_BRANCH` in your shell takes precedence over `.env`; `docker compose config --images` shows which image Compose uses.
 
 To stay on one release, set it in full, such as `NGINX_BRANCH=1.30.9`.
 
