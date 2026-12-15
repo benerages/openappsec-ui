@@ -1,22 +1,29 @@
 # The official nginx image (Alpine) with the open-appsec attachment and Brotli.
 #
 # open-appsec's own image (ghcr.io/openappsec/nginx-attachment) lags behind the nginx releases. A module
-# works only with the nginx version it was built for, so both modules are built here for the version
-# you choose. To update nginx or change to another branch, set NGINX_VERSION in .env; see the README,
-# "The nginx image". The build stops if a source is not signed by an nginx developer, or if nginx
-# does not load the modules.
+# works only with the nginx version it was built for, so both modules are built here, for the newest
+# release of the branch you choose. To change to another branch, set NGINX_BRANCH in .env; see the
+# README, "The nginx image". The build stops if the source is not signed by an nginx developer, or if
+# nginx does not load the modules.
 
-ARG NGINX_VERSION=1.30.9
+# a branch such as 1.30, or one release in full, such as 1.30.9
+ARG NGINX_BRANCH=1.30
 
-FROM docker.io/library/nginx:${NGINX_VERSION}-alpine AS build
-ARG NGINX_VERSION
+# The build and the result start from the same image, so the modules always fit the version
+FROM docker.io/library/nginx:${NGINX_BRANCH}-alpine AS base
+
+FROM base AS build
+ARG NGINX_BRANCH
 # openappsec/attachment has no releases; main as of 2026-08-20
 ARG ATTACHMENT_REF=4c88f6389e301fd1958b0448f0e0ce01888a20c5
 # google/ngx_brotli has no releases; master as of 2026-10-22
 ARG NGX_BROTLI_REF=53e0fb55f250f48fe80c0ddbf6c0f7103cdbaae1
 
 RUN set -eux; \
-    test "$(nginx -v 2>&1 | sed 's#.*/##')" = "${NGINX_VERSION}"; \
+    version="$(nginx -v 2>&1 | sed 's#.*/##')"; \
+    case "$version" in "${NGINX_BRANCH}"|"${NGINX_BRANCH}."*) ;; \
+        *) echo "unexpected nginx version: $version" >&2; exit 1 ;; esac; \
+    mkdir -p /src; echo "$version" > /src/nginx.version; \
     apk add --no-cache bash git cmake make gcc g++ musl-dev linux-headers pkgconf \
         pcre2-dev openssl-dev zlib-dev brotli-dev dos2unix wget gnupg \
         libxslt-dev gd-dev geoip-dev perl-dev
@@ -25,16 +32,17 @@ RUN set -eux; \
 # The fingerprints are fixed here: Roman Arutyunyan, Sergey Kandaurov, Konstantin Pavlov,
 # Sai Krishna Kumar Reddy Yadamakanti.
 RUN set -eux; \
-    mkdir -p /src; cd /src; \
-    wget -q "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" \
-        "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz.asc"; \
+    cd /src; version="$(cat nginx.version)"; \
+    wget -q "https://nginx.org/download/nginx-$version.tar.gz" \
+        "https://nginx.org/download/nginx-$version.tar.gz.asc"; \
     for key in arut pluknet thresh sai; do \
         wget -qO- "https://nginx.org/keys/${key}.key" | gpg --dearmor >> nginx-keys.gpg; \
     done; \
     gpgv --status-fd 1 --keyring /src/nginx-keys.gpg \
-        "nginx-${NGINX_VERSION}.tar.gz.asc" "nginx-${NGINX_VERSION}.tar.gz" > /tmp/signature; \
+        "nginx-$version.tar.gz.asc" "nginx-$version.tar.gz" > /tmp/signature; \
     grep -E '^\[GNUPG:\] VALIDSIG .* (43387825DDB1BB97EC36BA5D007C8D7C15D87369|D6786CE303D9A9022998DC6CC8464D549AF75C0A|13C82A63B603576156E30A4EA0EA981B66B0D967|AC50DD4E7CD5D51FD00D1F4C4DB15B66AA75322B)$' /tmp/signature; \
-    tar -xzf "nginx-${NGINX_VERSION}.tar.gz"
+    tar -xzf "nginx-$version.tar.gz"; \
+    mv "nginx-$version" nginx
 
 # The sources of the modules. Both are fixed to one commit, so git checks their content.
 # open-appsec's script downloads nginx once more, without a look at certificate or signature: it gets
@@ -63,12 +71,12 @@ RUN --network=none set -eux; \
 
 # Brotli as dynamic modules
 RUN --network=none set -eux; \
-    cd "/src/nginx-${NGINX_VERSION}"; \
+    cd /src/nginx; \
     ./configure --with-compat --add-dynamic-module=/src/ngx_brotli; \
     make -j"$(nproc)" modules; \
     cp objs/ngx_http_brotli_filter_module.so objs/ngx_http_brotli_static_module.so /out/modules/
 
-FROM docker.io/library/nginx:${NGINX_VERSION}-alpine
+FROM base
 RUN apk add --no-cache libstdc++ brotli-libs
 COPY --from=build /out/lib/ /usr/lib/
 COPY --from=build /out/modules/ /usr/lib/nginx/modules/

@@ -49,12 +49,13 @@ services:
 
   appsec-nginx:
     # The official nginx with the open-appsec attachment and Brotli, built here: open-appsec's own
-    # image lags behind the official releases. NGINX_VERSION in .env sets the version and the branch.
-    image: openappsec-nginx:${NGINX_VERSION:-1.30.9}
+    # image lags behind the official releases. NGINX_BRANCH in .env sets the branch.
+    image: openappsec-nginx:${NGINX_BRANCH:-1.30}
     build:
       context: ./nginx-image
+      pull: true # a build takes the newest release of the branch
       args:
-        NGINX_VERSION: ${NGINX_VERSION:-1.30.9}
+        NGINX_BRANCH: ${NGINX_BRANCH:-1.30}
     restart: unless-stopped
     ipc: "service:appsec-agent"
     security_opt: ["no-new-privileges:true"]
@@ -90,6 +91,10 @@ services:
       TZ: ${TZ:-Europe/Zurich}
     volumes:
       - ./appsec/smartsync:/db
+    # writes a lot to stdout; keep the log from filling the disk
+    logging:
+      driver: json-file
+      options: {max-size: "50m", max-file: "3"}
     networks: [appsec-backend]
 
   appsec-tuning-svc:
@@ -101,12 +106,17 @@ services:
       SHARED_STORAGE_HOST: appsec-shared-storage
       QUERY_DB_HOST: appsec-db
       QUERY_DB_USER: postgres
-      QUERY_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # letters and digits only: the service puts it into a URL without escaping it
+      QUERY_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, letters and digits only}
     volumes:
       - ./appsec/config:/etc/cp/conf
     depends_on:
       appsec-shared-storage: {condition: service_started}
       appsec-db: {condition: service_healthy}
+    # writes a lot to stdout; keep the log from filling the disk
+    logging:
+      driver: json-file
+      options: {max-size: "50m", max-file: "3"}
     networks: [appsec-backend]
 
   appsec-db:
@@ -117,7 +127,7 @@ services:
     environment:
       TZ: ${TZ:-Europe/Zurich}
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, letters and digits only}
     volumes:
       - ./appsec/db:/var/lib/postgresql
     healthcheck:
