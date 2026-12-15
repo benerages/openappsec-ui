@@ -25,6 +25,7 @@ set -uf  # -f: a name like *.example.com is not a file pattern
 dir=${1:?usage: nginx-reload-watcher.sh <proxy host directory>}
 interval=${WATCH_INTERVAL:-1}
 request="$dir/.reload-request"
+taken="$dir/.reload-request.taken"
 result="$dir/.reload-result"
 umask 022
 export LC_ALL=C  # lengths in bytes
@@ -121,9 +122,9 @@ reload_nginx() {
 # only used if the opened file is the request itself and not one a link points to.
 read_request() {
     {
-        real=$(readlink /proc/self/fd/3) && [ "$real" = "$(cd "$dir" && pwd -P)/.reload-request" ] || return 1
+        real=$(readlink /proc/self/fd/3) && [ "$real" = "$(cd "$dir" && pwd -P)/.reload-request.taken" ] || return 1
         head -c 65537 <&3
-    } 3< "$request"
+    } 3< "$taken"
 }
 
 if [ ! -d "$dir" ]; then
@@ -132,12 +133,14 @@ fi
 
 while :; do
     if [ -f "$request" ] && [ ! -L "$request" ]; then
+        # taken away first, so that a newer request is never removed unread
+        mv -fT "$request" "$taken" 2>/dev/null || { sleep "$interval"; continue; }
         data=$(read_request 2>/dev/null; echo "end $?")
+        rm -f "$taken"
         case $data in *"end 0") ;; *) sleep "$interval"; continue ;; esac
         data=${data%end 0}
         token=$(printf '%s\n' "$data" | sed -n 1p | tr -cd 'A-Za-z0-9')
         names=$(printf '%s\n' "$data" | sed -n 2p | tr -cd 'a-z0-9.*_ -')
-        rm -f "$request"
         if [ "${#data}" -gt 65536 ]; then
             status=failed
             output="nginx-reload-watcher: the list of server names is too long to check"

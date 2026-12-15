@@ -740,6 +740,35 @@ def test_watcher_does_not_read_a_request_that_became_a_link(settings, tmp_path):
     assert (tmp_path / "swapped").exists() and not (directory / ".reload-result").exists()
 
 
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_answers_a_request_that_arrives_while_it_reads_another(settings, tmp_path):
+    directory = Path(settings.proxy_conf_dir)
+    script = WATCHER.read_text()
+    after_read = "        token=$("
+    assert script.count(after_read) == 1
+    late = (f"        [ -e {tmp_path}/once ] || {{ touch {tmp_path}/once; "
+            'printf "second\\n\\n" > "$dir/.new"; mv "$dir/.new" "$request"; }\n')
+    changed = tmp_path / "watcher.sh"
+    changed.write_text(script.replace(after_read, late + after_read))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "nginx").write_text("#!/bin/sh\nexit 1\n")
+    (bindir / "nginx").chmod(0o755)
+    (directory / ".reload-request").write_text("first\n\n")
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1"}
+    proc = subprocess.Popen(["sh", str(changed), str(directory)], env=env)
+    result, answer = directory / ".reload-result", ""
+    try:
+        deadline = time.monotonic() + 5
+        while not answer.startswith("second") and time.monotonic() < deadline:
+            time.sleep(0.05)
+            answer = result.read_text() if result.exists() else ""
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    assert answer.startswith("second failed")
+
+
 def test_the_ui_waits_longer_than_the_watcher(settings):
     default = re.search(r"WATCH_RELOAD_TIMEOUT:-(\d+)", WATCHER.read_text())
     assert Reloader(settings.proxy_conf_dir).timeout >= 2 * int(default.group(1))
