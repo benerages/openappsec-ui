@@ -3,13 +3,14 @@ import asyncio
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from openappsec_ui.config import Settings
-from openappsec_ui.proxy_hosts import FileChange, ProxyHostFiles, Reloader, apply_changes
+from openappsec_ui.proxy_hosts import CHECK_FILE, FileChange, ProxyHostChanged, ProxyHostFiles, Reloader, apply_changes
 
 pytestmark = pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
 WATCHER = Path(__file__).parent.parent / "contrib" / "nginx-reload-watcher.sh"
@@ -54,8 +55,13 @@ class Nginx:
             proxy_access_dir=str(self.snippets), proxy_access_path=str(self.snippets)))
 
     def run(self, call, script=WATCHER):
+        version = self.own / ".nginx-version"
+        version.unlink(missing_ok=True)
         proc = subprocess.Popen(["sh", str(script), str(self.own)], env=self.env)
         try:
+            deadline = time.monotonic() + (5 if script == WATCHER else 0)
+            while not version.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
             return asyncio.run(call(Reloader(str(self.own), timeout=10, interval=0.05)))
         finally:
             proc.terminate()
@@ -112,9 +118,70 @@ def test_a_file_nginx_does_not_load_is_refused(nginx):
 
 
 def test_an_unused_access_list_may_be_changed(nginx):
-    change = FileChange(str(nginx.snippets), "unused.conf", "deny all;\n", "allow all;\n", loaded=False)
+    change = FileChange(str(nginx.snippets), "unused.conf", "deny all;\n", "allow all;\n", need="any")
     assert nginx.check(change)[0] is True
-    assert nginx.check(replace(change, loaded=True))[0] is False
+    assert nginx.check(replace(change, need="loaded"))[0] is False
+
+
+@pytest.mark.parametrize("include", ["{snippets}/unused.conf", "{snippets}/*.conf", "snippets/un*.conf"])
+def test_a_list_nginx_loads_in_some_way_is_not_removed(nginx, include):
+    change = FileChange(str(nginx.snippets), "unused.conf", "deny all;\n", None, need="unused")
+    assert nginx.check(change)[0] is True
+    conf = nginx.etc / "nginx.conf"
+    conf.write_text(conf.read_text() + f"include {include.format(snippets=nginx.snippets)};\n")
+    ok, output = nginx.check(change)
+    assert ok is False and f"still loads {nginx.snippets}/unused.conf" in output
+
+
+def test_a_file_is_found_through_links_to_it(nginx):
+    """As with sites-enabled/app.conf, a link to sites-available/app.conf."""
+    available = nginx.etc / "available"
+    available.mkdir()
+    (available / "b.conf").write_text("b;\n")
+    os.symlink(available / "b.conf", nginx.conf_d / "b.conf")
+    nginx.files = ProxyHostFiles(replace(nginx.files.settings, proxy_extra_conf_dir=str(available),
+                                         proxy_extra_conf_path=str(available)))
+    ok, output = nginx.check(FileChange(str(available), "b.conf", "b;\n", "new;\n"))
+    assert ok is True and "== ./conf.d/b.conf\nnew;" in output
+    ok, output = nginx.check(FileChange(str(available), "b.conf", "b;\n", None))
+    assert ok is False and "conf.d/b.conf is a link to the file that would be removed" in output
+    nginx.files = ProxyHostFiles(replace(nginx.files.settings, proxy_extra_conf_dir=str(nginx.conf_d),
+                                         proxy_extra_conf_path=str(nginx.conf_d)))
+    ok, output = nginx.check(FileChange(str(nginx.conf_d), "b.conf", "b;\n", None))  # the link itself
+    assert ok is True and "b.conf" not in output
+    nginx.files = ProxyHostFiles(replace(nginx.files.settings, proxy_extra_conf_dir=str(available),
+                                         proxy_extra_conf_path=str(available)))
+    (available / "c.conf").write_text("c;\n")
+    assert "does not load" in nginx.check(FileChange(str(available), "c.conf", "c;\n", "new;\n"))[1]
+
+
+def test_a_directory_that_is_a_link(nginx):
+    os.symlink(nginx.conf_d, nginx.etc / "enabled")
+    (nginx.etc / "nginx.conf").write_text(f"include {nginx.etc}/enabled/*.conf;\n")
+    ok, output = nginx.check(FileChange(str(nginx.conf_d), "a.conf", "x", "new;\n"))
+    assert ok is True and "== ./enabled/a.conf\nnew;" in output
+    ok, output = nginx.check(FileChange(str(nginx.conf_d), "a.conf", "x", None))
+    assert ok is True and "a.conf" not in output
+
+
+def test_a_file_someone_edits_during_the_test_is_left_alone(nginx):
+    path, old = nginx.conf_d / "a.conf", (nginx.conf_d / "a.conf").read_text()
+
+    class Edited(Reloader):
+        async def check(self, files, changes, names=()):
+            answer = await super().check(files, changes, names)
+            path.write_text("by hand;\n")
+            (nginx.own / "n.conf").write_text("by hand;\n")
+            return answer
+
+    for change in (FileChange(str(nginx.conf_d), "a.conf", old, "new;\n"), FileChange(str(nginx.conf_d), "a.conf", old, None),
+                   FileChange(str(nginx.own), "n.conf", None, "new;\n")):
+        path.write_text(old)
+        (nginx.own / "n.conf").unlink(missing_ok=True)
+        with pytest.raises(ProxyHostChanged):
+            nginx.run(lambda _r, c=change: apply_changes(nginx.files, Edited(str(nginx.own), 10, 0.05), "a", [c]))
+        assert path.read_text() == (nginx.own / "n.conf").read_text() == "by hand;\n"
+        assert nginx.files.unsettled() is None and "-s reload" not in nginx.calls.read_text()
 
 
 def test_includes_are_followed_as_nginx_reads_them(nginx):
@@ -134,7 +201,7 @@ def test_includes_are_followed_as_nginx_reads_them(nginx):
 def test_other_files_next_to_nginx_conf_are_linked(nginx):
     (nginx.etc / "certs").mkdir()
     (nginx.etc / "dhparam.pem").write_text("x")
-    ok, output = nginx.check(FileChange(str(nginx.snippets), "unused.conf", "x", None, loaded=False))
+    ok, output = nginx.check(FileChange(str(nginx.snippets), "unused.conf", "x", None, need="unused"))
     assert ok is True and "-> ./certs\n" in output and "-> ./dhparam.pem" in output
     assert "unused.conf" not in output
 
@@ -145,17 +212,17 @@ def test_a_linked_candidate_is_not_read(nginx, tmp_path):
 
     async def linked(reloader):
         os.symlink(secret, nginx.own / ".reload-candidate.1")
-        return await reloader._answer(await reloader._ask(["", "check", "write any new.conf"]))
+        return await reloader._answer(await reloader._ask(["", "write any new.conf"], CHECK_FILE), CHECK_FILE)
 
     status, output = nginx.run(linked)
     assert status == "refused" and "could not be read" in output and "SECRET" not in output
 
 
 @pytest.mark.parametrize("line", ["write any /etc/../../x", "write any /x y", "write any", "run any /x",
-                                  "write maybe /x", "write any /x$(id)", "write any //x", "remove loaded ../x"])
+                                  "write maybe /x", "write unused /x", "write any /x$(id)", "write any //x", "remove loaded ../x"])
 def test_invalid_lists_of_files_are_refused(nginx, line):
     async def ask(reloader):
-        return await reloader._answer(await reloader._ask(["", "check", line]))
+        return await reloader._answer(await reloader._ask(["", line], CHECK_FILE), CHECK_FILE)
 
     status, output = nginx.run(ask)
     assert status == "refused" and "not valid" in output
@@ -174,17 +241,26 @@ def test_an_unwritable_temporary_directory_is_reported(nginx):
     assert ok is False and "WATCH_TMP" in output
 
 
-def test_an_older_watcher_is_recognised_and_nothing_is_written(nginx, tmp_path):
+def test_an_older_watcher_never_gets_to_see_a_test(nginx, tmp_path):
+    """It would take it for a request to reload nginx."""
     old = tmp_path / "old.sh"
     old.write_text('while :; do if [ -f "$1/.reload-request" ]; then t=$(sed -n 1p "$1/.reload-request"); '
-                   'rm "$1/.reload-request"; printf "%s ok\\n" "$t" > "$1/.reload-result"; fi; sleep 0.05; done\n')
+                   'rm "$1/.reload-request"; printf "%s ok\\n" "$t" > "$1/.reload-result"; nginx -s reload; fi; sleep 0.05; done\n')
     change = FileChange(str(nginx.own), "n.conf", None, "x;\n")
     ok, output = nginx.run(lambda reloader: apply_changes(nginx.files, reloader, "n", [change]), script=old)
     assert ok is False and "older than this UI" in output and not (nginx.own / "n.conf").exists()
 
+    async def downgraded(reloader):  # the file of a newer watcher is still there
+        (nginx.own / ".nginx-version").write_text("nginx/1.30.9\n")
+        reloader.timeout = 0.5
+        return await apply_changes(nginx.files, reloader, "n", [change])
+
+    ok, output = nginx.run(downgraded, script=old)
+    assert ok is False and "No answer" in output and not (nginx.own / CHECK_FILE).exists()
+    assert nginx.calls.read_text() == ""
+
 
 def test_the_watcher_says_which_nginx_runs(nginx):
-    (nginx.own / ".nginx-version").write_text("nginx/1.0.0\n")  # from the container before this one
     nginx.check(FileChange(str(nginx.own), "new.conf", None, "server { new; }\n"))
     assert (nginx.own / ".nginx-version").read_text() == "nginx/1.30.9\n"
     assert not (nginx.own / ".nginx-version.tmp").exists()

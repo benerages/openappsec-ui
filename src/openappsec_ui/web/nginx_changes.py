@@ -45,6 +45,9 @@ def required_files(request: Request) -> ProxyHostFiles:
 async def not_applied(files: ProxyHostFiles) -> str:
     """What to say about a change that failed: whether nginx is known to run the previous files."""
     if await in_thread(files.unsettled) is None:
+        if await in_thread(files.has_invalid_pending):
+            return ("The change was not applied. An earlier change could not be undone, see the note on the nginx "
+                    "page, so it is not known whether nginx runs what the files say.")
         return "The change was not applied; nginx runs the previous configuration."
     return ("The change was not applied, but nginx has not confirmed yet that it loaded the previous configuration, "
             "so it may still run the changed one. The UI keeps trying; the nginx page shows when it is done.")
@@ -67,6 +70,6 @@ async def attempt(files: ProxyHostFiles, change: Awaitable[tuple[bool, str]], *,
         return Outcome(500, [f"{exc}. {await not_applied(files)}"])
     if ok:
         return Outcome(output=output)
-    if test and await in_thread(files.unsettled) is None:
+    if test:
         return Outcome(502, ["The test failed. Nothing was changed."], output)
     return Outcome(502, [await not_applied(files)], output)

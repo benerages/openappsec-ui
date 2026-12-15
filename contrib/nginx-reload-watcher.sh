@@ -8,12 +8,14 @@
 # or changed (may be empty). If nginx reports that another server block uses one of them too, the
 # change is refused before it is loaded. Requests are answered one after the other.
 #
-# With "check" on the third line nothing is reloaded: the following lines name changed files, one
-# "write|remove loaded|any <path>" each, and the content of the N-th one is in .reload-candidate.N.
-# The script copies the configuration nginx would load to a temporary directory, puts the changed
-# files in there and runs `nginx -t` on the copy. So a change is tested before it is anywhere near
-# the files nginx reads on its next start. "loaded" refuses a file that nginx would not load at
-# all. The answer is "checked" or "refused".
+# A second request file only asks for a test, nothing is reloaded: after the same two lines it names
+# the changed files, one "write|remove loaded|any|unused <path>" each, and the content of the N-th
+# one is in .reload-candidate.N. The script copies the configuration nginx would load to a temporary
+# directory, puts the changed files in there and runs `nginx -t` on the copy. So a change is tested
+# before it is anywhere near the files nginx reads on its next start. "loaded" refuses a file that
+# nginx would not load at all, "unused" one that it does load. The answer is "checked" or "refused".
+# (It is a file of its own so that a script from before there were tests never takes one for a
+# request to reload.)
 #
 # nginx takes the reload signal even if it then cannot apply the configuration (it keeps the old one
 # and writes the reason to its error log). "ok" therefore means: the test passed, and nginx replaced
@@ -33,7 +35,7 @@ set -uf  # -f: a name like *.example.com is not a file pattern
 dir=${1:?usage: nginx-reload-watcher.sh <proxy host directory>}
 dir=$(printf '%s\n' "$dir" | sed -e 's|//*|/|g' -e 's|\(.\)/$|\1|')
 interval=${WATCH_INTERVAL:-1}
-request="$dir/.reload-request"
+check_request="$dir/.check-request"
 taken="$dir/.reload-request.taken"
 nl='
 '
@@ -193,9 +195,14 @@ END { printf "%s", word }'
 
 plain_path() { sed -e 's|//*|/|g' -e ':again' -e 's|/\./|/|' -e 't again'; }
 
-# candidate <path>: prints "<number> <write|remove>" if the request changes this file
+# candidate <path>: prints "<number> <write|remove>" if the request changes this file, or the file
+# this one is a link to (as from sites-enabled to sites-available)
 candidate() {
-    printf '%s\n' "$changes" | awk -v path="$1" '$3 == path { print NR, $1; exit }'
+    change=$(printf '%s\n' "$changes" | awk -v path="$1" '$3 == path { print NR, $1; exit }')
+    if [ -z "$change" ] && real=$(readlink -f "$1" 2>/dev/null); then
+        change=$(printf '%s\n' "$targets" | awk -v path="$real" '$3 == path { print $1, $2; exit }')
+    fi
+    [ -z "$change" ] || echo "$change"
 }
 
 add_to_queue() { queue="$queue${queue:+$nl}$1"; }
@@ -230,6 +237,7 @@ CHANGES
 copy_configuration() {
     queue=$conf
     copied=
+    found=  # the numbers of the changes nginx would see
     while [ -n "$queue" ]; do
         file=${queue%%"$nl"*}
         case $queue in *"$nl"*) queue=${queue#*"$nl"} ;; *) queue= ;; esac
@@ -241,11 +249,17 @@ copy_configuration() {
         esac
         # shellcheck disable=SC2046 # two words without special characters
         set -- $(candidate "$file")
+        found="$found ${1:-} "
         # also for a removed file: without its directory in the copy, the real one would be linked
         # there, with the file still in it
         mkdir -p "$root${file%/*}" && : > "$work/list" || return 1
         case ${2:-} in
-            remove) continue ;;
+            remove)
+                # the link itself may go, but not a file it still points to
+                case " $(printf '%s\n' "$changes" | sed -n "$1p") " in *" $file "*) continue ;; esac
+                [ -L "$file" ] || continue
+                echo "nginx-reload-watcher: $file is a link to the file that would be removed; remove the link first."
+                return 1 ;;
             write) source=$work/$1 ;;
         esac
         if [ ! -f "$source" ] && [ "$source" != /dev/null ]; then
@@ -285,14 +299,18 @@ check_changes() {
     esac
     prefix=${conf%/*}
     number=0
+    targets=  # "<number> <write|remove> <path>" with links followed, for the files that exist
     while read -r action need path extra; do
         number=$((number + 1))
-        case "$action $need" in "write loaded" | "write any" | "remove loaded" | "remove any") ;; *) path= ;; esac
+        case "$action $need" in "write loaded" | "write any" | "remove loaded" | "remove any" | "remove unused") ;; *) path= ;; esac
         case $path in /*) ;; *) path= ;; esac
         case "$path/" in / | *[!A-Za-z0-9._/-]* | */../* | *//*) path= ;; esac
         if [ -z "$path" ] || [ -n "$extra" ]; then
             echo "nginx-reload-watcher: the list of changed files is not valid"
             return 1
+        fi
+        if [ -e "$path" ] && real=$(readlink -f "$path" 2>/dev/null); then
+            targets="$targets$number $action $real$nl"
         fi
         [ "$action" = write ] || continue
         if ! read_own ".reload-candidate.$number" 4194305 > "$work/$number" 2>/dev/null ||
@@ -304,10 +322,15 @@ check_changes() {
 $changes
 CHANGES
     copy_configuration || return 1
+    number=0
     while read -r _ need path; do
-        [ "$need" = loaded ] || continue
-        case "$nl$copied$nl" in *"$nl$path$nl"*) continue ;; esac
-        echo "nginx-reload-watcher: nginx does not load $path, so a change of it would have no effect. Check that nginx includes this directory, and that the UI has the right path for it."
+        number=$((number + 1))
+        case "$need$found" in
+            loaded*" $number "* | any*) continue ;;
+            loaded*) echo "nginx-reload-watcher: nginx does not load $path, so a change of it would have no effect. Check that nginx includes this directory, and that the UI has the right path for it." ;;
+            unused*" $number "*) echo "nginx-reload-watcher: nginx still loads $path, so it cannot be removed. It may be included by a pattern such as *.conf, or by a file the UI does not see." ;;
+            *) continue ;;
+        esac
         return 1
     done <<CHANGES
 $changes
@@ -340,7 +363,8 @@ clashes() {
     return 1
 }
 
-# Says which nginx this container has, for the UI's hint about newer versions.
+# Says which nginx this container has, for the UI's hint about newer versions. It also tells the UI
+# that this script answers requests for a test: older ones did not write this file.
 tell_version() {
     [ -d "$dir" ] || return 0
     told=yes
@@ -357,6 +381,8 @@ fi
 told=
 while :; do
     [ -n "$told" ] || tell_version
+    request="$dir/.reload-request"
+    [ -f "$request" ] || request=$check_request
     if [ -f "$request" ] && [ ! -L "$request" ]; then
         # taken away first, so that a newer request is never removed unread
         mv -fT "$request" "$taken" 2>/dev/null || { sleep "$interval"; continue; }
@@ -366,14 +392,13 @@ while :; do
         data=${data%end 0}
         token=$(printf '%s\n' "$data" | sed -n 1p | tr -cd 'A-Za-z0-9')
         names=$(printf '%s\n' "$data" | sed -n 2p | tr -cd 'a-z0-9.*_ -')
-        mode=$(printf '%s\n' "$data" | sed -n 3p)
         if [ "${#data}" -gt 65536 ]; then
             status=failed
-            [ "$mode" != check ] || status=refused
+            [ "$request" != "$check_request" ] || status=refused
             output="nginx-reload-watcher: the list of server names is too long to check"
-        elif [ "$mode" = check ]; then
+        elif [ "$request" = "$check_request" ]; then
             status=refused
-            if output=$(check "$(printf '%s\n' "$data" | sed 1,3d)") && ! clashes "$output"; then
+            if output=$(check "$(printf '%s\n' "$data" | sed 1,2d)") && ! clashes "$output"; then
                 status=checked
             fi
         elif output=$(nginx -t 2>&1); then

@@ -1,0 +1,53 @@
+"""The blocks and directives of an nginx configuration, with their places in the text."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .proxy_hosts import _TOKEN
+
+
+class ParseError(ValueError):
+    """Why a text has no such structure."""
+
+
+@dataclass
+class Statement:
+    words: list[str]  # as written, quotes included
+    values: list[str]  # without the quotes
+    start: int
+    end: int = 0
+    body: tuple[int, int] | None = None  # where the text between the braces is
+    children: list[Statement] = field(default_factory=list)
+
+
+def parse(text: str) -> list[Statement]:
+    top: list[Statement] = []
+    stack: list[Statement] = []
+    current: Statement | None = None
+    for m in _TOKEN.finditer(text):
+        if m["mark"] is None:
+            if m.lastgroup:
+                if current is None:
+                    current = Statement([], [], m.start())
+                current.words.append(m[0])
+                current.values.append(m[m.lastgroup])
+            continue
+        if m["mark"] == "}":
+            if current is not None or not stack:
+                raise ParseError("its braces do not match")
+            block = stack.pop()
+            block.end, block.body = m.end(), (block.body[0], m.start())
+            continue
+        if current is None:
+            raise ParseError(f"there is a “{m['mark']}” without a directive")
+        (stack[-1].children if stack else top).append(current)
+        if m["mark"] == "{":
+            current.body = (m.end(), m.end())
+            stack.append(current)
+        else:
+            current.end = m.end()
+        current = None
+    if current is not None or stack:
+        raise ParseError("its last directive or block is not closed")
+    return top

@@ -23,6 +23,11 @@
   <section><h2>Now: <code>{{ item.filename }}</code></h2><pre class="raw">{{ old }}</pre></section>
   <section><h2>Afterwards: <code>{{ h.host }}.conf</code></h2><pre class="raw">{{ new }}</pre></section>
 </div>
+{% if not default_server %}
+<div class="note warn" role="status">No site the UI can read is marked as <code>default_server</code>. Then nginx answers names it does
+  not know with the first server block it loads, and moving a file can change which one is first. Give one site
+  <code>default_server</code> in its <code>listen</code> lines to settle that.</div>
+{% endif %}
 {% if item.writable %}
 <form method="post" action="/nginx/files/move" class="row">
   <input type="hidden" name="csrf" value="{{ csrf }}">

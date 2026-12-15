@@ -15,6 +15,7 @@ from conftest import ChecksPass, pending_from_0_10
 from openappsec_ui.config import Settings
 from openappsec_ui.proxy_hosts import (
     MAP_FILE,
+    MAP_TEXT,
     MARKER,
     ProxyHost,
     ProxyHostChanged,
@@ -629,6 +630,7 @@ def test_cancelled_change_waits_for_the_write_in_progress(settings, step):
     path = Path(settings.proxy_conf_dir, "app.example.com.conf")
     old = render(host(), settings)
     path.write_text(old)
+    Path(settings.proxy_conf_dir, MAP_FILE).write_text(MAP_TEXT)  # so that the host's file is the first one written
     started, go_on = threading.Event(), threading.Event()
     real = files.put
 

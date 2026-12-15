@@ -9,12 +9,13 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.background import BackgroundTask
 
+from ..access_changes import behind
 from ..access import effective_allow, is_allowed, normalize_network
 from ..access_lists import read_lists
 from ..csrf import verify_csrf
 from ..policy import PolicyConflict, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
-from .routes_access import sync_followers
+from .routes_access import admin_entries, sync_followers
 from .routes_hosts import CONFLICT, mark_written, write_error
 
 router = APIRouter()
@@ -43,6 +44,7 @@ def _page(request: Request, message: str = "", status_code: int = 200) -> Respon
         "override_list": allowed if override else [],
         "message": message,
         "followers": [a.name for a, _t in read_lists(request.app.state.settings.proxy_access_dir) if a.follows_admins],
+        "behind": [a.name for a, _t in behind(request.app.state.settings.proxy_access_dir, admin_entries(request.app))],
     }, status_code=status_code)
 
 

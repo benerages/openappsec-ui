@@ -12,6 +12,8 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if editing %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
   <input type="hidden" name="cert_picked" value="{{ '1' if picked }}">
+  {% if risk %}<div class="note warn" role="alert">{{ risk }}
+    <label class="check"><input type="checkbox" name="confirmed" value="1"> Save it anyway</label></div>{% endif %}
   <fieldset>
     <label>Host name
       <input name="host" value="{{ h.host }}" class="mono" size="40" required autocomplete="off"

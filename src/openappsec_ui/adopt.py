@@ -11,15 +11,13 @@ import secrets
 import stat
 import textwrap
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 
 from .access_changes import include_matches, snippet_files
 from .config import Settings
+from .nginx_syntax import ParseError, Statement, parse
 from .proxy_hosts import (
-    _TOKEN,
     BODY_RE,
     HOST_RE,
-    NOT_SETTLED,
     UPSTREAM_RE,
     Access,
     Certificate,
@@ -31,60 +29,18 @@ from .proxy_hosts import (
     _in_thread,
     access_choices,
     apply_changes,
+    blocked,
     certificates,
     file_version,
     normalize_custom_config,
     parse_host_file,
     render,
-    settle,
     validate,
 )
 
 
 class NotAdoptable(ValueError):
     """Why the form cannot hold a file."""
-
-
-@dataclass
-class Statement:
-    words: list[str]  # as written, quotes included
-    values: list[str]  # without the quotes
-    start: int
-    end: int = 0
-    body: tuple[int, int] | None = None  # where the text between the braces is
-    children: list[Statement] = field(default_factory=list)
-
-
-def parse(text: str) -> list[Statement]:
-    top: list[Statement] = []
-    stack: list[Statement] = []
-    current: Statement | None = None
-    for m in _TOKEN.finditer(text):
-        if m["mark"] is None:
-            if m.lastgroup:
-                if current is None:
-                    current = Statement([], [], m.start())
-                current.words.append(m[0])
-                current.values.append(m[m.lastgroup])
-            continue
-        if m["mark"] == "}":
-            if current is not None or not stack:
-                raise NotAdoptable("its braces do not match")
-            block = stack.pop()
-            block.end, block.body = m.end(), (block.body[0], m.start())
-            continue
-        if current is None:
-            raise NotAdoptable(f"there is a “{m['mark']}” without a directive")
-        (stack[-1].children if stack else top).append(current)
-        if m["mark"] == "{":
-            current.body = (m.end(), m.end())
-            stack.append(current)
-        else:
-            current.end = m.end()
-        current = None
-    if current is not None or stack:
-        raise NotAdoptable("its last directive or block is not closed")
-    return top
 
 
 def same_directives(old: str, new: str) -> bool:
@@ -175,7 +131,10 @@ def adopt(text: str, settings: Settings, certs: Sequence[Certificate] | None = N
     if "\x00" in text:
         raise NotAdoptable("it contains a NUL byte")
     text = text.replace("\r\n", "\n")
-    top = parse(text)
+    try:
+        top = parse(text)
+    except ParseError as exc:
+        raise NotAdoptable(str(exc)) from None
     if len(top) != 1 or top[0].words != ["server"] or top[0].body is None:
         raise NotAdoptable("the form holds files with exactly one server block and nothing beside it")
     server = top[0]
@@ -225,9 +184,8 @@ async def apply_adoption(files: ProxyHostFiles, reloader, filename: str, expecte
                          test_only: bool = False) -> tuple[bool, str]:
     """Replace an existing file by the form's file for the same site, in one change (see apply_changes)."""
     async with files.lock:
-        settled, output = await settle(files, reloader)
-        if not settled:
-            return False, output + NOT_SETTLED
+        if reason := await blocked(files, reloader, test_only):
+            return False, reason
         path = files.manual_path(filename)
         old = await _in_thread(files._read_regular, path)
         if old is None or files._is_managed_in_extra(filename, old) or file_version(old) != expected:

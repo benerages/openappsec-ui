@@ -119,17 +119,19 @@ def test_change_create_and_remove(files):
     access = replace(parse("lan", LAN), entries=[Entry("allow", "198.51.100.0/24")])
     reloader = FakeReloader()
     assert change(files, "lan", access, reloader, expected=file_version(LAN), client=IP("198.51.100.1"))[0]
-    assert path.read_text() == render(access) and reloader.checked[0].loaded
+    assert path.read_text() == render(access) and reloader.checked[0].need == "loaded"
     with pytest.raises(ProxyHostChanged):
         change(files, "lan", access, expected=file_version(LAN))
     with pytest.raises(ValueError, match="still used by ui"):
         change(files, "lan", None)
-    assert change(files, "spare", None)[0] and not Path(files.access_dir, "spare.conf").exists()
+    reloader = FakeReloader()
+    assert change(files, "spare", None, reloader)[0] and reloader.checked[0].need == "unused"
+    assert not Path(files.access_dir, "spare.conf").exists()
     with pytest.raises(ValueError, match="already exists"):
         change(files, "proxy", access, new=True)
     reloader = FakeReloader()
     assert change(files, "new", access, reloader, new=True)[0]
-    assert Path(files.access_dir, "new.conf").exists() and not reloader.checked[0].loaded
+    assert Path(files.access_dir, "new.conf").exists() and reloader.checked[0].need == "any"
 
 
 def test_a_list_nginx_refuses_is_put_back(files):
@@ -151,6 +153,23 @@ def test_nobody_locks_themselves_out(files):
     assert change(files, "lan", access, client=IP("192.0.2.1"), confirmed=True)[0]
 
 
+@pytest.mark.parametrize("text, by_ui", [
+    ("server { server_name ui.example.com; } server { server_name b.example.com; include LIST; }", False),
+    ("server { server_name ui.example.com; include LIST; } server { server_name b.example.com; }", True),
+    ("http { server { server_name ui.example.com; location / { include LIST; } } }", True),
+    ("http { server { server_name ui.example.com; } server { server_name b.example.com; include LIST; } }", False),
+    ("include LIST; server { server_name ui.example.com; }", True),
+    ("http { include LIST; server { server_name ui.example.com; } }", True),
+    ("server { server_name ui.example.com; } server { include LIST; }", True),  # whose name may be in an include
+    ("server { server_name ui.example.com; } server { server_name b.example.com; include LIST; } }", True),  # broken
+    ("server { server_name b.example.com; include LIST; }", False),
+])
+def test_whether_the_ui_uses_a_list_is_decided_per_server_block(files, text, by_ui):
+    Path(files.extra_dir, "ui.conf").write_text(text.replace("LIST", "/etc/nginx/snippets/lan.conf") + "\n")
+    used = {i.access.name: i for i in list_items(files, "ui.example.com")}["lan"].usage
+    assert used.files == ["ui"] and used.by_ui is by_ui
+
+
 def test_links_are_neither_listed_nor_replaced(files, tmp_path):
     (tmp_path / "target").write_text(LAN)
     os.symlink(tmp_path / "target", Path(files.access_dir, "linked.conf"))
@@ -164,7 +183,7 @@ def test_a_list_follows_the_admins(files):
     path = Path(files.access_dir, "lan.conf")
     path.write_text(render(replace(parse("lan", LAN), follows_admins=True)))
     admins = [("192.0.2.5", "laptop"), ("2001:db8::/64", "")]
-    assert asyncio.run(follow_admins(files, FakeReloader(), [])) == {}
+    assert "empty" in asyncio.run(follow_admins(files, FakeReloader(), []))["lan"]
     assert "192.0.2.0/24" in path.read_text()  # an empty admin list is not taken over
     assert "lan" in asyncio.run(follow_admins(files, FakeReloader(False), admins))
     files.finish()

@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from .. import access_lists
 from ..access import effective_allow, normalize_network
-from ..access_changes import ListItem, apply_access_change, follow_admins, list_item, list_items
+from ..access_changes import ListItem, apply_access_change, behind, follow_admins, list_item, list_items
 from ..access_lists import AccessList, Entry
 from ..csrf import verify_csrf
 from .common import in_thread, render_async, ui_host
@@ -73,6 +73,8 @@ async def _list(request: Request, status_code: int = 200, **extra) -> Response:
     items = await in_thread(list_items, required_files(request), ui_host(request))
     return await render_async(request, "access_lists.html", {
         "enabled": True, "items": items, "failed": request.app.state.follow_failed,
+        "behind": {a.name for a, _t in await in_thread(
+            lambda: behind(request.app.state.settings.proxy_access_dir, admin_entries(request.app)))},
         "directory": request.app.state.settings.proxy_access_path, **extra,
     }, status_code=status_code)
 

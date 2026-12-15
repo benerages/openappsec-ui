@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 
 from conftest import ChecksPass
-from openappsec_ui.adopt import NotAdoptable, adopt, apply_adoption, parse, same_directives
+from openappsec_ui.adopt import NotAdoptable, adopt, apply_adoption, same_directives
 from openappsec_ui.config import Settings
+from openappsec_ui.nginx_syntax import ParseError, parse
 from openappsec_ui.proxy_hosts import ProxyHostChanged, ProxyHostFiles, file_version, parse_host_file, render
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
@@ -111,7 +112,7 @@ def test_what_the_form_cannot_hold_is_refused(files, old, new, reason):
 
 def test_unclosed_text_is_refused():
     for text in ("server {", "server { listen 80 }", "server { listen 80; } x", "; a;", "}"):
-        with pytest.raises(NotAdoptable):
+        with pytest.raises(ParseError):
             parse(text)
 
 

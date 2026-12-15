@@ -12,18 +12,18 @@ from fnmatch import fnmatchcase
 
 from . import access_lists
 from .access_lists import AccessList
+from .nginx_syntax import ParseError, Statement, parse
 from .proxy_hosts import (
     MAP_FILE,
-    NOT_SETTLED,
     FileChange,
     ProxyHostChanged,
     ProxyHostFiles,
     _directives,
     _in_thread,
     apply_changes,
+    blocked,
     covers_host_config,
     file_version,
-    settle,
 )
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -98,6 +98,27 @@ def includes(text: str, path: str) -> bool:
     return any(d[0] == "include" and len(d) == 2 and include_matches(d[1], path) for d in _directives(text))
 
 
+def used_by_host(text: str, host: str, paths: Sequence[str]) -> bool:
+    """Whether a site that includes one of these files does so where it serves this host: in a server
+    block of that name, or outside of all server blocks. If that is not clear, the answer is yes."""
+    if not host or not covers_host_config(text, host):
+        return False
+    try:
+        top = parse(text)
+    except ParseError:
+        return True
+
+    def concerns(s: Statement) -> bool:
+        if s.values[0] == "server" and s.body is not None:
+            block = text[s.start:s.end]
+            named = any(c.values[0] == "server_name" for c in s.children)
+            return (not named or covers_host_config(block, host)) and any(includes(block, path) for path in paths)
+        if s.body is not None:
+            return any(map(concerns, s.children))
+        return s.values[0] == "include" and any(includes(text[s.start:s.end], path) for path in paths)
+    return any(map(concerns, top))
+
+
 def usage(files: ProxyHostFiles, name: str, ui_host: str, sites: Sequence[tuple[str, str]] | None = None,
           snippets: Sequence[tuple[str, str]] | None = None) -> Usage:
     root = files.settings.proxy_access_path
@@ -113,7 +134,7 @@ def usage(files: ProxyHostFiles, name: str, ui_host: str, sites: Sequence[tuple[
     for site, text in site_texts(files) if sites is None else sites:
         if any(includes(text, path) for path in paths):
             result.files.append(site)
-            result.by_ui |= bool(ui_host) and covers_host_config(text, ui_host)
+            result.by_ui |= used_by_host(text, ui_host, paths)
     return result
 
 
@@ -139,9 +160,8 @@ async def apply_access_change(files: ProxyHostFiles, reloader, name: str, access
     list. Otherwise it raises LockoutRisk, unless the client `confirmed`: the site may be configured
     where the UI does not see it."""
     async with files.lock:
-        settled, output = await settle(files, reloader)
-        if not settled:
-            return False, output + NOT_SETTLED
+        if reason := await blocked(files, reloader, test_only):
+            return False, reason
         filename = f"{name}.conf"
         if filename == MAP_FILE:
             raise ValueError(f"{name} is a name the UI uses itself")
@@ -172,22 +192,26 @@ async def apply_access_change(files: ProxyHostFiles, reloader, name: str, access
                                   "see that its own site uses this list, but it may be configured somewhere else. "
                                   "Then this would lock you out.")
         text = access_lists.render(access) if access is not None else None
-        change = FileChange(files.access_dir, filename, old, text, mode, loaded=bool(used.files))
+        change = FileChange(files.access_dir, filename, old, text, mode,
+                            need="unused" if access is None else "loaded" if used.files else "any")
         return await apply_changes(files, reloader, name, [change], test_only=test_only)
+
+
+def behind(directory: str, admins: Sequence[tuple[str, str]]) -> list[tuple[AccessList, str]]:
+    """The lists that follow the admin list and do not hold its addresses, each with its text."""
+    return [(access, text) for access, text in access_lists.read_lists(directory)
+            if access.follows_admins and access_lists.with_admins(access, admins) != access]
 
 
 async def follow_admins(files: ProxyHostFiles, reloader, admins: Sequence[tuple[str, str]]) -> dict[str, str]:
     """Bring the lists that follow the admin list up to date; {name: what went wrong}. An empty admin
     list is not taken over, it would deny everyone."""
     failed: dict[str, str] = {}
-    if not admins:
-        return failed
-    for access, text in await _in_thread(access_lists.read_lists, files.access_dir):
-        if not access.follows_admins:
+    for access, text in await _in_thread(behind, files.access_dir, admins):
+        if not admins:
+            failed[access.name] = "The admin list is empty. The list was left as it is, or it would deny everyone."
             continue
         wanted = access_lists.with_admins(access, admins)
-        if wanted == access:
-            continue
         try:
             ok, output = await apply_access_change(files, reloader, access.name, wanted, expected=file_version(text))
         except (OSError, ValueError) as exc:

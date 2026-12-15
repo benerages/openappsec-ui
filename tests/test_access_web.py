@@ -6,7 +6,8 @@ import pytest
 
 from conftest import ChecksPass, csrf_post
 from openappsec_ui.access_lists import parse
-from openappsec_ui.proxy_hosts import file_version, parse_host_file
+from openappsec_ui.access_changes import follow_admins
+from openappsec_ui.proxy_hosts import FileChange, file_version, parse_host_file
 from openappsec_ui.web.routes_access import sync_followers
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
@@ -164,6 +165,80 @@ def test_two_changes_of_the_admin_list_at_once(c, dirs):
 
     asyncio.run(both())
     assert "198.51.100.2" in path.read_text() and c.app.state.follow_failed == {}
+
+
+def test_an_empty_admin_list_is_reported_and_not_taken_over(c, dirs):
+    path = dirs / "snippets" / "lan.conf"
+    assert csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1")).status_code == 303
+    before = path.read_text()
+    assert "Not up to date" not in c.get("/settings").text and "not up to date" not in c.get("/nginx/access").text
+    c.app.state.store.replace_admin_list([("192.0.2.0/24", ""), ("198.51.100.9", "")])  # not followed yet
+    assert "Not up to date" in c.get("/settings").text and "not up to date" in c.get("/nginx/access").text
+    assert asyncio.run(follow_admins(c.app.state.proxy_files, c.app.state.reloader, [])).keys() == {"lan"}
+    assert path.read_text() == before
+
+
+def test_the_ui_host_needs_a_confirmation_for_rules_the_ui_cannot_read(make_client, dirs):
+    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_cert_dir=str(CERTS), proxy_cert_path="/live",
+                    proxy_access="Hidden=/etc/nginx/hidden.conf; Other=/etc/nginx/other.conf")
+    c.app.state.reloader = FakeReloader()
+    path = dirs / "proxy" / "appsec.example.com.conf"
+    h = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8091", "cert": "wild", "access": "hidden"}
+    r = csrf_post(c, "/nginx", h)
+    assert r.status_code == 400 and 'name="confirmed"' in r.text and "cannot read the rules" in r.text
+    assert not path.exists()
+    assert csrf_post(c, "/nginx", {**h, "host": "other.example.com"}).status_code == 303  # not the UI's own
+    assert csrf_post(c, "/nginx", {**h, "confirmed": "1"}).status_code == 303
+
+    def edit(**kw):
+        return csrf_post(c, "/nginx/edit", {**h, "version": file_version(path.read_text()), **kw})
+    assert edit(max_body="5m").status_code == 303  # the same access as before
+    r = edit(access="other")
+    assert r.status_code == 400 and 'name="confirmed"' in r.text
+
+
+def test_the_access_of_the_ui_host_is_checked_when_nothing_can_change_any_more(c, dirs):
+    """A list that is changed while the save waits for its turn counts as it is then."""
+    files, lan = c.app.state.proxy_files, dirs / "snippets" / "lan.conf"
+    (dirs / "conf.d" / "ui.conf").unlink()
+
+    class Meanwhile(FakeReloader):
+        async def reload(self, names=()):
+            lan.write_text("allow 198.51.100.1;\ndeny all;\n")
+            return True, ""
+    c.app.state.reloader = Meanwhile()
+    (dirs / "proxy" / "x.conf").write_text("new")
+    files.begin("x", [FileChange(files.dir, "x.conf", "old", "new")])  # settled first, under the lock
+    r = csrf_post(c, "/nginx", {"host": "appsec.example.com", "upstream": "http://127.0.0.1:1", "cert": "wild",
+                                "access": "file:lan"})
+    assert r.status_code == 400 and "lock you out" in r.text
+    assert not (dirs / "proxy" / "appsec.example.com.conf").exists()
+
+
+def test_a_test_leaves_an_unfinished_change_alone(c, dirs):
+    files, reloader = c.app.state.proxy_files, c.app.state.reloader
+    (dirs / "proxy" / "x.conf").write_text("new")
+    files.begin("x", [FileChange(files.dir, "x.conf", "old", "new")])
+    h = {"host": "a.example.com", "upstream": "http://127.0.0.1:1", "cert": "wild", "access": "public", "test": "1"}
+    site = {"name": "ui.conf", "version": file_version(UI_SITE), "test": "1"}
+    for url, form in (("/nginx", h), ("/nginx/access/edit", data(dirs, "lan", OFFICE, test="1")),
+                      ("/nginx/files/move", site), ("/nginx/files/edit", {**site, "content": UI_SITE + "# x\n"})):
+        r = csrf_post(c, url, form)
+        assert r.status_code == 502 and "nothing can be tested now" in r.text and "Nothing was changed" in r.text
+    assert (dirs / "proxy" / "x.conf").read_text() == "new" and files.unsettled() == "x" and reloader.calls == 0
+
+
+def test_a_lost_record_is_not_hidden_by_a_failed_change(c, dirs):
+    Path(c.app.state.settings.data_dir, "proxy-pending.invalid-1.json").write_text("{}")
+    c.app.state.reloader = FakeReloader(checks=False)
+    r = csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [*OFFICE, ("deny", "192.0.2.4", "")]))
+    assert r.status_code == 502 and "not known whether" in r.text and "runs the previous" not in r.text
+
+
+def test_the_move_page_warns_when_the_order_of_the_files_matters(c, dirs):
+    assert "default_server" in c.get("/nginx/files/move?name=ui.conf").text
+    (dirs / "conf.d" / "default.conf").write_text("server { listen 443 default_server; }\n")
+    assert "default_server" not in c.get("/nginx/files/move?name=ui.conf").text
 
 
 def test_move_a_site_to_the_form(c, dirs):

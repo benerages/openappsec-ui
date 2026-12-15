@@ -9,6 +9,8 @@
 <p>Only these addresses and networks can open this interface. Your address is
 <code>{{ client_ip }}</code>; a change that would remove it is refused.</p>
 {% if followers %}<p class="muted">These nginx access lists follow this list and change with it: {% for f in followers %}<a href="/nginx/access"><code>{{ f }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+{% if behind %}<div class="note warn" role="status">Not up to date yet: {% for f in behind %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. nginx still uses the addresses from before.
+  The UI updates the lists after a change here and tries again every minute; the <a href="/nginx/access">Access lists page</a> says why if it fails.</div>{% endif %}
 
 {% if override %}
 <div class="note warn">ADMIN_ALLOW_OVERRIDE is active. These addresses apply until the variable is removed;

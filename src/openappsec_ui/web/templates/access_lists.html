@@ -29,7 +29,7 @@
   {% for i in items %}
   {% set a = i.access %}
   <tr data-list="{{ a.name }}">
-    <td><code>{{ a.name }}</code>{% if a.follows_admins %} <span class="tag">follows the admin list</span>{% endif %}{% if not i.writable %} <span class="tag">read-only</span>{% endif %}
+    <td><code>{{ a.name }}</code>{% if a.follows_admins %} <span class="tag">follows the admin list</span>{% endif %}{% if a.name in behind %} <span class="tag warn-text">not up to date</span>{% endif %}{% if not i.writable %} <span class="tag">read-only</span>{% endif %}
       {% if a.description %}<div class="muted small-text">{{ a.description }}</div>{% endif %}</td>
     <td>{% if a.entries|length > 6 %}<details><summary>{{ a.entries|length }} addresses</summary>{% endif %}
       {% for e in a.entries %}<div>{% if e.action == 'deny' %}<span class="warn-text">deny</span> {% endif %}<code>{{ e.address }}</code>{% if e.note %} <span class="muted">{{ e.note }}</span>{% endif %}</div>{% else %}<span class="muted">none</span>{% endfor %}

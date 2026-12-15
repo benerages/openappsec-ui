@@ -21,7 +21,7 @@ import secrets
 import ssl
 import stat
 import regex
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from functools import partial
 
@@ -30,6 +30,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from . import access_lists
 from .config import Settings
+from .nginx_version import VERSION_FILE
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ map $http_upgrade $openappsec_ui_connection {{
 }}
 """
 REQUEST_FILE = ".reload-request"
+CHECK_FILE = ".check-request"  # a file of its own: an older watcher must not take a test for a reload
 RESULT_FILE = ".reload-result"
 CANDIDATE_FILE = ".reload-candidate"  # with .1, .2, ...: new contents for the watcher to test
 
@@ -701,7 +703,8 @@ class FileChange:
     old: str | None
     new: str | None
     mode: int = 0o644
-    loaded: bool = True  # refuse the change if nginx would not load this file at all
+    # what the watcher makes sure of: "loaded", nginx does load this file; "unused", it does not; "any"
+    need: str = "loaded"
 
 
 class ProxyHostFiles:
@@ -872,6 +875,13 @@ class ProxyHostFiles:
                 os.unlink(tmp)
             raise
 
+    def unchanged(self, change: FileChange) -> bool:
+        """Whether the file is still what the change is based on."""
+        path = os.path.join(change.dir, change.filename)
+        if change.old is None:
+            return not os.path.lexists(path)
+        return self._read_for_restore(path) == change.old
+
     def put(self, change: FileChange) -> None:
         path = os.path.join(change.dir, change.filename)
         if change.new is not None:
@@ -986,17 +996,17 @@ class Reloader:
     def __init__(self, directory: str, timeout: float = 45.0, interval: float = 0.25) -> None:
         self.dir, self.timeout, self.interval = directory, timeout, interval
 
-    async def _ask(self, lines: Sequence[str]) -> str:
+    async def _ask(self, lines: Sequence[str], file: str = REQUEST_FILE) -> str:
         token = secrets.token_hex(16)
-        request = os.path.join(self.dir, REQUEST_FILE)
+        request = os.path.join(self.dir, file)
         tmp = f"{request}.tmp"
         await _in_thread(_write_text, tmp, "\n".join([token, *lines]) + "\n")
         await _in_thread(os.replace, tmp, request)
         return token
 
-    async def _answer(self, token: str) -> tuple[str, str] | None:
+    async def _answer(self, token: str, file: str = REQUEST_FILE) -> tuple[str, str] | None:
         """(status, output), or None when the watcher does not answer in time."""
-        request, result = os.path.join(self.dir, REQUEST_FILE), os.path.join(self.dir, RESULT_FILE)
+        request, result = os.path.join(self.dir, file), os.path.join(self.dir, RESULT_FILE)
         waited = 0.0
         while waited < self.timeout:
             await asyncio.sleep(self.interval)
@@ -1029,10 +1039,14 @@ class Reloader:
                     names: Sequence[str] = ()) -> tuple[bool | None, str]:
         """Have the watcher test the changes in a copy of nginx's configuration. No file nginx reads
         is touched. Answers like reload()."""
-        lines, candidates = [" ".join(names), "check"], []
+        if not await asyncio.to_thread(os.path.isfile, os.path.join(self.dir, VERSION_FILE)):
+            return None, ("The reload watcher in the nginx container is not running, or it is older than this UI and "
+                          "cannot test a change. Nothing was changed. Update contrib/nginx-reload-watcher.sh there "
+                          "and restart the nginx container.")
+        lines, candidates = [" ".join(names)], []
         try:
             for number, c in enumerate(changes, start=1):
-                lines.append(f"{'remove' if c.new is None else 'write'} {'loaded' if c.loaded else 'any'} "
+                lines.append(f"{'remove' if c.new is None else 'write'} {c.need} "
                              f"{files.nginx_path(c.dir, c.filename)}")
                 if c.new is not None:
                     path = os.path.join(self.dir, f"{CANDIDATE_FILE}.{number}")
@@ -1040,19 +1054,14 @@ class Reloader:
                     with contextlib.suppress(FileNotFoundError):
                         await _in_thread(os.remove, path)  # left over, or not ours
                     await _in_thread(files._write, path, c.new, c.mode)
-            answer = await self._answer(await self._ask(lines))
+            answer = await self._answer(await self._ask(lines, CHECK_FILE), CHECK_FILE)
         finally:
             for path in candidates:
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
         if answer is None:
             return None, self._silent()
-        status, output = answer
-        if status not in ("checked", "refused"):
-            return None, ("The reload watcher in the nginx container is older than this UI and cannot test a change "
-                          "before it is written. Nothing was changed. Update contrib/nginx-reload-watcher.sh there "
-                          "and restart the nginx container.")
-        return status == "checked", output
+        return answer[0] == "checked", answer[1]
 
 
 def _write_text(path: str, text: str) -> None:
@@ -1083,6 +1092,17 @@ async def settle(files: ProxyHostFiles, reloader) -> tuple[bool | None, str]:
 
 NOT_SETTLED = ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that it loaded the files "
                "from before it. No other change is made until it does.")
+NOT_TESTED = ("openappsec-ui: nginx has not confirmed an earlier change yet, so nothing can be tested now. The nginx "
+              "page shows when that is done.")
+
+
+async def blocked(files: ProxyHostFiles, reloader, test_only: bool) -> str | None:
+    """Why no change can be made now, None if nothing is in the way. A test changes nothing, so it
+    does not undo an unfinished change either, it waits for that."""
+    if test_only:
+        return None if await _in_thread(files.unsettled) is None else NOT_TESTED
+    settled, output = await settle(files, reloader)
+    return None if settled else output + NOT_SETTLED
 
 
 def _with_clashes(output: str, names: Sequence[str]) -> str:
@@ -1105,6 +1125,9 @@ async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Se
     ok, output = await reloader.check(files, changes, names)
     if not ok or test_only:
         return bool(ok), _with_clashes(output, names)
+    for change in changes:  # the test took a moment, and others may edit these files too
+        if not await _in_thread(files.unchanged, change):
+            raise ProxyHostChanged(f"{change.filename} was changed by someone else during the test")
     files.applying = True
     try:
         await _in_thread(files.begin, label, changes)
@@ -1135,16 +1158,16 @@ async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Se
 
 
 async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | None, new: bool = False,
-                       expected: str | None = None, test_only: bool = False) -> tuple[bool, str]:
+                       expected: str | None = None, test_only: bool = False,
+                       guard: Callable[[ProxyHost | None], None] | None = None) -> tuple[bool, str]:
     """Write (or with text None remove) a host's file, see apply_changes.
 
     Checked under the lock: an earlier change must be settled; with `new` the host must not exist
     yet; otherwise it must be a file the UI wrote, and with `expected` (see file_version) still the
-    one the request was based on."""
+    one the request was based on. `guard` gets the host as it is now and raises to refuse the change."""
     async with files.lock:
-        settled, output = await settle(files, reloader)
-        if not settled:
-            return False, output + NOT_SETTLED
+        if reason := await blocked(files, reloader, test_only):
+            return False, reason
         old = await _in_thread(files.read_raw, host)
         managed = old is not None and parse_host_file(old, host) is not None
         if new and old is not None:
@@ -1154,6 +1177,8 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
             raise ProxyHostChanged(f"{host} was removed or replaced in the meantime")
         if not new and expected is not None and file_version(old) != expected:
             raise ProxyHostChanged(f"{host} was changed since this page was opened")
+        if guard is not None:
+            await _in_thread(guard, parse_host_file(old, host) if managed else None)
         changes = [FileChange(files.dir, f"{host}.conf", old, text)]
         if text is not None:
             changes = [*files.map_change(), *changes]
@@ -1168,9 +1193,8 @@ async def apply_manual_change(files: ProxyHostFiles, reloader, filename: str,
     """Update or remove an existing hand-written nginx .conf file in PROXY_EXTRA_CONF_DIR, see
     apply_changes."""
     async with files.lock:
-        settled, output = await settle(files, reloader)
-        if not settled:
-            return False, output + NOT_SETTLED
+        if reason := await blocked(files, reloader, test_only):
+            return False, reason
         path = files.manual_path(filename)
         old = await _in_thread(files._read_regular, path)
         if old is None:

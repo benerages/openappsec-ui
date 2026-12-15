@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from openappsec_ui.db import Store
-from openappsec_ui.nginx_version import MAX_PAGE, STATE, VERSION_FILE, UpdateCheck, releases, running, updates
+from openappsec_ui.nginx_version import DOWNLOAD_PAGE, MAX_PAGE, STATE, VERSION_FILE, UpdateCheck, releases, running, updates
 
 PAGE = """<h4>Mainline version</h4><a href="/download/nginx-1.31.11.tar.gz">nginx-1.31.11</a>
 <a href="/download/nginx-1.31.11.tar.gz.asc">pgp</a> <a href="/download/nginx-1.31.11.zip">zip</a>
@@ -46,7 +46,7 @@ def test_a_link_is_not_read(tmp_path):
 
 @pytest.fixture
 def site(make_client, tmp_path):
-    """The app with the nginx tab; .answer is what nginx.org says."""
+    """The app with the nginx tab; .answer is what the download page says."""
     class Site:
         answer = httpx.Response(200, text=PAGE)
         requests = []
@@ -84,7 +84,7 @@ def test_the_page_says_that_a_newer_version_is_out(site):
     assert "1.31.11" not in html and "CHANGES-1.30" in html
     assert not site.check.due(site.store)
     request = site.requests[0]
-    assert str(request.url) == "https://nginx.org/en/download.html"
+    assert str(request.url) == DOWNLOAD_PAGE
     assert request.headers["user-agent"] == "openappsec-ui"  # nothing about this installation
     (site.dir / VERSION_FILE).write_text("nginx/1.30.10\n")  # the new container has started
     html = site.page()
@@ -96,7 +96,7 @@ def test_the_page_says_that_a_newer_version_is_out(site):
 def test_without_an_answer_the_page_works_and_the_last_one_stays(site, answer):
     good, site.answer = site.answer, answer
     site.fetch()
-    assert "could not reach nginx.org" in site.page()
+    assert "could not reach" in site.page()
     assert not site.check.due(site.store)  # not again at once
     site.answer = good
     site.fetch()
