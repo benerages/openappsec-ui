@@ -7,7 +7,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
@@ -137,6 +137,20 @@ def _split_form_lines(text: str) -> list[str]:
     return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
+async def _cond_texts(request: Request) -> dict[str, str | None]:
+    """Read raw cond_* fields before FastAPI converts empty Form(None) strings into None."""
+    form = await request.form()
+    result: dict[str, str | None] = {}
+    for key in EDIT_KEYS:
+        name = f"cond_{key}"
+        if name in form:
+            value = form.get(name)
+            result[key] = value if isinstance(value, str) else ""
+        else:
+            result[key] = None
+    return result
+
+
 def _suggestions(request: Request, event: Event) -> list[ConditionSuggestion]:
     store = request.app.state.store
     paths = store.similar_paths(event.host, event.http_host, event.matched_parameter, event.incident_type)
@@ -215,14 +229,10 @@ def new_exception(request: Request, event: int, back: str = "", n: int = 0) -> R
 @router.post("/exceptions/preview")
 def preview(request: Request, event: int = Form(...), fields: list[str] = Form(default=[]),
             action: str = Form("accept"), comment: str = Form(""),
-            cond_hostName: str | None = Form(None), cond_url: str | None = Form(None),  # noqa: N803
-            cond_paramName: str | None = Form(None), cond_paramValue: str | None = Form(None),  # noqa: N803
-            cond_sourceIp: str | None = Form(None),  # noqa: N803
+            texts: dict[str, str | None] = Depends(_cond_texts),
             csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     ev = _event(request, event)
-    texts = {"hostName": cond_hostName, "url": cond_url, "paramName": cond_paramName,
-             "paramValue": cond_paramValue, "sourceIp": cond_sourceIp}
     try:
         exc = _build(request, ev, fields, action, comment, texts=texts)
         diff = policy_file(request).preview_exception(exc.hosts[0], exc)
@@ -246,14 +256,10 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
 def create(request: Request, event: int = Form(...), fields: list[str] = Form(default=[]),
            action: str = Form("accept"), comment: str = Form(""), sha256: str = Form(""),
            back: str = Form(""), n: int = Form(0), auto: str = Form(""),
-           cond_hostName: str | None = Form(None), cond_url: str | None = Form(None),  # noqa: N803
-           cond_paramName: str | None = Form(None), cond_paramValue: str | None = Form(None),  # noqa: N803
-           cond_sourceIp: str | None = Form(None),  # noqa: N803
+           texts: dict[str, str | None] = Depends(_cond_texts),
            csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     ev = _event(request, event)
-    texts = {"hostName": cond_hostName, "url": cond_url, "paramName": cond_paramName,
-             "paramValue": cond_paramValue, "sourceIp": cond_sourceIp}
     kept = {"fields": fields, "action": action, "comment": comment, "back": back, "n": n,
             "auto_action": auto == "1", "texts": texts}
     if not fields:
@@ -329,13 +335,13 @@ def _existing(request: Request, name: str) -> tuple[PolicyException, str]:
 
 
 def _entered(values: dict[str, str]) -> dict[str, list[str]]:
-    return {key: values.get(key, "").splitlines() for key in EDIT_KEYS}
+    return {key: _split_form_lines(values.get(key, "")) for key in EDIT_KEYS}
 
 
 def _multiline(exc: PolicyException) -> list[str]:
     """Condition keys with a value that one line per value in the form cannot keep as it is."""
     return [key for key, values in exc.conditions.items()
-            if any(v and v.splitlines() != [v] for v in values)]
+            if any(v and _split_form_lines(v) != [v] for v in values)]
 
 
 def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: str | None = None,

@@ -1019,6 +1019,27 @@ def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, 
     assert "URL is checked but has no value" in r2.text
     assert policy.read_text() == before
 
+    # Explicitly cleared textarea sends "" (empty string, not whitespace); must not restore default
+    r3 = csrf_post(client, "/exceptions", {
+        "event": eid,
+        "fields": ["url"],
+        "cond_url": "",
+        "action": "accept",
+        "sha256": sha(policy),
+    })
+    assert r3.status_code == 400
+    assert "URL is checked but has no value" in r3.text
+    assert policy.read_text() == before
+
+    p3 = csrf_post(client, "/exceptions/preview", {
+        "event": eid,
+        "fields": ["url"],
+        "cond_url": "",
+        "action": "accept",
+    })
+    assert p3.status_code == 200
+    assert "URL is checked but has no value" in p3.text
+
 
 def test_preview_uses_edited_regex_and_warns_when_event_not_matched(client, policy):
     eid = add_event(client, path="/org/repo/_edit/main/compose.yaml", matched_parameter="content")
