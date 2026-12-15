@@ -33,6 +33,11 @@ class AccessList:
     description: str = ""
     follows_admins: bool = False
 
+    @property
+    def everyone_else(self) -> str:
+        """What happens to addresses no entry names. Entries behind an "all" never count."""
+        return next((e.action for e in self.entries if e.address == "all"), self.default)
+
 
 def parse(name: str, text: str) -> AccessList | None:
     """None for a file with anything else in it: it must not be edited as an access list. A comment
@@ -84,13 +89,14 @@ def _one_line(text: str) -> str:
 def _address(text: str) -> str:
     """As entered if nginx takes it as it is, else in the form nginx expects."""
     value = text.strip().lower()
-    if value in ("all", "unix:"):
+    if value == "unix:":
         return value
     net = ipaddress.ip_network(value, strict=False)
     if "%" in value:  # a zone means nothing to nginx
         raise ValueError(value)
-    if "/" in value and str(ipaddress.ip_interface(value).ip) != str(net.network_address):
-        return str(net)  # nginx warns about addresses with host bits
+    address, _slash, length = value.partition("/")
+    if length and (length != str(net.prefixlen) or ipaddress.ip_address(address) != net.network_address):
+        return str(net)  # nginx takes no netmask, and warns about addresses with host bits
     return value
 
 
@@ -104,6 +110,10 @@ def from_rows(name: str, rows: Sequence[tuple[str, str, str]], default: str, des
             continue
         if action not in ("allow", "deny"):
             errors.append(f"Row {number}: choose allow or deny.")
+        if address.lower() == "all":
+            errors.append(f"Row {number}: use “Everyone else” below the rows instead of “all”.")
+            entries.append(Entry(action, address, note))
+            continue
         try:
             address = _address(address)
         except ValueError:
@@ -119,7 +129,8 @@ def from_rows(name: str, rows: Sequence[tuple[str, str, str]], default: str, des
         errors.append(f"At most {MAX_ENTRIES} entries.")
     if default not in ("allow", "deny"):
         errors.append("Everyone else: choose allowed or denied.")
-    description = "\n".join(filter(None, map(_one_line, description.replace("\r", "\n").split("\n"))))
+    lines = map(_one_line, description.replace("\r", "\n").split("\n"))
+    description = "\n".join(line for line in lines if line and f"# {line}" != FOLLOWS_ADMINS)
     if len(description) > MAX_DESCRIPTION:
         errors.append(f"The description has more than {MAX_DESCRIPTION} characters.")
     return AccessList(name, entries, default, description, follows_admins), errors

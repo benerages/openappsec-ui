@@ -153,6 +153,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.proxy_files = ProxyHostFiles(settings) if settings.proxy_conf_dir else None
     app.state.reloader = Reloader(settings.proxy_conf_dir) if settings.proxy_conf_dir else None
     app.state.nginx_updates = UpdateCheck(settings)
+    app.state.follow_lock = asyncio.Lock()
     app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)

@@ -45,15 +45,16 @@ async def sync_followers(app: FastAPI) -> None:
     files = app.state.proxy_files
     if files is None or not files.access_dir:
         return
-    try:
-        failed = await follow_admins(files, app.state.reloader, await in_thread(admin_entries, app))
-    except Exception:  # noqa: BLE001 - a background job; it is tried again
-        log.exception("updating the access lists that follow the admin list failed")
-        return
-    if failed != app.state.follow_failed:
-        for name, output in failed.items():
-            log.warning("the access list %s could not follow the admin list: %s", name, output)
-    app.state.follow_failed = failed
+    async with app.state.follow_lock:  # one after the other, so the last one sees the newest admin list
+        try:
+            failed = await follow_admins(files, app.state.reloader, await in_thread(admin_entries, app))
+        except Exception:  # noqa: BLE001 - a background job; it is tried again
+            log.exception("updating the access lists that follow the admin list failed")
+            return
+        if failed != app.state.follow_failed:
+            for name, output in failed.items():
+                log.warning("the access list %s could not follow the admin list: %s", name, output)
+        app.state.follow_failed = failed
 
 
 def _ready(request: Request) -> bool:

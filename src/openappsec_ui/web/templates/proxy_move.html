@@ -16,7 +16,7 @@
   <dt>Host name</dt><dd><code>{{ h.host }}</code></dd>
   <dt>Upstream</dt><dd><code>{{ h.upstream }}</code></dd>
   <dt>Certificate</dt><dd>{{ h.cert }}</dd>
-  <dt>Access</dt><dd>{{ access_label }}{% if h.access == 'public' %} <span class="muted">(no access list in <code>location /</code>)</span>{% endif %}</dd>
+  <dt>Access</dt><dd>{{ access_label }}{% if h.access == 'public' %} <span class="muted">(no access list the UI knows in <code>location /</code>)</span>{% endif %}</dd>
   <dt>Maximum request body</dt><dd>{{ h.max_body or 'not set' }}</dd>
 </dl>
 <div class="compare">

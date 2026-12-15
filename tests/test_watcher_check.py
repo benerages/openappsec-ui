@@ -188,3 +188,58 @@ def test_the_watcher_says_which_nginx_runs(nginx):
     nginx.check(FileChange(str(nginx.own), "new.conf", None, "server { new; }\n"))
     assert (nginx.own / ".nginx-version").read_text() == "nginx/1.30.9\n"
     assert not (nginx.own / ".nginx-version.tmp").exists()
+
+
+@pytest.mark.parametrize("ups", range(1, 12))
+def test_an_include_never_leads_out_of_the_copy(nginx, tmp_path, ups):
+    outside = tmp_path / "outside.conf"
+    outside.write_text("keep this;\n")
+    before = sorted(tmp_path.rglob("*"))
+    for path in ("../" * ups + str(outside).lstrip("/"), f"{nginx.etc}/" + "../" * ups + "etc/nginx.conf",
+                 f"'{nginx.etc}/..'", "snippets/../../outside.conf"):
+        ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, f"include {path};\n"))
+        assert ok is False and "cannot be tested safely" in output and "own/n.conf includes" in output
+    assert outside.read_text() == "keep this;\n" and (nginx.etc / "nginx.conf").read_text()
+    assert [p for p in sorted(tmp_path.rglob("*")) if p not in before and p.parent != nginx.own] == []
+
+
+@pytest.mark.parametrize("path", ["'a\"b'", "'a\\b'", "'a\n/etc/passwd'"])
+def test_an_include_that_cannot_be_written_back_is_refused(nginx, path):
+    ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, f"include {path};\n"))
+    assert ok is False and "cannot be tested safely" in output
+
+
+def test_the_last_file_of_a_directory_is_gone_in_the_copy(nginx):
+    (nginx.snippets / "unused.conf").unlink()
+    ok, output = nginx.check(FileChange(str(nginx.conf_d), "a.conf", "x", None),
+                             FileChange(str(nginx.own), "a.example.com.conf", None, "server { moved; }\n"))
+    assert ok is True and "moved" in output and "-> ./conf.d" not in output
+    (nginx.own / "b.conf").write_text("include snippets/lan.conf;\n")
+    (nginx.conf_d / "a.conf").unlink()
+    ok, output = nginx.check(FileChange(str(nginx.snippets), "lan.conf", "x", None))
+    assert "-> ./snippets" not in output and "lan.conf\nallow" not in output
+
+
+@pytest.mark.parametrize("include", ["./snippets/lan.conf", "{etc}/snippets//lan.conf", "{etc}/././snippets/./lan.conf",
+                                     "{etc}/*/lan.conf", "{etc}/snippet?/l*.conf"])
+def test_a_changed_file_is_found_however_it_is_included(nginx, include):
+    (nginx.conf_d / "a.conf").write_text(f"include {include.format(etc=nginx.etc)};\n")
+    ok, output = nginx.check(FileChange(str(nginx.snippets), "lan.conf", "x", "BROKEN\n"))
+    assert ok is False and "== ./snippets/lan.conf\nBROKEN" in output
+
+
+def test_a_new_file_below_a_pattern_for_directories(nginx):
+    (nginx.etc / "nginx.conf").write_text(f"include {nginx.etc}/o*/*.conf;\n")
+    ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, "new;\n"))
+    assert ok is True and "== ./own/n.conf" in output
+    (nginx.etc / "nginx.conf").write_text(f"include {nginx.etc}/*.conf;\n")  # * does not match a slash
+    assert "does not load" in nginx.check(FileChange(str(nginx.own), "n.conf", None, "new;\n"))[1]
+
+
+def test_what_is_not_a_file_is_refused(nginx):
+    os.symlink("/nowhere", nginx.conf_d / "dangling.conf")
+    ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, "x;\n"))
+    assert ok is False and "dangling.conf is included, but it is not a file" in output
+    (nginx.conf_d / "dangling.conf").unlink()
+    ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, "include snippets;\n"))
+    assert ok is False and "snippets is included, but it is not a file" in output

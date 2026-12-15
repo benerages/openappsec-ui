@@ -24,13 +24,14 @@
 #
 # Whoever can write to the directory can configure nginx (it includes the files there) and can
 # answer in this script's place, so only the UI should have write access. What the checks here do:
-# this script, often run as root, never writes outside the directory, because it neither reads nor
-# writes through links, and only characters of host names are taken from the request.
+# this script, often run as root, writes only to the directory and to a private temporary one for the
+# copy. It neither reads nor writes through links in the directory, takes only characters of host
+# names and plain paths from the request, and refuses an include that could lead out of the copy.
 #
 # Usage: nginx-reload-watcher.sh /etc/nginx/openappsec-ui
 set -uf  # -f: a name like *.example.com is not a file pattern
 dir=${1:?usage: nginx-reload-watcher.sh <proxy host directory>}
-dir=${dir%/}
+dir=$(printf '%s\n' "$dir" | sed -e 's|//*|/|g' -e 's|\(.\)/$|\1|')
 interval=${WATCH_INTERVAL:-1}
 request="$dir/.reload-request"
 taken="$dir/.reload-request.taken"
@@ -142,6 +143,9 @@ read_own() {
 
 # Copies one configuration file; its includes point into the copy ("root") and are listed in "list".
 # Splits the file as nginx does, so that "include" in a comment or a quoted text is left alone.
+# Paths are listed in one form, without // and /./. One with .. could lead out of the copy, and one
+# with a quote, backslash or control character could not be written back safely: status 3, and the
+# path is all that is listed.
 copy_program='
 function flush(   path) {
     if (word == "") return
@@ -149,6 +153,13 @@ function flush(   path) {
         path = word
         if (path ~ /^["\047]/) path = substr(path, 2, length(path) - 2)
         if (path !~ /^\//) path = prefix "/" path
+        if (path ~ /(^|\/)\.\.(\/|$)/ || path ~ /["\\]/ || path ~ /[[:cntrl:]]/) {
+            gsub(/[[:cntrl:]]/, "?", path)
+            print path > (list ".refused")
+            exit 3
+        }
+        gsub(/\/+/, "/", path)
+        while (sub(/\/\.\//, "/", path)) ;
         print path >> list
         word = "\"" root path "\""
         including = 0
@@ -180,6 +191,8 @@ function flush(   path) {
 }
 END { printf "%s", word }'
 
+plain_path() { sed -e 's|//*|/|g' -e ':again' -e 's|/\./|/|' -e 't again'; }
+
 # candidate <path>: prints "<number> <write|remove>" if the request changes this file
 candidate() {
     printf '%s\n' "$changes" | awk -v path="$1" '$3 == path { print NR, $1; exit }'
@@ -187,18 +200,26 @@ candidate() {
 
 add_to_queue() { queue="$queue${queue:+$nl}$1"; }
 
+# matches <path> <pattern>: as a file pattern, where * does not match a slash
+matches() {
+    [ "$(printf '%s' "$1" | tr -cd /)" = "$(printf '%s' "$2" | tr -cd /)" ] || return 1
+    # shellcheck disable=SC2254 # a pattern on purpose
+    case $1 in $2) return 0 ;; esac
+    return 1
+}
+
 # queue_includes: adds the files the patterns in $work/list stand for, changed ones included
 queue_includes() {
     while IFS= read -r pattern; do
         set +f
         IFS=$nl
-        for file in $pattern; do [ -e "$file" ] && add_to_queue "$file"; done
+        for file in $pattern; do
+            if [ -e "$file" ] || [ -L "$file" ]; then add_to_queue "$file"; fi
+        done
         unset IFS
         set -f
         while read -r action _ path; do
-            [ "$action" = write ] && [ "${path%/*}" = "${pattern%/*}" ] || continue
-            # shellcheck disable=SC2254 # a pattern on purpose
-            case ${path##*/} in ${pattern##*/}) add_to_queue "$path" ;; esac
+            [ "$action" = write ] && matches "$path" "$pattern" && add_to_queue "$path"
         done <<CHANGES
 $changes
 CHANGES
@@ -217,13 +238,24 @@ copy_configuration() {
         source=$file
         # shellcheck disable=SC2046 # two words without special characters
         set -- $(candidate "$file")
+        # also for a removed file: without its directory in the copy, the real one would be linked
+        # there, with the file still in it
+        mkdir -p "$root${file%/*}" && : > "$work/list" || return 1
         case ${2:-} in
             remove) continue ;;
             write) source=$work/$1 ;;
         esac
-        mkdir -p "$root${file%/*}" && : > "$work/list" || return 1
-        awk -v root="$root" -v prefix="$prefix" -v list="$work/list" "$copy_program" "$source" > "$root$file" ||
-            { echo "nginx-reload-watcher: $file could not be copied for the test"; return 1; }
+        if [ ! -f "$source" ] && [ "$source" != /dev/null ]; then
+            echo "nginx-reload-watcher: $file is included, but it is not a file"
+            return 1
+        fi
+        awk -v root="$root" -v prefix="$prefix" -v list="$work/list" "$copy_program" "$source" > "$root$file"
+        case $? in
+            0) ;;
+            3) echo "nginx-reload-watcher: $file includes $(cat "$work/list.refused"). A path with .., a quote or a backslash cannot be tested safely; write the full path."
+                return 1 ;;
+            *) echo "nginx-reload-watcher: $file could not be copied for the test"; return 1 ;;
+        esac
         queue_includes
     done
     # relative paths start at the directory of nginx.conf, so everything else there is linked
@@ -244,6 +276,10 @@ copy_configuration() {
 check_changes() {
     root=$work/root
     conf=${WATCH_NGINX_CONF:-$(nginx -V 2>&1 | tr ' ' '\n' | sed -n 's/^--conf-path=//p')}
+    conf=$(printf '%s\n' "$conf" | plain_path)
+    case "$conf/" in
+        */../* | [!/]*) echo "nginx-reload-watcher: the path of nginx.conf ($conf) cannot be used for the test"; return 1 ;;
+    esac
     prefix=${conf%/*}
     number=0
     while read -r action need path extra; do

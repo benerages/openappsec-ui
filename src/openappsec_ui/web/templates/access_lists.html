@@ -34,7 +34,7 @@
     <td>{% if a.entries|length > 6 %}<details><summary>{{ a.entries|length }} addresses</summary>{% endif %}
       {% for e in a.entries %}<div>{% if e.action == 'deny' %}<span class="warn-text">deny</span> {% endif %}<code>{{ e.address }}</code>{% if e.note %} <span class="muted">{{ e.note }}</span>{% endif %}</div>{% else %}<span class="muted">none</span>{% endfor %}
       {% if a.entries|length > 6 %}</details>{% endif %}</td>
-    <td>{{ 'denied' if a.default == 'deny' else 'allowed' }}</td>
+    <td>{{ 'denied' if a.everyone_else == 'deny' else 'allowed' }}</td>
     <td>{% for f in i.usage.files %}<div><code>{{ f }}</code></div>{% else %}<span class="muted">not used</span>{% endfor %}</td>
     <td class="actions">
       {% if i.writable %}

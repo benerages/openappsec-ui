@@ -12,9 +12,8 @@ import stat
 import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from fnmatch import fnmatchcase
 
-from .access_lists import read_file
+from .access_changes import include_matches, snippet_files
 from .config import Settings
 from .proxy_hosts import (
     _TOKEN,
@@ -122,10 +121,27 @@ def _one(statements: Sequence[Statement], keyword: str, where: str) -> Statement
     return found[0]
 
 
+def _restricting(settings: Settings) -> set[str]:
+    """The files in PROXY_ACCESS_DIR, as nginx sees them, with access rules in them or in a file there
+    that they include."""
+    files = ProxyHostFiles(settings)
+    texts = {f"{settings.proxy_access_path}/{name}": _directives(text)
+             for name, text in snippet_files(files)} if files.access_dir else {}
+    found = {path for path, ds in texts.items() if any(d[0] in ("allow", "deny", "satisfy") for d in ds)}
+    while True:
+        more = {path for path, ds in texts.items() if path not in found and any(
+            d[0] == "include" and len(d) == 2 and any(include_matches(d[1], f) for f in found) for d in ds)}
+        if not more:
+            return found
+        found |= more
+
+
 def _access(location: Statement, server: Statement, accesses: Sequence[Access],
             settings: Settings) -> tuple[str, list[Statement]]:
     """The access choice of location /, and the statement it stands for."""
     paths = {a.lines[len("include "):-1]: a.key for a in accesses if a.lines.startswith("include ")}
+
+    restricting = [*paths, *_restricting(settings)]
 
     def rules(s: Statement) -> bool:
         """Whether a statement holds access rules the form would not show."""
@@ -133,14 +149,7 @@ def _access(location: Statement, server: Statement, accesses: Sequence[Access],
             return True
         if s.values[0] != "include" or len(s.values) != 2:
             return False
-        pattern = s.values[1] if s.values[1].startswith("/") else f"*/{s.values[1]}"
-        if any(fnmatchcase(path, pattern) for path in paths):
-            return True
-        directory, name = os.path.split(s.values[1])
-        if not settings.proxy_access_dir or directory != settings.proxy_access_path:
-            return False
-        text = read_file(os.path.join(settings.proxy_access_dir, name))
-        return text is not None and any(d[0] in ("allow", "deny", "satisfy") for d in _directives(text))
+        return any(include_matches(s.values[1], path) for path in restricting)
 
     if any(rules(s) for s in server.children if s.body is None):
         raise NotAdoptable("it has access rules outside of location /, which the form would not show")

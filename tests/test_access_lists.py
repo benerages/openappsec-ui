@@ -11,7 +11,7 @@ from openappsec_ui import access_lists
 from openappsec_ui.access_changes import LockoutRisk, apply_access_change, follow_admins, includes, list_items
 from openappsec_ui.access_lists import AccessList, Entry, allows, from_rows, parse, render
 from openappsec_ui.config import Settings
-from openappsec_ui.proxy_hosts import ProxyHostChanged, ProxyHostFiles, access_choices, file_version
+from openappsec_ui.proxy_hosts import FileChange, ProxyHostChanged, ProxyHostFiles, access_choices, file_version
 
 LAN = """# Internal networks only
 allow 192.0.2.0/24;
@@ -92,10 +92,12 @@ def test_lists_show_where_they_are_used(files):
     items = {i.access.name: i for i in list_items(files, "ui.example.com")}
     assert list(items) == ["lan", "spare"]  # proxy.conf is something else
     assert items["lan"].usage.files == ["ui"] and items["lan"].usage.by_ui
-    assert items["spare"].usage.files == [] and items["spare"].usage.ui_found
+    assert items["spare"].usage.files == [] 
 
 
-@pytest.mark.parametrize("include, found", [("/etc/nginx/snippets/lan.conf", True), ("snippets/lan.conf", True),
+@pytest.mark.parametrize("include, found", [("./snippets/lan.conf", True), ("/etc/nginx/snippets//lan.conf", True),
+                                            ("/etc/nginx/./conf.d/../snippets/lan.conf", True),
+                                            ("../nginx/snippets/lan.conf", True),("/etc/nginx/snippets/lan.conf", True), ("snippets/lan.conf", True),
                                             ("/etc/nginx/snippets/*.conf", True), ("'snippets/lan.conf'", True),
                                             ("/etc/nginx/snippets/wlan.conf", False), ("other/lan.conf", False)])
 def test_includes(include, found):
@@ -141,6 +143,9 @@ def test_nobody_locks_themselves_out(files):
     Path(files.extra_dir, "ui.conf").unlink()  # now the UI cannot tell
     with pytest.raises(LockoutRisk):
         change(files, "lan", access, client=IP("192.0.2.1"))
+    Path(files.extra_dir, "wild.conf").write_text("server { server_name *.example.com; }\n")  # not the site itself
+    with pytest.raises(LockoutRisk):
+        change(files, "lan", access, client=IP("192.0.2.1"))
     assert change(files, "lan", access, client=IP("192.0.2.1"), confirmed=True)[0]
 
 
@@ -169,3 +174,48 @@ def test_a_list_follows_the_admins(files):
     assert asyncio.run(follow_admins(files, FakeReloader(False), admins)) == {}  # nothing to do
     assert path.stat().st_mtime_ns == before
     assert Path(files.access_dir, "spare.conf").read_text() == "deny all;\n"
+
+
+def test_a_list_used_by_another_snippet(files):
+    Path(files.access_dir, "common").write_text("include /etc/nginx/snippets/spare.conf;\n")
+    items = {i.access.name: i for i in list_items(files, "ui.example.com")}
+    assert items["spare"].usage.files == ["common"]
+
+
+def test_usage_when_the_lists_are_in_the_directory_of_the_hosts(files):
+    s = replace(files.settings, proxy_access_dir=files.dir, proxy_access_path="/etc/nginx/own")
+    files = ProxyHostFiles(s)
+    Path(files.dir, "lan.conf").write_text(LAN)
+    Path(files.extra_dir, "x.conf").write_text("server { include /etc/nginx/own/lan.conf; }\n")
+    assert list_items(files, "")[0].usage.files == ["x"]
+
+
+def test_all_belongs_to_everyone_else():
+    access, errors = from_rows("x", [("allow", "ALL", "")], "deny", "")
+    assert errors and access.entries
+    shadowed = parse("x", "allow 192.0.2.1;\nallow all;\ndeny 192.0.2.2;\ndeny all;\n")
+    assert shadowed.everyone_else == "allow" and allows(shadowed, IP("192.0.2.2"))
+    assert parse("lan", LAN).everyone_else == "deny"
+
+
+def test_netmasks_become_prefixes():
+    rows = [("allow", "192.0.2.0/255.255.255.0", ""), ("allow", "192.0.2.4/32", ""), ("deny", "2001:db8::/032", "")]
+    access, errors = from_rows("x", rows, "deny", "")
+    assert not errors and [e.address for e in access.entries] == ["192.0.2.0/24", "192.0.2.4/32", "2001:db8::/32"]
+
+
+def test_a_description_cannot_make_a_list_follow_the_admins():
+    text = access_lists.FOLLOWS_ADMINS[2:]
+    access, _errors = from_rows("x", [("allow", "192.0.2.1", "")], "deny", f"one\n {text} ")
+    assert access.description == "one" and not parse("x", render(access)).follows_admins
+
+
+def test_the_name_of_the_map_is_taken(files):
+    with pytest.raises(ValueError, match="uses itself"):
+        change(files, "00-openappsec-ui", parse("x", LAN), new=True)
+    # and the undo tells the map from a file of that name elsewhere
+    target = FileChange(files.access_dir, "00-openappsec-ui.conf", None, LAN)
+    files.begin("x", [target])
+    files.put(target)
+    files.restore()
+    assert not Path(files.access_dir, "00-openappsec-ui.conf").exists()

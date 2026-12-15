@@ -961,16 +961,19 @@ class ProxyHostFiles:
                 log.warning("%s was changed by someone else during an unfinished change; left as it is", path)
             elif old is not None:
                 self._write(path, old, mode=item["mode"] if isinstance(item["mode"], int) else 0o644)
-            elif item["filename"] != MAP_FILE:
+            elif not self._is_map(item):
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
         # the map goes last, and only if no host that is left needs it
         for path, item in items:
-            if item["filename"] == MAP_FILE and item["old"] is None and _read_text(path) == MAP_TEXT \
+            if self._is_map(item) and item["old"] is None and _read_text(path) == MAP_TEXT \
                     and not self._map_used():
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
         return record["host"]
+
+    def _is_map(self, item: dict) -> bool:
+        return item["filename"] == MAP_FILE and item["dir"] == self.dir
 
     def _map_used(self) -> bool:
         return any(MAP_VARIABLE in _read_text(os.path.join(self.dir, name)) for name in os.listdir(self.dir)

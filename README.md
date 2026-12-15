@@ -209,7 +209,7 @@ The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in t
 
 "Test only" in the forms runs the first step and stops. The test finds what `nginx -t` finds: wrong directives and addresses, missing files and certificates, upstream names that do not resolve. It cannot know whether an upstream answers or whether a rule does what you meant. Warnings from nginx are shown after saving. An edit or removal based on an outdated page is refused. Connections that are already open, such as websockets, stay with the old worker processes until they are closed, as after every nginx reload; `worker_shutdown_timeout` limits how long.
 
-The copy is made in `/tmp` of the nginx container and removed after the test. If that is not writable there, set `WATCH_TMP` in its environment to a directory that is. The copy holds your configuration files for that moment, readable for root only; certificates and keys are linked, not copied.
+An include with `..` in its path cannot be tested safely, so every change is refused while your configuration has one; write the full path instead. The copy is made in `/tmp` of the nginx container and removed after the test. If that is not writable there, set `WATCH_TMP` in its environment to a directory that is. The copy holds your configuration files for that moment, readable for root only; certificates and keys are linked, not copied.
 
 A configuration can pass the test and still fail to load, for example because another process holds a port; nginx then keeps running the old one and writes the reason to its error log. The watcher waits 15 seconds for the new worker processes (`WATCH_RELOAD_TIMEOUT` in its environment; keep it well below the 45 seconds of the UI) and otherwise reports the change as not loaded, so it is undone. It looks for them in `/proc`, so it has to run in the nginx container.
 
@@ -261,7 +261,7 @@ server {
        command: ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/openappsec-ui & exec nginx -g 'daemon off;'"]
    ```
 
-   If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher neither reads nor writes through links in the directory, so it cannot be used to overwrite files elsewhere in the container.
+   If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher neither reads nor writes through links in the directory, so it cannot be used to overwrite files elsewhere in the container; apart from the directory it writes only the temporary copy for the test.
 
    ```nginx
    http {
@@ -316,7 +316,7 @@ Existing files are edited as text, with their comments. Notes:
 - Symlinks in `PROXY_EXTRA_CONF_DIR` (such as a `sites-enabled` layout) are listed as read-only (`symlink`) and never read or overwritten.
 - Files serving the UI's own host or defining `default_server` cannot be removed from the UI, and edits that remove the UI's host are refused.
 
-**Moving a site to the form:** "Move to form" shows the existing file and the new one side by side. The new file has exactly the same directives in the same blocks. The form then holds the host name, upstream, certificate, access list and body limit; everything else (listeners, headers, log files, further locations) stays as it was written, in the fields for custom directives, and `PROXY_TEMPLATE` is not used for such a host. The UI moves one site at a time, and only when you confirm it. It refuses, and says why, if the form cannot hold a file: more than one server block or host name, a default server, a certificate outside `PROXY_CERT_PATH`, or access rules that are not one of the access lists.
+**Moving a site to the form:** "Move to form" shows the existing file and the new one side by side. The new file has exactly the same directives in the same blocks. The form then holds the host name, upstream, certificate, access list and body limit; everything else (listeners, headers, log files, further locations, includes the UI does not know) stays as it was written, in the fields for custom directives, and `PROXY_TEMPLATE` is not used for such a host. The UI moves one site at a time, and only when you confirm it. It refuses, and says why, if the form cannot hold a file: more than one server block or host name, a default server, a certificate outside `PROXY_CERT_PATH`, or access rules that are not one of the access lists.
 
 **Access lists:** these are files that hold nothing but `allow` and `deny` lines, for a site to `include` in `location /`. To see and edit them, mount their directory into the UI as well:
 
@@ -335,7 +335,7 @@ Existing files are edited as text, with their comments. Notes:
 - The page shows each list with its addresses, notes and the sites that use it. A change counts for all of these sites. A list that is used cannot be removed. Other files in the directory are not listed and not changed.
 - Saving writes the file anew: the comments above the first rule become its description, a comment beside or above a rule becomes its note.
 - Every list can be picked under Access in the form, besides those from `PROXY_ACCESS`.
-- A change that would deny your own address the UI is refused if the UI can see that its own site uses the list. If it cannot tell, it asks first.
+- A change that would deny your own address is refused if the site of the UI uses the list. If the UI does not see that, because its site is configured somewhere else, it asks before it saves a list that stops allowing you.
 - A list can follow the admin list on the Settings page: it then allows the same addresses, denies everyone else, and changes with it. If nginx does not take such a change over, the page says so and the UI tries again every minute.
 
 Whoever can sign in to the UI can change these files, and with them who reaches your sites.

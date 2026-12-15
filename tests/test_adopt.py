@@ -52,6 +52,7 @@ def files(tmp_path):
         (tmp_path / name).mkdir()
     (tmp_path / "snippets" / "lan.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")
     (tmp_path / "snippets" / "mixed.conf").write_text("add_header X 1;\ndeny all;\n")
+    (tmp_path / "snippets" / "outer").write_text("gzip off;\ninclude snippets/mixed.conf;\n")
     (tmp_path / "snippets" / "proxy.conf").write_text("proxy_http_version 1.1;\n")
     (tmp_path / "conf.d" / "git.conf").write_text(SITE)
     return ProxyHostFiles(Settings(
@@ -92,6 +93,9 @@ def test_a_changed_field_changes_only_its_directive(files):
     ("include /etc/nginx/snippets/lan.conf;", "allow 192.0.2.1; deny all;", "access"),
     ("include /etc/nginx/snippets/lan.conf;", "include snippets/lan.conf;", "access"),
     ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/snippets/mixed.conf;", "access"),
+    ("include /etc/nginx/snippets/lan.conf;", "include snippets/mixed.conf;", "access"),
+    ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/./snippets/mixed.conf;", "access"),
+    ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/snippets/outer;", "access"),
     ("include /etc/nginx/snippets/lan.conf;", "include /x.conf; include /etc/nginx/snippets/lan.conf;", "order"),
     ("include /etc/nginx/snippets/listen.conf;", "include /etc/nginx/snippets/lan.conf;", "outside of location /"),
     ("include /etc/nginx/snippets/listen.conf;", "deny 192.0.2.1;", "outside of location /"),

@@ -150,6 +150,22 @@ def test_a_list_follows_the_admin_list(c, dirs):
     assert "198.51.100.8" in path.read_text() and "could not be updated" not in c.get("/nginx/access").text
 
 
+def test_two_changes_of_the_admin_list_at_once(c, dirs):
+    path = dirs / "snippets" / "lan.conf"
+    assert csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1")).status_code == 303
+
+    async def both():
+        store = c.app.state.store
+        store.replace_admin_list([("192.0.2.0/24", ""), ("198.51.100.1", "")])
+        first = asyncio.create_task(sync_followers(c.app))
+        await asyncio.sleep(0)
+        store.replace_admin_list([("192.0.2.0/24", ""), ("198.51.100.1", ""), ("198.51.100.2", "")])
+        await asyncio.gather(first, sync_followers(c.app))
+
+    asyncio.run(both())
+    assert "198.51.100.2" in path.read_text() and c.app.state.follow_failed == {}
+
+
 def test_move_a_site_to_the_form(c, dirs):
     assert "/nginx/files/move?name=ui.conf" in c.get("/nginx").text
     html = c.get("/nginx/files/move?name=ui.conf").text
