@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from conftest import csrf_post
+from conftest import ChecksPass, csrf_post, pending_from_0_10
 from openappsec_ui.proxy_hosts import REQUEST_FILE, file_version, parse_host_file
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
 
 
-class FakeReloader:
+class FakeReloader(ChecksPass):
     def __init__(self, ok=True, output="nginx: the configuration file syntax is ok"):
         self.ok, self.output, self.calls = ok, output, 0
 
@@ -193,7 +193,7 @@ def test_recreated_host_is_another_version(pclient, conf):
 
 def leave_unfinished(conf, files):
     (conf / "app.example.com.conf").write_text("half done")
-    files.begin("app.example.com", None, "half done", False)
+    pending_from_0_10(files, "app.example.com", None, "half done", False)
 
 
 def test_unconfirmed_undo_is_shown(pclient, conf):
@@ -211,7 +211,7 @@ def test_unfinished_change_is_settled_in_the_background(pclient, conf, monkeypat
     leave_unfinished(conf, files)
     answers = [(None, "no answer"), OSError("disk full"), (True, "ok")]
 
-    class Reloader:
+    class Reloader(ChecksPass):
         async def reload(self, names=()):
             answer = answers.pop(0)
             if isinstance(answer, Exception):
@@ -237,7 +237,7 @@ def test_unconfirmed_undo_stays_visible_while_it_is_tried_again(pclient, conf):
 
     files, seen = pclient.app.state.proxy_files, []
 
-    class Looks:
+    class Looks(ChecksPass):
         async def reload(self, names=()):
             seen.append("has not confirmed" in (await asyncio.to_thread(pclient.get, "/proxy-hosts")).text)
             return len(seen) > 1, ""

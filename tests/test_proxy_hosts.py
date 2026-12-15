@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import ChecksPass, pending_from_0_10
 from openappsec_ui.config import Settings
 from openappsec_ui.proxy_hosts import (
     MAP_FILE,
@@ -175,7 +176,7 @@ def test_files_refuse_to_replace_a_file_they_did_not_write(settings):
 
 
 # --- apply ---------------------------------------------------------------------------------------
-class FakeReloader:
+class FakeReloader(ChecksPass):
     def __init__(self, ok=True, output="nginx: configuration file test is successful"):
         self.ok, self.output, self.calls = ok, output, 0
 
@@ -277,7 +278,7 @@ def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
 
 
 # --- review fixes --------------------------------------------------------------------------------
-class RaisingReloader:
+class RaisingReloader(ChecksPass):
     def __init__(self, error=None):
         self.error, self.requests = error or OSError("disk full"), 0
 
@@ -295,7 +296,7 @@ def test_new_file_is_rolled_back_when_asking_for_the_reload_fails(settings):
     assert os.listdir(settings.proxy_conf_dir) == []
 
 
-class SequenceReloader:
+class SequenceReloader(ChecksPass):
     def __init__(self, *answers):
         self.answers, self.calls = list(answers), 0
 
@@ -492,7 +493,7 @@ def cut_off(files, settings, text, old=None, **kw):
     if old is not None:
         path.write_text(old)
 
-    class Killed:
+    class Killed(ChecksPass):
         async def reload(self, names=()):
             self.record = Path(files.pending).read_text()
             return True, ""
@@ -621,7 +622,7 @@ def test_undoing_keeps_the_map_while_another_file_needs_it(settings):
     assert path.exists() and Path(settings.proxy_conf_dir, MAP_FILE).exists()
 
 
-@pytest.mark.parametrize("step", ["write_raw", "remove"])
+@pytest.mark.parametrize("step", ["write", "remove"])
 def test_cancelled_change_waits_for_the_write_in_progress(settings, step):
     """The worker thread cannot be stopped: its write must land before the change is undone."""
     files = ProxyHostFiles(settings)
@@ -629,18 +630,18 @@ def test_cancelled_change_waits_for_the_write_in_progress(settings, step):
     old = render(host(), settings)
     path.write_text(old)
     started, go_on = threading.Event(), threading.Event()
-    real = getattr(files, step)
+    real = files.put
 
     def slow(*args):
-        setattr(files, step, real)
+        files.put = real
         started.set()
         go_on.wait(5)
         real(*args)
 
-    setattr(files, step, slow)
+    files.put = slow
 
     async def main():
-        text = render(host(access="public"), settings) if step == "write_raw" else None
+        text = render(host(access="public"), settings) if step == "write" else None
         task = asyncio.create_task(apply_change(files, RaisingReloader(), "app.example.com", text))
         await asyncio.to_thread(started.wait, 5)
         for _ in range(2):
@@ -898,6 +899,7 @@ def test_manual_opt_in_and_apply_with_rollback(settings, tmp_path):
     ok, _out = asyncio.run(apply_manual_change(
         files, reloader, "git.example.com.conf", updated, expected=old_ver))
     assert ok and reloader.calls == 2  # settle previous unconfirmed undo + apply new edit
+
     assert seen_names[-1] == []
     assert "3004" in git_file.read_text()
 
@@ -936,14 +938,14 @@ def test_manual_crash_recovery_and_disallowed_pending_dir(settings, tmp_path):
 
     target = extra / "site.example.com.conf"
     target.write_text("broken\n", newline="\n")
-    files.begin("site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
+    pending_from_0_10(files, "site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
                 target_dir=str(extra), filename="site.example.com.conf", mode=0o644)
     ok, _out = asyncio.run(settle(files, FakeReloader()))
     assert ok and target.read_text() == SAMPLE_MANUAL and not files.unsettled()
 
     # If PROXY_EXTRA_CONF_DIR is later unset while a pending record points to it,
     # restore() quarantines each record under a unique name instead of wedging or overwriting.
-    files.begin("site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
+    pending_from_0_10(files, "site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
                 target_dir=str(extra), filename="site.example.com.conf", mode=0o644)
     if os.name == "posix":
         assert stat.S_IMODE(os.stat(files.pending).st_mode) == 0o600
@@ -952,7 +954,7 @@ def test_manual_crash_recovery_and_disallowed_pending_dir(settings, tmp_path):
     assert ok2 and not without_extra.unsettled() and without_extra.has_invalid_pending()
 
     # A second quarantined record does not overwrite the first one
-    files.begin("site2.example.com.conf", SAMPLE_MANUAL, "broken2\n", False,
+    pending_from_0_10(files, "site2.example.com.conf", SAMPLE_MANUAL, "broken2\n", False,
                 target_dir=str(extra), filename="site2.example.com.conf", mode=0o644)
     ok3, _out = asyncio.run(settle(without_extra, FakeReloader()))
     assert ok3
@@ -960,7 +962,7 @@ def test_manual_crash_recovery_and_disallowed_pending_dir(settings, tmp_path):
     assert len(quarantined) == 2
 
     # Quarantine rename failure propagates rather than falsely reporting settlement success
-    files.begin("site3.example.com.conf", SAMPLE_MANUAL, "broken3\n", False,
+    pending_from_0_10(files, "site3.example.com.conf", SAMPLE_MANUAL, "broken3\n", False,
                 target_dir=str(extra), filename="site3.example.com.conf", mode=0o644)
     orig_replace = os.replace
     try:
@@ -978,7 +980,7 @@ def test_restore_propagates_permission_error_instead_of_dropping_record(settings
     files = ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(extra)))
     target = extra / "site.example.com.conf"
     target.write_text("broken\n", newline="\n")
-    files.begin("site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
+    pending_from_0_10(files, "site.example.com.conf", SAMPLE_MANUAL, "broken\n", False,
                 target_dir=str(extra), filename="site.example.com.conf", mode=0o644)
 
     def denied(_path):

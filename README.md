@@ -66,7 +66,7 @@ Several values in one field match if any of them matches; all filled-in fields m
    cp .env.example .env
    ```
 
-2. Edit `.env`: `BASE_URL` (the address as typed in the browser), `ADMIN_ALLOW` (your admin addresses or network) and `POSTGRES_PASSWORD`.
+2. Edit `.env`: `BASE_URL` (the address as typed in the browser), `ADMIN_ALLOW` (your admin addresses or network) and `POSTGRES_PASSWORD`. Use only letters and digits for the password (`openssl rand -hex 32`): open-appsec's tuning service cannot connect with characters such as `/`, `#`, `?` or `%`, and Compose replaces `$`. The database takes the password over on its first start only; to change it later, set it in the database too (`docker compose exec appsec-db psql -U postgres`, then `\password`).
 
 3. Let the UI (UID 10001) write the policy. It writes a temporary file next to the policy and renames it, so it needs the directory:
 

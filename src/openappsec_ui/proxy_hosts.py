@@ -1,8 +1,11 @@
-"""Proxy hosts: nginx server blocks the UI writes into its own directory (PROXY_CONF_DIR).
+"""nginx configuration the UI writes: proxy hosts in its own directory (PROXY_CONF_DIR), and files
+in the directories of existing hand-written files and access lists.
 
-nginx includes that directory. The UI never reloads nginx itself: it writes a request file, and
-contrib/nginx-reload-watcher.sh in the nginx container runs `nginx -t`, reloads on success and
-writes the result. On a failed test, or without an answer, the UI puts the old file back.
+nginx includes these directories. The UI never reloads nginx itself: it writes a request file, and
+contrib/nginx-reload-watcher.sh in the nginx container answers. Every change goes through it twice.
+First the watcher tests it in a copy of the whole configuration, before any file is changed. Then
+the UI writes the files and the watcher runs `nginx -t`, reloads and confirms that nginx took over.
+If that fails, or without an answer, the UI puts the old files back.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ map $http_upgrade $openappsec_ui_connection {{
 """
 REQUEST_FILE = ".reload-request"
 RESULT_FILE = ".reload-result"
+CANDIDATE_FILE = ".reload-candidate"  # with .1, .2, ...: new contents for the watcher to test
 
 HOST_RE = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 UPSTREAM_RE = re.compile(
@@ -647,22 +651,40 @@ class ProxyHostChanged(ValueError):
 _EXACT = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}
 
 
+@dataclass(frozen=True)
+class FileChange:
+    """One file of a change: `old` is replaced by `new`, None stands for no file."""
+    dir: str
+    filename: str
+    old: str | None
+    new: str | None
+    mode: int = 0o644
+    loaded: bool = True  # refuse the change if nginx would not load this file at all
+
+
 class ProxyHostFiles:
-    """The UI's own files in PROXY_CONF_DIR and optional existing configs in PROXY_EXTRA_CONF_DIR."""
+    """The UI's own files in PROXY_CONF_DIR, and the optional directories of existing configs
+    (PROXY_EXTRA_CONF_DIR) and access lists (PROXY_ACCESS_DIR)."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.dir = settings.proxy_conf_dir
         self.extra_dir = settings.proxy_extra_conf_dir
+        self.access_dir = settings.proxy_access_dir
         self.pending = os.path.join(settings.data_dir, PENDING_FILE)
         self.lock = asyncio.Lock()
         self.applying = False  # a change is in place and waits for its first answer
 
     def _allowed_dirs(self) -> tuple[str, ...]:
-        dirs = [self.dir]
-        if self.extra_dir and self.extra_dir != self.dir:
-            dirs.append(self.extra_dir)
-        return tuple(dirs)
+        return tuple(d for d in (self.dir, self.extra_dir, self.access_dir) if d)
+
+    def nginx_path(self, directory: str, filename: str) -> str:
+        """How the watcher knows a file: by its name in the UI's own directory, else by the path
+        nginx sees."""
+        if os.path.realpath(directory) == os.path.realpath(self.dir):
+            return filename
+        root = self.settings.proxy_extra_conf_path if directory == self.extra_dir else self.settings.proxy_access_path
+        return f"{root}/{filename}"
 
     def path(self, host: str) -> str:
         if not HOST_RE.fullmatch(host):
@@ -808,44 +830,27 @@ class ProxyHostFiles:
                 os.unlink(tmp)
             raise
 
-    def write_raw(self, host: str, text: str) -> None:
-        self._write(self.path(host), text)
+    def put(self, change: FileChange) -> None:
+        path = os.path.join(change.dir, change.filename)
+        if change.new is not None:
+            self._write(path, change.new, change.mode)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
 
-    def remove(self, host: str) -> None:
-        try:
-            os.remove(self.path(host))
-        except FileNotFoundError:
-            pass
-
-    def ensure_map(self) -> bool:
-        """Write the shared websocket map if missing; True when it was written now."""
-        path = os.path.join(self.dir, MAP_FILE)
-        if os.path.exists(path):
-            return False
-        self._write(path, MAP_TEXT)
-        return True
-
-    def remove_map(self) -> None:
-        try:
-            os.remove(os.path.join(self.dir, MAP_FILE))
-        except FileNotFoundError:
-            pass
+    def map_change(self) -> list[FileChange]:
+        """The shared websocket map, if it is missing."""
+        if os.path.exists(os.path.join(self.dir, MAP_FILE)):
+            return []
+        return [FileChange(self.dir, MAP_FILE, None, MAP_TEXT)]
 
     # A change is recorded before it is made, and the record stays until nginx has confirmed the
     # change, or the files from before it. While there is a record, nginx may be running something
     # else than the files say (see settle).
-    def begin(self, host: str, old: str | None, new: str | None, map_written: bool, *,
-              target_dir: str = "", filename: str = "", mode: int = 0o644) -> None:
-        record: dict[str, object] = {
-            "host": host, "old": old, "written": file_version(new) if new is not None else None,
-            "map_written": map_written,
-        }
-        if target_dir:
-            record["dir"] = target_dir
-        if filename:
-            record["filename"] = filename
-        if mode != 0o644:
-            record["mode"] = mode
+    def begin(self, label: str, changes: Sequence[FileChange]) -> None:
+        record = {"host": label, "files": [
+            {"dir": c.dir, "filename": c.filename, "old": c.old, "mode": c.mode,
+             "written": file_version(c.new) if c.new is not None else None} for c in changes]}
         # Always keep the rollback record owner-only so credentials in manual configs are never widened.
         self._write(self.pending, json.dumps(record), mode=0o600)
 
@@ -856,12 +861,20 @@ class ProxyHostFiles:
     def _record(self) -> dict | None:
         try:
             with open(self.pending, encoding="utf-8") as fh:
-                return json.load(fh)
+                record = json.load(fh)
         except FileNotFoundError:
             return None
+        if "files" not in record:  # written by a version before 0.11: one file, and maybe the map
+            files = [{"dir": record.get("dir") or self.dir, "old": record["old"], "written": record["written"],
+                      "filename": record.get("filename") or f"{record['host']}.conf", "mode": record.get("mode", 0o644)}]
+            if record["map_written"]:
+                files.append({"dir": self.dir, "filename": MAP_FILE, "old": None, "mode": 0o644,
+                              "written": file_version(MAP_TEXT)})
+            record["files"] = files
+        return record
 
     def unsettled(self) -> str | None:
-        """The host of a change that is recorded and not confirmed."""
+        """The host or file of a change that is recorded and not confirmed."""
         record = self._record()
         return record["host"] if record is not None else None
 
@@ -874,12 +887,11 @@ class ProxyHostFiles:
         except OSError:
             return False
 
-    def _pending_path(self, record: dict) -> str:
-        target_dir = record.get("dir") or self.dir
-        filename = record.get("filename") or f"{record['host']}.conf"
-        if target_dir not in self._allowed_dirs() or not MANUAL_NAME_RE.fullmatch(filename):
-            raise ValueError(f"invalid pending target: {target_dir}/{filename}")
-        return os.path.join(target_dir, filename)
+    def _pending_path(self, item: dict) -> str:
+        directory, filename = item["dir"], item["filename"]
+        if directory not in self._allowed_dirs() or not MANUAL_NAME_RE.fullmatch(filename):
+            raise ValueError(f"invalid pending target: {directory}/{filename}")
+        return os.path.join(directory, filename)
 
     def restore(self) -> str | None:
         """Put back the files from before the recorded change, if they are still as the change wrote
@@ -887,9 +899,8 @@ class ProxyHostFiles:
         record = self._record()
         if record is None:
             return None
-        host, old = record["host"], record["old"]
         try:
-            path = self._pending_path(record)
+            items = [(self._pending_path(item), item) for item in record["files"]]
         except (ValueError, KeyError) as exc:
             quarantine = os.path.join(
                 os.path.dirname(self.pending) or ".",
@@ -900,20 +911,24 @@ class ProxyHostFiles:
             # Propagate rename errors: never report settlement success while proxy-pending.json remains.
             os.replace(self.pending, quarantine)
             return None
-        current = self._read_for_restore(path)
-        mode = record.get("mode", 0o644) if isinstance(record.get("mode"), int) else 0o644
-        if current != old:
-            if (file_version(current) if current is not None else None) != record["written"]:
+        for path, item in reversed(items):
+            old, current = item["old"], self._read_for_restore(path)
+            if current == old:
+                continue
+            if (file_version(current) if current is not None else None) != item["written"]:
                 log.warning("%s was changed by someone else during an unfinished change; left as it is", path)
-            elif old is None:
+            elif old is not None:
+                self._write(path, old, mode=item["mode"] if isinstance(item["mode"], int) else 0o644)
+            elif item["filename"] != MAP_FILE:
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
-            else:
-                self._write(path, old, mode=mode)
-        if record["map_written"] and _read_text(os.path.join(self.dir, MAP_FILE)) == MAP_TEXT \
-                and not self._map_used():
-            self.remove_map()
-        return host
+        # the map goes last, and only if no host that is left needs it
+        for path, item in items:
+            if item["filename"] == MAP_FILE and item["old"] is None and _read_text(path) == MAP_TEXT \
+                    and not self._map_used():
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+        return record["host"]
 
     def _map_used(self) -> bool:
         return any(MAP_VARIABLE in _read_text(os.path.join(self.dir, name)) for name in os.listdir(self.dir)
@@ -926,19 +941,16 @@ class Reloader:
     def __init__(self, directory: str, timeout: float = 45.0, interval: float = 0.25) -> None:
         self.dir, self.timeout, self.interval = directory, timeout, interval
 
-    async def request(self, names: Sequence[str] = ()) -> str:
-        """Ask for a test and a reload without waiting; the token of the answer. The watcher
-        refuses, before loading, if another server block uses one of `names` too."""
+    async def _ask(self, lines: Sequence[str]) -> str:
         token = secrets.token_hex(16)
         request = os.path.join(self.dir, REQUEST_FILE)
         tmp = f"{request}.tmp"
-        await _in_thread(_write_text, tmp, f"{token}\n{' '.join(names)}\n")
+        await _in_thread(_write_text, tmp, "\n".join([token, *lines]) + "\n")
         await _in_thread(os.replace, tmp, request)
         return token
 
-    async def reload(self, names: Sequence[str] = ()) -> tuple[bool | None, str]:
-        """(True, output) tested and loaded, (False, output) refused or not loaded, (None, message) no answer."""
-        token = await self.request(names)
+    async def _answer(self, token: str) -> tuple[str, str] | None:
+        """(status, output), or None when the watcher does not answer in time."""
         request, result = os.path.join(self.dir, REQUEST_FILE), os.path.join(self.dir, RESULT_FILE)
         waited = 0.0
         while waited < self.timeout:
@@ -949,13 +961,53 @@ class Reloader:
                 head, _sep, output = answer.partition("\n")
                 got, _sep, status = head.partition(" ")
                 if got == token:
-                    return status.strip() == "ok", output.strip()
-        try:
+                    return status.strip(), output.strip()
+        with contextlib.suppress(FileNotFoundError):
             os.remove(request)
-        except FileNotFoundError:
-            pass
-        return None, (f"No answer from the reload watcher in the nginx container within {self.timeout:g} seconds. "
-                       "Check that contrib/nginx-reload-watcher.sh runs there and watches this directory.")
+        return None
+
+    def _silent(self) -> str:
+        return (f"No answer from the reload watcher in the nginx container within {self.timeout:g} seconds. "
+                "Check that contrib/nginx-reload-watcher.sh runs there and watches this directory.")
+
+    async def request(self, names: Sequence[str] = ()) -> str:
+        """Ask for a test and a reload without waiting; the token of the answer. The watcher
+        refuses, before loading, if another server block uses one of `names` too."""
+        return await self._ask([" ".join(names)])
+
+    async def reload(self, names: Sequence[str] = ()) -> tuple[bool | None, str]:
+        """(True, output) tested and loaded, (False, output) refused or not loaded, (None, message) no answer."""
+        answer = await self._answer(await self.request(names))
+        return (None, self._silent()) if answer is None else (answer[0] == "ok", answer[1])
+
+    async def check(self, files: ProxyHostFiles, changes: Sequence[FileChange],
+                    names: Sequence[str] = ()) -> tuple[bool | None, str]:
+        """Have the watcher test the changes in a copy of nginx's configuration. No file nginx reads
+        is touched. Answers like reload()."""
+        lines, candidates = [" ".join(names), "check"], []
+        try:
+            for number, c in enumerate(changes, start=1):
+                lines.append(f"{'remove' if c.new is None else 'write'} {'loaded' if c.loaded else 'any'} "
+                             f"{files.nginx_path(c.dir, c.filename)}")
+                if c.new is not None:
+                    path = os.path.join(self.dir, f"{CANDIDATE_FILE}.{number}")
+                    candidates.append(path)
+                    with contextlib.suppress(FileNotFoundError):
+                        await _in_thread(os.remove, path)  # left over, or not ours
+                    await _in_thread(files._write, path, c.new, c.mode)
+            answer = await self._answer(await self._ask(lines))
+        finally:
+            for path in candidates:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+        if answer is None:
+            return None, self._silent()
+        status, output = answer
+        if status not in ("checked", "refused"):
+            return None, ("The reload watcher in the nginx container is older than this UI and cannot test a change "
+                          "before it is written. Nothing was changed. Update contrib/nginx-reload-watcher.sh there "
+                          "and restart the nginx container.")
+        return status == "checked", output
 
 
 def _write_text(path: str, text: str) -> None:
@@ -984,10 +1036,62 @@ async def settle(files: ProxyHostFiles, reloader) -> tuple[bool | None, str]:
     return ok, output
 
 
-async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | None,
-                       new: bool = False, expected: str | None = None) -> tuple[bool, str]:
-    """Write (or with text None remove) a host's file and have nginx test and reload it. Without a
-    confirmation, and on any error, the change is undone (see settle). Returns (ok, nginx output).
+NOT_SETTLED = ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that it loaded the files "
+               "from before it. No other change is made until it does.")
+
+
+def _with_clashes(output: str, names: Sequence[str]) -> str:
+    clashes = [n for n in names if f'conflicting server name "{n}"' in output]
+    if not clashes:
+        return output
+    return output + (f"\nopenappsec-ui: another server block uses the same host name ({', '.join(clashes)}), so "
+                     "nginx would ignore one of them.")
+
+
+async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Sequence[FileChange],
+                        names: Sequence[str] = (), test_only: bool = False) -> tuple[bool, str]:
+    """Test the changes in a copy of the configuration, then write them and have nginx load them.
+    If the test fails, nothing is written. Without a confirmation, and on any error, the files are
+    put back (see settle). Returns (ok, nginx output). With `test_only` it ends after the test.
+
+    `names`: host names that no other server block may use. To be called with files.lock held and
+    earlier changes settled."""
+    changes = sorted(changes, key=lambda c: c.new is None)  # a host that moves is there before it goes
+    ok, output = await reloader.check(files, changes, names)
+    if not ok or test_only:
+        return bool(ok), _with_clashes(output, names)
+    files.applying = True
+    try:
+        await _in_thread(files.begin, label, changes)
+        for change in changes:
+            await _in_thread(files.put, change)
+        ok, output = await reloader.reload(names)
+        if ok:
+            await _in_thread(files.finish)
+            return True, output
+    except BaseException:
+        try:  # at once, as far as possible; the record stays until settle() has a confirmation
+            await _in_thread(files.restore)
+            await reloader.request()
+        except (OSError, ValueError):
+            log.exception("undoing the change of %s failed; it is tried again", label)
+        raise
+    finally:
+        files.applying = False
+    output = _with_clashes(output, names)
+    # also after a refusal: something else may have reloaded nginx while the change was in place
+    settled, settle_output = await settle(files, reloader)
+    if settled is None:
+        output += ("\nopenappsec-ui: the previous files are back, but the watcher did not answer, so nginx "
+                   "may still run the changed configuration. openappsec-ui keeps trying to reload it.")
+    elif not settled:
+        output += "\nopenappsec-ui: reloading the previous files failed too:\n" + settle_output
+    return False, output
+
+
+async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | None, new: bool = False,
+                       expected: str | None = None, test_only: bool = False) -> tuple[bool, str]:
+    """Write (or with text None remove) a host's file, see apply_changes.
 
     Checked under the lock: an earlier change must be settled; with `new` the host must not exist
     yet; otherwise it must be a file the UI wrote, and with `expected` (see file_version) still the
@@ -995,8 +1099,7 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
     async with files.lock:
         settled, output = await settle(files, reloader)
         if not settled:
-            return False, output + ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that "
-                                    "it loaded the files from before it. No other change is made until it does.")
+            return False, output + NOT_SETTLED
         old = await _in_thread(files.read_raw, host)
         managed = old is not None and parse_host_file(old, host) is not None
         if new and old is not None:
@@ -1006,59 +1109,29 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
             raise ProxyHostChanged(f"{host} was removed or replaced in the meantime")
         if not new and expected is not None and file_version(old) != expected:
             raise ProxyHostChanged(f"{host} was changed since this page was opened")
-        map_needed = text is not None and not os.path.exists(os.path.join(files.dir, MAP_FILE))
+        changes = [FileChange(files.dir, f"{host}.conf", old, text)]
+        if text is not None:
+            changes = [*files.map_change(), *changes]
         names = server_names(text) if text is not None else []  # a removal cannot cause a name clash
-        files.applying = True
-        try:
-            await _in_thread(files.begin, host, old, text, map_needed)
-            if text is None:
-                await _in_thread(files.remove, host)
-            else:
-                await _in_thread(files.ensure_map)
-                await _in_thread(files.write_raw, host, text)
-            ok, output = await reloader.reload(names)
-            if ok:
-                await _in_thread(files.finish)
-                return True, output
-        except BaseException:
-            try:  # at once, as far as possible; the record stays until settle() has a confirmation
-                await _in_thread(files.restore)
-                await reloader.request()
-            except OSError:
-                log.exception("undoing the change of %s failed; it is tried again", host)
-            raise
-        finally:
-            files.applying = False
-        clashes = [n for n in names if f'conflicting server name "{n}"' in output]
-        if clashes:
-            output += (f"\nopenappsec-ui: another server block uses the same host name ({', '.join(clashes)}), so "
-                       "nginx would ignore one of them. The change was undone.")
-        # also after a refusal: something else may have reloaded nginx while the change was in place
-        settled, settle_output = await settle(files, reloader)
-        if settled is None:
-            output += ("\nopenappsec-ui: the previous files are back, but the watcher did not answer, so nginx "
-                       "may still run the changed configuration. openappsec-ui keeps trying to reload it.")
-        elif not settled:
-            output += "\nopenappsec-ui: reloading the previous files failed too:\n" + settle_output
-        return False, output
+        return await apply_changes(files, reloader, host, changes, names, test_only)
 
 
 async def apply_manual_change(files: ProxyHostFiles, reloader, filename: str,
                               text: str | None, *, expected: str | None = None,
-                              ui_host: str = "", check_writable: bool = False) -> tuple[bool, str]:
-    """Update or remove an existing hand-written nginx .conf file in PROXY_EXTRA_CONF_DIR with
-    nginx -t, reload and rollback."""
+                              ui_host: str = "", check_writable: bool = False,
+                              test_only: bool = False) -> tuple[bool, str]:
+    """Update or remove an existing hand-written nginx .conf file in PROXY_EXTRA_CONF_DIR, see
+    apply_changes."""
     async with files.lock:
         settled, output = await settle(files, reloader)
         if not settled:
-            return False, output + ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that "
-                                    "it loaded the files from before it. No other change is made until it does.")
+            return False, output + NOT_SETTLED
         path = files.manual_path(filename)
         old = await _in_thread(files._read_regular, path)
         if old is None:
             raise ProxyHostChanged(f"{filename} was removed or is no longer a regular file")
         if files._is_managed_in_extra(filename, old):
-            raise ProxyHostChanged(f"{filename} is managed by openappsec-ui; edit it from the Proxy hosts list")
+            raise ProxyHostChanged(f"{filename} is managed by openappsec-ui; edit it from the list of hosts")
         if expected is not None and file_version(old) != expected:
             raise ProxyHostChanged(f"{filename} was changed since this page was opened")
         if check_writable and not await _in_thread(files._is_writable, files.extra_dir, path):
@@ -1076,38 +1149,8 @@ async def apply_manual_change(files: ProxyHostFiles, reloader, filename: str,
         # configs can still be edited safely.
         old_names = set(server_names(old))
         names = [n for n in server_names(text) if n != "_" and n not in old_names] if text is not None else []
-        files.applying = True
-        try:
-            await _in_thread(files.begin, filename, old, text, False,
-                             target_dir=files.extra_dir, filename=filename, mode=mode)
-            if text is None:
-                await _in_thread(os.remove, path)
-            else:
-                await _in_thread(files._write, path, text, mode)
-            ok, output = await reloader.reload(names)
-            if ok:
-                await _in_thread(files.finish)
-                return True, output
-        except BaseException:
-            try:
-                await _in_thread(files.restore)
-                await reloader.request()
-            except (OSError, ValueError):
-                log.exception("undoing the change of %s failed; it is tried again", filename)
-            raise
-        finally:
-            files.applying = False
-        clashes = [n for n in names if f'conflicting server name "{n}"' in output]
-        if clashes:
-            output += (f"\nopenappsec-ui: another server block uses the same host name ({', '.join(clashes)}), so "
-                       "nginx would ignore one of them. The change was undone.")
-        settled, settle_output = await settle(files, reloader)
-        if settled is None:
-            output += ("\nopenappsec-ui: the previous files are back, but the watcher did not answer, so nginx "
-                       "may still run the changed configuration. openappsec-ui keeps trying to reload it.")
-        elif not settled:
-            output += "\nopenappsec-ui: reloading the previous files failed too:\n" + settle_output
-        return False, output
+        return await apply_changes(files, reloader, filename,
+                                   [FileChange(files.extra_dir, filename, old, text, mode)], names, test_only)
 
 
 async def reload_nginx(files: ProxyHostFiles, reloader) -> tuple[bool, str]:
