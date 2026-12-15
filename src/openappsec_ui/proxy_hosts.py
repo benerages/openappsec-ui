@@ -469,7 +469,7 @@ def _read_text(path: str) -> str:
     try:
         with open(path, encoding="utf-8", errors="replace", newline="") as fh:
             return fh.read()
-    except FileNotFoundError:
+    except (FileNotFoundError, IsADirectoryError):
         return ""
 
 

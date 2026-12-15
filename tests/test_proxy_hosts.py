@@ -242,6 +242,11 @@ def fake_nginx_processes(tmp_path):
     return proc_dir, start, stop
 
 
+def replace_workers(start, stop):
+    """As nginx does it: the new worker starts first, then the old one is told to finish."""
+    return f"({start}; sleep 0.3; {stop}) >/dev/null 2>&1 & true"
+
+
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
 @pytest.mark.parametrize("test_ok", [True, False])
 def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
@@ -253,7 +258,7 @@ def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
     fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n'
                     + ('if [ "$1" = "-t" ]; then echo "nginx: test ok"; exit 0; fi\n' if test_ok else
                        'if [ "$1" = "-t" ]; then echo "nginx: [emerg] broken" >&2; exit 1; fi\n')
-                    + f"{start}; {stop}\nexit 0\n")
+                    + f"{replace_workers(start, stop)}\nexit 0\n")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1",
            "WATCH_PROC": str(proc_dir), "WATCH_RELOAD_TIMEOUT": "1"}
@@ -369,7 +374,7 @@ def test_watcher_does_not_follow_a_planted_symlink(settings, tmp_path):
     bindir.mkdir()
     fake = bindir / "nginx"
     proc_dir, start, stop = fake_nginx_processes(tmp_path)
-    fake.write_text(f'#!/bin/sh\necho ok\n[ "$1" = "-t" ] || {{ {start}; {stop}; }}\nexit 0\n')
+    fake.write_text(f'#!/bin/sh\necho ok\n[ "$1" = "-t" ] || {{ {replace_workers(start, stop)}; }}\nexit 0\n')
     fake.chmod(0o755)
     victim = tmp_path / "victim"
     victim.write_text("secret")
@@ -391,7 +396,7 @@ def run_watcher(settings, tmp_path, nginx, names=(), timeout=10, reload=None):
     """One reload request answered by the real script with a fake nginx; (answer, nginx calls).
     `reload` is what the fake does on a reload instead of replacing its worker."""
     proc_dir, start, stop = fake_nginx_processes(tmp_path)
-    reload = f"{start}; {stop}" if reload is None else reload
+    reload = replace_workers(start, stop) if reload is None else reload
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "calls"
@@ -671,11 +676,56 @@ def test_watcher_checks_long_name_lists_and_refuses_too_long_ones(settings, tmp_
 def test_watcher_confirms_only_when_nginx_replaced_its_workers(settings, tmp_path, case, ok, message):
     """nginx takes the reload signal also when it then cannot apply the configuration."""
     proc_dir, start, stop = fake_nginx_processes(tmp_path)
-    reload = {"slow": f"(sleep 0.4; {start}; sleep 0.2; {stop}) >/dev/null 2>&1 & true", "nothing": "true",
+    reload = {"slow": replace_workers(f"sleep 0.4; {start}", stop), "nothing": "true",
               "only_started": start, "no_master": "true"}[case]
     nginx = f"rm -rf {proc_dir}/7" if case == "no_master" else ""
     (got, output), calls = run_watcher(settings, tmp_path, nginx, reload=reload)
     assert got is ok and message in output and calls == ["-t", "-s reload"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_does_not_take_a_respawned_worker_for_a_reload(settings, tmp_path):
+    """The old worker died and nginx started another one, with the configuration it still runs."""
+    proc_dir, start, _stop = fake_nginx_processes(tmp_path)
+    reload = f"[ -d {proc_dir}/9 ] || {{ rm -r {proc_dir}/8; {start}; }}"
+    (ok, output), calls = run_watcher(settings, tmp_path, "", reload=reload)
+    assert ok is False and "did not replace its worker processes" in output
+    assert calls == ["-t", "-s reload", "-s reload"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_reloads_again_when_it_missed_the_replacement(settings, tmp_path):
+    """On a busy machine the moment with old and new workers can pass unseen."""
+    proc_dir, start, _stop = fake_nginx_processes(tmp_path)
+    fake_process(tmp_path / "next", 10, 7, "nginx: worker process")
+    second = replace_workers(f"cp -r {tmp_path}/next/10 {proc_dir}/10", f"rm -r {proc_dir}/9")
+    reload = f"if [ -d {proc_dir}/9 ]; then {second}; else rm -r {proc_dir}/8; {start}; fi"
+    (ok, output), calls = run_watcher(settings, tmp_path, "", reload=reload)
+    assert ok is True and calls == ["-t", "-s reload", "-s reload"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_does_not_read_a_request_that_became_a_link(settings, tmp_path):
+    """The request is swapped for a link right after the check that it is not one."""
+    victim = tmp_path / "victim"
+    victim.write_text("secrettoken\n")
+    directory = Path(settings.proxy_conf_dir)
+    script = WATCHER.read_text()
+    check = '[ -f "$request" ] && [ ! -L "$request" ]; then\n'
+    assert script.count(check) == 1
+    swapped = tmp_path / "watcher.sh"
+    swapped.write_text(script.replace(check, check + f'ln -sf {victim} "$request"; touch {tmp_path}/swapped\n'))
+    (directory / ".reload-request").write_text("token\n\n")
+    proc = subprocess.Popen(["sh", str(swapped), str(directory)], env={**os.environ, "WATCH_INTERVAL": "0.1"})
+    try:
+        deadline = time.monotonic() + 5
+        while not (tmp_path / "swapped").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.5)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    assert (tmp_path / "swapped").exists() and not (directory / ".reload-result").exists()
 
 
 def test_the_ui_waits_longer_than_the_watcher(settings):

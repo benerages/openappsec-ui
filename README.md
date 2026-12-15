@@ -200,15 +200,35 @@ The site of a request is the name of its log file; for events it is the requeste
 
 ### Proxy hosts
 
-The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory that belongs to the UI, plus `00-openappsec-ui.conf` with the websocket `map`. It never reads or changes files it did not write, so hosts you configured by hand stay as they are. The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container, and when the UI asks, it runs `nginx -t`, reloads only if the test passes and no other server block uses the same host name, and then checks that nginx replaced its worker processes, which it does only when it loaded the configuration. If the change is refused or not loaded, or no answer comes within 45 seconds, the UI puts the previous file back, has nginx reload it and shows nginx's message. The same happens with a change cut off by a crash of the UI, at its next start. Until the watcher confirms that reload, the UI keeps trying, says so on the page and makes no other change. Files that someone else changed in the meantime are left as they are.
+The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory that belongs to the UI, plus `00-openappsec-ui.conf` with the websocket `map`. It never reads or changes files it did not write, so hosts you configured by hand stay as they are. The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container, and when the UI asks, it runs `nginx -t`, reloads only if the test passes and no other server block uses the same host name, and then checks that nginx replaced its worker processes the way it does when it loads a configuration. If the change is refused or not loaded, or no answer comes within 45 seconds, the UI puts the previous file back, has nginx reload it and shows nginx's message. The same happens with a change cut off by a crash of the UI, at its next start. Until the watcher confirms that reload, the UI keeps trying, says so on the page and makes no other change. Files that someone else changed in the meantime are left as they are.
 
-nginx can only test a change that is already in the directory. If something else reloads or restarts nginx before the answer, or after a crash before the UI is back, nginx may serve a change that is then refused and undone; the reload that follows ends this. Warnings from a successful test are shown after saving. An edit or removal based on an outdated page is refused.
+nginx can only test a change that is already in the directory. If something else reloads or restarts nginx before the answer, or after a crash before the UI is back, nginx may serve a change that is then refused and undone; the reload that follows ends this for new connections. Connections that are already open, such as websockets, stay with the old worker processes until they are closed, as after every nginx reload; `worker_shutdown_timeout` limits how long. Warnings from a successful test are shown after saving. An edit or removal based on an outdated page is refused.
 
 A configuration can pass the test and still fail to load, for example because another process holds a port; nginx then keeps running the old one and writes the reason to its error log. The watcher waits 15 seconds for the new worker processes (`WATCH_RELOAD_TIMEOUT` in its environment; keep it well below the 45 seconds of the UI) and otherwise reports the change as not loaded, so it is undone. It looks for them in `/proc`, so it has to run in the nginx container.
 
-**Going back to a version without this tab:** the older UI does not know about a change that is still being undone. Open the Proxy hosts page first and go back only if it does not say that a change was not finished. If you already went back, start the newer version once more and let it finish, or check the files in the directory yourself, then run `nginx -t` and `nginx -s reload`. The finished proxy hosts are plain nginx files and keep working without the UI.
+**Going back to a version without this tab:** the older UI does not know about a change that nginx has not confirmed yet, and would leave it in the directory. Stop the UI, so that nothing new is saved, and look for the record of such a change:
+
+```sh
+docker compose stop openappsec-ui
+docker compose run --rm --no-deps openappsec-ui sh -c 'ls "${DATA_DIR:-/data}" && ! ls "${DATA_DIR:-/data}/proxy-pending.json" 2>/dev/null && echo "nothing pending"'
+```
+
+If it does not print `nothing pending`, start the same version again, wait until the Proxy hosts page shows no unfinished change, and repeat. If the older version is already running, start the newer one once more and do the same. Finished proxy hosts are plain nginx files and keep working without the UI.
 
 **Existing sites:** a server block for an exact host name takes precedence over one with a wildcard or a regular expression. If such a block of yours serves `app.example.com` today, a proxy host of that name takes over its traffic, with the upstream and the access rule chosen in the form. nginx does not warn about this; it only reports two blocks with the same name. The other way round, removing a proxy host removes only its block: if such a block (or nginx's default server) matches the name, it answers again, with its own upstream and access rule. To take a name offline, also check those blocks and the DNS entry.
+
+**Names without a site:** if no server block on a port is marked `default_server`, nginx sends requests for unknown names to the first block it reads, which can be a proxy host. Its upstream and access rule then apply to them. Define the default yourself if you have none on ports 80 and 443, for IPv4 and IPv6, for example:
+
+```nginx
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    ssl_reject_handshake on;  # nginx 1.19.4 or later
+    return 444;
+}
+```
 
 **HTTPS upstreams:** nginx does not verify the certificate of an `https://` upstream unless told to, so the connection is encrypted, but the other side is not authenticated. If the way to the upstream is not trusted, set `proxy_ssl_verify on;` and `proxy_ssl_trusted_certificate` (and `proxy_ssl_name` if needed) in the `http` block or in your own template.
 
