@@ -201,6 +201,13 @@ def test_nothing_outside_of_the_http_block_is_tested(nginx):
     assert nginx.check(FileChange(str(nginx.snippets), "lan.conf", "x", "y;\n"))[0] is True
 
 
+@pytest.mark.parametrize("name", ['"http"', "'http'"])
+def test_a_quoted_http_block_is_one_too(nginx, name):
+    conf = nginx.etc / "nginx.conf"
+    conf.write_text(conf.read_text().replace("http {", f"{name} {{"))
+    assert nginx.check(FileChange(str(nginx.own), "n.conf", None, "new;\n"))[0] is True
+
+
 def test_a_file_someone_edits_during_the_test_is_left_alone(nginx):
     path, old = nginx.conf_d / "a.conf", (nginx.conf_d / "a.conf").read_text()
 

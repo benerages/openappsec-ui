@@ -263,4 +263,9 @@ async def apply_adoption(files: ProxyHostFiles, reloader, filename: str, expecte
                 raise ValueError(f"{h.host} already exists" if parse_host_file(taken, h.host) else
                                  f"{target} exists in the proxy host directory already")
             changes = [FileChange(files.dir, target, None, text), FileChange(files.extra_dir, filename, old, None, mode)]
-        return await apply_changes(files, reloader, h.host, changes, [h.host], test_only)
+
+        def still_public() -> None:
+            if stat.S_IMODE(os.stat(path).st_mode) != mode:
+                raise ProxyHostChanged(f"the permissions of {filename} were changed during the test")
+
+        return await apply_changes(files, reloader, h.host, changes, [h.host], test_only, guard=still_public)

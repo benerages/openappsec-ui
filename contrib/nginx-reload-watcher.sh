@@ -187,7 +187,10 @@ function flush(   path) {
         } else if (c == " " || c == "\t" || c == "\r" || c == "\n") { flush(); out = out c }
         else if (c == ";" || (c == "{" && word !~ /\$$/) || (c == "}" && word == "")) {
             flush(); out = out c; words = 0; including = 0
-            if (c == "{" && !depth++) block = directive
+            if (c == "{" && !depth++) {
+                block = directive
+                if (block ~ /^["\047]/) block = substr(block, 2, length(block) - 2)
+            }
             else if (c == "}") depth--
         }
         else if (word == "" && c == "#") { out = out substr(line, i, len - i); i = len - 1 }

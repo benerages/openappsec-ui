@@ -36,12 +36,22 @@ RUN set -eux; \
     grep -E '^\[GNUPG:\] VALIDSIG .* (43387825DDB1BB97EC36BA5D007C8D7C15D87369|D6786CE303D9A9022998DC6CC8464D549AF75C0A|13C82A63B603576156E30A4EA0EA981B66B0D967|AC50DD4E7CD5D51FD00D1F4C4DB15B66AA75322B)$' /tmp/signature; \
     tar -xzf "nginx-${NGINX_VERSION}.tar.gz"
 
-# open-appsec attachment: the module and its libraries
+# The sources of the modules. Both are fixed to one commit, so git checks their content.
+# open-appsec's script downloads nginx once more, without a look at certificate or signature: it gets
+# the source from above instead.
 RUN set -eux; \
-    git init -q /src/attachment; cd /src/attachment; \
-    git remote add origin https://github.com/openappsec/attachment; \
-    git fetch -q --depth 1 origin "${ATTACHMENT_REF}"; \
-    git checkout -q FETCH_HEAD; \
+    fetch() { git init -q "$1"; git -C "$1" fetch -q --depth 1 "$2" "$3"; git -C "$1" checkout -q FETCH_HEAD; }; \
+    fetch /src/attachment https://github.com/openappsec/attachment "${ATTACHMENT_REF}"; \
+    fetch /src/ngx_brotli https://github.com/google/ngx_brotli "${NGX_BROTLI_REF}"; \
+    git -C /src/ngx_brotli submodule update -q --init --depth 1; \
+    script=/src/attachment/attachments/nginx/ngx_module/nginx_version_configuration.sh; \
+    sed -i 's#^wget .*#cp "/src/nginx-${NGINX_VERSION}.tar.gz" .#' "$script"; \
+    grep -q '^cp "/src/nginx-' "$script"
+
+# From here on nothing comes from the network, whatever the scripts try.
+# open-appsec attachment: the module and its libraries
+RUN --network=none set -eux; \
+    cd /src/attachment; \
     nginx -V > /tmp/nginx.ver 2>&1; \
     ./attachments/nginx/ngx_module/nginx_version_configuration.sh --conf /tmp/nginx.ver /build_out; \
     cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX=/build_out .; \
@@ -52,12 +62,7 @@ RUN set -eux; \
     cp /build_out/lib/libngx_module.so /out/modules/ngx_cp_attachment_module.so
 
 # Brotli as dynamic modules
-RUN set -eux; \
-    git init -q /src/ngx_brotli; cd /src/ngx_brotli; \
-    git remote add origin https://github.com/google/ngx_brotli; \
-    git fetch -q --depth 1 origin "${NGX_BROTLI_REF}"; \
-    git checkout -q FETCH_HEAD; \
-    git submodule update -q --init --depth 1; \
+RUN --network=none set -eux; \
     cd "/src/nginx-${NGINX_VERSION}"; \
     ./configure --with-compat --add-dynamic-module=/src/ngx_brotli; \
     make -j"$(nproc)" modules; \

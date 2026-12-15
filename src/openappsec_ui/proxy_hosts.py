@@ -1143,8 +1143,12 @@ async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Se
     files.applying = True
     try:
         await _in_thread(files.begin, label, changes)
-        for change in changes:
-            await _in_thread(files.put, change)
+        for number, change in enumerate(changes):
+            try:
+                await _in_thread(files.put, change)
+            except ProxyHostChanged:  # someone was faster: what they did is not ours to undo
+                await _in_thread(files.begin, label, changes[:number])
+                raise
         ok, output = await reloader.reload(names)
         if ok:
             await _in_thread(files.finish)

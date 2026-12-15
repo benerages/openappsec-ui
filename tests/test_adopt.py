@@ -46,6 +46,9 @@ class FakeReloader(ChecksPass):
     async def reload(self, names=()):
         return self.ok, "nginx says"
 
+    async def request(self, names=()):
+        return "token"
+
 
 @pytest.fixture
 def files(tmp_path):
@@ -137,6 +140,31 @@ def test_the_move_is_one_change(files):
     files.finish()
     assert move(files)[0] and not old.exists()
     assert same_directives(SITE, new.read_text()) and files.get("git.example.com").adopted
+
+
+def test_a_file_removed_right_before_its_turn_does_not_come_back(files):
+    old, new = Path(files.extra_dir, "git.conf"), Path(files.dir, "git.example.com.conf")
+    real = files.put
+
+    def put(change):
+        real(change)
+        old.unlink(missing_ok=True)  # by someone else, after the new file was written
+    files.put = put
+    with pytest.raises(ProxyHostChanged):
+        move(files)
+    assert not old.exists() and not new.exists()
+
+
+def test_permissions_changed_during_the_test_stop_the_move(files):
+    old, new = Path(files.extra_dir, "git.conf"), Path(files.dir, "git.example.com.conf")
+
+    class Restricts(FakeReloader):
+        async def check(self, files, changes, names=()):
+            os.chmod(old, 0o600)
+            return await super().check(files, changes, names)
+    with pytest.raises(ProxyHostChanged, match="permissions"):
+        move(files, Restricts())
+    assert old.read_text() == SITE and not new.exists() and files.unsettled() is None
 
 
 def test_a_move_takes_over_only_what_was_shown(files):
