@@ -1,0 +1,774 @@
+import asyncio
+import os
+import re
+import shutil
+import stat
+import subprocess
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from openappsec_ui.config import Settings
+from openappsec_ui.proxy_hosts import (
+    MAP_FILE,
+    MARKER,
+    ProxyHost,
+    ProxyHostChanged,
+    ProxyHostFiles,
+    Reloader,
+    access_choices,
+    apply_change,
+    certificates,
+    covers,
+    file_version,
+    parse_host_file,
+    render,
+    server_names,
+    settle,
+    validate,
+)
+
+CERTS = Path(__file__).parent / "fixtures" / "certs"
+WATCHER = Path(__file__).parent.parent / "contrib" / "nginx-reload-watcher.sh"
+
+
+@pytest.fixture
+def settings(tmp_path):
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    return Settings(base_url="https://ui.example.com", proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS),
+                    proxy_cert_path="/etc/nginx/certs/live", data_dir=str(tmp_path))
+
+
+def host(**kw):
+    base = dict(host="app.example.com", upstream="http://127.0.0.1:3000", cert="wild", access="private",
+                redirect_http=True, websockets=True, max_body="")
+    base.update(kw)
+    return ProxyHost(**base)
+
+
+# --- validation ----------------------------------------------------------------------------------
+def test_valid_host_passes(settings):
+    assert validate(host(), settings) == []
+
+
+@pytest.mark.parametrize("name", ["", "app", "-a.example.com", "a..example.com", "a.example.com;", "A b.example.com",
+                                  "a.example.com\nlisten 1", "*.example.com", "a_b.example.com"])
+def test_bad_host_names(settings, name):
+    assert validate(host(host=name), settings)
+
+
+def test_host_names_are_lowercased():
+    assert ProxyHost.from_form("App.Example.COM", "http://127.0.0.1:1", "wild", "private").host == "app.example.com"
+
+
+@pytest.mark.parametrize("upstream", ["http://127.0.0.1:3000", "https://backend:8443", "http://[::1]:80",
+                                      "http://backend.example.com:8080/sub/path"])
+def test_good_upstreams(settings, upstream):
+    assert validate(host(upstream=upstream), settings) == []
+
+
+@pytest.mark.parametrize("upstream", ["", "127.0.0.1:3000", "ftp://x", "http://x:3000; deny all",
+                                      "http://x:3000/a b", "http://x:99999", "http://x:3000/{a}", 'http://x"'])
+def test_bad_upstreams(settings, upstream):
+    assert validate(host(upstream=upstream), settings)
+
+
+@pytest.mark.parametrize("value,ok", [("", True), ("20m", True), ("512k", True), ("100", True), ("1g", True),
+                                      ("20 m", False), ("20m;", False), ("-1", False), ("20mb", False)])
+def test_max_body(settings, value, ok):
+    assert (validate(host(max_body=value), settings) == []) is ok
+
+
+def test_unknown_certificate_and_access(settings):
+    assert validate(host(cert="nope"), settings)
+    assert validate(host(cert="../wild"), settings)
+    assert validate(host(access="everyone"), settings)
+
+
+# --- certificates and access ---------------------------------------------------------------------
+def test_certificates_with_their_names(settings):
+    certs = {c.name: c.names for c in certificates(settings)}
+    assert certs == {"other": ["example.org", "*.example.org"], "wild": ["example.com", "*.example.com"]}
+
+
+def test_covers():
+    names = ["example.com", "*.example.com"]
+    assert covers(names, "example.com") and covers(names, "app.example.com")
+    assert not covers(names, "a.b.example.com") and not covers(names, "example.org")
+
+
+def test_default_access_choices(settings):
+    choices = access_choices(settings)
+    assert [c.key for c in choices] == ["private", "public"]
+    assert "allow 192.168.0.0/16;" in choices[0].lines and choices[0].lines.endswith("deny all;")
+    assert choices[1].lines == ""
+
+
+def test_configured_access_choices(settings):
+    s = replace(settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin.conf")
+    choices = access_choices(s)
+    assert [(c.key, c.label) for c in choices] == [("lan-only", "LAN only"), ("admins", "Admins"), ("public", "Public")]
+    assert choices[0].lines == "include /etc/nginx/snippets/lan-only.conf;"
+
+
+# --- rendering -----------------------------------------------------------------------------------
+def test_builtin_template(settings):
+    text = render(host(max_body="20m"), settings)
+    assert text.startswith(MARKER)
+    assert "server_name app.example.com;" in text
+    assert "ssl_certificate     /etc/nginx/certs/live/wild/fullchain.pem;" in text
+    assert "ssl_certificate_key /etc/nginx/certs/live/wild/privkey.pem;" in text
+    assert "access_log /var/log/nginx/app.example.com.access.log combined;" in text
+    assert "allow 10.0.0.0/8;" in text and "deny all;" in text
+    assert "proxy_set_header Connection        $openappsec_ui_connection;" in text
+    assert "client_max_body_size 20m;" in text
+    assert "return 301 https://$host$request_uri;" in text
+    assert "proxy_pass http://127.0.0.1:3000;" in text
+
+
+def test_builtin_template_options_off(settings):
+    text = render(host(redirect_http=False, websockets=False, access="public"), settings)
+    assert "listen 80" not in text and "Upgrade" not in text and "deny all" not in text
+    assert "client_max_body_size" not in text
+
+
+def test_custom_template(settings, tmp_path):
+    tpl = tmp_path / "proxy.conf.j2"
+    tpl.write_text("server {\n    include /etc/nginx/snippets/listen.conf;\n    server_name {{ host }};\n"
+                   "    location / { {{ access }} proxy_pass {{ upstream }}; }\n}\n")
+    text = render(host(), replace(settings, proxy_template=str(tpl)))
+    assert text.startswith(MARKER) and "include /etc/nginx/snippets/listen.conf;" in text
+    assert "proxy_pass http://127.0.0.1:3000;" in text
+
+
+def test_custom_template_is_sandboxed(settings, tmp_path):
+    tpl = tmp_path / "evil.j2"
+    tpl.write_text("{{ host.__class__.__mro__[1].__subclasses__() }}")
+    with pytest.raises(ValueError):
+        render(host(), replace(settings, proxy_template=str(tpl)))
+
+
+def test_round_trip(settings):
+    h = host(max_body="5m", websockets=False)
+    assert parse_host_file(render(h, settings)) == h
+    assert parse_host_file("server { }") is None
+
+
+# --- files ---------------------------------------------------------------------------------------
+def test_files_lists_only_managed_hosts(settings):
+    files = ProxyHostFiles(settings)
+    Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
+    Path(settings.proxy_conf_dir, "hand.example.com.conf").write_text("server { }\n")
+    Path(settings.proxy_conf_dir, MAP_FILE).write_text("map {}\n")
+    assert [h.host for h in files.list()] == ["app.example.com"]
+    assert files.get("app.example.com") == host() and files.get("hand.example.com") is None
+
+
+def test_files_refuse_to_replace_a_file_they_did_not_write(settings):
+    Path(settings.proxy_conf_dir, "hand.example.com.conf").write_text("server { }\n")
+    with pytest.raises(ValueError):
+        ProxyHostFiles(settings).check_free("hand.example.com")
+
+
+# --- apply ---------------------------------------------------------------------------------------
+class FakeReloader:
+    def __init__(self, ok=True, output="nginx: configuration file test is successful"):
+        self.ok, self.output, self.calls = ok, output, 0
+
+    async def reload(self, names=()):
+        self.calls += 1
+        return self.ok, self.output
+
+
+def test_apply_writes_file_and_map(settings):
+    files = ProxyHostFiles(settings)
+    ok, output = asyncio.run(apply_change(files, FakeReloader(), "app.example.com", render(host(), settings),
+                                          new=True))
+    assert ok
+    assert files.get("app.example.com") == host()
+    assert "map $http_upgrade $openappsec_ui_connection" in Path(settings.proxy_conf_dir, MAP_FILE).read_text()
+
+
+def test_failed_test_restores_the_old_file(settings):
+    files = ProxyHostFiles(settings)
+    old = render(host(), settings)
+    Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(old)
+    ok, output = asyncio.run(apply_change(files, FakeReloader(False, "nginx: [emerg] bad"), "app.example.com",
+                                          render(host(upstream="http://192.0.2.1:9"), settings)))
+    assert not ok and "[emerg] bad" in output
+    assert Path(settings.proxy_conf_dir, "app.example.com.conf").read_text() == old
+
+
+def test_failed_new_host_is_removed_with_the_map(settings):
+    files = ProxyHostFiles(settings)
+    ok, _out = asyncio.run(apply_change(files, FakeReloader(False, "x"), "app.example.com", render(host(), settings),
+                                        new=True))
+    assert not ok and os.listdir(settings.proxy_conf_dir) == []
+
+
+def test_delete(settings):
+    files = ProxyHostFiles(settings)
+    Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
+    ok, _out = asyncio.run(apply_change(files, FakeReloader(), "app.example.com", None))
+    assert ok and files.list() == []
+
+
+# --- reloader and watcher ------------------------------------------------------------------------
+def test_reloader_times_out_without_watcher(settings):
+    ok, output = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=0.3, interval=0.05).reload())
+    assert not ok and "watcher" in output
+    assert not Path(settings.proxy_conf_dir, ".reload-request").exists()
+
+
+def fake_process(proc_dir, pid, parent, title):
+    (proc_dir / str(pid)).mkdir(parents=True, exist_ok=True)
+    (proc_dir / str(pid) / "status").write_text(f"Name:\tnginx\nState:\tS (sleeping)\nPPid:\t{parent}\n")
+    (proc_dir / str(pid) / "cmdline").write_bytes(title.encode() + b"\0\0\0")
+
+
+def fake_nginx_processes(tmp_path):
+    """A stand-in for /proc with a running nginx, and the shell code that makes it reload."""
+    proc_dir = tmp_path / "proc"
+    shutil.rmtree(proc_dir, ignore_errors=True)
+    fake_process(proc_dir, 7, 1, "nginx: master process nginx -g daemon off;")
+    fake_process(proc_dir, 8, 7, "nginx: worker process")
+    fake_process(tmp_path / "next", 9, 7, "nginx: worker process")
+    start = f"cp -r {tmp_path}/next/9 {proc_dir}/9"
+    stop = f"printf 'nginx: worker process is shutting down\\0' > {proc_dir}/8/cmdline"
+    return proc_dir, start, stop
+
+
+def replace_workers(start, stop):
+    """As nginx does it: the new worker starts first, then the old one is told to finish."""
+    return f"({start}; sleep 0.3; {stop}) >/dev/null 2>&1 & true"
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("test_ok", [True, False])
+def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "nginx"
+    log = tmp_path / "calls"
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n'
+                    + ('if [ "$1" = "-t" ]; then echo "nginx: test ok"; exit 0; fi\n' if test_ok else
+                       'if [ "$1" = "-t" ]; then echo "nginx: [emerg] broken" >&2; exit 1; fi\n')
+                    + f"{replace_workers(start, stop)}\nexit 0\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1",
+           "WATCH_PROC": str(proc_dir), "WATCH_RELOAD_TIMEOUT": "1"}
+    proc = subprocess.Popen(["sh", str(WATCHER), settings.proxy_conf_dir], env=env)
+    try:
+        ok, output = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=10, interval=0.05).reload())
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    assert ok is test_ok
+    calls = log.read_text().split("\n")
+    if test_ok:
+        assert calls[:2] == ["-t", "-s reload"] and "test ok" in output
+    else:
+        assert calls[:1] == ["-t"] and "-s reload" not in calls and "[emerg] broken" in output
+
+
+# --- review fixes --------------------------------------------------------------------------------
+class RaisingReloader:
+    def __init__(self, error=None):
+        self.error, self.requests = error or OSError("disk full"), 0
+
+    async def reload(self, names=()):
+        raise self.error
+
+    async def request(self, names=()):
+        self.requests += 1
+
+
+def test_new_file_is_rolled_back_when_asking_for_the_reload_fails(settings):
+    files = ProxyHostFiles(settings)
+    with pytest.raises(OSError):
+        asyncio.run(apply_change(files, RaisingReloader(), "app.example.com", render(host(), settings), new=True))
+    assert os.listdir(settings.proxy_conf_dir) == []
+
+
+class SequenceReloader:
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), 0
+
+    async def reload(self, names=()):
+        self.calls += 1
+        return self.answers.pop(0)
+
+
+def test_after_no_answer_the_restored_config_is_reloaded_again(settings):
+    files = ProxyHostFiles(settings)
+    reloader = SequenceReloader((None, "no answer"), (True, "ok"))
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings), new=True))
+    assert ok is False and reloader.calls == 2 and "no answer" in output
+    assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
+
+
+def test_without_any_answer_the_state_is_reported_as_unknown(settings):
+    files = ProxyHostFiles(settings)
+    reloader = SequenceReloader((None, "no answer"), (None, "no answer"))
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings), new=True))
+    assert ok is False and "may still run" in output
+
+
+def test_conflicting_server_name_is_explained(settings):
+    files = ProxyHostFiles(settings)
+    warn = 'nginx: [warn] conflicting server name "app.example.com" on 0.0.0.0:443, ignored\nnginx: test is successful'
+    reloader = SequenceReloader((False, warn), (True, "ok"))
+    ok, output = asyncio.run(apply_change(files, reloader, "app.example.com", render(host(), settings), new=True))
+    assert ok is False and "another server block uses the same host name" in output
+    assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
+
+
+def test_name_clash_of_other_hosts_does_not_matter(settings):
+    files = ProxyHostFiles(settings)
+    warn = 'nginx: [warn] conflicting server name "other.example.com" on 0.0.0.0:443, ignored'
+    ok, _out = asyncio.run(apply_change(files, FakeReloader(True, warn), "app.example.com", render(host(), settings),
+                                        new=True))
+    assert ok and files.get("app.example.com") == host()
+
+
+def test_new_host_checked_again_under_the_lock(settings):
+    files = ProxyHostFiles(settings)
+    Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
+    with pytest.raises(ValueError):
+        asyncio.run(apply_change(files, FakeReloader(), "app.example.com",
+                                 render(host(upstream="http://192.0.2.1:9"), settings), new=True))
+    assert "127.0.0.1:3000" in Path(settings.proxy_conf_dir, "app.example.com.conf").read_text()
+
+
+def test_template_errors_become_value_errors(settings, tmp_path):
+    for source in ("{{ 1/0 }}", "{{ host + 1 }}", "{% include 'x' %}"):
+        tpl = tmp_path / "t.j2"
+        tpl.write_text(source)
+        with pytest.raises(ValueError):
+            render(host(), replace(settings, proxy_template=str(tpl)))
+
+
+def test_marker_must_name_its_own_file(settings):
+    Path(settings.proxy_conf_dir, "a.example.com.conf").write_text(render(host(host="b.example.com"), settings))
+    files = ProxyHostFiles(settings)
+    assert files.list() == [] and files.get("a.example.com") is None and files.get("b.example.com") is None
+    bad = render(host(), settings).replace('"websockets": true', '"websockets": "yes"')
+    Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(bad)
+    assert files.get("app.example.com") is None
+
+
+def test_access_keys_are_unique_and_public_is_reserved(settings):
+    s = replace(settings, proxy_access="LAN only=/a.conf; lan-only=/b.conf; Public=/c.conf; Bad=relative.conf")
+    keys = [c.key for c in access_choices(s)]
+    assert keys == ["lan-only", "public"] and access_choices(s)[-1].lines == ""
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_does_not_follow_a_planted_symlink(settings, tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "nginx"
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    fake.write_text(f'#!/bin/sh\necho ok\n[ "$1" = "-t" ] || {{ {replace_workers(start, stop)}; }}\nexit 0\n')
+    fake.chmod(0o755)
+    victim = tmp_path / "victim"
+    victim.write_text("secret")
+    victim.chmod(0o600)
+    os.symlink(victim, Path(settings.proxy_conf_dir, ".reload-result.tmp"))
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1",
+           "WATCH_PROC": str(proc_dir), "WATCH_RELOAD_TIMEOUT": "1"}
+    proc = subprocess.Popen(["sh", str(WATCHER), settings.proxy_conf_dir], env=env)
+    try:
+        ok, _out = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=10, interval=0.05).reload())
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    assert ok
+    assert victim.read_text() == "secret" and stat.S_IMODE(victim.stat().st_mode) == 0o600
+
+
+def run_watcher(settings, tmp_path, nginx, names=(), timeout=10, reload=None):
+    """One reload request answered by the real script with a fake nginx; (answer, nginx calls).
+    `reload` is what the fake does on a reload instead of replacing its worker."""
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    reload = replace_workers(start, stop) if reload is None else reload
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "calls"
+    log.write_text("")
+    fake = bindir / "nginx"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n{nginx}\n'
+                    f'[ "$1" = "-t" ] || {{ {reload}; }}\nexit 0\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1",
+           "WATCH_PROC": str(proc_dir), "WATCH_RELOAD_TIMEOUT": "1"}
+    proc = subprocess.Popen(["sh", str(WATCHER), settings.proxy_conf_dir], env=env, stderr=subprocess.DEVNULL)
+    try:
+        answer = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=timeout, interval=0.05).reload(names))
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    return answer, log.read_text().splitlines()
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("names, clash, loaded", [
+    (["app.example.com"], "app.example.com", False),
+    (["app.example.com", "www.example.com"], "www.example.com", False),
+    (["app.example.com", "*.example.com"], "*.example.com", False),
+    (["other.example.com", "*"], "app.example.com", True),
+    ([], "app.example.com", True),
+])
+def test_watcher_refuses_a_name_clash_before_loading(settings, tmp_path, names, clash, loaded):
+    nginx = f"""[ "$1" = "-t" ] && echo 'nginx: [warn] conflicting server name "{clash}" on 0.0.0.0:443, ignored'"""
+    (ok, output), calls = run_watcher(settings, tmp_path, nginx, names)
+    assert ok is loaded and "conflicting server name" in output
+    assert ("-s reload" in calls) is loaded
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_does_not_write_through_a_linked_result(settings, tmp_path):
+    """The link appears while nginx tests, after any earlier cleanup of the result."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    result = Path(settings.proxy_conf_dir, ".reload-result")
+    (ok, _out), _calls = run_watcher(settings, tmp_path, f'[ -L {result} ] || ln -s {elsewhere} {result}')
+    assert ok and list(elsewhere.iterdir()) == []
+    assert result.is_file() and not result.is_symlink()
+
+
+def test_edit_and_delete_check_the_version_under_the_lock(settings):
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    opened = render(host(), settings)
+    now = render(host(access="public"), settings)
+    path.write_text(now)
+    for text in (render(host(upstream="http://192.0.2.1:9"), settings), None):
+        with pytest.raises(ProxyHostChanged):
+            asyncio.run(apply_change(files, FakeReloader(), "app.example.com", text, expected=file_version(opened)))
+    assert path.read_text() == now
+
+
+@pytest.mark.parametrize("content", [None, "server { }\n"])
+def test_edit_and_delete_need_a_file_of_the_ui(settings, content):
+    """Removed, or replaced by a file written by hand, while the change waited for the lock."""
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    if content is not None:
+        path.write_text(content)
+    for text in (render(host(), settings), None):
+        with pytest.raises(ProxyHostChanged):
+            asyncio.run(apply_change(files, FakeReloader(), "app.example.com", text))
+    assert (path.read_text() if path.exists() else None) == content
+
+
+def apply(files, reloader, text, **kw):
+    return asyncio.run(apply_change(files, reloader, "app.example.com", text, **kw))
+
+
+def settled(files, reloader):
+    return asyncio.run(settle(files, reloader))
+
+
+@pytest.mark.parametrize("error", [OSError("disk full"), asyncio.CancelledError()])
+def test_interrupted_change_is_undone_until_nginx_confirms(settings, error):
+    files, reloader = ProxyHostFiles(settings), RaisingReloader(error)
+    with pytest.raises(type(error)):
+        apply(files, reloader, render(host(), settings), new=True)
+    assert os.listdir(settings.proxy_conf_dir) == [] and reloader.requests == 1
+    assert files.unsettled() == "app.example.com"  # asked, but not confirmed
+    assert settled(files, FakeReloader(None, "no answer"))[0] is None and files.unsettled()
+    assert settled(files, FakeReloader())[0] is True and files.unsettled() is None
+
+
+def cut_off(files, settings, text, old=None, **kw):
+    """The state a killed process leaves behind while it waits for the watcher."""
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    if old is not None:
+        path.write_text(old)
+
+    class Killed:
+        async def reload(self, names=()):
+            self.record = Path(files.pending).read_text()
+            return True, ""
+
+    killed = Killed()
+    assert apply(files, killed, text, **kw)[0] and files.unsettled() is None  # finished: nothing to undo
+    Path(files.pending).write_text(killed.record)
+    return path
+
+
+def test_crash_is_undone_for_new_changed_and_removed_hosts(settings):
+    files = ProxyHostFiles(settings)
+    old, new = render(host(), settings), render(host(upstream="http://192.0.2.1:9"), settings)
+    path = cut_off(files, settings, new, new=True)
+    assert settled(files, FakeReloader())[0] and os.listdir(settings.proxy_conf_dir) == []
+    for text in (new, None):
+        path = cut_off(files, settings, text, old=old)
+        assert settled(files, FakeReloader())[0] and path.read_text() == old
+
+
+def test_undoing_leaves_files_alone_that_changed_since(settings):
+    files = ProxyHostFiles(settings)
+    old, new = render(host(), settings), render(host(upstream="http://192.0.2.1:9"), settings)
+    for text, kw in ((new, {"new": True}), (new, {"old": old}), (None, {"old": old})):
+        path = cut_off(files, settings, text, **kw)
+        Path(settings.proxy_conf_dir, MAP_FILE).write_text("# by hand\n")
+        path.write_text("server { }\n")  # written by hand while the UI was down
+        assert settled(files, FakeReloader())[0]
+        assert path.read_text() == "server { }\n"
+        assert Path(settings.proxy_conf_dir, MAP_FILE).read_text() == "# by hand\n"
+        path.unlink()
+        Path(settings.proxy_conf_dir, MAP_FILE).unlink()
+
+
+@pytest.mark.parametrize("answer", [(None, "no answer"), (False, "[emerg] elsewhere")])
+def test_no_new_change_before_the_undone_one_is_confirmed(settings, answer):
+    """Otherwise its reload request would be replaced, or load the next candidate unchecked."""
+    files = ProxyHostFiles(settings)
+    cut_off(files, settings, render(host(), settings), new=True)
+    ok, output = apply(files, SequenceReloader(answer), render(host(access="public"), settings), new=True)
+    assert ok is False and "earlier change" in output and answer[1] in output
+    assert os.listdir(settings.proxy_conf_dir) == [] and files.unsettled()
+    ok, _out = apply(files, SequenceReloader((True, ""), (True, "")), render(host(), settings), new=True)
+    assert ok and files.get("app.example.com") == host() and files.unsettled() is None
+
+
+def test_refused_change_is_settled_too(settings):
+    """Something else (certbot, an admin) may have reloaded nginx while the change was on disk."""
+    files = ProxyHostFiles(settings)
+    reloader = SequenceReloader((False, "[emerg] bad"), (True, "ok"))
+    assert apply(files, reloader, render(host(), settings), new=True) == (False, "[emerg] bad")
+    assert reloader.calls == 2 and files.unsettled() is None
+
+
+def test_server_names_of_a_rendered_file():
+    text = """server { listen 80; server_name app.example.com *.Example.com; }
+    # server_name commented.example.com;
+server {
+    server_name www.example.com
+                ~^x(.*)$;
+}"""
+    assert server_names(text) == ["app.example.com", "*.example.com", "www.example.com"]
+
+
+@pytest.mark.parametrize("text, names", [
+    ("server { server_name \"app.example.com\" 'www.example.com'; }", ["app.example.com", "www.example.com"]),
+    ("server { # it's; a comment\n server_name # more; text\n app.example.com; }", ["app.example.com"]),
+    ("""add_header X "a; server_name no.example.com;"; server_name app.example.com;""", ["app.example.com"]),
+    (r'add_header X "say \"hi\" {"; server_name app.example.com;', ["app.example.com"]),
+    ("set $x ${host}; server_name app.example.com;", ["app.example.com"]),
+    ("server_name_in_redirect off; server_name app.example.com;", ["app.example.com"]),
+])
+def test_server_names_follow_nginx_quoting_and_comments(text, names):
+    assert server_names(text) == names
+
+
+def test_clash_of_another_name_in_a_template_is_explained(settings, tmp_path):
+    tpl = tmp_path / "t.j2"
+    tpl.write_text("server { server_name {{ host }} www.{{ host }}; }")
+    files = ProxyHostFiles(settings)
+    warn = 'nginx: [warn] conflicting server name "www.app.example.com" on 0.0.0.0:80, ignored'
+    ok, output = apply(files, SequenceReloader((False, warn), (True, "")),
+                       render(host(), replace(settings, proxy_template=str(tpl))), new=True)
+    assert ok is False and "www.app.example.com" in output and "another server block uses" in output
+
+
+def test_revision_is_part_of_the_file_but_not_of_the_settings(settings):
+    a, b = render(host(rev="a1"), settings), render(host(rev="b2"), settings)
+    assert file_version(a) != file_version(b) and parse_host_file(a) == parse_host_file(b) == host()
+
+
+def test_undoing_compares_bytes_not_lines(settings):
+    """Rewritten with CRLF while the UI was down: the same lines, but not the file the UI wrote."""
+    files = ProxyHostFiles(settings)
+    new = render(host(), settings)
+    path = cut_off(files, settings, new, new=True)
+    map_file = Path(settings.proxy_conf_dir, MAP_FILE)
+    for p in (path, map_file):
+        p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
+    before = path.read_bytes(), map_file.read_bytes()
+    assert settled(files, FakeReloader())[0]
+    assert (path.read_bytes(), map_file.read_bytes()) == before
+
+
+def test_undoing_puts_back_the_exact_bytes(settings):
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    old = render(host(), settings).encode().replace(b"\n", b"\r\n") + b"# caf\xe9\r\n"  # not UTF-8
+    path.write_bytes(old)
+    ok, _out = apply(files, SequenceReloader((False, "bad"), (True, "")), render(host(access="public"), settings))
+    assert ok is False and path.read_bytes() == old
+
+
+def test_files_by_hand_need_not_be_utf8(settings):
+    files = ProxyHostFiles(settings)
+    Path(settings.proxy_conf_dir, "hand.example.com.conf").write_bytes(b"# caf\xe9\nserver { }\n")
+    assert files.list() == [] and files.get("hand.example.com") is None
+
+
+def test_undoing_keeps_the_map_while_another_file_needs_it(settings):
+    files = ProxyHostFiles(settings)
+    new = render(host(), settings)
+    path = cut_off(files, settings, new, new=True)
+    path.write_text(new + "# edited by hand\n")  # kept, and it uses the map the change created
+    assert settled(files, FakeReloader())[0]
+    assert path.exists() and Path(settings.proxy_conf_dir, MAP_FILE).exists()
+
+
+@pytest.mark.parametrize("step", ["write_raw", "remove"])
+def test_cancelled_change_waits_for_the_write_in_progress(settings, step):
+    """The worker thread cannot be stopped: its write must land before the change is undone."""
+    files = ProxyHostFiles(settings)
+    path = Path(settings.proxy_conf_dir, "app.example.com.conf")
+    old = render(host(), settings)
+    path.write_text(old)
+    started, go_on = threading.Event(), threading.Event()
+    real = getattr(files, step)
+
+    def slow(*args):
+        setattr(files, step, real)
+        started.set()
+        go_on.wait(5)
+        real(*args)
+
+    setattr(files, step, slow)
+
+    async def main():
+        text = render(host(access="public"), settings) if step == "write_raw" else None
+        task = asyncio.create_task(apply_change(files, RaisingReloader(), "app.example.com", text))
+        await asyncio.to_thread(started.wait, 5)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0.05)
+        assert files.lock.locked() and not task.done()
+        go_on.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(main())
+    assert path.read_text() == old and files.unsettled()
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_checks_long_name_lists_and_refuses_too_long_ones(settings, tmp_path):
+    nginx = """[ "$1" = "-t" ] && echo 'nginx: [warn] conflicting server name "z.example.com" on 0.0.0.0:80, ignored'"""
+    many = [f"a{i:04}.example.com" for i in range(1000)]
+    (ok, output), calls = run_watcher(settings, tmp_path, nginx, [*many, "z.example.com"])
+    assert ok is False and "conflicting" in output and calls == ["-t"]
+    shutil.rmtree(tmp_path / "bin")
+    (ok, output), calls = run_watcher(settings, tmp_path, nginx, many * 5)
+    assert ok is False and "too long" in output and calls == []
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("case, ok, message", [
+    ("slow", True, ""),
+    ("nothing", False, "did not replace its worker processes"),
+    ("only_started", False, "did not replace its worker processes"),
+    ("no_master", False, "no nginx master process"),
+])
+def test_watcher_confirms_only_when_nginx_replaced_its_workers(settings, tmp_path, case, ok, message):
+    """nginx takes the reload signal also when it then cannot apply the configuration."""
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    reload = {"slow": replace_workers(f"sleep 0.4; {start}", stop), "nothing": "true",
+              "only_started": start, "no_master": "true"}[case]
+    nginx = f"rm -rf {proc_dir}/7" if case == "no_master" else ""
+    (got, output), calls = run_watcher(settings, tmp_path, nginx, reload=reload)
+    assert got is ok and message in output and calls == ["-t", "-s reload"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_does_not_take_a_respawned_worker_for_a_reload(settings, tmp_path):
+    """The old worker died and nginx started another one, with the configuration it still runs."""
+    proc_dir, start, _stop = fake_nginx_processes(tmp_path)
+    reload = f"[ -d {proc_dir}/9 ] || {{ rm -r {proc_dir}/8; {start}; }}"
+    (ok, output), calls = run_watcher(settings, tmp_path, "", reload=reload)
+    assert ok is False and "did not replace its worker processes" in output
+    assert calls == ["-t", "-s reload", "-s reload"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_counts_a_worker_without_its_title_as_an_old_one(settings, tmp_path):
+    """Worker 10 has no title of its own yet. It dies, 9 replaces it, and then the old worker 8
+    stops, all with the previous configuration."""
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    nginx = (f"cp -r {proc_dir}/7 {proc_dir}/10; sed -i 's/^PPid:.*/PPid: 7/' {proc_dir}/10/status")
+    reload = f"[ -d {proc_dir}/9 ] || {{ rm -r {proc_dir}/10; {replace_workers(start, stop)}; }}"
+    (ok, output), calls = run_watcher(settings, tmp_path, f'[ "$1" = "-t" ] && {{ {nginx}; }}', reload=reload)
+    assert ok is False and "did not replace its worker processes" in output
+    assert calls == ["-t", "-s reload", "-s reload"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_reloads_again_when_it_missed_the_replacement(settings, tmp_path):
+    """On a busy machine the moment with old and new workers can pass unseen."""
+    proc_dir, start, _stop = fake_nginx_processes(tmp_path)
+    fake_process(tmp_path / "next", 10, 7, "nginx: worker process")
+    second = replace_workers(f"cp -r {tmp_path}/next/10 {proc_dir}/10", f"rm -r {proc_dir}/9")
+    reload = f"if [ -d {proc_dir}/9 ]; then {second}; else rm -r {proc_dir}/8; {start}; fi"
+    (ok, output), calls = run_watcher(settings, tmp_path, "", reload=reload)
+    assert ok is True and calls == ["-t", "-s reload", "-s reload"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_does_not_read_a_request_that_became_a_link(settings, tmp_path):
+    """The request is swapped for a link right after the check that it is not one."""
+    victim = tmp_path / "victim"
+    victim.write_text("secrettoken\n")
+    directory = Path(settings.proxy_conf_dir)
+    script = WATCHER.read_text()
+    check = '[ -f "$request" ] && [ ! -L "$request" ]; then\n'
+    assert script.count(check) == 1
+    swapped = tmp_path / "watcher.sh"
+    swapped.write_text(script.replace(check, check + f'ln -sf {victim} "$request"; touch {tmp_path}/swapped\n'))
+    (directory / ".reload-request").write_text("token\n\n")
+    proc = subprocess.Popen(["sh", str(swapped), str(directory)], env={**os.environ, "WATCH_INTERVAL": "0.1"})
+    try:
+        deadline = time.monotonic() + 5
+        while not (tmp_path / "swapped").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.5)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    assert (tmp_path / "swapped").exists() and not (directory / ".reload-result").exists()
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_watcher_answers_a_request_that_arrives_while_it_reads_another(settings, tmp_path):
+    directory = Path(settings.proxy_conf_dir)
+    script = WATCHER.read_text()
+    after_read = "        token=$("
+    assert script.count(after_read) == 1
+    late = (f"        [ -e {tmp_path}/once ] || {{ touch {tmp_path}/once; "
+            'printf "second\\n\\n" > "$dir/.new"; mv "$dir/.new" "$request"; }\n')
+    changed = tmp_path / "watcher.sh"
+    changed.write_text(script.replace(after_read, late + after_read))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "nginx").write_text("#!/bin/sh\nexit 1\n")
+    (bindir / "nginx").chmod(0o755)
+    (directory / ".reload-request").write_text("first\n\n")
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1"}
+    proc = subprocess.Popen(["sh", str(changed), str(directory)], env=env)
+    result, answer = directory / ".reload-result", ""
+    try:
+        deadline = time.monotonic() + 5
+        while not answer.startswith("second") and time.monotonic() < deadline:
+            time.sleep(0.05)
+            answer = result.read_text() if result.exists() else ""
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    assert answer.startswith("second failed")
+
+
+def test_the_ui_waits_longer_than_the_watcher(settings):
+    default = re.search(r"WATCH_RELOAD_TIMEOUT:-(\d+)", WATCHER.read_text())
+    assert Reloader(settings.proxy_conf_dir).timeout >= 2 * int(default.group(1))

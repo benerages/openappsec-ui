@@ -1,0 +1,174 @@
+#!/bin/sh
+# Runs inside the nginx container next to nginx. openappsec-ui writes proxy host files into a
+# directory nginx includes and then asks, through a request file, for a config test and a reload.
+# This script answers: it runs `nginx -t`, reloads only when the test passes, and writes the result
+# for the UI. It needs nothing beyond a POSIX shell and awk (busybox is fine).
+#
+# The request has two lines: a token for the answer, and the server names of the host being added
+# or changed (may be empty). If nginx reports that another server block uses one of them too, the
+# change is refused before it is loaded. Requests are answered one after the other.
+#
+# nginx takes the reload signal even if it then cannot apply the configuration (it keeps the old one
+# and writes the reason to its error log). "ok" therefore means: the test passed, and nginx replaced
+# its workers as it does in a reload, where the new ones start while all the old ones still run.
+# (A worker that died is replaced too, but only after it is gone, and runs the old configuration.)
+# This is read from /proc, so the script must run where it sees nginx's processes (the same
+# container).
+#
+# Whoever can write to the directory can configure nginx (it includes the files there) and can
+# answer in this script's place, so only the UI should have write access. What the checks here do:
+# this script, often run as root, never writes outside the directory, because it neither reads nor
+# writes through links, and only characters of host names are taken from the request.
+#
+# Usage: nginx-reload-watcher.sh /etc/nginx/openappsec-ui
+set -uf  # -f: a name like *.example.com is not a file pattern
+dir=${1:?usage: nginx-reload-watcher.sh <proxy host directory>}
+interval=${WATCH_INTERVAL:-1}
+request="$dir/.reload-request"
+taken="$dir/.reload-request.taken"
+result="$dir/.reload-result"
+umask 022
+export LC_ALL=C  # lengths in bytes
+proc=${WATCH_PROC:-/proc}
+reload_timeout=${WATCH_RELOAD_TIMEOUT:-15}  # seconds; the UI waits 45 for the whole answer
+
+# nginx's processes, one "<pid> <parent> master|worker|draining" per line. Starts no other process,
+# because the moment to be seen lasts only 100 ms.
+nginx_processes() {
+    set +f
+    for status in "$proc"/[0-9]*/status; do
+        name= parent= title=
+        { while read -r key value; do
+            case $key in
+                Name:) name=$value; [ "$name" = nginx ] || break ;;
+                PPid:) parent=$value; break ;;
+            esac
+        done < "$status"; } 2>/dev/null
+        [ "$name" = nginx ] || continue
+        { read -r title < "${status%/status}/cmdline"; } 2>/dev/null
+        case $title in
+            "nginx: master process"*) kind=master ;;  # also a new worker that has no title yet
+            "nginx: worker process is shutting down"*) kind=draining ;;
+            "nginx: worker process"*) kind=worker ;;
+            *) continue ;;
+        esac
+        pid=${status%/status}
+        echo "${pid##*/} $parent $kind"
+    done
+    set -f
+}
+
+# compare <processes before the reload> <new ones seen next to all old workers so far>
+# Prints "done", "unproven" (replaced, but not seen how) or "wait", and then the new ones seen.
+compare() {
+    now=$(nginx_processes)
+    printf '%s\n' "$1" "--" "$now" "-- $2" | awk '
+        $1 == "--" { part++; for (i = 2; i <= NF; i++) seen[$i] = 1; next }
+        !part { before[$1] = $2; was[$1] = $3; next }
+        { parent[$1] = $2; kind[$1] = $3 }
+        END {
+            for (p in before) {
+                m = before[p]
+                # a child with the title of a master is a worker that has no title yet
+                if (was[p] == "draining" || !(m in before)) continue
+                olds[m]++
+                if (p in kind) here[m]++
+                if (p in kind && kind[p] != "draining") busy[m] = 1
+            }
+            answer = "wait"
+            for (p in kind) {
+                m = parent[p]
+                if (p in before || !(m in kind)) continue
+                if (olds[m] && here[m] == olds[m]) seen[p] = 1
+                if (kind[p] == "worker" && !(m in busy)) {
+                    if (p in seen) answer = "done"
+                    else if (answer == "wait") answer = "unproven"
+                }
+            }
+            for (p in seen) answer = answer " " p
+            print answer
+        }'
+}
+
+# Reloads nginx and waits until it runs the new configuration; prints what went wrong, if anything.
+reload_nginx() {
+    end=$(($(date +%s) + reload_timeout))
+    before=$(nginx_processes)
+    nginx -s reload 2>&1 || return 1
+    case $before in
+        *master*) ;;
+        *) echo "nginx-reload-watcher: no nginx master process found in $proc, so it is unknown whether nginx loaded the configuration. Run this script in the nginx container."
+           return 1 ;;
+    esac
+    seen=
+    while [ "$(date +%s)" -le "$end" ]; do
+        answer=$(compare "$before" "$seen")
+        seen=${answer#* }
+        case $answer in
+            done*) return 0 ;;
+            wait*) sleep 0.02 2>/dev/null ;;
+            # nginx was too fast for this script, or a worker died: a second reload tells
+            *) sleep 0.2 2>/dev/null
+               seen=
+               before=$(nginx_processes)
+               nginx -s reload 2>&1 || return 1 ;;
+        esac
+    done
+    echo "nginx-reload-watcher: nginx did not replace its worker processes within $reload_timeout seconds after the reload, so it probably still runs the previous configuration. Check its error log."
+    return 1
+}
+
+# Copies the request to standard output, at most one byte more than allowed. It is opened once, and
+# only used if the opened file is the request itself and not one a link points to.
+read_request() {
+    {
+        real=$(readlink /proc/self/fd/3) && [ "$real" = "$(cd "$dir" && pwd -P)/.reload-request.taken" ] || return 1
+        head -c 65537 <&3
+    } 3< "$taken"
+}
+
+if [ ! -d "$dir" ]; then
+    echo "nginx-reload-watcher: $dir is not a directory; waiting for it" >&2
+fi
+
+while :; do
+    if [ -f "$request" ] && [ ! -L "$request" ]; then
+        # taken away first, so that a newer request is never removed unread
+        mv -fT "$request" "$taken" 2>/dev/null || { sleep "$interval"; continue; }
+        data=$(read_request 2>/dev/null; echo "end $?")
+        rm -f "$taken"
+        case $data in *"end 0") ;; *) sleep "$interval"; continue ;; esac
+        data=${data%end 0}
+        token=$(printf '%s\n' "$data" | sed -n 1p | tr -cd 'A-Za-z0-9')
+        names=$(printf '%s\n' "$data" | sed -n 2p | tr -cd 'a-z0-9.*_ -')
+        if [ "${#data}" -gt 65536 ]; then
+            status=failed
+            output="nginx-reload-watcher: the list of server names is too long to check"
+        elif output=$(nginx -t 2>&1); then
+            clash=
+            for name in $names; do
+                case $output in *"conflicting server name \"$name\""*) clash=1 ;; esac
+            done
+            if [ -n "$clash" ]; then
+                status=failed
+                reload=
+            else
+                status=failed
+                if reload=$(reload_nginx); then status=ok; fi
+            fi
+            output="$output
+$reload"
+        else
+            status=failed
+        fi
+        rm -f "$result.tmp"
+        if (set -C; printf '%s %s\n%s\n' "$token" "$status" "$output" > "$result.tmp") 2>/dev/null; then
+            # -T: never move into a directory, also when the name is a link to one
+            rm -f "$result"
+            mv -fT "$result.tmp" "$result" || echo "nginx-reload-watcher: could not write $result" >&2
+        else
+            echo "nginx-reload-watcher: could not write $result.tmp" >&2
+        fi
+    fi
+    sleep "$interval"
+done

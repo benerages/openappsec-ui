@@ -5,6 +5,7 @@ Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.i
 - a dashboard with requests (from the nginx access logs), attacks, agent actions, top attacking addresses and sites, and a table per site, for the last 24 hours, 7 days or 30 days
 - see security events: what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter, with a filter for the groups no exception covers yet and a link to each host's single events
 - create exceptions in `local_policy.yaml` straight from an event or a group, with a preview of the change, and edit them later; events an exception already matches are marked
+- add nginx proxy hosts (host name, upstream, certificate, access) in a form; nginx tests every change before it is loaded
 - switch the mode per host (prevent or detect, with or without learning, inactive)
 - review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
 - see whether the agent has loaded the policy after a change, and restore earlier versions
@@ -21,6 +22,7 @@ The UI is a single container (Python, FastAPI, SQLite).
 - **Policy:** it edits `local_policy.yaml` (schema v1beta1) in place. Comments, order and formatting are kept; only the changed lines differ. Before each write it checks that the file has not changed since the page was loaded, saves a backup (the last 30 are kept), validates the result and replaces the file atomically. The agent picks up the change by itself (`autoPolicyLoad`).
 - **Tuning:** it talks to the `smartsync-tuning` service over HTTP.
 - **Traffic (optional):** with `NGINX_LOG_DIR` it reads the nginx access logs and keeps hourly request counts per site and source address for `RETENTION_DAYS`.
+- **Proxy hosts (optional):** with `PROXY_CONF_DIR` it writes nginx server blocks into a directory of its own; a small script in the nginx container tests and reloads them.
 - **CrowdSec (optional):** with a bouncer key it shows whether an event's source address is banned.
 
 How the agent applies exceptions was tested and is described in [docs/agent-behavior.md](docs/agent-behavior.md). In short, an exception has one of four effects:
@@ -196,6 +198,94 @@ It uses the database in the UI's `DATA_DIR` and prints its path. Either both the
 
 The site of a request is the name of its log file; for events it is the requested host name, or the rule when the event has none. Events count as "let through by exception" when the agent overrode its verdict because of an exception (`waapOverride` Accept or Ignore), as "blocked" when it prevented the request, and as "detected only" otherwise.
 
+### Proxy hosts
+
+The Proxy hosts tab writes one file per host, `<host>.conf`, into a directory that belongs to the UI, plus `00-openappsec-ui.conf` with the websocket `map`. It never changes files it did not write, so hosts you configured by hand stay as they are. The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container, and when the UI asks, it runs `nginx -t`, reloads only if the test passes and no other server block uses the same host name, and then checks that nginx replaced its worker processes the way it does when it loads a configuration. If the change is refused or not loaded, or no answer comes within 45 seconds, the UI puts the previous file back, has nginx reload it and shows nginx's message. The same happens with a change cut off by a crash of the UI, at its next start; give both containers a restart policy, so that nginx comes up again once the file is back. Until the watcher confirms that reload, the UI keeps trying, says so on the page and makes no other change. Files that someone else changed in the meantime are left as they are.
+
+nginx can only test a change that is already in the directory. If something else reloads or restarts nginx before the answer, or after a crash before the UI is back, nginx may serve a change that is then refused and undone, or not start at all if the change is invalid (for example an upstream name that does not resolve); the reload that follows ends this for new connections. Connections that are already open, such as websockets, stay with the old worker processes until they are closed, as after every nginx reload; `worker_shutdown_timeout` limits how long. Warnings from a successful test are shown after saving. An edit or removal based on an outdated page is refused.
+
+A configuration can pass the test and still fail to load, for example because another process holds a port; nginx then keeps running the old one and writes the reason to its error log. The watcher waits 15 seconds for the new worker processes (`WATCH_RELOAD_TIMEOUT` in its environment; keep it well below the 45 seconds of the UI) and otherwise reports the change as not loaded, so it is undone. It looks for them in `/proc`, so it has to run in the nginx container.
+
+**Going back to a version without this tab:** the older UI does not know about a change that nginx has not confirmed yet, and would leave it in the directory. Stop the UI, so that nothing new is saved, and look for the record of such a change:
+
+```sh
+docker compose stop openappsec-ui
+docker compose run --rm --no-deps openappsec-ui sh -c 'ls "${DATA_DIR:-/data}" && ! ls "${DATA_DIR:-/data}/proxy-pending.json" 2>/dev/null && echo "nothing pending"'
+```
+
+If it does not print `nothing pending`, start the same version again, wait until the Proxy hosts page shows no unfinished change, and repeat. If the older version is already running, start the newer one once more and do the same. Finished proxy hosts are plain nginx files and keep working without the UI.
+
+**Existing sites:** a server block for an exact host name takes precedence over one with a wildcard or a regular expression. If such a block of yours serves `app.example.com` today, a proxy host of that name takes over its traffic, with the upstream and the access rule chosen in the form. nginx does not warn about this; it only reports two blocks with the same name. The other way round, removing a proxy host removes only its block: if such a block (or nginx's default server) matches the name, it answers again, with its own upstream and access rule. To take a name offline, also check those blocks and the DNS entry.
+
+**Names without a site:** if no server block on a port is marked `default_server`, nginx sends requests for unknown names to the first block it reads, which can be a proxy host. Its upstream and access rule then apply to them. Define the default yourself if you have none on ports 80 and 443, for IPv4 and IPv6, for example:
+
+```nginx
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    ssl_reject_handshake on;  # nginx 1.19.4 or later
+    return 444;
+}
+```
+
+**HTTPS upstreams:** nginx does not verify the certificate of an `https://` upstream unless told to, so the connection is encrypted, but the other side is not authenticated. If the way to the upstream is not trusted, set `proxy_ssl_verify on;` and `proxy_ssl_trusted_certificate` (and `proxy_ssl_name` if needed) in the `http` block or in your own template.
+
+**Who you trust with this:** nginx includes every `*.conf` file in the directory, so whoever can write there can configure nginx, for all sites and not only for the hosts listed in the UI, and can also answer in the watcher's place. Give only the UI write access, and turn the feature on only if you accept that a compromised UI could change nginx's configuration. The checks in the form protect against mistakes and against values that add directives, not against someone who can write files there.
+
+1. Create the directory on the host, writable for the UI (UID 10001):
+
+   ```sh
+   mkdir -p /path/to/nginx/openappsec-ui && chown 10001 /path/to/nginx/openappsec-ui
+   ```
+
+2. nginx: mount the directory and the watcher, include the directory in the `http` block, and start the watcher next to nginx:
+
+   ```yaml
+     nginx:
+       volumes:
+         - /path/to/nginx/openappsec-ui:/etc/nginx/openappsec-ui
+         - /path/to/openappsec-ui/contrib/nginx-reload-watcher.sh:/usr/local/bin/nginx-reload-watcher.sh:ro
+       command: ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/openappsec-ui & exec nginx -g 'daemon off;'"]
+   ```
+
+   If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher neither reads nor writes through links in the directory, so it cannot be used to overwrite files elsewhere in the container.
+
+   ```nginx
+   http {
+       ...
+       include /etc/nginx/openappsec-ui/*.conf;
+   }
+   ```
+
+3. The UI: mount the same directory read-write and the certificates read-only (the whole Let's Encrypt directory, because `live/` links into `archive/`):
+
+   ```yaml
+     openappsec-ui:
+       environment:
+         PROXY_CONF_DIR: /proxy-hosts
+         PROXY_CERT_DIR: /certs/live
+         PROXY_CERT_PATH: /etc/letsencrypt/live   # the same directory as nginx sees it
+       volumes:
+         - /path/to/nginx/openappsec-ui:/proxy-hosts
+         - /path/to/letsencrypt:/certs:ro
+   ```
+
+The UI reads only `fullchain.pem` (to list the names a certificate covers) and never opens a private key. The read-only mount alone does not prevent it, though; file permissions do. certbot normally keeps the key files readable for root only (0600) and, on many systems, `live/` and `archive/` closed to other users as well. If the form lists no certificates, let the UI's user enter these two directories (`chmod 0755`), and leave the key files as they are. Then check that the keys are out of its reach, including the older ones in `archive/`. This must print no `READABLE` line:
+
+```sh
+docker compose exec openappsec-ui sh -c 'n=0; for f in /certs/live/*/privkey*.pem /certs/archive/*/privkey*.pem; do [ -e "$f" ] || [ -L "$f" ] || continue; n=$((n+1)); cat "$f" >/dev/null 2>&1 && echo "READABLE: $f"; done; echo "$n key files checked"'
+```
+
+`0 key files checked` means it found none: the path is different, or the two directories are still closed to the UI's user.
+
+The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the dashboard counts the site), the access rule, the usual proxy headers and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
+
+If your server blocks look different (own `listen` snippets, HTTP/3, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets` and `max_body`. Every value from the form is checked against a strict pattern before it reaches the template, so it cannot add directives (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them). New hosts are inspected by open-appsec's default rule; add a rule for them on the Hosts page if they need their own mode.
+
+The UI serializes its changes within its process; run it with one worker (as the image does).
+
 ### Environment variables
 
 | Variable | Default | Meaning |
@@ -216,6 +306,12 @@ The site of a request is the name of its log file; for events it is the requeste
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the dashboard. Empty: the dashboard shows attacks only. |
+| `PROXY_CONF_DIR` | empty | Directory the UI writes proxy hosts into (read-write mount, included by nginx). Empty: the Proxy hosts tab only explains the setup. |
+| `PROXY_CERT_DIR` | empty | Directory with one subdirectory per certificate holding `fullchain.pem` (certbot's `live/`), as the UI sees it. |
+| `PROXY_CERT_PATH` | `PROXY_CERT_DIR` | The same directory as nginx sees it, used in `ssl_certificate`. |
+| `PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |
+| `PROXY_ACCESS` | empty | Access choices as `Label=/path/to/snippet.conf; ...`. Empty: private networks only, or public. |
+| `PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and dashboard periods. |
 
 ### Users and passwords
