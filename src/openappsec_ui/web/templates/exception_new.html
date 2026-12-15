@@ -4,7 +4,7 @@
 <p><a href="/events/{{ event.id }}?back={{ back_q }}">Back to the event</a></p>
 <h1>Exception for {{ event.incident_type or 'an event' }}</h1>
 <p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}. Attached to
-{{ 'the default rule, so it applies to every host, also to hosts with their own rule; keep the Host field to limit it' if target == 'Any' else 'the rule for ' ~ target }}.</p>
+{{ 'the default rule, so it applies to every host, also to hosts with their own rule; keep a single-host Host condition to limit it' if target == 'Any' else 'the rule for ' ~ target }}.</p>
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
 {% if existing %}<div class="note warn" role="status">This event already matches an exception in the saved policy:

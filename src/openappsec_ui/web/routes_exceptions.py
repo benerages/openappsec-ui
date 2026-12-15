@@ -125,9 +125,16 @@ def check_ui_reachable(request: Request, exc: PolicyException) -> None:
 
 
 EVERY_HOST = ("This exception applies to every host, also to hosts with their own rule. "
-              "Keep the Host field to limit it to this host.")
+              "Keep a single-host Host condition to limit it to this host.")
+BROAD_HOST = ("This exception is attached to the default rule and its Host condition can match "
+              "more than this host alone.")
 NO_EVENT_MATCH = ("These conditions do not match this event. Host, URL, parameter and value regexes "
                   "are matched against the whole value (for example ^/path/.*$).")
+
+
+def _split_form_lines(text: str) -> list[str]:
+    """Split textarea input on CR/LF line endings only, keeping other Unicode characters intact."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
 def _suggestions(request: Request, event: Event) -> list[ConditionSuggestion]:
@@ -150,7 +157,7 @@ def _build(request: Request, event: Event, fields: list[str], action: str, comme
     snapshot = policy_file(request).read()
     if expected_sha256 is not None and snapshot.sha256 != expected_sha256:
         raise PolicyConflict("the policy changed since the form was loaded")
-    overrides = ({key: val.splitlines() for key, val in texts.items() if val is not None}
+    overrides = ({key: _split_form_lines(val) for key, val in texts.items() if val is not None}
                  if texts is not None else None)
     exc = build_exception(event, set(fields), action, comment,
                           datetime.now(ZoneInfo(request.app.state.settings.tz)),
@@ -222,8 +229,13 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
     except (ValueError, PolicyInvalid) as err:
         return render(request, "_exception_preview.html", {"error": str(err) or NEED_FIELD}, status_code=200)
     warnings = []
-    if DEFAULT_HOST in exc.hosts and "hostName" not in exc.conditions:
-        warnings.append(EVERY_HOST)
+    if DEFAULT_HOST in exc.hosts:
+        if "hostName" not in exc.conditions:
+            warnings.append(EVERY_HOST)
+        else:
+            expected_host = default_condition_text(ev, "hostName")
+            if not expected_host or exc.conditions["hostName"] != [expected_host]:
+                warnings.append(BROAD_HOST)
     budget = MatchBudget()
     if not matches(ev, exc, budget) and not budget.incomplete:
         warnings.append(NO_EVENT_MATCH)

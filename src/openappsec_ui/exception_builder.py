@@ -38,12 +38,30 @@ FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
 REGEX_KEYS: frozenset[str] = frozenset({"hostName", "url", "paramName", "paramValue"})
 
 _META = set("\\.^$|?*+()[]{}")
+_LINE_ESCAPES = {
+    "\n": r"\n",
+    "\r": r"\r",
+    "\x0b": r"\x0b",
+    "\x0c": r"\x0c",
+    "\x1c": r"\x1c",
+    "\x1d": r"\x1d",
+    "\x1e": r"\x1e",
+    "\x85": r"\x85",
+}
 _NAME_MAX = 60
 
 
 def regex_literal(value: str) -> str:
-    """Escape regex metacharacters only; other characters stay as they are."""
-    return "".join("\\" + c if c in _META else c for c in value)
+    """Escape regex metacharacters and line breaks; other characters stay as they are."""
+    out = []
+    for c in value:
+        if c in _LINE_ESCAPES:
+            out.append(_LINE_ESCAPES[c])
+        elif c in _META:
+            out.append("\\" + c)
+        else:
+            out.append(c)
+    return "".join(out)
 
 
 def _slug(text: str, limit: int) -> str:

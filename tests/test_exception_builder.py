@@ -405,29 +405,45 @@ def test_suggest_url_patterns_segment_wildcards(ev):
     assert [s.value for s in sugs_uuid] == [r"^/items/[0-9a-fA-F-]+/edit$"]
 
 
-def test_suggest_url_patterns_gitea_variable_depth_prefixes(ev):
+def test_regex_literal_escapes_line_breaks(ev):
+    from openappsec_ui.exception_builder import default_condition_text, suggest_param_patterns
+
+    assert regex_literal("first\nsecond\rthird\x0bfourth") == r"first\nsecond\rthird\x0bfourth"
+    sample_ev = replace(ev, matched_sample="first\nsecond")
+    text = default_condition_text(sample_ev, "paramValue")
+    assert text == r"^first\nsecond$"
+    assert "\n" not in text
+    assert re.fullmatch(text, "first\nsecond")
+
+    param_ev = replace(ev, matched_parameter="a\nb", path="/form")
+    sugs = suggest_param_patterns(param_ev, [("a\nb", 1), ("other", 1)])
+    assert len(sugs) == 1
+    assert sugs[0].value.split("\n") == [r"^a\nb$", "^other$"]
+
+
+def test_suggest_url_patterns_variable_depth_prefixes(ev):
     from openappsec_ui.exception_builder import suggest_url_patterns
 
     e_git = replace(
         ev,
-        host="git.ackermann.sg",
-        http_host="git.ackermann.sg",
-        path="/Clustered0509/homelab/_edit/main/npmrb/nginx/compose.yaml",
+        host="git.example.com",
+        http_host="git.example.com",
+        path="/acme/infra/_edit/main/proxy/nginx/compose.yaml",
         matched_parameter="content",
     )
     paths = [
-        ("/Clustered0509/homelab/_edit/main/npmrb/nginx/compose.yaml", 2),
-        ("/Clustered0509/homelab/_edit/main/npmrb/nginx/nginx-image/Dockerfile", 1),
-        ("/Clustered0509/homelab/_new/main/npmrb/nginx", 1),
+        ("/acme/infra/_edit/main/proxy/nginx/compose.yaml", 2),
+        ("/acme/infra/_edit/main/proxy/nginx/nginx-image/Dockerfile", 1),
+        ("/acme/infra/_new/main/proxy/nginx", 1),
     ]
     sugs = suggest_url_patterns(e_git, paths)
     assert [s.value for s in sugs] == [
-        r"^/Clustered0509/homelab/_edit/main/npmrb/nginx/.*$",
-        r"^/Clustered0509/homelab/.*$",
+        r"^/acme/infra/_edit/main/proxy/nginx/.*$",
+        r"^/acme/infra/.*$",
     ]
     assert sugs[0].matched_count == 2 and sugs[0].event_count == 3 and not sugs[0].broad
     assert sugs[1].matched_count == 3 and sugs[1].event_count == 4 and not sugs[1].broad
-    assert "git.ackermann.sg" in sugs[1].explanation and "content" in sugs[1].explanation
+    assert "git.example.com" in sugs[1].explanation and "content" in sugs[1].explanation
     # Every suggested pattern matches the event's own path as a whole-value regex.
     for s in sugs:
         assert re.fullmatch(s.value, e_git.path)

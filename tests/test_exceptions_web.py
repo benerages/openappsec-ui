@@ -1046,29 +1046,80 @@ def test_preview_uses_edited_regex_and_warns_when_event_not_matched(client, poli
 
 
 def test_new_form_suggests_broader_url_and_param_patterns(client, policy):
-    eid = add_event(client, path="/Clustered0509/homelab/_edit/main/nginx/compose.yaml",
+    eid = add_event(client, path="/acme/infra/_edit/main/proxy/compose.yaml",
                     matched_parameter="content", event_time="2026-12-14T08:10:00.000")
-    add_event(client, path="/Clustered0509/homelab/_edit/main/nginx/sub/Dockerfile",
+    add_event(client, path="/acme/infra/_edit/main/proxy/sub/Dockerfile",
               matched_parameter="content", event_time="2026-12-14T08:11:00.000")
-    add_event(client, path="/Clustered0509/homelab/_new/main/nginx",
+    add_event(client, path="/acme/infra/_new/main/proxy",
               matched_parameter="content", event_time="2026-12-14T08:12:00.000")
     html = client.get(f"/exceptions/new?event={eid}").text
     assert "Similar events found" in html
     assert 'data-apply-field="url"' in html
-    assert "^/Clustered0509/homelab/_edit/main/nginx/.*$" in html
-    assert "^/Clustered0509/homelab/.*$" in html
-    assert "Matches any URL under /Clustered0509/homelab/" in html
+    assert "^/acme/infra/_edit/main/proxy/.*$" in html
+    assert "^/acme/infra/.*$" in html
+    assert "Matches any URL under /acme/infra/" in html
     assert "Use in URL" in html
 
     # Parameter suggestion when multiple parameters hit the exact same path
-    p_eid = add_event(client, path="/Clustered0509/homelab/tree-view/branch/main/",
+    p_eid = add_event(client, path="/acme/infra/tree-view/branch/main/",
                       matched_parameter="sub_path", event_time="2026-12-14T09:00:00.000")
-    add_event(client, path="/Clustered0509/homelab/tree-view/branch/main/",
+    add_event(client, path="/acme/infra/tree-view/branch/main/",
               matched_parameter="tree_path", event_time="2026-12-14T09:01:00.000")
     p_html = client.get(f"/exceptions/new?event={p_eid}").text
     assert 'data-apply-field="paramName"' in p_html
     assert "Use in Parameter" in p_html
     assert "^sub_path$" in p_html and "^tree_path$" in p_html
+
+
+def test_create_preserves_multiline_event_sample_as_single_condition(client, policy):
+    from openappsec_ui.exception_builder import matches
+    from openappsec_ui.policy import PolicyFile
+
+    eid = add_event(client, matched_sample="first\nsecond")
+    html = client.get(f"/exceptions/new?event={eid}").text
+    val = html_unescape(re.search(r'<textarea[^>]*name="cond_paramValue"[^>]*>([^<]*)</textarea>', html).group(1))
+    assert val == r"^first\nsecond$"
+    r = csrf_post(client, "/exceptions", {
+        "event": eid,
+        "fields": ["url", "paramValue"],
+        "cond_url": r"^/search\.php$",
+        "cond_paramValue": val,
+        "action": "skip",
+        "sha256": sha(policy),
+    })
+    assert r.status_code == 303
+    exc = PolicyFile(str(policy), str(policy.parent / "backups")).read().exceptions[-1]
+    assert exc.conditions["paramValue"] == [r"^first\nsecond$"]
+    assert matches(client.app.state.store.get_event(eid), exc)
+
+
+def test_suggestions_do_not_mix_empty_http_host_with_named_site(client, policy):
+    eid = add_event(client, host="Any", http_host="", path="/api/one", matched_parameter="id",
+                    event_time="2026-12-14T08:10:00.000")
+    add_event(client, host="Any", http_host="other.example.com", path="/api/two", matched_parameter="id",
+              event_time="2026-12-14T08:11:00.000")
+    html = client.get(f"/exceptions/new?event={eid}").text
+    assert "Similar events found" not in html
+
+    # Same empty http_host under Any does match
+    add_event(client, host="Any", http_host="", path="/api/three", matched_parameter="id",
+              event_time="2026-12-14T08:12:00.000")
+    html2 = client.get(f"/exceptions/new?event={eid}").text
+    assert "Similar events found" in html2
+    assert "/api/two" not in html2
+
+
+def test_preview_warns_when_default_rule_host_condition_is_broadened(client, policy):
+    eid = add_event(client, host="blog.example.org", http_host="blog.example.org")
+    r = csrf_post(client, "/exceptions/preview", {
+        "event": eid,
+        "fields": ["hostName", "url"],
+        "cond_hostName": r"^.*\.example\.org$",
+        "cond_url": r"^/search\.php$",
+        "action": "accept",
+    })
+    assert r.status_code == 200
+    assert "can match more than this host alone" in r.text
 
 
 def test_delete_keeps_host_filter(client, policy):

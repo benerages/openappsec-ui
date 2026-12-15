@@ -347,11 +347,9 @@ class Store:
                       incident_type: str, limit: int = 200) -> list[tuple[str, int]]:
         """Distinct paths seen on the same rule/site with the same parameter (or, without one,
         the same attack type), newest first, with their event counts."""
-        where = ["host = ?", "path != ''"]
-        params: list[object] = [host]
-        if http_host:
-            where.append("http_host = ?")
-            params.append(http_host)
+        site = http_host or host
+        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path != ''"]
+        params: list[object] = [host, site]
         if matched_parameter:
             where.append("matched_parameter = ?")
             params.append(matched_parameter)
@@ -372,11 +370,9 @@ class Store:
         """Distinct matched parameters seen on the same rule/site and exact path, newest first."""
         if not path:
             return []
-        where = ["host = ?", "path = ?", "matched_parameter != ''"]
-        params: list[object] = [host, path]
-        if http_host:
-            where.append("http_host = ?")
-            params.append(http_host)
+        site = http_host or host
+        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path = ?", "matched_parameter != ''"]
+        params: list[object] = [host, site, path]
         if incident_type:
             where.append("incident_type = ?")
             params.append(incident_type)
