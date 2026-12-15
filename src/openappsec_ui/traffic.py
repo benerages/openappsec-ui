@@ -22,7 +22,8 @@ HEAD_BYTES = 256  # the start of a file, to notice one that was truncated and gr
 LOG_SUFFIX = ".access.log"
 
 # combined: addr - user [time] "request" status bytes "referer" "agent"; only the first four matter
-_LINE = re.compile(r'^(\S+) \S+ .*?\[([^\]]+)\] "(?:[^"\\]|\\.)*" (\d{3}) ')
+# the user may contain "[", so the time is matched by its shape
+_LINE = re.compile(r'^(\S+) \S+ .*?\[(\d{2}/\w{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\] "(?:[^"\\]|\\.)*" (\d{3}) ')
 
 
 def site_of(filename: str) -> str | None:
@@ -93,8 +94,11 @@ class AccessLogFollower:
         with open(path, "rb") as fh:
             st = os.fstat(fh.fileno())
             inode, offset, head = _position(self.store.get_state(key))
-            if inode != st.st_ino or st.st_size < offset or (offset and head and _head(fh, offset) != head):
-                offset = 0
+            # the start of the file is read before the lines, so the fingerprint stored with the new
+            # position never describes a file that replaced the one the lines came from
+            prefix = _start(fh, offset)
+            if inode != st.st_ino or st.st_size < offset or (offset and head and _fingerprint(prefix) != head):
+                offset, prefix = 0, b""
             if st.st_size == offset:
                 return False
             fh.seek(offset)
@@ -104,7 +108,7 @@ class AccessLogFollower:
                 if len(data) < CHUNK_BYTES:
                     return False  # a line still being written
                 end = len(data)  # one line longer than a chunk: read on; its start is counted if it parses
-            new_head = _head(fh, offset + end)  # over the same bytes the next poll compares
+            new_head = _fingerprint((prefix + data[:end])[:HEAD_BYTES])  # what the next poll compares
         counts: dict[tuple[str, str, str], tuple[int, int, int]] = {}
         for text in data[:end].decode("utf-8", "replace").splitlines():
             parsed = parse_access_line(text)
@@ -127,10 +131,14 @@ class AccessLogFollower:
             await asyncio.sleep(0 if more else POLL_SECONDS)
 
 
-def _head(fh, limit: int) -> str:
-    """Fingerprint of the first bytes of the file, at most up to `limit`."""
+def _start(fh, limit: int) -> bytes:
+    """The first bytes of the file, at most HEAD_BYTES and at most up to `limit`."""
     fh.seek(0)
-    return hashlib.sha256(fh.read(min(HEAD_BYTES, limit))).hexdigest()[:16]
+    return fh.read(min(HEAD_BYTES, limit))
+
+
+def _fingerprint(start: bytes) -> str:
+    return hashlib.sha256(start).hexdigest()[:16]
 
 
 def _position(value: str | None) -> tuple[int, int, str]:

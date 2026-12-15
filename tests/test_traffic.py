@@ -15,6 +15,11 @@ def test_parse_ipv6_and_dash_bytes():
     assert parse_access_line(line) == ("2001:db8::5", datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC), 499)
 
 
+def test_parse_user_with_a_bracket():
+    line = '192.0.2.1 - user[one [14/Dec/2026:09:12:07 +0100] "GET / HTTP/1.1" 200 512 "-" "-"'
+    assert parse_access_line(line) == ("192.0.2.1", datetime(2026, 12, 14, 8, 12, 7, tzinfo=UTC), 200)
+
+
 def test_parse_request_with_quote_escapes():
     line = '198.51.100.1 - - [14/Dec/2026:10:00:00 +0000] "GET /a\\"b HTTP/1.1" 404 10 "-" "x"'
     assert parse_access_line(line)[2] == 404
@@ -176,3 +181,40 @@ def test_truncated_file_that_grew_again_starts_over(follower, logs):
         fh.write(line(ip="192.0.2.2") * 3)
     follower.poll_once()
     assert follower.store.traffic_totals(SINCE) == (5, 2)
+
+
+def test_copytruncate_during_a_read_is_noticed(follower, logs, monkeypatch):
+    """The fingerprint must describe the file the counted bytes came from: a copytruncate between
+    reading the lines and taking the fingerprint must not make the next poll trust the old position."""
+    from openappsec_ui import traffic
+
+    log = logs / "a.example.com.access.log"
+    log.write_text(line(ip="192.0.2.1") * 2)
+    real_open = open
+
+    class Racing:
+        def __init__(self, fh):
+            self.fh = fh
+
+        def __getattr__(self, name):
+            return getattr(self.fh, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.fh.close()
+
+        def read(self, size=-1):
+            data = self.fh.read(size)
+            if size == traffic.CHUNK_BYTES:  # the lines were read: now nginx gets a fresh file
+                with real_open(log, "r+") as w:
+                    w.truncate(0)
+                    w.write(line(ip="192.0.2.2") * 3)
+            return data
+
+    monkeypatch.setattr(traffic, "open", lambda *a, **k: Racing(real_open(*a, **k)), raising=False)
+    follower.poll_once()
+    monkeypatch.undo()
+    follower.poll_once()
+    assert follower.store.traffic_totals(SINCE) == (5, 2)  # the new file is read from its start

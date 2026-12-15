@@ -77,7 +77,7 @@ def test_sites_table_and_links(make_client, policy, tmp_path):
 def test_banned_top_addresses(client, policy):
     def handler(request):
         banned = request.url.params.get("ip") == "192.0.2.7"
-        return httpx.Response(200, json=[{"type": "ban"}] if banned else None)
+        return httpx.Response(200, content=b'[{"type": "ban"}]' if banned else b"null")
 
     client.app.state.crowdsec = CrowdSecClient(
         client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
@@ -86,6 +86,31 @@ def test_banned_top_addresses(client, policy):
     add(client, event(), event(ip="192.0.2.8"))
     t = text(client.get("/dashboard").text)
     assert "1 of the top 2 banned" in t
+
+
+def test_unknown_ban_state_is_not_counted_as_unbanned(client, policy):
+    def handler(request):
+        if request.url.params.get("ip") == "192.0.2.7":
+            return httpx.Response(200, content=b"null")  # known: not banned
+        return httpx.Response(500)  # unknown
+
+    client.app.state.crowdsec = CrowdSecClient(
+        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
+                                            crowdsec_bouncer_key="k"),
+        transport=httpx.MockTransport(handler))
+    add(client, event(), event(ip="192.0.2.8"))
+    t = text(client.get("/dashboard").text)
+    assert "0 of the top 1 banned" in t and "1 unknown" in t
+
+
+def test_ban_claim_left_out_when_crowdsec_cannot_answer(client, policy):
+    client.app.state.crowdsec = CrowdSecClient(
+        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
+                                            crowdsec_bouncer_key="k"),
+        transport=httpx.MockTransport(lambda request: httpx.Response(500)))
+    add(client, event(), event(ip="192.0.2.8"))
+    t = text(client.get("/dashboard").text)
+    assert "of the top" not in t and "ban state unknown" in t
 
 
 def test_chart_has_hover_titles_and_a_table(client, policy):

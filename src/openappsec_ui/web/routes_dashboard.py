@@ -248,8 +248,10 @@ async def dashboard(request: Request) -> Response:
         "requests": requests,
         "addresses": addresses,
         "totals": ev.totals,
-        "banned": sum(1 for b in bans.values() if b) if bans else None,
-        "banned_of": len(bans),
+        # only answers count: an address CrowdSec could not be asked about is neither banned nor not
+        "banned": sum(1 for b in bans.values() if b),
+        "banned_of": sum(1 for b in bans.values() if b is not None),
+        "bans_unknown": sum(1 for b in bans.values() if b is None),
         "attacks_url": events_url(("view", "list")),
         "top_ips": [{"ip": ip, "count": c, "pct": round(100 * c / top_ip_max, 1), "banned": bans.get(ip),
                      "url": events_url(("view", "list"), ("ip", ip))} for ip, c in ev.top_ips],

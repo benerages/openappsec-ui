@@ -174,6 +174,14 @@ Mount the log directory read-only into the UI and point `NGINX_LOG_DIR` at it:
 
 The UI must be able to read the files (UID 10001; for example `chmod o+r` on the logs, or a group the UI joins with `group_add`). It reads new lines every 15 seconds and remembers its position and the first bytes of each file, so a restart neither loses nor repeats lines as long as the files stay in place. A file that is replaced or truncated (log rotation, also `copytruncate`) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. If a file cannot be read (for example after a rotation that creates it without read access for the UI), the dashboard says so. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `RETENTION_DAYS`.
 
+The dashboard does not mark periods it could not read: requests in a log that was unreadable and then rotated away are missing from the counts without a note once the new file can be read.
+
+The counts are per site, hour and source address. Going back to a version before 0.6 keeps them in the database without purging them after `RETENTION_DAYS`. To remove them in that case:
+
+```sh
+docker compose exec openappsec-ui python -c "import sqlite3; c = sqlite3.connect('/data/openappsec-ui.db'); c.execute('DROP TABLE IF EXISTS traffic'); c.commit()"
+```
+
 The site of a request is the name of its log file; for events it is the requested host name, or the rule when the event has none. Events count as "let through by exception" when the agent overrode its verdict because of an exception (`waapOverride` Accept or Ignore), as "blocked" when it prevented the request, and as "detected only" otherwise.
 
 ### Environment variables

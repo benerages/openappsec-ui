@@ -412,6 +412,25 @@ def test_override_column_added_and_filled_for_old_databases(tmp_path):
     store.close()
 
 
+def test_override_filled_for_rows_an_older_version_wrote(tmp_path):
+    """A start interrupted before the backfill, or an older version run on the same database,
+    leaves rows without the override; the next start fills them."""
+    import json
+
+    path = str(tmp_path / "old.db")
+    store = Store(path)
+    store.insert_event("t", "h", ev())
+    store.close()
+    store = Store(path)
+    store.insert_event("t", "h2", ev(t="2026-12-13T11:00:00.000"))  # as written by 0.5: no override
+    store._db.execute("UPDATE events SET raw = ?, override = ''",
+                      (json.dumps({"eventData": {"waapOverride": "Accept"}}),))
+    store.close()
+    store = Store(path)
+    assert {i: e.override for i, e in store.get_events([1, 2]).items()} == {1: "", 2: "Accept"}
+    store.close()
+
+
 def test_dashboard_names_the_rule_of_each_site(store):
     fill(store,
          dev("2026-12-14T08:10:00.000", site="api.example.com", rule="*.example.com"),

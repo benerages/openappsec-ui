@@ -47,7 +47,7 @@
     <div class="kpi">
       <div><a href="{{ attacks_url }}"><span class="v">{{ compact(totals.events) }}</span> <span class="l">{{ plural(totals.events, 'attack', 'attacks') }}</span></a></div>
       <div><span class="v">{{ totals.sites }}</span> <span class="l">{{ plural(totals.sites, 'site attacked', 'sites attacked') }}</span></div>
-      <div><span class="v">{{ totals.ips }}</span> <span class="l">{{ plural(totals.ips, 'attacking address', 'attacking addresses') }}{% if banned is not none %} · {{ banned }} of the top {{ banned_of }} banned{% endif %}</span></div>
+      <div><span class="v">{{ totals.ips }}</span> <span class="l">{{ plural(totals.ips, 'attacking address', 'attacking addresses') }}{% if banned_of %} · {{ banned }} of the top {{ banned_of }} banned{% if bans_unknown %}, {{ bans_unknown }} unknown{% endif %}{% elif bans_unknown %} · ban state unknown{% endif %}</span></div>
     </div>
   </section>
   <section class="panel">

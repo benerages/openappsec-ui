@@ -163,11 +163,26 @@ class Store:
         self._migrate()
 
     def _migrate(self) -> None:
-        columns = {r[1] for r in self._db.execute("PRAGMA table_info(events)")}
-        if "override" not in columns:  # added in 0.6: filled once from the stored lines
-            self._db.execute("ALTER TABLE events ADD COLUMN override TEXT NOT NULL DEFAULT ''")
-            self._db.execute("UPDATE events SET override = coalesce(json_extract(raw, '$.eventData.waapOverride'), '') "
-                             "WHERE json_valid(raw)")
+        """The override column (0.6) is filled from the stored lines, in one transaction with the
+        column. Rows written since the last start without it (an interrupted start, or an older
+        version run on this database) are filled at the next start."""
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {r[1] for r in self._db.execute("PRAGMA table_info(events)")}
+            if "override" not in columns:
+                self._db.execute("ALTER TABLE events ADD COLUMN override TEXT NOT NULL DEFAULT ''")
+            row = self._db.execute("SELECT value FROM state WHERE key = 'override_checked_id'").fetchone()
+            checked = int(row[0]) if row and row[0].isdigit() else 0
+            self._db.execute(
+                "UPDATE events SET override = coalesce(json_extract(raw, '$.eventData.waapOverride'), '') "
+                "WHERE id > ? AND override = '' AND raw LIKE '%waapOverride%' AND json_valid(raw)", (checked,))
+            self._db.execute(
+                "INSERT INTO state (key, value) SELECT 'override_checked_id', CAST(coalesce(max(id), 0) AS TEXT) "
+                "FROM events WHERE true ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
 
     def close(self) -> None:
         with self._lock:
