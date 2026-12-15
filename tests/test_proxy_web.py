@@ -129,7 +129,7 @@ def test_watcher_not_running_message(pclient, conf):
 def test_warnings_after_a_successful_apply_are_shown(pclient):
     pclient.app.state.reloader = FakeReloader(True, 'nginx: [warn] "ssl_stapling" ignored, no OCSP responder URL\nok')
     r = csrf_post(pclient, "/proxy-hosts", form())
-    assert r.status_code == 200 and "ssl_stapling" in html_unescape(r.text) and "Added; nginx accepted the configuration" in r.text
+    assert r.status_code == 200 and "ssl_stapling" in html_unescape(r.text) and "Added; nginx tested and loaded the configuration" in r.text
 
 
 def test_stale_edit_and_delete_are_refused(pclient, conf):

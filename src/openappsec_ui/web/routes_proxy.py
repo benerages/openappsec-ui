@@ -23,9 +23,9 @@ from .common import in_thread, render_async
 
 router = APIRouter()
 
-DONE = {"added": "Added; nginx accepted the configuration and was told to reload.",
-        "saved": "Saved; nginx accepted the configuration and was told to reload.",
-        "removed": "Removed; nginx was told to reload."}
+DONE = {"added": "Added; nginx tested and loaded the configuration.",
+        "saved": "Saved; nginx tested and loaded the configuration.",
+        "removed": "Removed; nginx loaded the configuration without it."}
 CHANGED = "{}. Nothing was changed: open the host again from the list to work on its current version."
 
 

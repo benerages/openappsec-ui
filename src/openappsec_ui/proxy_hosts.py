@@ -425,7 +425,7 @@ class ProxyHostFiles:
 class Reloader:
     """Asks the watcher in the nginx container to test and reload, and waits for its answer."""
 
-    def __init__(self, directory: str, timeout: float = 20.0, interval: float = 0.25) -> None:
+    def __init__(self, directory: str, timeout: float = 45.0, interval: float = 0.25) -> None:
         self.dir, self.timeout, self.interval = directory, timeout, interval
 
     async def request(self, names: Sequence[str] = ()) -> str:
@@ -439,7 +439,7 @@ class Reloader:
         return token
 
     async def reload(self, names: Sequence[str] = ()) -> tuple[bool | None, str]:
-        """(True, output) tested and told to reload, (False, output) refused, (None, message) no answer."""
+        """(True, output) tested and loaded, (False, output) refused or not loaded, (None, message) no answer."""
         token = await self.request(names)
         request, result = os.path.join(self.dir, REQUEST_FILE), os.path.join(self.dir, RESULT_FILE)
         waited = 0.0

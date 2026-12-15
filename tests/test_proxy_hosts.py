@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -223,6 +224,24 @@ def test_reloader_times_out_without_watcher(settings):
     assert not Path(settings.proxy_conf_dir, ".reload-request").exists()
 
 
+def fake_process(proc_dir, pid, parent, title):
+    (proc_dir / str(pid)).mkdir(parents=True, exist_ok=True)
+    (proc_dir / str(pid) / "status").write_text(f"Name:\tnginx\nState:\tS (sleeping)\nPPid:\t{parent}\n")
+    (proc_dir / str(pid) / "cmdline").write_bytes(title.encode() + b"\0\0\0")
+
+
+def fake_nginx_processes(tmp_path):
+    """A stand-in for /proc with a running nginx, and the shell code that makes it reload."""
+    proc_dir = tmp_path / "proc"
+    shutil.rmtree(proc_dir, ignore_errors=True)
+    fake_process(proc_dir, 7, 1, "nginx: master process nginx -g daemon off;")
+    fake_process(proc_dir, 8, 7, "nginx: worker process")
+    fake_process(tmp_path / "next", 9, 7, "nginx: worker process")
+    start = f"cp -r {tmp_path}/next/9 {proc_dir}/9"
+    stop = f"printf 'nginx: worker process is shutting down\\0' > {proc_dir}/8/cmdline"
+    return proc_dir, start, stop
+
+
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
 @pytest.mark.parametrize("test_ok", [True, False])
 def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
@@ -230,12 +249,14 @@ def test_watcher_script_tests_and_reloads(settings, tmp_path, test_ok):
     bindir.mkdir()
     fake = bindir / "nginx"
     log = tmp_path / "calls"
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
     fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n'
                     + ('if [ "$1" = "-t" ]; then echo "nginx: test ok"; exit 0; fi\n' if test_ok else
                        'if [ "$1" = "-t" ]; then echo "nginx: [emerg] broken" >&2; exit 1; fi\n')
-                    + "exit 0\n")
+                    + f"{start}; {stop}\nexit 0\n")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1"}
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1",
+           "WATCH_PROC": str(proc_dir), "WATCH_RELOAD_TIMEOUT": "1"}
     proc = subprocess.Popen(["sh", str(WATCHER), settings.proxy_conf_dir], env=env)
     try:
         ok, output = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=10, interval=0.05).reload())
@@ -347,13 +368,15 @@ def test_watcher_does_not_follow_a_planted_symlink(settings, tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     fake = bindir / "nginx"
-    fake.write_text("#!/bin/sh\necho ok\nexit 0\n")
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    fake.write_text(f'#!/bin/sh\necho ok\n[ "$1" = "-t" ] || {{ {start}; {stop}; }}\nexit 0\n')
     fake.chmod(0o755)
     victim = tmp_path / "victim"
     victim.write_text("secret")
     victim.chmod(0o600)
     os.symlink(victim, Path(settings.proxy_conf_dir, ".reload-result.tmp"))
-    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1"}
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1",
+           "WATCH_PROC": str(proc_dir), "WATCH_RELOAD_TIMEOUT": "1"}
     proc = subprocess.Popen(["sh", str(WATCHER), settings.proxy_conf_dir], env=env)
     try:
         ok, _out = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=10, interval=0.05).reload())
@@ -364,16 +387,21 @@ def test_watcher_does_not_follow_a_planted_symlink(settings, tmp_path):
     assert victim.read_text() == "secret" and stat.S_IMODE(victim.stat().st_mode) == 0o600
 
 
-def run_watcher(settings, tmp_path, nginx, names=(), timeout=10):
-    """One reload request answered by the real script with a fake nginx; (answer, nginx calls)."""
+def run_watcher(settings, tmp_path, nginx, names=(), timeout=10, reload=None):
+    """One reload request answered by the real script with a fake nginx; (answer, nginx calls).
+    `reload` is what the fake does on a reload instead of replacing its worker."""
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    reload = f"{start}; {stop}" if reload is None else reload
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "calls"
     log.write_text("")
     fake = bindir / "nginx"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n{nginx}\nexit 0\n')
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n{nginx}\n'
+                    f'[ "$1" = "-t" ] || {{ {reload}; }}\nexit 0\n')
     fake.chmod(0o755)
-    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1"}
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "WATCH_INTERVAL": "0.1",
+           "WATCH_PROC": str(proc_dir), "WATCH_RELOAD_TIMEOUT": "1"}
     proc = subprocess.Popen(["sh", str(WATCHER), settings.proxy_conf_dir], env=env, stderr=subprocess.DEVNULL)
     try:
         answer = asyncio.run(Reloader(settings.proxy_conf_dir, timeout=timeout, interval=0.05).reload(names))
@@ -631,3 +659,25 @@ def test_watcher_checks_long_name_lists_and_refuses_too_long_ones(settings, tmp_
     shutil.rmtree(tmp_path / "bin")
     (ok, output), calls = run_watcher(settings, tmp_path, nginx, many * 5)
     assert ok is False and "too long" in output and calls == []
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("case, ok, message", [
+    ("slow", True, ""),
+    ("nothing", False, "did not replace its worker processes"),
+    ("only_started", False, "did not replace its worker processes"),
+    ("no_master", False, "no nginx master process"),
+])
+def test_watcher_confirms_only_when_nginx_replaced_its_workers(settings, tmp_path, case, ok, message):
+    """nginx takes the reload signal also when it then cannot apply the configuration."""
+    proc_dir, start, stop = fake_nginx_processes(tmp_path)
+    reload = {"slow": f"(sleep 0.4; {start}; sleep 0.2; {stop}) >/dev/null 2>&1 & true", "nothing": "true",
+              "only_started": start, "no_master": "true"}[case]
+    nginx = f"rm -rf {proc_dir}/7" if case == "no_master" else ""
+    (got, output), calls = run_watcher(settings, tmp_path, nginx, reload=reload)
+    assert got is ok and message in output and calls == ["-t", "-s reload"]
+
+
+def test_the_ui_waits_longer_than_the_watcher(settings):
+    default = re.search(r"WATCH_RELOAD_TIMEOUT:-(\d+)", WATCHER.read_text())
+    assert Reloader(settings.proxy_conf_dir).timeout >= 2 * int(default.group(1))
