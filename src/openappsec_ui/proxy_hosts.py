@@ -205,12 +205,14 @@ class ProxyHost:
                    redirect_http, websockets, max_body.strip(),
                    normalize_custom_config(custom_location), normalize_custom_config(custom_server), **switches)
 
-    def adopt_from(self, existing: ProxyHost) -> None:
+    def adopt_from(self, existing: ProxyHost, settings: Settings) -> None:
         """For an edit: a host taken over from a file stays one. Its redirect and websockets are where
         the file has them."""
         self.adopted = existing.adopted
         if self.adopted:
             self.redirect_http = self.websockets = False
+            if existing.upstream_host and not self.upstream_host:
+                _send_own_host(self, settings)
 
 
 HSTS = {"": "", "on": "max-age=63072000", "preload": "max-age=63072000; includeSubDomains; preload"}
@@ -413,6 +415,26 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
     return h
 
 
+def _send_own_host(h: ProxyHost, settings: Settings) -> None:
+    """The host name of the upstream is no longer wanted. The line with this site's was taken out for
+    it, and without one nginx goes on sending that of the upstream."""
+    if "upstream_host" in written(h, settings):
+        return
+    try:
+        in_server = (SiteText(h.custom_server, settings).named("proxy_set_header")
+                     and not SiteText(h.custom_location, settings).named("proxy_set_header"))
+    except ParseError:
+        return  # validate() says so
+    name = "custom_server" if in_server else "custom_location"  # a line in the location would hide those of the server
+    setattr(h, name, normalize_custom_config(getattr(h, name) + "\nproxy_set_header Host $host;"))
+
+
+def _header_inheritance(server: SiteText, location: SiteText) -> str:
+    """What add_header_inherit says for location /: on (only if it has no add_header), off or merge."""
+    found = location.named("add_header_inherit") or server.named("add_header_inherit")
+    return found[-1].values[-1].lower() if found else "on"
+
+
 def written(h: ProxyHost, settings: Settings) -> dict[str, Found]:
     """What the text of a host taken over from a file says about the options of the form, and where."""
     try:
@@ -424,9 +446,11 @@ def written(h: ProxyHost, settings: Settings) -> dict[str, Found]:
             ("hsts", "add_header", "strict-transport-security"), ("frame", "add_header", "x-frame-options"),
             ("noindex", "add_header", "x-robots-tag"), ("upstream_host", "proxy_set_header", "host"),
             ("request_buffering", "proxy_request_buffering", ""), ("response_buffering", "proxy_buffering", "")):
-        scope = location if location.named(directive) else server  # nginx takes one or the other
+        found_in = location.found if location.named(directive) else server.found  # nginx takes one or the other
+        if directive == "add_header" and (mode := _header_inheritance(server, location)) != "on":
+            found_in = location.found + (server.found if mode == "merge" else [])
         wanted = _sets(directive, (header,)) if header else (lambda s, d=directive: s.values[0] == d)
-        found = next((f for f in scope.found if wanted(f.statement) and len(f.values) > (2 if header else 1)), None)
+        found = next((f for f in found_in if wanted(f.statement) and len(f.values) > (2 if header else 1)), None)
         if found:
             result[key] = found
     return result
@@ -487,7 +511,7 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
             raise ValueError(f"PROXY_SIGN_IN does not offer {h.sign_in!r}")
         # people who are not on the list must reach the sign-in if one of the two is enough
         satisfy = in_location.named("satisfy") or in_server.named("satisfy")
-        either = any(f.values == ["satisfy", "any"] for f in satisfy)
+        either = any(f.values[-1].lower() == "any" for f in satisfy)
         d = sign_in_directives(service, h.host, "" if either else _access_lines(h, settings))
         server += [*d.ask, *d.remember, *d.blocks]
         add += d.headers
@@ -509,8 +533,8 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
     if own:
         location += about
     # nginx inherits neither directive into a location that has one of its own
-    merged = any(f.values == ["add_header_inherit", "merge"] for f in in_server.found + in_location.found)
-    if in_location.named("add_header") and not merged:
+    mode = _header_inheritance(in_server, in_location)
+    if mode == "off" or (in_location.named("add_header") and mode != "merge"):
         location += add
     if in_location.named("proxy_hide_header"):
         location += hide

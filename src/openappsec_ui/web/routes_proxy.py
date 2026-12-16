@@ -118,7 +118,7 @@ async def _form(request: Request, h: ProxyHost, editing: bool, errors: list[str]
     ctx = await in_thread(_context, request)
     if h.adopted:
         ctx.update(supports_custom_location=True, supports_custom_server=True,
-                   written={key: f"{found.values[-2 if found.values[-1] == 'always' else -1]}"
+                   written={key: f"{found.values[2 if found.values[0] in ('add_header', 'proxy_set_header') else 1]}"
                                  f"{f' (in {found.file})' if found.file else ''}"
                             for key, found in (await in_thread(written, h, request.app.state.settings)).items()})
     if not h.cert and h.host:
@@ -172,7 +172,7 @@ async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, tes
     if editing:
         if existing is None:
             raise HTTPException(404, NO_HOST)
-        h.adopt_from(existing)
+        await in_thread(h.adopt_from, existing, settings)
     errors = await in_thread(validate, h, settings)
     if not errors and not editing:
         if existing is not None:
@@ -246,7 +246,7 @@ async def preview(request: Request, h: ProxyHost = Depends(host_form), csrf: str
     settings, files = request.app.state.settings, proxy_files(request)
     existing = await in_thread(files.get, h.host) if files is not None else None
     if existing is not None:
-        h.adopt_from(existing)
+        await in_thread(h.adopt_from, existing, settings)
     errors = await in_thread(validate, h, settings)
     text = ""
     if not errors:

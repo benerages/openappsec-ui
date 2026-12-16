@@ -230,3 +230,82 @@ def test_an_include_for_a_site_of_the_form_counts_as_well(settings, tmp_path):
     (tmp_path / "own.conf").write_text("add_header X-Own 1;\n")
     h = replace(moved(settings), adopted=False, custom_server="", noindex=True, custom_location="include /etc/nginx/snippets/own.conf;")
     assert "X-Robots-Tag" in " ".join(block(render(h, settings), ROOT))
+
+
+@pytest.mark.parametrize("server, location, sent", [
+    ("add_header_inherit merge;", "add_header_inherit on; add_header X-Own 1;", True),
+    ("add_header_inherit merge;", "add_header_inherit off;", True),
+    ("add_header_inherit off;", "", True),
+    ("", "add_header_inherit off;", True),
+    ("", "add_header_inherit MERGE; add_header X-Own 1;", False),
+    ("add_header_inherit merge;", "add_header X-Own 1;", False),
+    ("add_header_inherit merge;", "", False)])
+def test_headers_that_nginx_does_not_hand_down_are_repeated(settings, server, location, sent):
+    """Whichever add_header_inherit counts for location /, the header is sent, and once."""
+    site = SITE.replace("access_log", f"{server}\n    access_log").replace("proxy_pass", f"{location}\n        proxy_pass")
+    text = render(moved(settings, site, noindex=True), settings)
+    assert ("X-Robots-Tag" in " ".join(block(text, ROOT))) == sent
+    assert "add_header X-Robots-Tag" in " ".join(block(text))
+
+
+@pytest.mark.parametrize("server, location, hsts", [
+    ("add_header_inherit merge;", "add_header X-Own 1;", True), ("", "add_header X-Own 1;", False), ("", "add_header_inherit Off;", False)])
+def test_the_form_knows_which_headers_are_handed_down(settings, server, location, hsts):
+    site = SITE.replace("access_log", f"{server}\n    access_log").replace("proxy_pass", f"{location}\n        proxy_pass")
+    assert ("hsts" in written(moved(settings, site), settings)) == hsts
+
+
+def test_many_files_with_the_same_header(settings, tmp_path):
+    for n in range(25):
+        (tmp_path / f"h{n}.conf").write_text(f"add_header Strict-Transport-Security max-age={n};\nproxy_set_header Remote-User u{n};\n")
+    includes = "".join(f"include /etc/nginx/snippets/h{n}.conf;\n" for n in range(25))
+    text = render(moved(settings, SITE.replace("access_log", includes + "access_log"), hsts="on", sign_in="a"), settings)
+    assert "/h" not in text.replace("# copied from /etc/nginx/snippets/h", "").replace("http://", "")
+    lines = block(text)
+    assert len([line for line in lines if line.startswith("add_header Strict-Transport")]) == 1
+    assert len([line for line in lines if "Remote-User" in line]) == 1
+
+
+def test_access_rules_in_a_block_are_not_copied_either(settings, tmp_path):
+    h = moved(settings, hsts="on")
+    (tmp_path / "security.conf").write_text(SNIPPETS["security.conf"] + "\nlocation /metrics { limit_except GET { deny all; } }\n")
+    with pytest.raises(ValueError, match="access rules"):
+        render(h, settings)
+
+
+def test_a_null_byte_is_an_error_and_no_crash(settings, tmp_path):
+    (tmp_path / "null.conf").write_text("etag off;\x00")
+    h = moved(settings)
+    for name in ("a\x00b", "null.conf"):
+        bad = replace(h, custom_server=f'{h.custom_server}\ninclude "/etc/nginx/snippets/{name}";')
+        assert written(bad, settings)["upstream_host"]
+        with pytest.raises(ValueError, match="cannot read"):
+            render(replace(bad, hsts="on"), settings)
+        validate(replace(bad, sign_in="a"), settings)
+
+
+def test_satisfy_in_capitals(settings):
+    h = moved(settings, sign_in="g")
+    text = render(replace(h, custom_location=h.custom_location + "\nsatisfy ANY;"), settings)
+    assert "deny all" not in block(text, ["location", "^~", "/oauth2/"])
+
+
+def test_the_host_name_of_the_site_comes_back(settings):
+    """Its line was taken out when the host name of the upstream was chosen; without one, nginx would
+    go on sending that."""
+    for site in (SITE, SITE.replace("        include /etc/nginx/snippets/proxy.conf;\n", "        proxy_set_header Host $host;\n")):
+        saved = parse_host_file(render(moved(settings, site, upstream_host=True), settings))
+        h = replace(saved, upstream_host=False)
+        h.adopt_from(saved, settings)
+        assert "proxy_set_header Host $host" in block(render(h, settings), ROOT)
+        again = parse_host_file(render(h, settings))
+        before = replace(again)
+        again.adopt_from(h, settings)
+        assert again == before
+    # still in the server block, from where nginx hands it down: nothing to add
+    server = SITE.replace("        include /etc/nginx/snippets/proxy.conf;\n", "").replace(
+        "    access_log", "    include /etc/nginx/snippets/proxy.conf;\n    access_log")
+    saved = parse_host_file(render(moved(settings, server, upstream_host=True), settings))
+    h = replace(saved, upstream_host=False)
+    h.adopt_from(saved, settings)
+    assert not any(line.startswith("proxy_set_header") for line in block(render(h, settings), ROOT))

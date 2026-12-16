@@ -413,3 +413,24 @@ def test_a_protection_for_the_moved_site_of_this_ui_is_asked_about(make_client, 
         assert line in text
     html = c.get("/sites").text
     assert "sign-in with Login" in html and "client certificate" in html
+
+
+def test_a_moved_site_shows_buffering_and_odd_values(make_client, dirs):
+    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"), proxy_cert_dir=str(CERTS),
+                    proxy_cert_path="/live", proxy_access_dir=str(dirs / "snippets"))
+    c.app.state.reloader = FakeReloader()
+    site = UI_SITE.replace("appsec.example.com", "git.example.com").replace(
+        "listen 443 ssl;", 'listen 443 ssl;\n    add_header X-Frame-Options "always" always;').replace(
+        "proxy_pass ", "proxy_request_buffering off;\n        proxy_pass ")
+    (dirs / "conf.d" / "git.conf").write_text(site)
+    html = c.get("/nginx/files/move?name=git.conf").text
+    assert "no request buffering" in html and "no response buffering" not in html
+    assert csrf_post(c, "/nginx/files/move", {"name": "git.conf", "version": file_version(site)}).status_code == 303
+    assert "As written: always" in c.get("/nginx/edit?host=git.example.com").text
+    # a null byte is refused with a message
+    text = (dirs / "proxy" / "git.example.com.conf").read_text()
+    h = parse_host_file(text)
+    form = {"host": h.host, "upstream": h.upstream, "cert": h.cert, "access": h.access, "hsts": "on", "version": file_version(text),
+            "custom_location": h.custom_location, "custom_server": h.custom_server + '\ninclude "/etc/nginx/snippets/a\x00b";'}
+    assert csrf_post(c, "/nginx/edit", form).status_code == 400
+    assert csrf_post(c, "/nginx/preview", form).status_code == 200

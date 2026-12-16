@@ -454,6 +454,7 @@ A moved site then has the options of the form as well. Where its file or an incl
 - What you choose takes the place of the same directive in the site's own text. nginx would otherwise refuse some of them, and send others twice.
 - If the directive stands in an included file (say `security-headers.conf`), the UI copies the other lines of that file into the site and takes out the `include`. Later changes to the file no longer reach this site. The file itself and other sites stay as they are.
 - For that, the UI must be able to read the included files: it reads single files in `PROXY_ACCESS_DIR`. If a site includes others, it keeps working, but the form does not save an option for it and names the file.
+- If you turn "Send the host name of the upstream" off again, the UI writes `proxy_set_header Host $host;`, whatever the file said before.
 - The redirect from HTTP and websockets stay where the file has them.
 
 **Access lists:** these are files that hold nothing but `allow` and `deny` lines, for a site to `include` in `location /`. To see and edit them, mount their directory into the UI as well:

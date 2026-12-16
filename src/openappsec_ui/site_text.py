@@ -56,7 +56,7 @@ def _included(argument: str, settings: Settings) -> str | None:
     root = posixpath.normpath(settings.proxy_access_path) if settings.proxy_access_dir else ""
     # nginx takes a relative path from the folder of nginx.conf, which the UI does not know
     same = directory == root if argument.startswith("/") else bool(directory) and root.endswith("/" + directory)
-    if not root or not same or any(c in argument for c in "*?[$"):
+    if not root or not same or any(c in argument for c in "*?[$\0"):
         return None
     path = os.path.join(settings.proxy_access_dir, name)
     try:
@@ -64,7 +64,8 @@ def _included(argument: str, settings: Settings) -> str | None:
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SNIPPET:
             return None
         with open(path, encoding="utf-8", newline="") as fh:
-            return normalize_custom_config(fh.read())
+            text = fh.read()
+        return None if "\0" in text else normalize_custom_config(text)
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -112,7 +113,8 @@ class SiteText:
         """The text without these directives. An include that has one is replaced by its other lines."""
         text = self.text
         for _depth in range(20):  # files that include files
-            for s in reversed(parse(text)):
+            before = text
+            for s in reversed(parse(text)):  # from the end, so that the places of the others stay right
                 if s.body is not None or s.values[0] != "include" or len(s.values) != 2:
                     continue
                 inner = _included(s.values[1], self.settings)
@@ -121,15 +123,21 @@ class SiteText:
                 found = SiteText(inner, self.settings).found
                 if not any(unwanted(f.statement) for f in found):
                     continue
-                if any(f.values[0] in ACCESS_RULES for f in found):
+                if any(f.values[0] in ACCESS_RULES for f in found) or _has(ACCESS_RULES, parse(inner)):
                     raise ValueError(f"{s.values[1]} sets this option and also has access rules, so the UI does not "
                                      "copy its lines into the site; take the directive out of that file")
                 text = _replaced(text, s, inner)
+            if text == before:
                 break
-            else:
-                break
+        else:
+            raise ValueError("the files this site includes are nested too deeply to take the directive out of them")
         removed = [s for s in parse(text) if s.body is None and unwanted(s)]
         return without(text, 0, len(text), removed) if removed else text
+
+
+def _has(names: Sequence[str], statements: Sequence[Statement]) -> bool:
+    """Whether one of these directives stands here or in a block inside."""
+    return any(s.values[0] in names or _has(names, s.children) for s in statements)
 
 
 def _replaced(text: str, include: Statement, inner: str) -> str:
