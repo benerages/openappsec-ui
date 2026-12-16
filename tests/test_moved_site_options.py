@@ -309,3 +309,10 @@ def test_the_host_name_of_the_site_comes_back(settings):
     h = replace(saved, upstream_host=False)
     h.adopt_from(saved, settings)
     assert not any(line.startswith("proxy_set_header") for line in block(render(h, settings), ROOT))
+
+
+def test_a_broken_file_of_the_server_block_does_not_matter_for_buffering(settings, tmp_path):
+    """The option is for location / only, so the UI need not understand the rest."""
+    h = moved(settings, SITE.replace("access_log", "include /etc/nginx/snippets/broken.conf;\n    access_log"))
+    (tmp_path / "broken.conf").write_text("add_header X-Broken 1\n")
+    assert "proxy_request_buffering off" in block(render(h, settings), ROOT)

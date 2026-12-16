@@ -408,7 +408,7 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
     header, to_app = _sets("add_header", names), about | ({"host"} if h.upstream_host else set())
     passed, passed_here = _sets("proxy_set_header", about), _sets("proxy_set_header", to_app)
     h = replace(h, hsts="" if h.hsts == OFF else h.hsts, frame="" if h.frame == OFF else h.frame,
-                custom_server=server.take_out(lambda s: header(s) or passed(s)),
+                custom_server=h.custom_server if only_location else server.take_out(lambda s: header(s) or passed(s)),
                 custom_location=location.take_out(lambda s: header(s) or passed_here(s) or s.values[0] in single))
     if max(len(text.encode()) for text in (h.custom_server, h.custom_location)) > MAX_CUSTOM_LEN:
         raise ValueError(f"with the lines of the included files, the custom configuration is longer than {MAX_CUSTOM_LEN} bytes")
