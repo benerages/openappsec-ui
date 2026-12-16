@@ -101,6 +101,18 @@ def test_older_single_events_follow_on_the_last_page(client):
     assert "/p59" in html and "/old" in html and rows(html) == 11
 
 
+def test_older_single_events_after_a_full_page_or_one_that_is_gone(client):
+    add(client, *[ev(path=f"/p{i}", minutes_ago=i + 1) for i in range(50)], ev(path="/old", minutes_ago=60 * 24 * 12))
+    for page in (1, 9):
+        html = client.get(older_link(client.get(f"/events?view=list&page={page}").text)).text
+        assert "/old" in html and rows(html) == 1
+
+
+def test_an_event_without_a_time_does_not_hide_the_older_ones(client):
+    add(client, ev(path="/old", minutes_ago=60 * 24 * 12), ev(event_time=""), ev(event_time="0000-bad", path="/bad"))
+    assert "/old" in client.get(older_link(client.get("/events").text)).text
+
+
 def test_invalid_dates_fall_back(client):
     add(client, ev(path="/recent"))
     r = client.get("/events?from=yesterday&to=2026-13-45")

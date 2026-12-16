@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -124,8 +124,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
     # older events are one click away: from the day of the oldest one that matches the filters
     pages = max(1, -(-total // per_page))
     older_from = None
-    if page >= pages:
-        oldest = parse_agent_time(await in_thread(store.oldest_event, replace(event_filter, since=None)) or "")
+    if page >= pages and not (segment == "covered" and scan_capped):  # that check ends before them
+        oldest = parse_agent_time(await in_thread(store.oldest_event, event_filter, since) or "")
         if oldest is not None and oldest < since:
             older_from = oldest.astimezone(tz).date().isoformat()
 
@@ -156,8 +156,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
         """The same filters from another day on; None: the days the list starts with."""
         days = [("from", start), ("to", filters["to"])] if start else []
         others = [(k, v) for k, v in base if k not in ("from", "to")]
-        # the older single events follow on the page that was the last one
-        place = [("page", str(page))] if start and view == "list" and page > 1 else []
+        # the older single events follow on the last page, or on the next one if that is full
+        follow = total // per_page + 1
+        place = [("page", str(follow))] if start and view == "list" and follow > 1 else []
         return url([*view_param, *days, *others, *narrowed, *place])
 
     site = [("site", exact["site"])] if exact["site"] is not None else []
