@@ -88,9 +88,20 @@ def _variable(header: str) -> str:
     return "$upstream_http_" + header.lower().replace("-", "_")
 
 
-def directives(s: SignIn, host: str, access: str) -> tuple[list[str], list[str], list[str]]:
-    """Lines for the server block, for location /, and the add_header lines for the server block.
-    `access`: the site's allow and deny lines; they hold for the service's pages too."""
+@dataclass
+class Directives:
+    """For the server block: ask, remember, blocks, headers. nginx does not inherit `error_page`,
+    `remember`, `headers` and `about_user` into a location with such lines of its own."""
+    ask: list[str]
+    error_page: str
+    remember: list[str]  # auth_request_set: what the service has answered
+    blocks: list[str]
+    headers: list[str]  # add_header
+    about_user: list[str]  # proxy_set_header for the application
+
+
+def directives(s: SignIn, host: str, access: str) -> Directives:
+    """`access`: allow and deny lines for the service's pages under the site's name."""
     service = SERVICES[s.kind]
     url = f"https://{host}$request_uri"
     # All of them, also those this service does not read: a client can send any of these itself.
@@ -114,25 +125,25 @@ def directives(s: SignIn, host: str, access: str) -> tuple[list[str], list[str],
     if s.address.startswith("https://"):
         about.append("proxy_ssl_server_name on;")
 
-    server = [f"auth_request {AUTH_LOCATION};", "error_page 401 = @openappsec_ui_sign_in;"]
-    location, headers = [], []
+    error_page = "error_page 401 = @openappsec_ui_sign_in;"
+    remember, user, headers = [], [], []
     for number, (name, answer) in enumerate(service.headers):
-        server.append(f"auth_request_set $openappsec_ui_user{number} {_variable(answer)};")
-        location.append(f"proxy_set_header {name} $openappsec_ui_user{number};")
+        remember.append(f"auth_request_set $openappsec_ui_user{number} {_variable(answer)};")
+        user.append(f"proxy_set_header {name} $openappsec_ui_user{number};")
     if service.location:
-        server.append(f"auth_request_set $openappsec_ui_sign_in {_variable(service.location)};")
+        remember.append(f"auth_request_set $openappsec_ui_sign_in {_variable(service.location)};")
         go = [*_block('if ($openappsec_ui_sign_in = "")', ["return 401;"]), "return 302 $openappsec_ui_sign_in;"]
     else:
-        server.append("auth_request_set $openappsec_ui_cookie $upstream_http_set_cookie;")
+        remember.append("auth_request_set $openappsec_ui_cookie $upstream_http_set_cookie;")
         headers.append("add_header Set-Cookie $openappsec_ui_cookie;")  # a session the service has renewed
         go = [f"return 302 {service.start}?rd={url};"]
-    server += _block(f"location = {AUTH_LOCATION}", [
+    blocks = _block(f"location = {AUTH_LOCATION}", [
         "internal;", "auth_request off;",
         "client_max_body_size 0;",  # nginx checks it for the question too; the site's own limit still holds
         "proxy_pass_request_body off;", 'proxy_set_header Content-Length     "";',
         *about, f"proxy_pass {s.address}{service.check};"])
-    server += _block("location @openappsec_ui_sign_in", go)
+    blocks += _block("location @openappsec_ui_sign_in", go)
     if service.pages:
-        server += _block(f"location ^~ {service.pages}", [
+        blocks += _block(f"location ^~ {service.pages}", [
             *access.splitlines(), "auth_request off;", *about, f"proxy_pass {s.address};"])
-    return server, location, headers
+    return Directives([f"auth_request {AUTH_LOCATION};", error_page], error_page, remember, blocks, headers, user)

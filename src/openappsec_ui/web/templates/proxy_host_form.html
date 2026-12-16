@@ -48,7 +48,7 @@
       </select>
     </label>
     <p class="muted">Holds for the whole site, also for locations added under Advanced, and in addition to Access. The application gets the name of
-      the user in headers, in <code>location /</code> only.</p>
+      the user in headers. A location of your own that sets headers itself has to set these too, otherwise a client can send its own.</p>
     {% endif %}
     {% if not h.adopted and (client_cas or h.client_ca) %}
     <label>Client certificate
@@ -59,6 +59,8 @@
       </select>
     </label>
     <label class="check"><input type="checkbox" name="client_cert_optional" value="1"{% if h.client_cert_optional %} checked{% endif %}> Also let requests without a client certificate through; the application decides</label>
+    <p class="muted">The application gets the result in headers. The same applies to them as to those of the sign-in: a location of your own that
+      sets headers itself has to set these too.</p>
     {% endif %}
     <label>Maximum request body (optional)
       <input name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m">

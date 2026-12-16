@@ -207,6 +207,13 @@ class ProxyHost:
                    redirect_http, websockets, max_body.strip(),
                    normalize_custom_config(custom_location), normalize_custom_config(custom_server), **switches)
 
+    def adopt_from(self, existing: ProxyHost) -> None:
+        """For an edit: a host taken over from a file stays one, and then has none of the switches."""
+        self.adopted = existing.adopted
+        if self.adopted:
+            for name in _SWITCHES:
+                setattr(self, name, _MARKER_OMIT_DEFAULT[name])
+
 
 HSTS = {"": "", "on": "max-age=63072000", "preload": "max-age=63072000; includeSubDomains; preload"}
 FRAME = ("", "SAMEORIGIN", "DENY")
@@ -341,8 +348,8 @@ def template_custom_support(settings: Settings) -> tuple[bool, bool]:
     return (True, True) if found is None else ("custom_location" in found, "custom_server" in found)
 
 
-def _has_directive(text: str, name: str) -> bool:
-    return any(words[0] == name for words in _directives(text))
+def _has_directive(text: str, *words: str) -> bool:
+    return any(found[:len(words)] == list(words) for found in _directives(text))
 
 
 def _access_lines(h: ProxyHost, settings: Settings) -> str:
@@ -360,21 +367,35 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
         ("X-Frame-Options", h.frame)) if value]
     add = [f'add_header {name} "{value}" always;' for name, value in headers]
     hide = [f"proxy_hide_header {name};" for name, _value in headers]  # the application may send it too
-    server, location = [], []
+    server, location, about = [], [], []
     if h.client_ca:
         ca = next((c for c in client_cas(settings) if c.key == h.client_ca), None)
         if ca is None:
             raise ValueError(f"PROXY_CLIENT_CA does not offer {h.client_ca!r}")
         server += [f"ssl_client_certificate {ca.path};",
                    f"ssl_verify_client {'optional' if h.client_cert_optional else 'on'};"]
-        location += ["proxy_set_header X-SSL-Client-Verify $ssl_client_verify;",
-                     "proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;"]
+        about += ["proxy_set_header X-SSL-Client-Verify $ssl_client_verify;",
+                  "proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;"]
     if h.sign_in:
         service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
         if service is None:
             raise ValueError(f"PROXY_SIGN_IN does not offer {h.sign_in!r}")
-        in_server, in_location, cookies = sign_in_directives(service, h.host, _access_lines(h, settings))
-        server, location, add = server + in_server, location + in_location, add + cookies
+        # people who are not on the list must reach the sign-in if one of the two is enough
+        either = any(_has_directive(text, "satisfy", "any") for text in (h.custom_location, h.custom_server))
+        d = sign_in_directives(service, h.host, "" if either else _access_lines(h, settings))
+        server += [*d.ask, *d.remember, *d.blocks]
+        add += d.headers
+        about += d.about_user
+        # see below; an error page of one's own for 401 stays the only one
+        if _has_directive(h.custom_location, "auth_request_set"):
+            location += d.remember
+        pages = [words[1:-1] for words in _directives(h.custom_location) if words[0] == "error_page"]
+        if pages and not any("401" in codes for codes in pages):
+            location.append(d.error_page)
+    # Who it is: here for location /, which has proxy_set_header lines of its own, and in the server
+    # block for further locations that have none
+    server += about
+    location += about
     # nginx inherits neither directive into a location that has one of its own
     if _has_directive(h.custom_location, "add_header"):
         location += add
@@ -444,6 +465,10 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
 _MARKER_OMIT_DEFAULT = {"rev": "", "custom_location": "", "custom_server": "", "adopted": False, "hsts": "",
                         "noindex": False, "frame": "", "request_buffering": True, "response_buffering": True,
                         "upstream_host": False, "sign_in": "", "client_ca": "", "client_cert_optional": False}
+
+
+_SWITCHES = ("hsts", "noindex", "frame", "request_buffering", "response_buffering", "upstream_host", "sign_in",
+             "client_ca", "client_cert_optional")
 
 
 def _encode_marker(payload: str) -> str:

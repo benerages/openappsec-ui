@@ -86,9 +86,11 @@ def _keeps_client(h: ProxyHost, settings: Settings, client: IPAddress, confirmed
         elif not confirmed and (current is None or current.access != h.access):
             raise LockoutRisk(f"{h.host} serves this UI, and the UI cannot read the rules of the chosen access. If "
                               f"they do not allow your address {client}, this would lock you out.")
-        before = (current.sign_in, current.client_ca, current.client_cert_optional) if current is not None else ("", "", False)
-        if not confirmed and before != (h.sign_in, h.client_ca, h.client_cert_optional) and (
-                h.sign_in or (h.client_ca and not h.client_cert_optional)):
+        # only for what is new with this save
+        sign_in = h.sign_in and (current is None or current.sign_in != h.sign_in)
+        certificate = h.client_ca and not h.client_cert_optional and (
+            current is None or current.client_ca != h.client_ca or current.client_cert_optional)
+        if not confirmed and (sign_in or certificate):
             raise LockoutRisk(f"{h.host} serves this UI. If the sign-in does not work, or your browser does not have "
                               "the client certificate, this would lock you out.")
     return guard
@@ -164,7 +166,7 @@ async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, tes
     if editing:
         if existing is None:
             raise HTTPException(404, NO_HOST)
-        h.adopted = existing.adopted
+        h.adopt_from(existing)
     errors = await in_thread(validate, h, settings)
     if not errors and not editing:
         if existing is not None:
@@ -237,7 +239,8 @@ async def preview(request: Request, h: ProxyHost = Depends(host_form), csrf: str
     verify_csrf(request, csrf)
     settings, files = request.app.state.settings, proxy_files(request)
     existing = await in_thread(files.get, h.host) if files is not None else None
-    h.adopted = existing is not None and existing.adopted
+    if existing is not None:
+        h.adopt_from(existing)
     errors = await in_thread(validate, h, settings)
     text = ""
     if not errors:

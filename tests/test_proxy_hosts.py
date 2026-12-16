@@ -1293,3 +1293,32 @@ def test_client_certificate(guarded):
     assert "ssl_verify_client" not in render(host(client_cert_optional=True), guarded)
     assert validate(host(client_ca="other"), guarded)
     assert client_cas(replace(guarded, proxy_client_ca="A=ca.pem; B=/ca.pem;x; =/c.pem")) == [ClientCA("b", "B", "/ca.pem")]
+
+
+@pytest.mark.parametrize("key", ["authelia", "google"])
+def test_own_directives_do_not_turn_the_sign_in_off(guarded, key):
+    """nginx takes none of a kind from the server block once a location has one of its own."""
+    page = "error_page 401 = @openappsec_ui_sign_in;"
+    plain = location(render(host(sign_in=key), guarded))
+    assert page not in plain and not any(line.startswith("auth_request_set") for line in plain)
+    lines = location(render(host(sign_in=key, custom_location="error_page 502 /502.html;"), guarded))
+    assert page in lines and lines.index(page) < lines.index("error_page 502 /502.html;")
+    assert page not in location(render(host(sign_in=key, custom_location="error_page 401 403 /no.html;"), guarded))
+    text = render(host(sign_in=key, custom_location="auth_request_set $t $upstream_http_x_t;"), guarded)
+    repeated = {line for line in location(text) if line.startswith("auth_request_set $openappsec_ui")}
+    assert repeated and repeated == {line for line in words(text) if line.startswith("auth_request_set $openappsec_ui")}
+
+
+def test_the_sign_in_is_reachable_if_the_access_list_or_it_is_enough(guarded):
+    text = render(host(sign_in="google", access="private", custom_location="satisfy any;"), guarded)
+    assert "deny all;" not in block(text, "location ^~ /oauth2/") and "deny all;" in location(text)
+    text = render(host(sign_in="google", access="private", custom_location="satisfy all;"), guarded)
+    assert "deny all;" in block(text, "location ^~ /oauth2/")
+
+
+def test_further_locations_get_the_headers_about_the_user_too(guarded):
+    text = render(host(sign_in="authelia", client_ca="staff", custom_server="location /api/ { proxy_pass http://a; }"), guarded)
+    in_server = [" ".join(line.split()) for line in text.splitlines() if re.match(r" {4}\S", line)]
+    for line in ("proxy_set_header Remote-User $openappsec_ui_user0;",
+                 "proxy_set_header X-SSL-Client-Verify $ssl_client_verify;"):
+        assert line in in_server and line in location(text)
