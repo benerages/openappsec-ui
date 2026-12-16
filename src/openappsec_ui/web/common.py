@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import hashlib
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
@@ -13,12 +16,12 @@ from zoneinfo import ZoneInfo
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
-from .display import attack_types, short_path
 from starlette.responses import Response
 
 from ..csrf import csrf_token, set_csrf_cookie
 from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
 from ..timefmt import fmt_agent_time, parse_agent_time
+from .display import attack_types, short_path
 
 T = TypeVar("T")
 
@@ -26,16 +29,35 @@ HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
 STATIC_DIR = HERE / "static"
 
-NAV = [
-    ("/dashboard", "Dashboard"),
-    ("/hosts", "Hosts"),
-    ("/nginx", "nginx"),
-    ("/events", "Events"),
-    ("/exceptions", "Exceptions"),
-    ("/tuning", "Tuning"),
-    ("/agent", "Agent"),
-    ("/settings", "Settings"),
-]
+
+@dataclass(frozen=True)
+class NavItem:
+    href: str
+    label: str
+    icon: str
+    paths: tuple[str, ...]  # the item is marked as current on these pages and those below them
+
+    def covers(self, path: str) -> bool:
+        return any(path == p or path.startswith(p + "/") for p in self.paths)
+
+
+NAV = (
+    NavItem("/dashboard", "Overview", "home", ("/dashboard",)),
+    NavItem("/events?open=1", "Events", "events", ("/events",)),
+    NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/tuning", "/hosts")),
+    NavItem("/exceptions", "Exceptions", "exceptions", ("/exceptions",)),
+    NavItem("/agent", "Agent", "agent", ("/agent",)),
+    NavItem("/settings", "Settings", "settings", ("/settings",)),
+)
+BAR_ITEMS = 4  # so many items are in the bar at the bottom of a phone, the rest is under More
+
+
+@functools.lru_cache
+def asset(name: str) -> str:
+    """The URL of a static file. It changes with the content, so that a browser does not use the
+    style sheet of the previous version after an update."""
+    digest = hashlib.sha256((STATIC_DIR / name).read_bytes()).hexdigest()
+    return f"/static/{name}?v={digest[:10]}"
 
 
 CONFIRM_TIMEOUT_SECONDS = 90  # the agent checks the file every 30 s; loads took up to 42 s
@@ -61,15 +83,19 @@ def make_templates(tz: str) -> Jinja2Templates:
         "%d.%m.%Y %H:%M")
     templates.env.filters["short_path"] = short_path
     templates.env.filters["attack_types"] = attack_types
+    templates.env.globals["asset"] = asset
     return templates
 
 
 def header_context(request: Request) -> dict[str, Any]:
     store = request.app.state.store
     status = store.get_state("ingest_status") or "not started"
+    path = "/dashboard" if request.url.path == "/" else request.url.path
+    current = next((item for item in NAV if item.covers(path)), None)
     return {
         "nav": NAV,
-        "active": "/dashboard" if request.url.path == "/" else request.url.path,
+        "bar": NAV[:BAR_ITEMS],
+        "current": current,
         "policy": policy_status(store),
         "ingest_ok": status == "connected",
         "ingest_status": status,

@@ -95,13 +95,12 @@ def test_ban_column(make_client):
         else httpx.Response(200, text="null")))
     add(c, ev(path="/a", source_ip="198.51.100.9"), ev(path="/b", source_ip="192.0.2.7"))
     html = c.get("/events?view=list").text
-    assert "Banned" in html
     assert 'title="banned by CrowdSec"' in html and 'title="not banned"' in html
 
 
 def test_no_ban_column_without_crowdsec(client):
     add(client, ev())
-    assert "Banned" not in client.get("/events").text
+    assert "banned" not in client.get("/events").text
 
 
 def test_list_escapes(client):
@@ -111,7 +110,7 @@ def test_list_escapes(client):
     assert "&lt;script&gt;" in html
 
 
-def test_detail_escapes_payload(client):
+def test_detail_escapes_payload(client, policy):
     ids = add(client, ev(matched_sample="<script>alert(1)</script>",
                          raw=json.dumps({"eventData": {"matchedSample": "<script>alert(1)</script>"}})))
     html = client.get(f"/events/{ids[0]}").text
@@ -147,7 +146,7 @@ def test_event_links_carry_back(client):
     assert "saved%3D" not in html
 
 
-def test_detail_carries_back(client):
+def test_detail_carries_back(client, policy):
     (eid,) = add(client, ev())
     html = client.get(f"/events/{eid}?back=%2Fevents%3Fhost%3Dapp.example.com").text
     assert 'href="/events?host=app.example.com"' in html
@@ -164,7 +163,7 @@ def test_events_grouped_by_default(client):
         ev(minutes_ago=1, source_ip="192.0.2.7"), ev(path="/other"))
     html = client.get("/events").text
     assert groups(html) == 2 and rows(html) == 0
-    assert '<div class="count">3<small>events</small></div>' in html
+    assert 'title="Show these 3 events">3×</a>' in html
     assert "Single events" in html
 
 
@@ -250,7 +249,7 @@ def test_grouped_view_has_host_sections_with_totals(client):
     shop = html.index('<h2 class="host-head">shop.example.com')
     app = html.index('<h2 class="host-head">app.example.com')
     assert shop < app  # the host with the newest event first
-    assert "2 groups · 3 events" in html and "1 group · 1 event" in html
+    assert "2 groups, 3 events" in html and "1 group, 1 event" in html
 
 
 def test_host_section_links_single_events(client):
@@ -284,7 +283,7 @@ def test_section_repeats_on_next_page(client, monkeypatch):
     for page in (1, 2):
         html = client.get(f"/events?page={page}").text
         assert groups(html) == 1
-        assert '<h2 class="host-head">app.example.com' in html and "2 groups · 2 events" in html
+        assert '<h2 class="host-head">app.example.com' in html and "2 groups, 2 events" in html
 
 
 def test_long_path_shortened_in_the_middle(client):
@@ -313,3 +312,9 @@ def test_site_filter_kept_in_group_and_host_links(client):
     html = html_unescape(client.get("/events?site=www.example.org").text)
     links = re.findall(r'href="(/events\?view=list[^"]*)"', html)
     assert links and all("site=www.example.org" in link for link in links), links
+
+
+def test_pane_cannot_be_used_while_another_group_loads(client):
+    """Otherwise the form of the group before could be sent for the one just chosen."""
+    js = client.get("/static/app.js").text
+    assert "pane.inert = true" in js and "pane.inert = false" in js

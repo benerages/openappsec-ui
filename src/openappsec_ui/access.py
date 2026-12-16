@@ -92,7 +92,7 @@ def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
 
 class AccessMiddleware(BaseHTTPMiddleware):
     """Reject every request from outside the admin allow list with 403. Requests without a
-    valid session go to the login page (GET) or get 401."""
+    valid session go to the login page (GET of a page) or get 401."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
@@ -116,7 +116,8 @@ class AccessMiddleware(BaseHTTPMiddleware):
             auth = app.state.auth
             user = auth.verify(request.cookies.get(SESSION_COOKIE, ""))
             if user is None:
-                if request.method in ("GET", "HEAD"):
+                # a part of a page gets no redirect: htmx would put the whole login page into it
+                if request.method in ("GET", "HEAD") and "hx-request" not in request.headers:
                     target = path + (f"?{request.url.query}" if request.url.query else "")
                     return RedirectResponse(f"{LOGIN_PATH}?next={quote(target, safe='')}", status_code=303)
                 return PlainTextResponse("Sign in first.", status_code=401)

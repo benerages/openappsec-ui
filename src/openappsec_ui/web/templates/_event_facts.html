@@ -1,0 +1,8 @@
+{% set e = pane.event %}
+<div class="request">{{ e.method }} {{ e.path or '(no path)' }}{% if e.matched_parameter or e.matched_sample %}<br>{{ e.matched_parameter or e.matched_location or 'matched' }} = {% if e.matched_sample %}<mark>{{ e.matched_sample }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}{% endif %}</div>
+<dl class="facts">
+  <dt>Result</dt><dd><span class="v {{ action_label(e.action) }}">{{ 'blocked' if action_label(e.action) == 'blocked' else 'detected, not blocked' }}</span></dd>
+  <dt>From</dt><dd><code>{{ e.source_ip or '–' }}</code></dd>
+  {% if e.severity %}<dt>Severity</dt><dd>{{ e.severity }}</dd>{% endif %}
+  <dt>Rule</dt><dd>{{ 'Default rule' if e.host == 'Any' else e.host or '–' }}</dd>
+</dl>

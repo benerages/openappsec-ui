@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="openappsec-ui">
+<style>path{fill:#2a48c4;stroke:#2a48c4;stroke-width:1.2;stroke-linejoin:round}.a{fill:#d98700;stroke:#d98700}
+@media (prefers-color-scheme:dark){path{fill:#9db1ff;stroke:#9db1ff}.a{fill:#f0ae3c;stroke:#f0ae3c}}</style>
+<path d="M3 7.5h7v21.5l-7-7zM12 7.5h7v30.5l-7-7zM21 4.5h7v37l-3.5 3.5-3.5-3.5zM39 7.5h7v14.5l-7 7z"/><path class="a" d="M30 7.5h7v23.5l-7 7z"/>
+</svg>

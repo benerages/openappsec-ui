@@ -1,0 +1,1 @@
+<span {% if error %}data-count="?" data-label="Not known: the policy could not be read"{% else %}data-count="{{ '999+' if count > 999 else count or '' }}"{% if count %} data-label="{{ count }} waiting for a decision"{% endif %}{% endif %}></span>

@@ -1,49 +1,56 @@
 {% extends "base.html" %}
+{% macro texts(items, word='or') %}{% for i in items %}<code title="{{ i.pattern }}">{{ i.text }}</code>{% if not loop.last %}{{ ', ' if not loop.revindex == 2 else ' ' ~ word ~ ' ' }}{% endif %}{% endfor %}{% endmacro %}
 {% block title %}Exceptions{% endblock %}
 {% block content %}
-<h1>Exceptions</h1>
-
-{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
-{% if updated %}<div class="note" role="status">Exception {{ updated }} updated. The agent loads it within about a minute.</div>{% endif %}
-
-<form class="row filters" method="get" action="/exceptions">
-  <label>Host
-    <select name="host">
-      <option value="">All</option>
+<div class="head">
+  <h1>Exceptions</h1>
+  <form class="row push" method="get" action="/exceptions">
+    <label class="sr-only" for="exc-host">Rule</label>
+    <select name="host" id="exc-host">
+      <option value="">All rules</option>
       {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}</option>{% endfor %}
     </select>
-  </label>
-  <button type="submit" class="quiet">Show</button>
-</form>
+    <button type="submit" class="quiet">Show</button>
+  </form>
+</div>
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+{% if updated %}<div class="note ok" role="status">Exception {{ updated }} updated. The agent loads it within about a minute.</div>{% endif %}
 
 {% if exceptions %}
-<div class="scroll">
-<table>
-  <thead><tr><th>Name</th><th>Applies to</th><th>Conditions</th><th>Effect</th><th>Comment</th><th></th></tr></thead>
-  <tbody>
-  {% for e in exceptions %}
-  <tr>
-    <td><code>{{ e.name }}</code></td>
-    <td>{% for h in e.hosts %}{{ 'Default rule' if h == 'Any' else h }}{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">not attached to a rule</span>{% endfor %}</td>
-    <td>{% for key, values in e.conditions.items() %}<div>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endfor %}</td>
-    <td>{{ labels.get(e.action, e.action) }}{% if e.name in broad %}<div class="warn-text" title="An Allow exception with a parameter or value condition lets the whole request through, also an attack in another parameter. Edit it and choose Skip inspection to leave only that parameter uninspected.">lets the whole request through</div>{% endif %}</td>
-    <td>{{ e.comment }}</td>
-    <td class="row">
-      <a class="button quiet" href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
-      <form method="post" action="/exceptions/delete" data-confirm="Delete the exception {{ e.name }}? It is removed from every rule.">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="sha256" value="{{ sha256 }}">
-        <input type="hidden" name="name" value="{{ e.name }}">
-        <input type="hidden" name="host" value="{{ host }}">
-        <button type="submit" class="danger quiet">Delete</button>
-      </form>
-    </td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<div class="list">
+{% for e, x in exceptions %}
+<article class="exc">
+  <div>
+    <h2>{{ x.verb }}
+      {%- if x.skips_parameter and x.params %} parameter {{ texts(x.params) }}
+      {%- elif x.params %} with parameter {{ texts(x.params) }}{% endif %}
+      {%- if x.param_values %} {{ 'if the value is' if x.params or not x.skips_parameter else 'parameters with the value' }} {{ texts(x.param_values) }}{% endif %}
+      {%- if x.paths %} on {{ texts(x.paths) }}{% endif %}
+      {%- if x.sources %} from {{ texts(x.sources) }}{% endif %}</h2>
+    <p class="muted">{% if not e.hosts %}not attached to a rule, so it has no effect{% elif x.sites %}{{ texts(x.sites) }}{% if x.rules %}, only in the {{ 'rule' if x.rules|length == 1 else 'rules' }} {{ x.rules|join(', ') }}{% endif %}{% elif x.every_site %}every site{% else %}{% for h in e.hosts %}{{ 'default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% if e.comment %}. {{ e.comment }}{% endif %}</p>
+    {% for key, values in x.other.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
+    {% if e.name in broad %}<p class="warn-text" title="An Allow exception with a parameter or value condition lets the whole request through, also an attack in another parameter. Edit it and choose Skip inspection to leave only that parameter uninspected.">This lets the whole request through, also an attack in another parameter.</p>
+    {% elif x.effect %}<p class="small-text">{{ x.effect[0]|upper }}{{ x.effect[1:] }}.</p>{% endif %}
+    <details><summary>Name and patterns</summary>
+      <p><code>{{ e.name }}</code>, {{ labels.get(e.action, e.action) }}, attached to {% for h in e.hosts %}{{ 'the default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no rule{% endfor %}</p>
+      {% for key, values in e.conditions.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
+    </details>
+  </div>
+  <div class="actions">
+    <a class="button quiet" href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
+    <form class="inline" method="post" action="/exceptions/delete" data-confirm="Delete the exception {{ e.name }}? It is removed from every rule.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="sha256" value="{{ sha256 }}">
+      <input type="hidden" name="name" value="{{ e.name }}">
+      <input type="hidden" name="host" value="{{ host }}">
+      <button type="submit" class="danger quiet">Delete</button>
+    </form>
+  </div>
+</article>
+{% endfor %}
 </div>
 {% else %}
-<p class="muted">No exceptions yet{% if host %} for this host{% endif %}. Open an event and choose “Create exception” to add one.</p>
+<p class="panel">No exceptions yet{% if host %} for this rule{% endif %}. Choose an event and then “Create exception” to add one. <a href="/events?open=1">Open events</a></p>
 {% endif %}
 {% endblock %}

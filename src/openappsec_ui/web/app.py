@@ -35,6 +35,7 @@ from . import (
     routes_hosts,
     routes_proxy,
     routes_settings,
+    routes_sites,
     routes_tuning,
 )
 from .common import STATIC_DIR, make_templates
@@ -154,11 +155,14 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.reloader = Reloader(settings.proxy_conf_dir) if settings.proxy_conf_dir else None
     app.state.nginx_updates = UpdateCheck(settings)
     app.state.follow_lock = asyncio.Lock()
+    app.state.open_lock = asyncio.Lock()
+    app.state.open_cache = {}  # see open_events.py
     app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_hosts.router)
+    app.include_router(routes_sites.router)
     app.include_router(routes_access.router)
     app.include_router(routes_proxy.router)
     app.include_router(routes_events.router)

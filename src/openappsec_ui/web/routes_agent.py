@@ -15,6 +15,7 @@ router = APIRouter()
 
 PER_PAGE = 100
 KINDS = {"security": "Security event", "system": "System event", "text": "Text"}
+SHORT_KINDS = {"security": "Security", "system": "System", "text": "Text"}
 
 
 def _pretty(raw: str) -> str:
@@ -22,6 +23,18 @@ def _pretty(raw: str) -> str:
         return json.dumps(json.loads(raw), indent=2, ensure_ascii=False)
     except (ValueError, TypeError):
         return raw
+
+
+def _summary(raw: str) -> dict[str, str]:
+    """What a line about a request says at a glance: the request and what the agent did with it."""
+    try:
+        data = json.loads(raw)["eventData"]
+        parts = {key: data.get(name) for key, name in
+                 (("site", "httpHostName"), ("path", "httpUriPath"), ("action", "securityAction"),
+                  ("type", "waapIncidentType"))}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return {}
+    return {key: value for key, value in parts.items() if isinstance(value, str) and value}
 
 
 def _status(store) -> dict:
@@ -49,7 +62,7 @@ async def agent_page(request: Request, kind: str = "", page: int = 1) -> Respons
         return "/agent?" + urlencode(params)
 
     return await render_async(request, "agent.html", {
-        "lines": [(line, _pretty(line.raw)) for line in lines],
+        "lines": [(line, _pretty(line.raw), _summary(line.raw)) for line in lines],
         "total": total,
         "page": page,
         "pages": max(1, -(-total // PER_PAGE)),
@@ -57,5 +70,6 @@ async def agent_page(request: Request, kind: str = "", page: int = 1) -> Respons
         "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
         "kind": kind,
         "kinds": KINDS,
+        "short_kinds": SHORT_KINDS,
         "status": status,
     })

@@ -1,15 +1,14 @@
+{% from "_icons.html" import logo %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · open-appsec</title>
-<link rel="stylesheet" href="/static/style.css">
+{% include "_head.html" %}
+<title>Sign in · openappsec-ui</title>
 </head>
 <body>
 <main class="signin">
   <div class="signin-card">
-    <p class="brand">open-appsec</p>
+    <p class="brand">{{ logo(34) }}openappsec-ui</p>
     <div class="body">
       <h1>Sign in</h1>
       {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}

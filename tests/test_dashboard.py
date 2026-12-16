@@ -35,7 +35,7 @@ def text(html):
 
 def test_root_is_the_dashboard(client, policy):
     html = client.get("/").text
-    assert "<h1>Dashboard</h1>" in html
+    assert "<h1>Overview</h1>" in html
     assert 'href="/dashboard" aria-current="page"' in html
     assert client.get("/dashboard").status_code == 200
 
@@ -55,11 +55,11 @@ def test_numbers(make_client, policy, tmp_path):
     client.app.state.store.add_traffic({(hour(), "app.example.com", "192.0.2.7"): (1200, 3, 1),
                                         (hour(), "www.example.org", "192.0.2.9"): (300, 0, 0)}, {})
     t = text(client.get("/dashboard").text)
-    assert "1.5K requests" in t and "2 source addresses" in t
-    assert "3 attacks" in t and "2 sites attacked" in t and "2 attacking addresses" in t
+    assert "3 of 1.5K requests were flagged in the last 24 hours, on 2 sites and from 2 addresses." in t
+    assert "1.5K from 2 addresses" in t
     assert "1 blocked" in t and "1 detected only" in t and "1 let through by exception" in t
     t7 = text(client.get("/dashboard?range=7d").text)
-    assert "4 attacks" in t7
+    assert "4 of 1.5K requests were flagged in the last 7 days" in t7
 
 
 def test_sites_table_and_links(make_client, policy, tmp_path):
@@ -145,7 +145,7 @@ def test_attack_link_and_site_links_cover_the_dashboard_period(client, policy):
     add(client, event())
     html = html_unescape(client.get("/dashboard?range=30d").text)
     since = (datetime.now(UTC) - timedelta(days=30)).date()
-    m = re.search(r'<a href="(/events\?view=list[^"]*)"><span class="v">', html)
+    m = re.search(r'<a href="(/events\?view=list[^"]*)">1 request</a>', html)
     assert m and "from=" in m.group(1)
     assert "whole days" in html
 
@@ -179,7 +179,7 @@ def test_unreadable_traffic_does_not_break_the_dashboard(make_client, tmp_path, 
     r = client.get("/dashboard")
     assert r.status_code == 200
     t = text(r.text)
-    assert "cannot read the traffic counts: database disk image is malformed" in t and "1 attack" in t
+    assert "cannot read the traffic counts: database disk image is malformed" in t and "1 request was flagged" in t
     # unavailable, not zero: no request numbers, chart or columns
     assert "0 requests" not in t and "Requests over time" not in r.text and ">Requests</th>" not in r.text
 
@@ -194,4 +194,95 @@ def test_empty_sites_do_not_claim_zero_requests_when_counts_are_missing(make_cli
 
     monkeypatch.setattr(client.app.state.store, "traffic_summary", broken)
     t = text(client.get("/dashboard").text)
-    assert "No requests or attacks" not in t and "No attacks in this period" in t
+    assert "No requests or flagged" not in t and "No flagged requests in this period" in t
+
+
+def test_hero_counts_what_waits_for_a_decision(client, policy):
+    add(client, event(), event(ip="192.0.2.8"), event(override="Accept", site="b.example.com", rule="Any"))
+    html = client.get("/dashboard").text
+    assert "3 flagged requests need your decision" in text(html)  # no exception in the policy covers any
+    assert "Nothing was blocked" in text(html)
+    links = [html_unescape(u) for u in re.findall(r'<a class="path" href="(/events/[^"]+)"', html)]
+    assert len(links) == 2 and all(client.get(u).status_code == 200 for u in links)
+
+
+def test_hero_without_events_and_without_policy(client, policy):
+    assert "No request was flagged" in text(client.get("/dashboard").text)
+    add(client, event())
+    policy.write_text("policies: [unclosed\n")
+    t = text(client.get("/dashboard").text)
+    assert "1 flagged request was not let through by an exception" in t and "Not known while the policy" in t
+
+
+def test_hero_says_when_everything_is_covered(client, policy):
+    add(client, event(), event(ip="192.0.2.8"))
+    rule = '    - host: "app.example.com"\n'
+    policy.write_text(policy.read_text().replace(rule, rule + "      exceptions: [all]\n", 1)
+                      + "\nexceptions:\n  - name: all\n    action: accept\n    hostName:\n      - ^app\\.example\\.com$\n")
+    t = text(client.get("/dashboard").text)
+    assert "Nothing waits for your decision" in t
+    assert "Exceptions in the policy cover all of them." in t
+
+
+def drop_scan_limit(monkeypatch, n=1):
+    from openappsec_ui.web import routes_events
+
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", n)
+
+
+COVERS_THE_NEW_ONE = """exceptions:
+  - name: exc-new
+    action: accept
+    sourceIp: ["192.0.2.50"]
+"""
+
+
+def cover(policy, name="exc-new", tail=COVERS_THE_NEW_ONE):
+    """Attach an exception to the default rule, so it applies to every site."""
+    from openappsec_ui.policy import PolicyFile
+
+    text_before = policy.read_text()
+    policy.write_text(re.sub(r"(  default:\n)", rf"\1    exceptions: [{name}]\n", text_before, count=1) + tail)
+    assert name in [e.name for e in PolicyFile(str(policy), str(policy.parent / "backups")).read().exceptions]
+
+
+def test_hero_does_not_call_unchecked_groups_covered(client, policy, monkeypatch):
+    cover(policy)
+    drop_scan_limit(monkeypatch)
+    add(client, event(ip="192.0.2.50", minutes_ago=1), event(ip="192.0.2.8", site="b.example.com", rule="Any"))
+    t = text(client.get("/dashboard").text)
+    assert "0 flagged requests" not in t and "now cover" not in t
+    assert "Every flagged request of this period is covered" not in t
+    assert "1 older group was not checked against the exceptions" in t
+
+
+def test_hero_says_at_least_when_older_groups_were_not_checked(client, policy, monkeypatch):
+    drop_scan_limit(monkeypatch)
+    add(client, event(minutes_ago=1), event(site="b.example.com", rule="Any"))
+    t = text(client.get("/dashboard").text)
+    assert "At least 1 flagged request needs your decision" in t and "now cover" not in t
+
+
+def test_learning_without_the_tuning_service_is_not_no_data(client, policy):
+    add(client, event())
+    html = client.get("/dashboard").text  # the test client's tuning service cannot be reached
+    assert 'title="Tuning service unreachable"' in html and "No data yet" not in html
+    policy.write_text("policies: [unclosed\n")
+    assert "No data yet" not in client.get("/dashboard").text
+
+
+def test_every_site_only_detects_needs_a_detecting_mode(client, policy):
+    add(client, event())
+    assert "because every site only detects" in text(client.get("/dashboard").text)
+    policy.write_text(policy.read_text().replace("mode: detect-learn", "mode: inactive", 1))
+    t = text(client.get("/dashboard").text)
+    assert "Nothing was blocked." in t and "only detects" not in t
+
+
+def test_hero_counts_covered_requests_among_all_flagged_ones(client, policy):
+    """One is covered now; one let through earlier is not covered any more. Both were flagged."""
+    cover(policy)
+    add(client, event(ip="192.0.2.50"), event(ip="192.0.2.50", minutes_ago=6),
+        event(site="b.example.com", rule="Any", override="Accept"))
+    t = text(client.get("/dashboard").text)
+    assert "1 flagged request needs your decision" in t and "Exceptions in the policy cover the other 2." in t

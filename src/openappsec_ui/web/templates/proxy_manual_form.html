@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ ('Edit ' if item.writable and item.editable_encoding else 'View ') ~ item.filename }}{% endblock %}
 {% block content %}
-<p><a href="/nginx">Back to the hosts</a></p>
+<a class="back" href="/sites">{{ icon('back') }}Sites</a>
 <h1>{{ 'Edit' if item.writable and item.editable_encoding else 'View' }} <code>{{ item.filename }}</code></h1>
 <p class="muted">
   File in <code>{{ source_dir }}</code>
-  {% if item.server_names %} · Server name(s): {% for n in item.server_names %}<code>{{ n }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
-  {% if item.upstreams %} · Upstream: {% for u in item.upstreams %}<code>{{ u }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+  {% if item.server_names %}. Server name(s): {% for n in item.server_names %}<code>{{ n }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+  {% if item.upstreams %}. Upstream: {% for u in item.upstreams %}<code>{{ u }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
 </p>
 
 {% if is_ui_host %}
@@ -30,10 +30,10 @@
     <textarea name="content" rows="{{ [content.splitlines()|length + 2, 18]|max }}" class="mono conf-editor" spellcheck="false" required>
 {{ content }}</textarea>
   </label>
-  <div class="row actions">
+  <div class="actions">
     <button type="submit">Save and reload nginx</button>
     <button type="submit" class="quiet" name="test" value="1">Test only</button>
-    <a href="/nginx">Cancel</a>
+    <a href="/sites">Cancel</a>
   </div>
 </form>
 <p class="muted">nginx tests the change in a copy of its configuration before the file is written. If nginx then does not confirm the reload, the previous file is restored automatically. Saved files use Unix (LF) line endings.</p>

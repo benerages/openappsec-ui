@@ -1,134 +1,118 @@
 {% extends "base.html" %}
-{% block title %}Dashboard{% endblock %}
-{% macro chart(c, name, series_count) %}
-<svg class="chart" viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" aria-label="{{ name }}">
-  {% for t in c.ticks %}
-  <line class="grid" x1="{{ c.left }}" x2="{{ c.right_edge }}" y1="{{ t.y }}" y2="{{ t.y }}"></line>
-  <text class="tick" x="{{ c.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>
-  {% endfor %}
-  {% for b in c.bars %}
-  <g class="col" tabindex="0" aria-label="{{ b.title }}"><title>{{ b.title }}</title>
-    <rect class="hit" x="{{ b.x }}" y="0" width="{{ b.w }}" height="{{ c.baseline }}"></rect>
-    {% for s in b.segments %}<path class="s{{ s.series if series_count > 1 else 'r' }}" d="{{ s.d }}"></path>{% endfor %}
-  </g>
-  {% endfor %}
-  <line class="axis" x1="{{ c.left }}" x2="{{ c.right_edge }}" y1="{{ c.baseline }}" y2="{{ c.baseline }}"></line>
-  {% for x in c.xlabels %}
-  <text class="tick" x="{{ x.x }}" y="{{ c.height - 6 }}" text-anchor="middle">{{ x.label }}</text>
-  {% endfor %}
-</svg>
-{% endmacro %}
+{% from "_macros.html" import chart, group_meta, learn %}
+{% block title %}Overview{% endblock %}
 {% block content %}
-<div class="dash-head">
-  <h1>Dashboard</h1>
-  <nav class="toggle" aria-label="Time range">
+<div class="head">
+  <h1>Overview</h1>
+  <nav class="seg push" aria-label="Time range">
     {% for key, label in ranges %}<a href="/dashboard?range={{ key }}"{% if key == range_key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
   </nav>
 </div>
 
-{% if policy_error %}<div class="note warn">The policy could not be read, so the mode of each site is not shown: {{ policy_error }}</div>{% endif %}
+{% if policy_error %}<div class="note warn">The policy could not be read, so the mode of each site and what waits for a decision are not shown: {{ policy_error }}</div>{% endif %}
+{% if traffic_error %}<div class="note warn">{{ traffic_error }}</div>{% endif %}
 
-<div class="kpis">
-  <section class="panel">
-    <h2>Traffic</h2>
-    {% if traffic_on %}
-    {% if traffic_counts %}<div class="kpi">
-      <div><span class="v">{{ compact(requests) }}</span> <span class="l">{{ plural(requests, 'request', 'requests') }}</span></div>
-      <div><span class="v">{{ compact(addresses) }}</span> <span class="l">{{ plural(addresses, 'source address', 'source addresses') }}</span></div>
-    </div>{% endif %}
-    {% if traffic_error %}<p class="note warn">{{ traffic_error }}</p>{% endif %}
-    {% else %}
-    <p class="muted">Request counts come from the nginx access logs. Set <code>NGINX_LOG_DIR</code> and mount the
-      log directory read-only; each site needs its own <code>&lt;site&gt;.access.log</code>. See the README.</p>
-    {% endif %}
-  </section>
-  <section class="panel">
-    <h2>Attacks</h2>
-    <div class="kpi">
-      <div><a href="{{ attacks_url }}"><span class="v">{{ compact(totals.events) }}</span> <span class="l">{{ plural(totals.events, 'attack', 'attacks') }}</span></a></div>
-      <div><span class="v">{{ totals.sites }}</span> <span class="l">{{ plural(totals.sites, 'site attacked', 'sites attacked') }}</span></div>
-      <div><span class="v">{{ totals.ips }}</span> <span class="l">{{ plural(totals.ips, 'attacking address', 'attacking addresses') }}{% if banned_of %} · {{ banned }} of the top {{ banned_of }} banned{% if bans_unknown %}, {{ bans_unknown }} unknown{% endif %}{% elif bans_unknown %} · ban state unknown{% endif %}</span></div>
-    </div>
-  </section>
-  <section class="panel">
-    <h2>Agent actions</h2>
-    <div class="kpi">
-      <div><span class="v">{{ compact(totals.blocked) }}</span> <span class="l">blocked</span></div>
-      <div><span class="v">{{ compact(totals.detected) }}</span> <span class="l">detected only</span></div>
-      <div><span class="v">{{ compact(totals.by_exception) }}</span> <span class="l">let through by exception</span></div>
-    </div>
-  </section>
-</div>
-
-<div class="charts">
-  {% if traffic_counts %}
-  <section class="panel">
-    <h2>Requests</h2>
-    {{ chart(requests_chart, 'Requests over time', 1) }}
-  </section>
+<section class="hero" aria-labelledby="hero">
+  {% set undecided = totals.detected + totals.blocked %}
+  <h2 id="hero">{% if waiting.error %}{{ undecided }} flagged {{ plural(undecided, 'request was', 'requests were') }} not let through by an exception
+    {%- elif waiting.events %}{{ 'At least ' if waiting.unchecked }}{{ compact(waiting.events) }} flagged {{ plural(waiting.events, 'request needs', 'requests need') }} your decision
+    {%- elif waiting.unchecked %}Older flagged requests may need your decision
+    {%- elif totals.events %}Nothing waits for your decision
+    {%- else %}No request was flagged{% endif %}</h2>
+  <p class="muted">
+    {%- if totals.events %}<a href="{{ flagged_url }}">{{ compact(totals.events) }} {% if traffic_counts and requests %}of {{ compact(requests) }} requests{% else %}{{ plural(totals.events, 'request', 'requests') }}{% endif %}</a> {{ plural(totals.events, 'was', 'were') }} flagged in the last {{ range_label }}, on {{ totals.sites }} {{ plural(totals.sites, 'site', 'sites') }} and from {{ totals.ips }} {{ plural(totals.ips, 'address', 'addresses') }}.
+    {% elif traffic_counts %}{{ compact(requests) }} {{ plural(requests, 'request', 'requests') }} in the last {{ range_label }}. {% else %}Nothing to report for the last {{ range_label }}. {% endif %}
+    {%- if totals.events and not totals.blocked %}{% if only_detects %}Nothing was blocked, because every site only detects. {% else %}Nothing was blocked. {% endif %}{% endif %}
+    {%- if waiting.unchecked %}{{ compact(waiting.unchecked) }} older {{ plural(waiting.unchecked, 'group was', 'groups were') }} not checked against the exceptions and {{ plural(waiting.unchecked, 'counts', 'count') }} as open.
+    {%- elif not waiting.error and waiting.events < totals.events %}Exceptions in the policy cover {% if waiting.events %}the other {{ compact(totals.events - waiting.events) }}{% else %}{{ 'it' if totals.events == 1 else 'all of them' }}{% endif %}.{% endif -%}
+  </p>
+  {% if totals.events %}
+  <div class="strip" aria-hidden="true">{% for key, label, css in verdicts %}{% if totals[key] %}<span class="{{ css }}" style="flex: {{ totals[key] }}"></span>{% endif %}{% endfor %}</div>
+  <ul class="verdicts">{% for key, label, css in verdicts %}<li><strong>{{ compact(totals[key]) }}</strong> <span class="v {{ css }}">{{ label }}</span></li>{% endfor %}</ul>
   {% endif %}
-  <section class="panel">
-    <h2>Attacks</h2>
-    <div class="legend">{% for s in series %}<span><i class="sw s{{ loop.index0 }}"></i>{{ s }}</span>{% endfor %}</div>
-    {% if attacks_chart.empty %}<p class="muted">No attacks in this period.</p>{% else %}{{ chart(attacks_chart, 'Attacks over time by severity', 3) }}{% endif %}
-  </section>
-</div>
-<details class="chart-table">
-  <summary>Show as table</summary>
-  <table>
-    <thead><tr><th>Period</th>{% if traffic_counts %}<th class="num">Requests</th>{% endif %}<th class="num">Critical</th><th class="num">High</th><th class="num">Other</th></tr></thead>
-    <tbody>
-    {% for r in table %}<tr><td>{{ r.label }}</td>{% if traffic_counts %}<td class="num">{{ r.requests }}</td>{% endif %}<td class="num">{{ r.critical }}</td><td class="num">{{ r.high }}</td><td class="num">{{ r.other }}</td></tr>{% endfor %}
-    </tbody>
-  </table>
-</details>
+</section>
 
-<div class="tops">
-  <section class="panel">
-    <h2>Top attacking addresses</h2>
-    {% if top_ips %}
-    <div class="hbars">
-      {% for r in top_ips %}
-      <a href="{{ r.url }}"><code>{{ r.ip }}</code></a>{% if r.banned %}<span class="ban">banned</span>{% else %}<span></span>{% endif %}
-      <span class="track"><span class="fill" style="width: {{ r.pct }}%"></span></span><span class="n">{{ r.count }}</span>
-      {% endfor %}
-    </div>
-    {% else %}<p class="muted">No attacks in this period.</p>{% endif %}
-  </section>
-  <section class="panel">
-    <h2>Most attacked sites</h2>
-    {% if top_sites %}
-    <div class="hbars">
-      {% for r in top_sites %}
-      <a href="{{ r.url }}"><code>{{ r.name }}</code></a><span></span>
-      <span class="track"><span class="fill" style="width: {{ r.pct }}%"></span></span><span class="n">{{ r.count }}</span>
-      {% endfor %}
-    </div>
-    {% else %}<p class="muted">No attacks in this period.</p>{% endif %}
-  </section>
+<div class="two">
+  <div>
+    <section aria-labelledby="waiting">
+      <div class="section-head"><h2 id="waiting">Waiting for a decision</h2><a href="{{ open_url }}">All {{ waiting.total or '' }} in Events</a></div>
+      {% if waiting_shown %}
+      <div class="list">
+        {% for g in waiting_shown %}
+        <div class="grp">
+          <a class="path" href="{{ group_url(g) }}" title="{{ g.path }}">{% if g.path %}<code>{{ g.path|short_path }}</code>{% else %}<span class="muted">(no path)</span>{% endif %}</a>
+          <span class="count">{{ g.count }}×</span>
+          <span class="meta">{{ g.http_host or g.host }}{% if g.matched_parameter %}, parameter {{ g.matched_parameter }}{% endif %}</span>
+          <span class="when">{{ g.last_seen|agenttime }}</span>
+          <span class="state muted">{{ g.incident_type or 'attack type unknown' }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}<div class="panel"><p class="muted">{{ 'Not known while the policy cannot be read.' if waiting.error else 'The newest groups are covered by exceptions; older ones were not checked.' if waiting.unchecked else 'Every flagged request of this period is covered by an exception.' if totals.events else 'Flagged requests that no exception covers appear here.' }}</p></div>{% endif %}
+    </section>
+    <section aria-labelledby="addresses">
+      <div class="section-head"><h2 id="addresses">Addresses with the most flagged requests</h2></div>
+      {% if top_ips %}
+      <div class="panel">
+        <div class="hbars">
+        {% for r in top_ips %}
+          <a href="{{ r.url }}"><code>{{ r.ip }}</code></a>{% if r.banned %}<span class="ban">banned</span>{% else %}<span></span>{% endif %}
+          <span class="track"><span class="fill" style="width: {{ r.pct }}%"></span></span><span class="n">{{ r.count }}</span>
+        {% endfor %}
+        </div>
+        {% if banned_of or bans_unknown %}<p class="muted small-text">CrowdSec: {% if banned_of %}{{ banned }} of the top {{ banned_of }} banned{% if bans_unknown %}, {{ bans_unknown }} unknown{% endif %}{% else %}ban state unknown{% endif %}.</p>{% endif %}
+      </div>
+      {% else %}<p class="muted">No flagged requests in this period.</p>{% endif %}
+    </section>
+  </div>
+  <div>
+    {% if traffic_counts %}
+    <section aria-labelledby="requests">
+      <div class="section-head"><h2 id="requests">Requests</h2><span class="muted small-text">{{ compact(requests) }} from {{ compact(addresses) }} {{ plural(addresses, 'address', 'addresses') }}</span></div>
+      {{ chart(requests_chart, 'Requests over time', ('requests',)) }}
+    </section>
+    {% elif not traffic_on %}
+    <section><h2>Requests</h2><p class="muted">Request counts come from the nginx access logs. Set <code>NGINX_LOG_DIR</code> and mount the
+      log directory read-only; each site needs its own <code>&lt;site&gt;.access.log</code>. See the README.</p></section>
+    {% endif %}
+    <section aria-labelledby="flagged">
+      <div class="section-head"><h2 id="flagged">Flagged requests</h2></div>
+      {% if flagged_chart.empty %}<p class="muted">No flagged requests in this period.</p>{% else %}{{ chart(flagged_chart, 'Flagged requests over time', ('exception', 'detected', 'blocked')) }}{% endif %}
+    </section>
+    <details class="chart-table">
+      <summary>Show as table</summary>
+      <div class="scroll"><table>
+        <thead><tr><th>Period</th>{% if traffic_counts %}<th class="num">Requests</th>{% endif %}<th class="num">By exception</th><th class="num">Detected</th><th class="num">Blocked</th></tr></thead>
+        <tbody>
+        {% for r in table %}<tr><td>{{ r.label }}</td>{% if traffic_counts %}<td class="num">{{ r.requests }}</td>{% endif %}{% for v in r.flagged %}<td class="num">{{ v }}</td>{% endfor %}</tr>{% endfor %}
+        </tbody>
+      </table></div>
+    </details>
+  </div>
 </div>
 
-<section class="panel">
-  <h2>Sites</h2>
+<section aria-labelledby="sites">
+  <div class="section-head"><h2 id="sites">Sites</h2><a href="/sites">Manage sites</a></div>
   {% if sites %}
-  <div class="table-wrap">
-  <table class="sites">
-    <thead><tr><th>Site</th><th>Mode</th>{% if traffic_counts %}<th class="num">Requests</th>{% endif %}<th class="num">Blocked</th><th class="num">Detected only</th><th class="num">Critical</th><th class="num">High</th><th class="num">By exception</th><th></th></tr></thead>
+  <div class="list scroll">
+  <table class="tb sites">
+    <thead><tr><th>Site</th><th>Protection</th><th>Learning</th>{% if traffic_counts %}<th class="num">Requests</th>{% endif %}<th class="num">Flagged</th><th class="num">Blocked</th><th class="num">Waiting</th></tr></thead>
     <tbody>
     {% for s in sites %}
     <tr data-site="{{ s.name }}">
-      <td><code>{{ s.name }}</code></td>
-      <td>{{ s.mode }}</td>
-      {% if traffic_counts %}<td class="num">{{ compact(s.requests) }}</td>{% endif %}
-      <td class="num">{{ s.blocked }}</td><td class="num">{{ s.detected }}</td><td class="num">{{ s.critical }}</td>
-      <td class="num">{{ s.high }}</td><td class="num">{{ s.by_exception }}</td>
-      <td>{% if s.events %}<a href="{{ s.url }}">Events</a>{% endif %}</td>
+      <td class="wide"><span class="cell-title">{{ s.name }}</span></td>
+      <td data-l="Protection">{{ s.mode }}{% if s.default_rule %} <span class="muted small-text">(default rule)</span>{% endif %}</td>
+      <td data-l="Learning">{% if s.learning_error %}<span title="Tuning service unreachable">–</span>{% elif policy_error %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}{% endif %}</td>
+      {% if traffic_counts %}<td class="num" data-l="Requests">{{ compact(s.requests) }}</td>{% endif %}
+      <td class="num" data-l="Flagged">{% if s.events %}<a href="{{ s.url }}">{{ s.events }}</a>{% else %}0{% endif %}</td>
+      <td class="num" data-l="Blocked">{{ s.blocked }}</td>
+      <td class="num" data-l="Waiting">{% if s.open %}<a href="{{ s.open_url }}"><strong>{{ s.open }} open</strong></a>{% elif waiting.partial %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none</span>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
-  <p class="muted">The links open the events page, which filters by whole days, so it can list a few more events than counted here.</p>
-  {% else %}<p class="muted">{{ 'No requests or attacks' if traffic_counts else 'No attacks' }} in this period.</p>{% endif %}
+  <p class="muted small-text">The links open the events page, which filters by whole days, so it can list a few more events than counted here. “Open” counts groups: requests with the same path, attack type and parameter.</p>
+  {% else %}<p class="muted">{{ 'No requests or flagged requests' if traffic_counts else 'No flagged requests' }} in this period.</p>{% endif %}
 </section>
 {% endblock %}

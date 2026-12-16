@@ -5,11 +5,13 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from openappsec_ui.auth import SESSION_COOKIE
 from openappsec_ui.config import Settings
+from openappsec_ui.tuning import TuningClient
 from openappsec_ui.users import hash_password
 
 BASE_URL = "https://appsec.example.com"
@@ -32,6 +34,10 @@ def settings(tmp_path):
                     admin_allow=("192.0.2.0/24",))
 
 
+def unreachable(request):
+    raise httpx.ConnectError("no such service", request=request)
+
+
 @pytest.fixture
 def make_client(settings):
     """Start the app for a client at `ip`; keyword arguments override settings."""
@@ -49,6 +55,8 @@ def make_client(settings):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"{TEST_USER}:{hash_password(TEST_PASSWORD)}\n")
         app = create_app(current, start_background=False)
+        # no tuning service, without waiting for a name server to say so
+        app.state.tuning = TuningClient(current, transport=httpx.MockTransport(unreachable))
         c = TestClient(app, base_url=BASE_URL, client=(ip, 50000))
         c.__enter__()
         clients.append(c)

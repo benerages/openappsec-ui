@@ -438,8 +438,11 @@ def test_events_mark_covered_groups(client, policy):
         html = client.get(f"/events?from=2026-12-01&to=2026-12-31{view}").text
         assert html.count("has-exception") == 1, view
         assert f"/exceptions/edit?name={name}" in html
+    # the list opens with its newest group next to it, here the one without an exception
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert "Another exception" in html and "Create exception" in html
+    assert "Create exception" in html and "Add another exception" not in html
+    pane = client.get(f"/events/{eid}/pane").text
+    assert "Covered by an exception" in pane and "Add another exception" in pane and name in pane
 
 
 def test_events_fold_long_paths(client, policy):
@@ -597,8 +600,9 @@ def test_open_filter_hides_covered_groups(client, policy):
     _save(client, eid)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1 and "/other" in html and "has-exception" not in html
-    assert '<input type="checkbox" name="open" value="1" checked>' in html
-    assert "1 group · 1 event" in html
+    assert re.search(r'aria-current="page">Open <span class="n">1</span>', html)
+    assert re.search(r'">Covered <span class="n">1</span>', html) and re.search(r'">All <span class="n">2</span>', html)
+    assert "1 group, 1 event" in html
     assert client.get("/events?from=2026-12-01&to=2026-12-31").text.count('<div class="grp') == 2
 
 
@@ -667,7 +671,7 @@ def test_open_filter_says_when_policy_unreadable(client, policy):
     add_event(client)
     policy.write_text("policies: [unclosed\n")
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
-    assert "the filter “Only without exception” was not applied" in html
+    assert "and all groups are shown" in html
 
 
 def test_grouped_row_names_site_when_rule_differs(client, policy):
@@ -703,7 +707,7 @@ def test_open_filter_clamps_page_after_groups_shrink(client, policy, monkeypatch
 def test_group_without_path_still_links(client, policy):
     add_event(client, path="")
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert re.search(r'<a class="path" href="/events\?view=list[^"]*"[^>]*><span class="muted">\(no path\)</span></a>', html)
+    assert re.search(r'<a class="path" href="/events/\d+\?[^"]*"[^>]*><span class="muted">\(no path\)</span></a>', html)
 
 
 def test_host_filter_overrides_empty_asset(client, policy):
@@ -807,7 +811,7 @@ def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, m
     monkeypatch.setattr(routes_events, "PER_PAGE", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1 and "/old</code>" in html  # not checked, so not hidden
-    assert "1 group · 1 event" in html and "page=2" not in html
+    assert "1 group, 1 event" in html and "page=2" not in html
 
 
 def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy, monkeypatch):
@@ -822,7 +826,7 @@ def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy
     monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1
-    assert "are shown without that check" in html
+    assert "count as open" in html
 
 
 
@@ -960,7 +964,7 @@ def test_open_filter_host_totals_skip_events_of_hidden_groups(client, policy, mo
     monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
     html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
     assert "/old</code>" in html and "/new</code>" not in html
-    assert "1 group · 1 event" in html
+    assert "1 group, 1 event" in html
 
 
 # --- editable conditions on create, pattern suggestions, delete host filter ---------------------
@@ -1169,3 +1173,107 @@ def test_delete_keeps_host_filter(client, policy):
     r2 = csrf_post(client, "/exceptions/delete", {"name": name, "sha256": sha(policy), "host": ""})
     assert r2.status_code == 303
     assert r2.headers["location"] == "/exceptions"
+
+
+# --- short form next to the event list (v0.12) ------------------------------------------------
+def test_short_form_skips_only_the_parameter(client, policy):
+    eid = add_event(client)
+    pane = client.get(f"/events/{eid}/pane?n=4&back=%2Fevents%3Fopen%3D1").text
+    assert "<html" not in pane and 'name="action" value="auto"' in pane and 'name="n" value="4"' in pane
+    for key in ("hostName", "url", "paramName"):
+        assert re.search(rf'value="{key}" id="f-{key}" checked', pane), key
+    assert re.search(r'value="sourceIp" id="f-sourceIp">', pane)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url", "paramName"], "action": "auto",
+                                          "back": "/events?open=1", "sha256": sha(policy)})
+    assert r.status_code == 303 and r.headers["location"].startswith("/events?open=1&saved=ui-")
+    assert "    action: skip\n" in policy.read_text()
+
+
+def test_short_form_without_parameter_allows_the_request(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url"], "action": "auto",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303 and "    action: accept\n" in policy.read_text()
+
+
+def test_rejected_short_form_opens_the_full_one_with_its_input(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "auto", "auto": "1",
+                                          "cond_url": "^(/broken$", "sha256": sha(policy)})
+    assert r.status_code == 400 and "^(/broken$" in r.text
+    assert 'name="action" value="skip" checked' in r.text and 'data-auto="1"' in r.text
+
+
+def test_short_form_warns_for_the_default_rule_only(client, policy):
+    own = add_event(client)
+    other = add_event(client, host="blog.example.org", http_host="blog.example.org")
+    assert "this counts for every site" not in client.get(f"/events/{own}/pane").text
+    assert "this counts for every site" in client.get(f"/events/{other}/pane").text
+
+
+def test_short_form_needs_the_policy(client, policy):
+    eid = add_event(client)
+    policy.write_text("policies: [unclosed\n")
+    page = client.get(f"/events/{eid}")
+    assert page.status_code == 200 and "no exception can be added now" in page.text
+    assert "<form class=\"quick\"" not in page.text
+    assert client.get("/events/999/pane").status_code == 404
+
+
+def test_covered_segment_lists_only_covered_groups(client, policy):
+    eid = add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    _save(client, eid)
+    html = client.get("/events?from=2026-12-01&to=2026-12-31&open=0").text
+    assert html.count('<div class="grp') == 1 and "/other</code>" not in html and "has-exception" in html
+    assert 'aria-current="page">Covered <span class="n">1</span>' in html
+    assert '<input type="hidden" name="open" value="0">' in html
+
+
+def test_exception_list_says_it_in_words(client, policy):
+    eid = add_event(client)
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
+                                          "comment": "", "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/exceptions").text
+    words = " ".join(re.sub(r"<[^>]+>", "", re.search(r'<article class="exc">.*?<h2>(.*?)</h2>', html, re.S).group(1)).split())
+    assert words == "Skip parameter id on /search.php"
+    assert "^/search\\.php$" in html  # the pattern itself is still there
+
+
+def _with_exceptions(policy, hosts_rule, *items):
+    """Append exceptions as text; `hosts_rule` maps a rule's host to the names attached to it."""
+    text = policy.read_text()
+    for host, names in hosts_rule.items():
+        text = re.sub(rf'(- host: "{re.escape(host)}"\n)', rf"\1      exceptions: [{', '.join(names)}]\n", text, count=1)
+    policy.write_text(text + "exceptions:\n" + "".join(items))
+
+
+def _scopes(html):
+    return {m.group(2): html_unescape(re.sub(r"<[^>]+>", "", m.group(1))) for m in re.finditer(
+        r'<p class="muted">(.*?)</p>.*?<p><code>([^<]+)</code>', html, re.S)}
+
+
+def test_list_says_which_rule_limits_an_exception(client, policy):
+    item = "  - name: {0}\n    action: accept\n    hostName: ['{1}']\n    url: ['^/{0}$']\n"
+    _with_exceptions(policy, {"app.example.com": ["same", "broad"]}, item.format("orphan", r"^app\.example\.com$"),
+                     item.format("same", r"^app\.example\.com$"), item.format("broad", r"^.*\.example\.com$"))
+    scopes = _scopes(client.get("/exceptions").text)
+    assert "not attached to a rule" in scopes["orphan"]
+    assert scopes["same"] == "app.example.com"
+    assert "only in the rule app.example.com" in scopes["broad"] and r"^.*\.example\.com$" in scopes["broad"]
+
+
+def test_short_form_names_the_rule_when_the_site_is_left_out(client, policy):
+    text = policy.read_text()
+    policy.write_text(text.replace('- host: "app.example.com"', '- host: "*.wild.example.com"', 1))
+    eid = add_event(client, host="*.wild.example.com", http_host="sub.wild.example.com")
+    pane = client.get(f"/events/{eid}/pane").text
+    assert re.search(r'every-site">Without the site, this counts for every site of the rule <code>\*\.wild', pane)
+
+
+def test_short_form_heading_follows_the_parameter(client, policy):
+    pane = client.get(f"/events/{add_event(client)}/pane").text
+    heading = re.search(r"<h2>False alarm\?.*?</h2>", pane, re.S).group(0)
+    assert re.search(r'class="only-parameter">Stop inspecting <code>id</code> here<', heading)
+    assert 'class="whole-request">Let the whole request through<' in heading

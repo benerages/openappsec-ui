@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}New exception{% endblock %}
 {% block content %}
-<p><a href="/events/{{ event.id }}?back={{ back_q }}">Back to the event</a></p>
+<a class="back" href="/events/{{ event.id }}?{% if n %}n={{ n }}&amp;{% endif %}back={{ back_q }}">{{ icon('back') }}Event</a>
 <h1>Exception for {{ event.incident_type or 'an event' }}</h1>
 <p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}. Attached to
 {{ 'the default rule, so it applies to every host, also to hosts with their own rule; keep a single-host Host condition to limit it' if target == 'Any' else 'the rule for ' ~ target }}.</p>
@@ -11,7 +11,7 @@
 <ul>
 {% for x in existing %}<li><a href="/exceptions/edit?name={{ x.name|urlencode }}"><code>{{ x.name }}</code></a>: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.</li>{% endfor %}
 </ul>
-Edit that exception instead of adding another, unless you need a different one. An exception on the default rule applies to every host, so a change there affects them all. If the policy was saved a moment ago, the agent may not have loaded it yet (see the status in the top bar).</div>{% endif %}
+Edit that exception instead of adding another, unless you need a different one. An exception on the default rule applies to every host, so a change there affects them all. If the policy was saved a moment ago, the agent may not have loaded it yet (see the status in the menu).</div>{% endif %}
 {% if match_incomplete %}<div class="note warn" role="status">Not every exception in the policy was checked against this event: a pattern takes too long to match. The event may already be covered by one that is not listed here.</div>{% endif %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
@@ -44,28 +44,24 @@ Edit that exception instead of adding another, unless you need a different one. 
   <input type="hidden" name="n" value="{{ n }}">
 
   <fieldset>
-    <legend>Apply only when all checked fields match</legend>
+    <legend>All checked fields must match</legend>
     <p class="muted">Host, URL, parameter and value are regular expressions matched against the whole value;
     the UI fills them in escaped and anchored, for example <code>^/search\.php$</code>. Edit a field directly
     to match a pattern (for example <code>^/org/repo/_edit/.*$</code>). Source IP takes an address or a network.
     One value per line; any line may match.</p>
-    <table class="cond-table">
-      <tbody>
       {% for r in rows %}
-      <tr>
-        <td class="cond-key"><label class="check"><input type="checkbox" name="fields" value="{{ r.key }}"{% if r.checked %} checked{% endif %}{% if r.disabled %} disabled{% endif %}> {{ r.label }}</label></td>
-        <td>
+      <div class="cond-row">
+        <label class="check"><input type="checkbox" name="fields" value="{{ r.key }}"{% if r.checked %} checked{% endif %}{% if r.disabled %} disabled{% endif %}> {{ r.label }}</label>
+        <div>
           {% if not r.disabled %}
           <textarea name="cond_{{ r.key }}" rows="{{ [r.text.count('\n') + 1, 1]|max }}" class="mono cond-input" spellcheck="false" aria-label="{{ r.label }} pattern">{{ r.text }}</textarea>
           {% if r.value %}<div class="event-val muted">Event: <code>{{ r.value }}</code></div>{% endif %}
           {% else %}
           <span class="muted">not in this event</span>
           {% endif %}
-        </td>
-      </tr>
+        </div>
+      </div>
       {% endfor %}
-      </tbody>
-    </table>
   </fieldset>
 
   <fieldset class="effect"{% if auto_action %} data-auto="1"{% endif %}>
@@ -78,9 +74,9 @@ Edit that exception instead of adding another, unless you need a different one. 
 
   <label>Comment <input name="comment" value="{{ comment }}" size="50" placeholder="False positive in the search form"></label>
 
-  <div class="row actions">
-    <button type="button" class="quiet" hx-post="/exceptions/preview" hx-include="#exception-form" hx-target="#preview">Preview change</button>
+  <div class="actions">
     <button type="submit">Save exception</button>
+    <button type="button" class="quiet" hx-post="/exceptions/preview" hx-include="#exception-form" hx-target="#preview">Preview change</button>
   </div>
 </form>
 

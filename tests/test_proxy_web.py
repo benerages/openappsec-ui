@@ -46,12 +46,12 @@ def version(conf, host="app.example.com"):
 
 def test_tab_and_setup_note_when_off(client):
     html = client.get("/nginx").text
-    assert 'href="/nginx"' in html and "PROXY_CONF_DIR" in html
+    assert 'href="/sites"' in html and "PROXY_CONF_DIR" in html
 
 
 def test_create_writes_and_reloads(pclient, conf):
     r = csrf_post(pclient, "/nginx", form())
-    assert r.status_code == 303 and r.headers["location"].startswith("/nginx?done=")
+    assert r.status_code == 303 and r.headers["location"].startswith("/sites?done=")
     assert pclient.app.state.reloader.calls == 1
     h = parse_host_file((conf / "app.example.com.conf").read_text())
     assert h.upstream == "http://192.0.2.1:3000" and h.access == "private"
@@ -356,7 +356,7 @@ def test_manual_edit_validates_saves_and_rolls_back(mclient, extra_conf):
         "name": "git.example.com.conf", "version": ver,
         "content": edited.replace("\n", "\r\n"),
     })
-    assert ok.status_code == 303 and ok.headers["location"] == "/nginx?done=saved&host=git.example.com.conf"
+    assert ok.status_code == 303 and ok.headers["location"] == "/sites?done=saved&host=git.example.com.conf"
     assert target.read_bytes() == edited.encode("utf-8")
 
     # Stale version returns 409 without overwriting
@@ -434,7 +434,7 @@ def test_manual_non_utf8_file_is_view_only_and_never_500s(mclient, extra_conf):
 
 def test_manual_reload_button(mclient):
     r = csrf_post(mclient, "/nginx/reload", {})
-    assert r.status_code == 303 and r.headers["location"] == "/nginx?done=reloaded"
+    assert r.status_code == 303 and r.headers["location"] == "/sites?done=reloaded"
     assert mclient.app.state.reloader.calls == 1
     assert "nginx tested and reloaded" in mclient.get(r.headers["location"]).text
 

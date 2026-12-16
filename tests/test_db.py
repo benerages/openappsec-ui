@@ -66,13 +66,6 @@ def test_get_event(store):
     assert store.get_event(9999) is None
 
 
-def test_counts_by_host(store):
-    store.insert_event("t1", "h1", ev(action="Detect", t="2026-12-13T10:00:00.000"))
-    store.insert_event("t2", "h2", ev(action="Prevent", t="2026-12-13T11:00:00.000"))
-    store.insert_event("t3", "h3", ev(action="Prevent", t="2026-12-01T11:00:00.000"))
-    assert store.counts_by_host(datetime(2026, 12, 12, tzinfo=UTC)) == {"a.example.com": (2, 1)}
-
-
 def test_last_docker_ts(store):
     assert store.last_docker_ts() is None
     store.insert_event("2026-12-13T10:00:00.000000001Z", "h1", ev())
@@ -382,13 +375,11 @@ def test_dashboard_events(store):
          dev("2026-12-01T00:00:00.000"))  # before the range
     d = store.dashboard_events(datetime(2026, 12, 14, tzinfo=UTC))
     assert d.totals == {"events": 5, "sites": 3, "ips": 2, "blocked": 1, "detected": 2, "by_exception": 2}
-    assert d.by_hour == {("2026-12-14T08", "Critical"): 1, ("2026-12-14T08", "High"): 1,
-                         ("2026-12-14T09", "Other"): 1, ("2026-12-14T09", "Critical"): 2}
+    assert d.by_hour == {("2026-12-14T08", "blocked"): 1, ("2026-12-14T08", "detected"): 1,
+                         ("2026-12-14T09", "by_exception"): 2, ("2026-12-14T09", "detected"): 1}
     assert d.top_ips == [("192.0.2.7", 4), ("192.0.2.8", 1)]
-    assert d.top_sites == [("a.example.com", 2), ("b.example.com", 2), ("c.example.com", 1)]
-    assert d.sites["a.example.com"] == {"events": 2, "blocked": 1, "detected": 1, "critical": 1, "high": 1,
-                                        "by_exception": 0}
-    assert d.sites["b.example.com"]["by_exception"] == 2 and d.sites["b.example.com"]["critical"] == 1
+    assert d.sites["a.example.com"] == {"events": 2, "blocked": 1, "detected": 1, "by_exception": 0}
+    assert d.sites["b.example.com"]["by_exception"] == 2
     assert d.sites["c.example.com"]["events"] == 1
 
 

@@ -170,4 +170,10 @@ def test_password_field_is_styled_like_other_inputs(auth_client):
     selector = next(block for block in css.split("}") if "font: inherit;" in block and "input" in block)
     assert 'input[type="password"]' in selector.split("{")[0]
     html = auth_client.get("/login").text
-    assert '<div class="signin-card">' in html and '<p class="brand">open-appsec</p>' in html
+    assert '<div class="signin-card">' in html and '<p class="brand">' in html
+
+
+def test_parts_of_a_page_do_not_get_the_login_page(auth_client):
+    """htmx would follow the redirect and put the whole login page into the part."""
+    r = auth_client.get("/events/1/pane?n=1", headers={"HX-Request": "true"}, follow_redirects=False)
+    assert r.status_code == 401 and "<html" not in r.text

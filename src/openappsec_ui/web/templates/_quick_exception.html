@@ -1,0 +1,39 @@
+{% set e = pane.event %}
+{% if pane.policy_error %}<div class="note warn">The policy could not be read, so no exception can be added now: {{ pane.policy_error }}</div>
+{% else %}
+{% if pane.existing %}
+<div class="quick">
+  <h2>Covered by {{ 'an exception' if pane.existing|length == 1 else pane.existing|length ~ ' exceptions' }}</h2>
+  {% for x in pane.existing %}<p><a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.label }}</a>: {{ x.effect }}. Attached to {{ x.scope }}.</p>{% endfor %}
+  <p class="muted small-text">If it was saved a moment ago, the agent may not have loaded it yet.</p>
+</div>
+{% endif %}
+{% if pane.incomplete %}<div class="note warn">Not every exception was checked against this event: a pattern takes too long to match.</div>{% endif %}
+{% if pane.existing %}<details class="quick"><summary>Add another exception</summary>{% endif %}
+<form class="quick" method="post" action="/exceptions">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="event" value="{{ e.id }}">
+  <input type="hidden" name="sha256" value="{{ pane.sha256 }}">
+  <input type="hidden" name="back" value="{{ pane.back }}">
+  <input type="hidden" name="n" value="{{ pane.n }}">
+  <input type="hidden" name="action" value="auto">
+  <input type="hidden" name="auto" value="1">
+  <h2>False alarm? {% if e.matched_parameter %}<span class="only-parameter">Stop inspecting <code>{{ e.matched_parameter }}</code> here</span><span class="whole-request">Let the whole request through</span>{% else %}Let this request through{% endif %}</h2>
+  {% for r in pane.rows %}
+  <div class="cond">
+    <input type="checkbox" name="fields" value="{{ r.key }}" id="f-{{ r.key }}"{% if r.checked %} checked{% endif %}>
+    <label for="f-{{ r.key }}">{{ r.label }}</label>
+    <input name="cond_{{ r.key }}" value="{{ r.text }}" class="mono" spellcheck="false" autocomplete="off" aria-label="{{ r.label }} pattern">
+  </div>
+  {% endfor %}
+  <p class="muted small-text only-parameter">Only this parameter is skipped. The rest of each request is still inspected.</p>
+  <p class="warn-text whole-request">Without a parameter, the whole request passes uninspected.</p>
+  {% if pane.default_rule %}<p class="warn-text every-site">Without the site, this counts for every site.</p>{% elif pane.wildcard_rule %}<p class="warn-text every-site">Without the site, this counts for every site of the rule <code>{{ pane.wildcard_rule }}</code>.</p>{% endif %}
+  {% if pane.patterns %}<p class="small-text">There are similar requests. <a href="{{ pane.full_url }}">A pattern can cover them together.</a></p>{% endif %}
+  <div class="actions">
+    <button type="submit">Create exception</button>
+    <a class="button quiet" href="{{ pane.full_url }}">More options</a>
+  </div>
+</form>
+{% if pane.existing %}</details>{% endif %}
+{% endif %}

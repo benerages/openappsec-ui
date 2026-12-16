@@ -1,20 +1,22 @@
 {% extends "base.html" %}
-{% block title %}{{ 'Edit ' ~ h.host if editing else 'Add a host' }}{% endblock %}
+{% block title %}{{ 'Edit ' ~ h.host if editing else 'Add a site' }}{% endblock %}
 {% block content %}
-<h1>{% if editing %}Edit <code>{{ h.host }}</code>{% else %}Add a host{% endif %}</h1>
+<a class="back" href="/sites">{{ icon('back') }}Sites</a>
+<h1>{% if editing %}Edit {{ h.host }}{% else %}Add a site{% endif %}</h1>
 
 {% if is_ui_host %}<div class="note warn" role="status">This host serves this UI. A change that denies your address ({{ client_ip }}) is refused, but a wrong upstream can still lock you out.</div>{% endif %}
 {% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
 {% for e in errors %}<div class="note error" role="alert">{{ e }}</div>{% endfor %}
 {% if nginx_output %}<h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre>{% endif %}
 
-<form id="proxy-form" class="stack" method="post" action="{{ '/nginx/edit' if editing else '/nginx' }}">
+<form id="proxy-form" method="post" action="{{ '/nginx/edit' if editing else '/nginx' }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if editing %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
   <input type="hidden" name="cert_picked" value="{{ '1' if picked }}">
   {% if risk %}<div class="note warn" role="alert">{{ risk }}
     <label class="check"><input type="checkbox" name="confirmed" value="1"> Save it anyway</label></div>{% endif %}
   <fieldset>
+    <div class="form-stack">
     <label>Host name
       <input name="host" value="{{ h.host }}" class="mono" size="40" required autocomplete="off"
              placeholder="app.example.com"{% if editing %} readonly{% endif %}>
@@ -44,6 +46,7 @@
     <label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>
     <label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>
     {% endif %}
+    </div>
   </fieldset>
   <details class="advanced"{% if h.custom_location or h.custom_server %} open{% endif %}>
     <summary>Advanced: custom nginx configuration</summary>
@@ -65,11 +68,11 @@
       <p class="muted">Note: the <strong>Access</strong> rule above is placed inside <code>location /</code> only. Any extra <code>location</code> block added at <code>server</code> level does not inherit it and needs its own access directives (<code>allow</code>/<code>deny</code> or snippet <code>include</code>).</p>
     </div>
   </details>
-  <div class="row">
+  <div class="actions">
     <button type="submit">{{ 'Save and reload nginx' if editing else 'Add and reload nginx' }}</button>
     <button type="submit" class="quiet" name="test" value="1">Test only</button>
     <button type="button" class="quiet" hx-post="/nginx/preview" hx-include="#proxy-form" hx-target="#preview">Preview configuration</button>
-    <a href="/nginx">Cancel</a>
+    <a href="/sites">Cancel</a>
   </div>
 </form>
 <p class="muted">nginx tests the change in a copy of its configuration before any file is written. If the test fails, nothing is changed and nginx's message is shown here.</p>

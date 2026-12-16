@@ -1,4 +1,4 @@
-"""nginx page, tab Hosts: server blocks written by the UI and existing files (see proxy_hosts.py)."""
+"""Sites in nginx: server blocks written by the UI and existing files (see proxy_hosts.py)."""
 
 from __future__ import annotations
 
@@ -34,14 +34,10 @@ from ..proxy_hosts import (
 )
 from .common import in_thread, render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files
+from .routes_sites import DONE, manual_covers_ui, sites_page
 
 router = APIRouter()
 
-DONE = {"added": "Added; nginx tested and loaded the configuration.",
-        "saved": "Saved; nginx tested and loaded the configuration.",
-        "moved": "Moved to the form; nginx tested and loaded the configuration.",
-        "removed": "Removed; nginx loaded the configuration without it.",
-        "reloaded": "nginx tested and reloaded the configuration."}
 NO_HOST = "No host of that name was written by this UI."
 NO_FILE = "No nginx configuration file of that name was found."
 
@@ -51,16 +47,6 @@ def host_form(host: str = Form(""), upstream: str = Form(""), cert: str = Form("
               custom_location: str = Form(""), custom_server: str = Form("")) -> ProxyHost:
     return ProxyHost.from_form(host, upstream, cert, access, redirect_http == "1", websockets == "1",
                                max_body, custom_location, custom_server)
-
-
-def _manual_covers_ui(item: ManualConfig, host: str) -> bool:
-    if not host or item.is_symlink:
-        return False
-    if any(nginx_name_matches(name, host) for name in item.server_names):
-        return True
-    if not item.regex_names:
-        return False
-    return covers_host_config("server_name " + " ".join(item.regex_names) + ";\n", host)
 
 
 def _access_of(key: str, settings: Settings) -> AccessList | None:
@@ -120,74 +106,27 @@ async def _form(request: Request, h: ProxyHost, editing: bool, errors: list[str]
     }, status_code=status_code)
 
 
-def _adoptable(files, settings: Settings, manual: list[ManualConfig]) -> set[str]:
-    """The files the form can hold."""
-    certs, accesses, found = certificates(settings), access_choices(settings), set()
-    for item in manual:
-        if not item.writable or not item.editable_encoding or item.is_default_server:
-            continue
-        text = files._read_regular(os.path.join(files.extra_dir, item.filename))
-        try:
-            if text is not None:
-                adopt(text, settings, certs, accesses)
-                found.add(item.filename)
-        except ValueError:
-            continue
-    return found
-
-
-async def _list(request: Request, status_code: int = 200, **extra) -> Response:
-    files, settings = required_files(request), request.app.state.settings
-    entries = await in_thread(files.entries)
-    manual = await in_thread(files.manual_entries)
-    # a change that waits for its first answer is recorded too, but there is nothing to report yet
-    unsettled = await in_thread(files.unsettled) if not files.applying else None
-    invalid_pending = await in_thread(files.has_invalid_pending)
-    ctx = await in_thread(_context, request)
-    host = ui_host(request)
-    # one list of both kinds, sorted by name; catch-all files last
-    rows = [(h.host, "form", h, version) for h, version in entries]
-    rows += [((m.server_names or ["_"])[0], "file", m, m.version) for m in manual]
-    rows.sort(key=lambda r: (r[0] == "_", r[0]))
-    return await render_async(request, "proxy_hosts.html", {
-        "enabled": True, "rows": rows, "ui_host": host,
-        "ui_files": {m.filename for m in manual if _manual_covers_ui(m, host)},
-        "adoptable": await in_thread(_adoptable, files, settings, manual),
-        "extra_dir": settings.proxy_extra_conf_dir, "unsettled": unsettled, "invalid_pending": invalid_pending,
-        "labels": {a.key: a.label for a in ctx["accesses"]},
-        "nginx": await in_thread(request.app.state.nginx_updates.status, request.app.state.store), **extra,
-    }, status_code=status_code)
-
-
 async def _finished(request: Request, done: str, name: str, warnings: str) -> Response:
     if warnings:  # loaded, but nginx has something to say: show it instead of redirecting
-        return await _list(request, done=DONE[done], done_host=name, nginx_output=warnings)
-    return RedirectResponse("/nginx?" + urlencode({"done": done, "host": name}), status_code=303)
+        return await sites_page(request, done=DONE[done], done_host=name, nginx_output=warnings)
+    return RedirectResponse("/sites?" + urlencode({"done": done, "host": name}), status_code=303)
 
 
 @router.get("/proxy-hosts")
 @router.get("/proxy-hosts/{rest:path}")
 def old_links(request: Request, rest: str = "") -> Response:
     """The page was called Proxy hosts before 0.11."""
-    path = {"": "/nginx", "new": "/nginx/new", "edit": "/nginx/edit",
+    path = {"": "/sites", "new": "/nginx/new", "edit": "/nginx/edit",
             "manual/edit": "/nginx/files/edit"}.get(rest)
     if path is None:
         raise HTTPException(404)
     return RedirectResponse(path + (f"?{request.url.query}" if request.url.query else ""), status_code=308)
 
 
-@router.get("/nginx")
-async def hosts_page(request: Request) -> Response:
-    if proxy_files(request) is None:
-        return await render_async(request, "proxy_hosts.html", {"enabled": False})
-    done = request.query_params.get("done", "")
-    return await _list(request, done=DONE.get(done, ""), done_host=request.query_params.get("host", ""))
-
-
 @router.get("/nginx/new")
 async def new_form(request: Request) -> Response:
     if proxy_files(request) is None:
-        return RedirectResponse("/nginx", status_code=303)
+        return RedirectResponse("/sites", status_code=303)
     ctx = await in_thread(_context, request)
     return await _form(request, ProxyHost(host="", upstream="", cert="", access=ctx["accesses"][0].key), editing=False)
 
@@ -265,16 +204,16 @@ async def delete(request: Request, host: str = Form(""), version: str = Form("")
     if await in_thread(files.get, host) is None:
         raise HTTPException(404, NO_HOST)
     if host == ui_host(request):
-        return await _list(request, 400, error=f"{host} serves this UI and cannot be removed from here.")
+        return await sites_page(request, 400, error=f"{host} serves this UI and cannot be removed from here.")
     return await _removed(request, host, apply_change(files, request.app.state.reloader, host, None, expected=version))
 
 
 async def _removed(request: Request, name: str, change) -> Response:
     result = await attempt(required_files(request), change, refused="Not removed")
     if result.ok:
-        return RedirectResponse("/nginx?" + urlencode({"done": "removed", "host": name}), status_code=303)
+        return RedirectResponse("/sites?" + urlencode({"done": "removed", "host": name}), status_code=303)
     prefix = f"{name} was not removed. " if result.status >= 500 else ""
-    return await _list(request, result.status, error=prefix + result.errors[0], nginx_output=result.output)
+    return await sites_page(request, result.status, error=prefix + result.errors[0], nginx_output=result.output)
 
 
 @router.post("/nginx/preview")
@@ -310,7 +249,7 @@ async def _manual_form(request: Request, item: ManualConfig, content: str, *, ve
     return await render_async(request, "proxy_manual_form.html", {
         "item": item, "content": safe_content, "version": version or item.version,
         "source_dir": request.app.state.settings.proxy_extra_conf_dir,
-        "is_ui_host": _manual_covers_ui(item, host),
+        "is_ui_host": manual_covers_ui(item, host),
         "ui_host": host, "errors": errors or [], "nginx_output": nginx_output, "tested": tested,
     }, status_code=status_code)
 
@@ -359,12 +298,12 @@ async def manual_delete(request: Request, name: str = Form(""), version: str = F
     verify_csrf(request, csrf)
     item, current_text = await _file(request, name)
     if not item.writable:
-        return await _list(request, 403, error=f"{name} is read-only and cannot be removed from here.")
+        return await sites_page(request, 403, error=f"{name} is read-only and cannot be removed from here.")
     host = ui_host(request)
     if host and covers_host_config(current_text, host):
-        return await _list(request, 400, error=f"{name} serves this UI ({host}) and cannot be removed from here.")
+        return await sites_page(request, 400, error=f"{name} serves this UI ({host}) and cannot be removed from here.")
     if item.is_default_server:
-        return await _list(request, 400, error=f"{name} defines a default_server block and cannot be removed from here.")
+        return await sites_page(request, 400, error=f"{name} defines a default_server block and cannot be removed from here.")
     return await _removed(request, name, apply_manual_change(
         required_files(request), request.app.state.reloader, name, None, expected=version, ui_host=host,
         check_writable=True))
@@ -422,15 +361,15 @@ async def manual_reload(request: Request, csrf: str | None = Form(None)) -> Resp
     try:
         ok, output = await reload_nginx(files, request.app.state.reloader)
     except ValueError as exc:
-        return await _list(request, 400, error=f"Reload refused: {exc}.")
+        return await sites_page(request, 400, error=f"Reload refused: {exc}.")
     except OSError as exc:
         ok, output = False, str(exc)
     if not ok:
-        return await _list(request, 502, error="nginx did not reload the configuration.", nginx_output=output)
+        return await sites_page(request, 502, error="nginx did not reload the configuration.", nginx_output=output)
     if "[warn]" in output:
-        return await _list(request, done=DONE["reloaded"], done_host="",
+        return await sites_page(request, done=DONE["reloaded"], done_host="",
                            nginx_output="\n".join(line for line in output.splitlines() if "[warn]" in line))
-    return RedirectResponse("/nginx?" + urlencode({"done": "reloaded"}), status_code=303)
+    return RedirectResponse("/sites?" + urlencode({"done": "reloaded"}), status_code=303)
 
 
 def suggested_cert(certs, host: str) -> str:

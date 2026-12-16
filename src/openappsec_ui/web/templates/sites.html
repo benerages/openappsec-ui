@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% from "_macros.html" import learn %}
+{# further parts of a list with more site names than fit in one address #}
+{% macro more(links) %}{% for link in links[1:] %}{% if loop.first %}, continued:{% endif %} <a href="{{ link }}">part {{ loop.index + 1 }}</a>{% endfor %}{% endmacro %}
+{% block title %}Sites{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Sites</h1>
+  {% if enabled %}
+  <div class="head-actions push">
+    <form class="inline" method="post" action="/nginx/reload">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="quiet">Reload nginx</button>
+    </form>
+    <a class="button" href="/nginx/new">Add a site</a>
+  </div>
+  {% endif %}
+</div>
+{% with tab = 'sites' %}{% include "_sites_tabs.html" %}{% endwith %}
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+{% if done %}<div class="note ok" role="status">{% if done_host %}<code>{{ done_host }}</code>: {% endif %}{{ done }}</div>{% endif %}
+{% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
+{% if policy_error %}<div class="note error" role="alert">{{ policy_error }}</div>{% endif %}
+{% if events_error %}<div class="note warn">The events could not be read, so they are not counted here: {{ events_error }}</div>{% endif %}
+{% if unsettled %}<div class="note warn">A change of <code>{{ unsettled }}</code> was not finished and is being undone, but nginx
+  has not confirmed yet that it loaded the previous configuration, so it may run something else than the list below
+  says. The UI keeps trying and makes no other change until then. Check that the reload watcher runs in the nginx
+  container and that <code>nginx -t</code> passes there.</div>{% endif %}
+{% if invalid_pending %}<div class="note warn">An unfinished rollback record pointed to a directory that is no longer configured and was moved to <code>proxy-pending.invalid*.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
+{% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
+{% for u in (nginx.updates if nginx else []) %}
+<div class="note warn" role="status" data-update="{{ u.version }}">{% if u.branch %}<strong>The {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch has moved on: nginx {{ u.version }} is available</strong>. You run {{ nginx.running }}. Fixes normally go to the new branch only, so plan the change.{% else %}<strong>nginx {{ u.version }} is available</strong>. You run {{ nginx.running }}.{% endif %}
+  <a href="{{ u.changes }}" rel="noreferrer" target="_blank">What changed</a>
+  <details><summary>Before you update</summary>open-appsec's nginx module works only with the nginx version it was built for; with another one nginx does not start.
+  Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has a Dockerfile for it and the steps, also for a new branch ("The nginx image").</details></div>
+{% endfor %}
+
+{% if rows %}
+{% if rows|length > 5 %}<p class="filters"><label>Search <input type="search" data-filter="#site-table" placeholder="Name, upstream or certificate" autocomplete="off"></label></p>{% endif %}
+<div class="list scroll">
+<table class="tb sites" id="site-table">
+  <thead><tr><th>Site</th><th>Protection</th><th>Learning</th>{% if enabled %}<th>Access</th>{% endif %}<th>Events</th>{% if enabled %}<th></th>{% endif %}</tr></thead>
+  <tbody>
+  {% for s in rows %}
+  {% set r = s.entry %}
+  {% set label = 'All other sites' if s.rule == default and not s.kind else s.name %}
+  {% set scope = label if s.rule == default or (s.rule in s.names and '*' not in s.rule) or not s.kind else 'every site of the rule ' ~ s.rule %}
+  <tr class="host"{% if s.kind != 'file' %} data-host="{{ s.name }}"{% else %} data-manual="{{ r.filename }}"{% endif %}>
+    <td class="wide">
+      {% if s.kind == 'file' %}
+      <span class="cell-title">{% for n in s.names if r.server_names %}{% if n == '_' %}Any other name{% else %}{{ n }}{% endif %}{% if not loop.last %}, {% endif %}{% else %}No name{% endfor %}</span>
+      {% if r.filename in ui_files %}<span class="tag">this UI</span>{% endif %}{% if r.is_default_server %} <span class="tag">default server</span>{% endif %}{% if r.is_symlink %} <span class="tag">symlink</span>{% elif not r.writable %} <span class="tag">read-only</span>{% endif %}
+      <div class="under">{% for u in r.upstreams %}<code>{{ u }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</div>
+      <div class="under">file <code>{{ r.filename }}</code>{% set others = r.server_names|reject('in', s.names)|list %}{% if others %}, which also serves {{ others|join(', ') }}{% endif %}</div>
+      {% else %}
+      <span class="cell-title">{{ label }}</span>{% if s.kind and s.name == ui_host %} <span class="tag">this UI</span>{% endif %}
+      {% if s.kind %}<div class="under"><code>{{ r.upstream }}</code></div>
+      {% elif s.rule == default %}<div class="under">the default rule, for every site without its own</div>
+      {% elif enabled %}<div class="under">a rule of the policy; nginx has no site of this name here</div>{% endif %}
+      {% endif %}
+    </td>
+    <td data-l="Protection">
+      {% if s.own_rule or (s.rule == default and not s.kind) %}
+      <form method="post" action="/hosts/mode" class="mode-form" data-label="{{ scope }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="host" value="{{ s.rule }}">
+        <input type="hidden" name="sha256" value="{{ sha256 }}">
+        <select name="mode" aria-label="Mode for {{ scope }}" data-current="{{ s.mode }}">
+          {% if s.mode not in modes %}<option value="{{ s.mode }}" selected>{{ s.mode or 'not set' }}</option>{% endif %}
+          {% for value, text in modes.items() %}<option value="{{ value }}"{% if value == s.mode %} selected{% endif %}>{{ text }}</option>{% endfor %}
+        </select>
+        <noscript><button type="submit" class="quiet">Apply</button></noscript>
+      </form>
+      {% if s.kind and s.rule not in s.names %}<div class="under">rule {{ s.rule }}</div>{% endif %}
+      {% if s.exceptions %}<div class="under"><a href="/exceptions?host={{ s.rule|urlencode }}">{{ s.exceptions }} exception{{ '' if s.exceptions == 1 else 's' }}</a></div>{% endif %}
+      {% elif s.rule %}{{ modes.get(s.mode, s.mode or 'not set') }}<div class="under">default rule</div>
+      {% else %}<span class="muted">–</span>{% endif %}
+    </td>
+    <td data-l="Learning">{% if s.learning_error %}<span title="Tuning service unreachable">–</span>{% elif not s.rule %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}
+      {% if s.learning and s.learning.advice %}<div class="under"{% if s.learning.advice_tip %} title="{{ s.learning.advice_tip }}"{% endif %}><a href="/tuning?host={{ s.rule|urlencode }}">{{ s.learning.advice }}</a></div>{% endif %}{% endif %}</td>
+    {% if enabled %}
+    <td data-l="Access">
+      {% if s.kind == 'form' %}{{ labels.get(r.access, r.access) }}
+      <div class="under">certificate {{ r.cert }}</div>
+      {% set options = ['HTTP → HTTPS' if r.redirect_http, 'websockets' if r.websockets, ('max. body ' ~ r.max_body) if r.max_body, 'moved from a file' if r.adopted, 'custom location' if r.custom_location and not r.adopted, 'custom server (own access rules)' if r.custom_server and not r.adopted]|select|join(', ') %}
+      {% if options %}<div class="under">{{ options }}</div>{% endif %}
+      {% elif s.kind %}{{ r.access or '–' }}
+      {% if r.cert %}<div class="under">certificate {{ r.cert }}</div>{% endif %}
+      {% if r.max_body %}<div class="under">max. body {{ r.max_body }}</div>{% endif %}
+      {% else %}<span class="muted">–</span>{% endif %}
+    </td>
+    {% endif %}
+    <td data-l="Events">
+      {% set n = s.open.values()|sum %}
+      {% if n %}{% set links = s.links(open='1') %}<a href="{{ links[0] }}"><strong>{{ n }} open</strong></a>{{ more(links) }}{% elif open_unknown %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none open</span>{% endif %}
+      <div class="under">{% if s.events %}{% set links = s.links(view='list') %}<a href="{{ links[0] }}" title="Single events">{{ s.events }} in 24 h{% if s.blocked %} ({{ s.blocked }} blocked){% endif %}</a>{{ more(links) }}{% elif not events_error %}0 in 24 h{% endif %}</div>
+    </td>
+    {% if enabled %}
+    <td class="wide">
+      <div class="links">
+      {% if s.kind == 'form' %}
+      <a href="/nginx/edit?host={{ r.host|urlencode }}">Edit</a>
+      {% if r.host != ui_host %}
+      <form class="inline" method="post" action="/nginx/delete" data-confirm="Remove the site {{ r.host }}? Its server block is removed. If another one matches the name, for example with a wildcard, it answers instead.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="host" value="{{ r.host }}">
+        <input type="hidden" name="version" value="{{ s.version }}">
+        <button type="submit" class="link danger">Remove</button>
+      </form>
+      {% endif %}
+      {% elif s.kind %}
+      {% if r.is_symlink %}<span class="muted">not editable</span>
+      {% else %}
+      <a href="/nginx/files/edit?name={{ r.filename|urlencode }}">{{ 'Edit' if r.writable and r.editable_encoding else 'View' }}</a>
+      {% if r.filename in adoptable %}<a href="/nginx/files/move?name={{ r.filename|urlencode }}">Move to form</a>{% endif %}
+      {% if r.writable and r.filename not in ui_files and not r.is_default_server %}
+      <form class="inline" method="post" action="/nginx/files/delete" data-confirm="Remove {{ r.filename }}? nginx will reload without this file.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ r.filename }}">
+        <input type="hidden" name="version" value="{{ r.version }}">
+        <button type="submit" class="link danger">Remove</button>
+      </form>
+      {% endif %}
+      {% endif %}
+      {% endif %}
+      </div>
+    </td>
+    {% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif not policy_error %}
+<p class="muted">No sites yet.</p>
+{% endif %}
+
+{% if nginx %}<p class="muted" id="nginx-version">Running: {{ nginx.name }}.
+  {% if not nginx.comparable %}The UI does not check for updates of this build.
+  {% elif nginx.checked %}{% if not nginx.updates %}No newer version. {% endif %}Last checked {{ nginx.checked|epochtime }}{% if nginx.failed %}; nginx.org did not answer the latest check{% endif %}.
+  {% elif nginx.failed %}The UI could not reach nginx.org to check for a newer version.{% endif %}</p>{% endif %}
+<details class="more">
+  <summary>{{ 'About this list' if enabled else 'Add and edit nginx sites here' }}</summary>
+  <div class="advanced-body">
+  <p>Modes with “learn” feed the tuning service. Changes are written to the policy file and picked up by the agent within about 30 seconds.</p>
+  {% if enabled %}
+  <p>New sites log to <code>&lt;host&gt;.access.log</code>, so the overview counts their requests. Requests to them are inspected by the default rule until the policy file has a rule for them.</p>
+  {% if not extra_dir %}<p>To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>PROXY_EXTRA_CONF_DIR</code>.</p>{% endif %}
+  {% else %}
+  <p>The UI can also add and edit nginx sites (host name, upstream, certificate, access) without writing the
+    configuration by hand. nginx tests every change in a copy of its configuration before any file is written.</p>
+  <p>To turn this on, give the UI a directory of its own that nginx includes, set
+    <code>PROXY_CONF_DIR</code> and <code>PROXY_CERT_DIR</code>, and run <code>contrib/nginx-reload-watcher.sh</code>
+    in the nginx container. The README describes the setup. Set <code>PROXY_EXTRA_CONF_DIR</code> as well to view and
+    edit existing nginx files from another directory (such as <code>conf.d</code>).</p>
+  {% endif %}
+  </div>
+</details>
+{% endblock %}

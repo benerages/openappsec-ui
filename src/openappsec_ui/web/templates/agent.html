@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Agent</h1>
 
-<dl class="fields agent-status">
+<dl class="fields">
   <dt>Log stream</dt>
   <dd><span class="dot {{ 'ok' if status.ingest == 'connected' else 'bad' }}"></span>{{ 'Connected' if status.ingest == 'connected' else status.ingest }}</dd>
   <dt>Last line</dt>
@@ -16,42 +16,40 @@
   <dd>{{ status.last_24h }}</dd>
 </dl>
 
-<form class="row filters" method="get" action="/agent">
-  <label>Kind
-    <select name="kind">
-      <option value="">All</option>
-      {% for key, label in kinds.items() %}<option value="{{ key }}"{% if key == kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
-    </select>
-  </label>
-  <button type="submit" class="quiet">Show</button>
-</form>
-
+<div class="head">
+  <h2 id="log" style="margin: 0">Log</h2>
+  <nav class="seg push" aria-label="Kind of line">
+    <a href="/agent"{% if not kind %} aria-current="page"{% endif %}>All</a>
+    {% for key, label in short_kinds.items() %}<a href="/agent?kind={{ key }}"{% if key == kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+</div>
 <p class="muted">{{ total }} line{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.
 Every line the agent writes is kept for {{ request.app.state.settings.agent_log_retention_days }} days.</p>
 
 {% if lines %}
-<div class="scroll">
-<table>
-  <thead><tr><th>Time</th><th>Kind</th><th>Event</th><th>Severity</th></tr></thead>
+<div class="list scroll">
+<table class="tb">
+  <thead><tr><th>Time</th><th>Kind</th><th>Line</th><th>Severity</th></tr></thead>
   <tbody>
-  {% for l, pretty in lines %}
+  {% for l, pretty, about in lines %}
   <tr class="agent-line k-{{ l.kind }}">
-    <td>{{ l.log_time|agenttime }}</td>
-    <td>{{ kinds.get(l.kind, l.kind) }}</td>
-    <td>
+    <td data-l="Time">{{ l.log_time|agenttime }}</td>
+    <td data-l="Kind">{{ kinds.get(l.kind, l.kind) }}</td>
+    <td class="wide">
       <details>
-        <summary>{% if l.name %}{{ l.name }}{% else %}<code>{{ l.raw|truncate(120) }}</code>{% endif %}</summary>
+        <summary>{% if l.name %}{{ l.name }}{% if about.path %}: <code>{{ about.path|short_path }}</code>{% endif %}{% else %}<code>{{ l.raw|truncate(120) }}</code>{% endif %}</summary>
         <pre class="raw">{{ pretty }}</pre>
       </details>
+      {% if about.site or about.type %}<div class="muted small-text">{{ [about.site, about.type]|select|join(', ') }}</div>{% endif %}
     </td>
-    <td>{{ l.severity }}</td>
+    <td data-l="Severity">{{ l.severity or '–' }}{% if about.action %}<div><span class="v {{ 'blocked' if about.action == 'Prevent' else 'detected' }}">{{ 'blocked' if about.action == 'Prevent' else 'detected' }}</span></div>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
 {% else %}
-<p class="muted">No lines from the agent yet. They appear here once the log stream is connected.</p>
+<p class="panel">No lines from the agent yet. They appear here once the log stream is connected.</p>
 {% endif %}
 
 {% if prev_url or next_url %}

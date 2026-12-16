@@ -1,20 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Event{% endblock %}
 {% block content %}
-<p><a href="{{ back }}">Back to events</a></p>
+<a class="back" href="{{ back }}">{{ icon('back') }}Events</a>
 <h1>{{ event.incident_type or 'Event' }}{% if event.http_host or event.host %} on {{ event.http_host or event.host }}{% endif %}</h1>
-<p><span class="{{ action_label(event.action) }}">{{ action_label(event.action)|capitalize }}</span>
-{% if event.event_time %} at {{ event.event_time|agenttime }}{% endif %}</p>
-
-<p><a class="button" href="/exceptions/new?event={{ event.id }}&amp;back={{ back_q }}">Create exception</a></p>
-
-<dl class="fields">
-  {% for label, value in fields %}
-  <dt>{{ label }}</dt>
-  <dd>{% if value %}{% if label == 'Time' %}{{ value|agenttime }}{% else %}<code>{{ value }}</code>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</dd>
-  {% endfor %}
-</dl>
-
-<h2>Raw event</h2>
-<pre class="raw">{{ raw }}</pre>
+<p class="muted">{% if pane.n > 1 %}The newest of {{ pane.n }} events in this group{% else %}Event{% endif %}{% if event.event_time %}, {{ event.event_time|agenttime }}{% endif %}</p>
+<div class="detail">
+  <section class="pane" aria-label="Request and exception">
+    {% include "_event_facts.html" %}
+    {% include "_quick_exception.html" %}
+  </section>
+  <div>
+    <dl class="fields">
+      {% for label, value in fields %}
+      <dt>{{ label }}</dt>
+      <dd>{% if value %}{% if label == 'Time' %}{{ value|agenttime }}{% else %}<code>{{ value }}</code>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</dd>
+      {% endfor %}
+    </dl>
+    <details class="more"><summary>Raw event</summary><pre class="raw">{{ raw }}</pre></details>
+  </div>
+</div>
 {% endblock %}
