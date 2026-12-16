@@ -28,7 +28,7 @@
       {%- if x.param_values %} {{ 'if the value is' if x.params or not x.skips_parameter else 'parameters with the value' }} {{ texts(x.param_values) }}{% endif %}
       {%- if x.paths %} on {{ texts(x.paths) }}{% endif %}
       {%- if x.sources %} from {{ texts(x.sources) }}{% endif %}</h2>
-    <p class="muted">{% if x.sites %}{{ texts(x.sites) }}{% elif x.every_site %}every site{% else %}{% for h in e.hosts %}{{ 'default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}not attached to a rule{% endfor %}{% endif %}{% if e.comment %}. {{ e.comment }}{% endif %}</p>
+    <p class="muted">{% if not e.hosts %}not attached to a rule, so it has no effect{% elif x.sites %}{{ texts(x.sites) }}{% if x.rules %}, only in the {{ 'rule' if x.rules|length == 1 else 'rules' }} {{ x.rules|join(', ') }}{% endif %}{% elif x.every_site %}every site{% else %}{% for h in e.hosts %}{{ 'default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% if e.comment %}. {{ e.comment }}{% endif %}</p>
     {% for key, values in x.other.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
     {% if e.name in broad %}<p class="warn-text" title="An Allow exception with a parameter or value condition lets the whole request through, also an attack in another parameter. Edit it and choose Skip inspection to leave only that parameter uninspected.">This lets the whole request through, also an attack in another parameter.</p>
     {% elif x.effect %}<p class="small-text">{{ x.effect[0]|upper }}{{ x.effect[1:] }}.</p>{% endif %}

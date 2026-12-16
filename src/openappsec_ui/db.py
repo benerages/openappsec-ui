@@ -335,8 +335,10 @@ class Store:
             result.update({r["id"]: self._row(r) for r in rows})
         return result
 
-    def last_event_id(self) -> int:
-        return self._q("SELECT coalesce(max(id), 0) FROM events")[0][0]
+    def events_stamp(self) -> tuple[int, int]:
+        """Differs once events were added (a higher id) or removed (fewer of them)."""
+        newest, count = self._q("SELECT coalesce(max(id), 0), count(*) FROM events")[0]
+        return newest, count
 
     def similar_paths(self, host: str, http_host: str, matched_parameter: str,
                       incident_type: str, limit: int = 200) -> list[tuple[str, int]]:

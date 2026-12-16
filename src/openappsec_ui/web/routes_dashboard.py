@@ -250,7 +250,8 @@ async def dashboard(request: Request) -> Response:
     stats = await stats_by_rule(request, sorted({s["rule"] for s in sites if s["rule"] in modes}), STATS_SECONDS)
     for site in sites:
         answer = stats.get(site["rule"])
-        site["learning"] = None if isinstance(answer, BaseException) else learning(answer)
+        site["learning_error"] = isinstance(answer, BaseException)
+        site["learning"] = None if site["learning_error"] else learning(answer)
 
     def group_url(g) -> str:
         back = events_url(("open", "1"))

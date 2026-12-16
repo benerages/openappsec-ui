@@ -222,3 +222,50 @@ def test_hero_says_when_everything_is_covered(client, policy):
     t = text(client.get("/dashboard").text)
     assert "Nothing waits for your decision" in t
     assert "Exceptions in the policy now cover 1 of those not let through." in t
+
+
+def drop_scan_limit(monkeypatch, n=1):
+    from openappsec_ui.web import routes_events
+
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", n)
+
+
+COVERS_THE_NEW_ONE = """exceptions:
+  - name: exc-new
+    action: accept
+    sourceIp: ["192.0.2.50"]
+"""
+
+
+def cover(policy, name="exc-new", tail=COVERS_THE_NEW_ONE):
+    """Attach an exception to the default rule, so it applies to every site."""
+    from openappsec_ui.policy import PolicyFile
+
+    text_before = policy.read_text()
+    policy.write_text(re.sub(r"(  default:\n)", rf"\1    exceptions: [{name}]\n", text_before, count=1) + tail)
+    assert name in [e.name for e in PolicyFile(str(policy), str(policy.parent / "backups")).read().exceptions]
+
+
+def test_hero_does_not_call_unchecked_groups_covered(client, policy, monkeypatch):
+    cover(policy)
+    drop_scan_limit(monkeypatch)
+    add(client, event(ip="192.0.2.50", minutes_ago=1), event(ip="192.0.2.8", site="b.example.com", rule="Any"))
+    t = text(client.get("/dashboard").text)
+    assert "0 flagged requests" not in t and "now cover" not in t
+    assert "Every flagged request of this period is covered" not in t
+    assert "1 older group was not checked against the exceptions" in t
+
+
+def test_hero_says_at_least_when_older_groups_were_not_checked(client, policy, monkeypatch):
+    drop_scan_limit(monkeypatch)
+    add(client, event(minutes_ago=1), event(site="b.example.com", rule="Any"))
+    t = text(client.get("/dashboard").text)
+    assert "At least 1 flagged request needs your decision" in t and "now cover" not in t
+
+
+def test_learning_without_the_tuning_service_is_not_no_data(client, policy):
+    add(client, event())
+    html = client.get("/dashboard").text  # the test client's tuning service cannot be reached
+    assert 'title="Tuning service unreachable"' in html and "No data yet" not in html
+    policy.write_text("policies: [unclosed\n")
+    assert "No data yet" not in client.get("/dashboard").text

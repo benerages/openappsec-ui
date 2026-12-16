@@ -56,7 +56,8 @@ class Site:
     def url(self, **params: str) -> str:
         """The event list for this site: by the site's name, or by the rule for a row without one."""
         sites = list(self.open) if params.get("open") else self.names
-        if self.kind and len(sites) == 1 and "*" not in sites[0]:
+        exact = len(sites) == 1 and sites[0] != "_" and "*" not in sites[0] and not sites[0].startswith("~")
+        if self.kind and exact:
             return "/events?" + urlencode({**params, "site": sites[0]})
         return "/events?" + urlencode({**params, "host": self.rule} if self.rule else params)
 
@@ -185,7 +186,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         row.learning = None if row.learning_error else learning(answer)
     return await render_async(request, "sites.html", {
         "rows": rows, "sha256": sha256, "modes": MODES, "default": DEFAULT_HOST, "message": message,
-        "policy_error": policy_error, **context, **extra,
+        "open_unknown": bool(summary.error or summary.unchecked), "policy_error": policy_error, **context, **extra,
     }, status_code=status_code)
 
 

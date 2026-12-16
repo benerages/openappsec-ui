@@ -15,14 +15,16 @@
 <section class="hero" aria-labelledby="hero">
   {% set undecided = totals.detected + totals.blocked %}
   <h2 id="hero">{% if waiting.error %}{{ undecided }} flagged {{ plural(undecided, 'request was', 'requests were') }} not let through by an exception
-    {%- elif waiting.total %}{{ compact(waiting.events) }} flagged {{ plural(waiting.events, 'request needs', 'requests need') }} your decision
+    {%- elif waiting.events %}{{ 'At least ' if waiting.unchecked }}{{ compact(waiting.events) }} flagged {{ plural(waiting.events, 'request needs', 'requests need') }} your decision
+    {%- elif waiting.unchecked %}Older flagged requests may need your decision
     {%- elif totals.events %}Nothing waits for your decision
     {%- else %}No request was flagged{% endif %}</h2>
   <p class="muted">
     {%- if totals.events %}<a href="{{ flagged_url }}">{{ compact(totals.events) }} {% if traffic_counts and requests %}of {{ compact(requests) }} requests{% else %}{{ plural(totals.events, 'request', 'requests') }}{% endif %}</a> {{ plural(totals.events, 'was', 'were') }} flagged in the last {{ range_label }}, on {{ totals.sites }} {{ plural(totals.sites, 'site', 'sites') }} and from {{ totals.ips }} {{ plural(totals.ips, 'address', 'addresses') }}.
     {% elif traffic_counts %}{{ compact(requests) }} {{ plural(requests, 'request', 'requests') }} in the last {{ range_label }}. {% else %}Nothing to report for the last {{ range_label }}. {% endif %}
     {%- if totals.events and not totals.blocked %}{% if only_detects %}Nothing was blocked, because every site only detects. {% else %}Nothing was blocked. {% endif %}{% endif %}
-    {%- if not waiting.error and waiting.events < undecided %}Exceptions in the policy now cover {{ compact(undecided - waiting.events) }} of those not let through. {% endif -%}
+    {%- if waiting.unchecked %}{{ compact(waiting.unchecked) }} older {{ plural(waiting.unchecked, 'group was', 'groups were') }} not checked against the exceptions and {{ plural(waiting.unchecked, 'counts', 'count') }} as open.
+    {%- elif not waiting.error and waiting.events < undecided %}Exceptions in the policy now cover {{ compact(undecided - waiting.events) }} of those not let through. {% endif -%}
   </p>
   {% if totals.events %}
   <div class="strip" aria-hidden="true">{% for key, label, css in verdicts %}{% if totals[key] %}<span class="{{ css }}" style="flex: {{ totals[key] }}"></span>{% endif %}{% endfor %}</div>
@@ -46,7 +48,7 @@
         </div>
         {% endfor %}
       </div>
-      {% else %}<div class="panel"><p class="muted">{{ 'Not known while the policy cannot be read.' if waiting.error else 'Every flagged request of this period is covered by an exception.' if totals.events else 'Flagged requests that no exception covers appear here.' }}</p></div>{% endif %}
+      {% else %}<div class="panel"><p class="muted">{{ 'Not known while the policy cannot be read.' if waiting.error else 'The newest groups are covered by exceptions; older ones were not checked.' if waiting.unchecked else 'Every flagged request of this period is covered by an exception.' if totals.events else 'Flagged requests that no exception covers appear here.' }}</p></div>{% endif %}
     </section>
     <section aria-labelledby="addresses">
       <div class="section-head"><h2 id="addresses">Addresses with the most flagged requests</h2></div>
@@ -100,11 +102,11 @@
     <tr data-site="{{ s.name }}">
       <td class="wide"><span class="cell-title">{{ s.name }}</span></td>
       <td data-l="Protection">{{ s.mode }}{% if s.default_rule %} <span class="muted small-text">(default rule)</span>{% endif %}</td>
-      <td data-l="Learning">{{ learn(s.learning) }}</td>
+      <td data-l="Learning">{% if s.learning_error %}<span title="Tuning service unreachable">–</span>{% elif policy_error %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}{% endif %}</td>
       {% if traffic_counts %}<td class="num" data-l="Requests">{{ compact(s.requests) }}</td>{% endif %}
       <td class="num" data-l="Flagged">{% if s.events %}<a href="{{ s.url }}">{{ s.events }}</a>{% else %}0{% endif %}</td>
       <td class="num" data-l="Blocked">{{ s.blocked }}</td>
-      <td class="num" data-l="Waiting">{% if s.open %}<a href="{{ s.open_url }}"><strong>{{ s.open }} open</strong></a>{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td class="num" data-l="Waiting">{% if s.open %}<a href="{{ s.open_url }}"><strong>{{ s.open }} open</strong></a>{% elif waiting.error or waiting.unchecked %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none</span>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>

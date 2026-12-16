@@ -142,3 +142,54 @@ def test_one_menu_item_is_current(client, policy):
         side = html.split('<nav aria-label="Main">')[1].split("</nav>")[0]
         current = re.findall(r'<a [^>]*aria-current="page">(.*?)</a>', side, re.S)
         assert len(current) == 1 and label in current[0], path
+
+
+def test_menu_number_follows_the_removal_of_old_events(client, policy):
+    add(client, ev(path="/old", minutes_ago=60 * 24 * 5), ev(path="/new"))
+    assert count(client) == "2"
+    assert client.app.state.store.purge_older_than(2) == 1
+    assert count(client) == "1"
+
+
+def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatch):
+    from openappsec_ui.web import open_events, routes_events
+
+    add(client, ev(path="/a"))
+    real, calls = routes_events.scan_groups, []
+
+    async def scan(*args):
+        calls.append(1)
+        result = await real(*args)
+        result.incomplete = len(calls) == 1
+        return result
+
+    now = [1000.0]
+    monkeypatch.setattr(open_events, "scan_groups", scan)
+    monkeypatch.setattr(open_events, "monotonic", lambda: now[0])
+    count(client)
+    count(client)
+    assert len(calls) == 1  # a slow pattern does not cost its time again on every page
+    now[0] += open_events.INCOMPLETE_SECONDS + 1
+    count(client)
+    assert len(calls) == 2
+    now[0] += 10 * open_events.INCOMPLETE_SECONDS
+    count(client)
+    assert len(calls) == 2  # a complete one stays
+
+
+@pytest.mark.parametrize("name", ["_", r"~^(a|b)\.example\.com$"])
+def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
+    from openappsec_ui.web.routes_sites import Site
+
+    site = Site(name=name, names=[name], kind="file", rule="Any", events=5)
+    assert site.url(view="list") == "/events?view=list&host=Any"
+
+
+def test_none_open_is_only_said_when_everything_was_checked(sclient, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"))
+    assert "none open" in row(sclient.get("/sites").text, 'data-host="shop.example.com"')
+    sclient.app.state.open_cache.clear()
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    assert "none open" not in sclient.get("/sites").text

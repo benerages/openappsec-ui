@@ -1239,3 +1239,41 @@ def test_exception_list_says_it_in_words(client, policy):
     words = " ".join(re.sub(r"<[^>]+>", "", re.search(r'<article class="exc">.*?<h2>(.*?)</h2>', html, re.S).group(1)).split())
     assert words == "Skip parameter id on /search.php"
     assert "^/search\\.php$" in html  # the pattern itself is still there
+
+
+def _with_exceptions(policy, hosts_rule, *items):
+    """Append exceptions as text; `hosts_rule` maps a rule's host to the names attached to it."""
+    text = policy.read_text()
+    for host, names in hosts_rule.items():
+        text = re.sub(rf'(- host: "{re.escape(host)}"\n)', rf"\1      exceptions: [{', '.join(names)}]\n", text, count=1)
+    policy.write_text(text + "exceptions:\n" + "".join(items))
+
+
+def _scopes(html):
+    return {m.group(2): html_unescape(re.sub(r"<[^>]+>", "", m.group(1))) for m in re.finditer(
+        r'<p class="muted">(.*?)</p>.*?<p><code>([^<]+)</code>', html, re.S)}
+
+
+def test_list_says_which_rule_limits_an_exception(client, policy):
+    item = "  - name: {0}\n    action: accept\n    hostName: ['{1}']\n    url: ['^/{0}$']\n"
+    _with_exceptions(policy, {"app.example.com": ["same", "broad"]}, item.format("orphan", r"^app\.example\.com$"),
+                     item.format("same", r"^app\.example\.com$"), item.format("broad", r"^.*\.example\.com$"))
+    scopes = _scopes(client.get("/exceptions").text)
+    assert "not attached to a rule" in scopes["orphan"]
+    assert scopes["same"] == "app.example.com"
+    assert "only in the rule app.example.com" in scopes["broad"] and r"^.*\.example\.com$" in scopes["broad"]
+
+
+def test_short_form_names_the_rule_when_the_site_is_left_out(client, policy):
+    text = policy.read_text()
+    policy.write_text(text.replace('- host: "app.example.com"', '- host: "*.wild.example.com"', 1))
+    eid = add_event(client, host="*.wild.example.com", http_host="sub.wild.example.com")
+    pane = client.get(f"/events/{eid}/pane").text
+    assert re.search(r'every-site">Without the site, this counts for every site of the rule <code>\*\.wild', pane)
+
+
+def test_short_form_heading_follows_the_parameter(client, policy):
+    pane = client.get(f"/events/{add_event(client)}/pane").text
+    heading = re.search(r"<h2>False alarm\?.*?</h2>", pane, re.S).group(0)
+    assert re.search(r'class="only-parameter">Stop inspecting <code>id</code> here<', heading)
+    assert 'class="whole-request">Let the whole request through<' in heading

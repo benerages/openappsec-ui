@@ -91,10 +91,13 @@ def sentence(exc: PolicyException) -> dict:
     verb = {"skip": "Skip" if skips_parameter else "Skip inspection", "accept": "Allow",
             "suppressLog": "Stop logging", "drop": "Block"}.get(exc.action, exc.action)
     known = {key for key, _label, _getter in FIELDS}
+    sites = _quoted(cond.get("hostName", []))
+    limited = DEFAULT_HOST not in exc.hosts and [s["text"] for s in sites] != exc.hosts
     return {
         "verb": verb, "skips_parameter": skips_parameter,
         "params": _quoted(cond.get("paramName", [])), "param_values": _quoted(cond.get("paramValue", [])),
-        "paths": _quoted(cond.get("url", [])), "sites": _quoted(cond.get("hostName", [])),
+        "paths": _quoted(cond.get("url", [])), "sites": sites,
+        "rules": exc.hosts if sites and limited else [],  # when they say more than the sites
         "sources": _quoted(cond.get("sourceIp", [])),
         "other": {key: values for key, values in cond.items() if key not in known},
         "effect": describe(exc)["effect"],
@@ -268,6 +271,7 @@ def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
         "event": event, "n": n, "back": back, "sha256": sha256, "existing": existing, "rows": rows,
         "incomplete": incomplete, "policy_error": policy_error, "patterns": len(_suggestions(request, event)),
         "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
+        "wildcard_rule": event.host if event.host in hosts and "*" in event.host else "",
         "full_url": "/exceptions/new?" + urlencode(params),
         "page_url": f"/events/{event.id}?" + urlencode(params[1:]),
     }
