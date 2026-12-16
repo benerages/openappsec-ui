@@ -22,6 +22,7 @@ from .common import in_thread, policy_file, render, render_async, ui_host
 from .display import learning
 from .nginx_changes import proxy_files, required_files
 from .open_events import default_since, open_summary
+from .routes_events import SITES_MAX
 from .routes_hosts import CONFLICT, mark_written, write_error
 
 log = logging.getLogger(__name__)
@@ -58,15 +59,25 @@ class Site:
     learning: dict | None = None
     learning_error: bool = False
 
-    def url(self, **params: str) -> str:
+    def links(self, **params: str) -> list[str]:
         """The event list for this row: the host names counted in it, and the rule for a row without
-        a server block. The rule alone if there are no names, or too many for an address."""
+        a server block. Several lists if one address cannot hold all names; the rule alone if there are none."""
         sites = sorted(self.open if params.get("open") else self.seen)
         rule = {"host": self.rule} if self.rule else {}
         if not self.kind and sites == [self.rule]:
             sites = []  # the rule says it already
-        url = "/events?" + urlencode({**params, **({} if self.kind else rule), "site": sites}, doseq=True)
-        return url if sites and len(url) <= URL_MAX else "/events?" + urlencode({**params, **rule})
+        if not sites:
+            return ["/events?" + urlencode({**params, **rule})]
+        base = "/events?" + urlencode({**params, **({} if self.kind else rule)})
+        found, names = [], 0
+        for site in sites:
+            part = ("" if base.endswith("?") else "&") + urlencode({"site": site})
+            if not found or names == SITES_MAX or len(found[-1]) + len(part) > URL_MAX:
+                found.append(base)
+                names = 0
+            found[-1] += part
+            names += 1
+        return found
 
 
 async def stats_by_rule(request: Request, rules: list[str], seconds: float) -> dict[str, dict | None | Exception]:

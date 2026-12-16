@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import learn %}
+{# further parts of a list with more site names than fit in one address #}
+{% macro more(links) %}{% for link in links[1:] %}{% if loop.first %}, continued:{% endif %} <a href="{{ link }}">part {{ loop.index + 1 }}</a>{% endfor %}{% endmacro %}
 {% block title %}Sites{% endblock %}
 {% block content %}
 <div class="head">
@@ -43,7 +45,7 @@
   {% for s in rows %}
   {% set r = s.entry %}
   {% set label = 'All other sites' if s.rule == default and not s.kind else s.name %}
-  {% set scope = label if s.rule == default or s.rule in s.names or not s.kind else 'every site of the rule ' ~ s.rule %}
+  {% set scope = label if s.rule == default or (s.rule in s.names and '*' not in s.rule) or not s.kind else 'every site of the rule ' ~ s.rule %}
   <tr class="host"{% if s.kind != 'file' %} data-host="{{ s.name }}"{% else %} data-manual="{{ r.filename }}"{% endif %}>
     <td class="wide">
       {% if s.kind == 'file' %}
@@ -91,8 +93,8 @@
     {% endif %}
     <td data-l="Events">
       {% set n = s.open.values()|sum %}
-      {% if n %}<a href="{{ s.url(open='1') }}"><strong>{{ n }} open</strong></a>{% elif open_unknown %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none open</span>{% endif %}
-      <div class="under">{% if s.events %}<a href="{{ s.url(view='list') }}" title="Single events">{{ s.events }} in 24 h{% if s.blocked %} ({{ s.blocked }} blocked){% endif %}</a>{% elif not events_error %}0 in 24 h{% endif %}</div>
+      {% if n %}{% set links = s.links(open='1') %}<a href="{{ links[0] }}"><strong>{{ n }} open</strong></a>{{ more(links) }}{% elif open_unknown %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none open</span>{% endif %}
+      <div class="under">{% if s.events %}{% set links = s.links(view='list') %}<a href="{{ links[0] }}" title="Single events">{{ s.events }} in 24 h{% if s.blocked %} ({{ s.blocked }} blocked){% endif %}</a>{{ more(links) }}{% elif not events_error %}0 in 24 h{% endif %}</div>
     </td>
     {% if enabled %}
     <td class="wide">

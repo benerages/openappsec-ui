@@ -183,11 +183,30 @@ def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
     from openappsec_ui.web.routes_sites import Site
 
     site = Site(name=name, names=[name], kind="file", rule="Any", events=5)
-    assert site.url(view="list") == "/events?view=list&host=Any"
+    assert site.links(view="list") == ["/events?view=list&host=Any"]
     site.seen = {"b.example.com", "a.example.com"}
-    assert site.url(view="list") == "/events?view=list&site=a.example.com&site=b.example.com"
-    site.seen = {f"{'x' * 60}{i}.example.com" for i in range(100)}  # too long for an address
-    assert site.url(view="list") == "/events?view=list&host=Any"
+    assert site.links(view="list") == ["/events?view=list&site=a.example.com&site=b.example.com"]
+
+
+@pytest.mark.parametrize("names", [[f"{'x' * 60}{i}.example.com" for i in range(100)], [f"a{i}.b" for i in range(201)]])
+def test_names_that_do_not_fit_in_one_address_are_split(names):
+    from urllib.parse import parse_qs, urlsplit
+
+    from openappsec_ui.web.routes_events import SITES_MAX
+    from openappsec_ui.web.routes_sites import URL_MAX, Site
+
+    site = Site(name="_", names=["_"], kind="file", rule="Any", seen=set(names))
+    links = site.links(view="list")
+    parts = [parse_qs(urlsplit(link).query) for link in links]
+    assert len(links) > 1 and all(len(link) <= URL_MAX for link in links)
+    assert all(len(p["site"]) <= SITES_MAX and "host" not in p and p["view"] == ["list"] for p in parts)
+    assert sorted(n for p in parts for n in p["site"]) == sorted(names)  # each once, none from another row
+
+
+def test_every_part_of_a_long_list_is_linked(sclient):
+    add(sclient, *(ev(path="/a", host="Any", http_host=f"{'x' * 60}{i}.example.net") for i in range(40)))
+    wild = re.search(r'data-manual="wild.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
+    assert ">40 in 24 h" in wild and "</a>, continued: <a" in wild and ">part 2</a>" in wild
 
 
 def test_none_open_is_only_said_when_everything_was_checked(sclient, monkeypatch):
@@ -235,6 +254,14 @@ def test_events_of_a_file_with_several_names_are_linked_by_name(mixed):
 
 def test_a_mode_for_a_wildcard_rule_is_confirmed_by_its_name(sclient, policy):
     policy.write_text(policy.read_text().replace('"shop.example.com"', '"*.example.org"'))
+    git = re.search(r'data-manual="git.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
+    assert 'data-label="every site of the rule *.example.org"' in git
+
+
+def test_a_wildcard_rule_among_the_names_is_confirmed_by_its_name(sclient, policy):
+    policy.write_text(policy.read_text().replace('"shop.example.com"', '"*.example.org"'))
+    with open(f"{sclient.app.state.settings.proxy_extra_conf_dir}/git.conf", "w") as fh:
+        fh.write(VHOST.format(names="git.example.org *.example.org"))
     git = re.search(r'data-manual="git.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
     assert 'data-label="every site of the rule *.example.org"' in git
 
