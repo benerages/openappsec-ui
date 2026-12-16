@@ -95,13 +95,12 @@ def test_ban_column(make_client):
         else httpx.Response(200, text="null")))
     add(c, ev(path="/a", source_ip="198.51.100.9"), ev(path="/b", source_ip="192.0.2.7"))
     html = c.get("/events?view=list").text
-    assert "Banned" in html
     assert 'title="banned by CrowdSec"' in html and 'title="not banned"' in html
 
 
 def test_no_ban_column_without_crowdsec(client):
     add(client, ev())
-    assert "Banned" not in client.get("/events").text
+    assert "banned" not in client.get("/events").text
 
 
 def test_list_escapes(client):

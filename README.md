@@ -1,16 +1,50 @@
-# openappsec-ui
+<p align="center">
+  <img src="src/openappsec_ui/web/static/logo.svg" width="72" height="72" alt="">
+</p>
 
-Unofficial web UI for **locally managed** [open-appsec](https://www.openappsec.io/) (Docker, without the SaaS portal):
+<h1 align="center">openappsec-ui</h1>
 
-- a dashboard with requests (from the nginx access logs), attacks, agent actions, top attacking addresses and sites, and a table per site, for the last 24 hours, 7 days or 30 days
-- see security events: what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter, with a filter for the groups no exception covers yet and a link to each host's single events
-- create exceptions in `local_policy.yaml` straight from an event or a group — editing the condition patterns directly, with suggested broader rules when similar events appear, a preview of the change, and editing later; events an exception already matches are marked
-- add and edit nginx hosts (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use; nginx tests every change in a copy of its configuration before any file is written
-- switch the mode per host (prevent or detect, with or without learning, inactive)
-- review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones
-- see whether the agent has loaded the policy after a change, and restore earlier versions
-- check that the agent is running: every line it logs is kept for 30 days on the Agent tab
-- sign in with your own users: the first one is created on the first start, and the Account page changes passwords and user names and adds or removes users
+<p align="center">
+  Unofficial web UI for <strong>locally managed</strong> <a href="https://www.openappsec.io/">open-appsec</a> behind nginx: Docker, without the SaaS portal.
+</p>
+
+<p align="center">
+  <a href="https://github.com/benerages/openappsec-ui/releases/latest"><img src="https://img.shields.io/github/v/release/benerages/openappsec-ui?style=for-the-badge&label=Release&color=8ea4ff&labelColor=221f1d" alt="Latest release"></a>
+  <a href="https://github.com/benerages/openappsec-ui/pkgs/container/openappsec-ui"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fbenerages%2Fopenappsec-ui&query=%24.downloadCount&label=Docker%20Pulls&style=for-the-badge&color=5ec8a4&labelColor=221f1d&logo=docker&logoColor=ffffff" alt="Docker pulls"></a>
+  <a href="https://buymeacoffee.com/benerages"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdc00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=141212" alt="Buy Me a Coffee"></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/hero.png" width="860" alt="The overview on a desktop in light colors and on a phone in dark colors">
+</p>
+
+## What it does
+
+- **Overview:** what waits for your decision, what was blocked, detected or let through by an exception, requests per hour (from the nginx access logs), the addresses with the most flagged requests and a table per site, for the last 24 hours, 7 days or 30 days.
+- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet.
+- **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Events an exception already matches are marked.
+- **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
+- **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones.
+- **Agent:** see whether the agent runs and has loaded the policy after a change, with every line it logged in the last 30 days. Earlier versions of the policy can be restored.
+- **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users.
+
+It works on phones as well, in light and dark colors, and loads nothing from other servers.
+
+## Screenshots
+
+| Events, with a short form for an exception | The same in dark colors |
+| --- | --- |
+| <img src="docs/images/events-light.png" alt="Open events and an exception form, light"> | <img src="docs/images/events-dark.png" alt="Open events and an exception form, dark"> |
+| **Sites** | **Exceptions** |
+| <img src="docs/images/sites.png" alt="All sites with mode, learning level, access and open events"> | <img src="docs/images/exceptions.png" alt="The exceptions of the policy"> |
+
+<p align="center">
+  <img src="docs/images/phone-events.png" width="240" alt="Open events on a phone">
+  <img src="docs/images/phone-event.png" width="240" alt="One event with the exception form on a phone">
+  <img src="docs/images/phone-sites.png" width="240" alt="Sites on a phone">
+</p>
+
+All names and addresses in the pictures are examples.
 
 This project is not affiliated with Check Point Software Technologies or the open-appsec project. "open-appsec" is a trademark of its respective owners.
 
@@ -40,7 +74,7 @@ Several values in one field match if any of them matches; all filled-in fields m
 
 - Docker with Compose v2 on Linux
 - a host name for the UI and a TLS certificate for it (the UI sets secure cookies, so it works only over HTTPS)
-- for an existing installation: open-appsec with local policy management (`local_policy.yaml` in the directory mounted at `/ext/appsec`), tested with agent 1.1.38; the local tuning service (`smartsync-tuning`) is needed for the Tuning page only
+- for an existing installation: open-appsec with local policy management (`local_policy.yaml` in the directory mounted at `/ext/appsec`), tested with agent 1.1.38; the local tuning service (`smartsync-tuning`) is needed for the learning levels and the Learning tab only
 
 ## Installation
 
@@ -89,7 +123,7 @@ Several values in one field match if any of them matches; all filled-in fields m
    docker compose logs openappsec-ui | grep -A4 "first start"
    ```
 
-7. Open `BASE_URL` and sign in. Click your user name in the top bar to open the Account page, and change the password, and the user name if you like. The status in the top bar shows "Collecting events" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
+7. Open `BASE_URL` and sign in. Click your user name at the bottom of the side bar (on a phone under "More") to open the Account page, and change the password, and the user name if you like. The status there shows "Agent connected" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
 
 Then add your applications: a server block per host in `nginx/conf.d/` (an example is in `openappsec-ui.conf`), `docker compose exec appsec-nginx nginx -s reload`, and a rule per host in the policy to give it its own mode and learning statistics. Hosts without a rule use the default rule.
 
@@ -107,7 +141,7 @@ This does not update NGINX: its image is built on your server, see [The nginx im
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
-If you use the nginx tab, update the script in the nginx container too: take `contrib/nginx-reload-watcher.sh` from the same release, replace the old one and restart the nginx container, before you work with the new UI. From 0.11 on the UI needs a script that can test a change; with an older one it refuses every nginx change and says so, and nothing else is affected.
+If the UI edits your nginx sites, update the script in the nginx container too: take `contrib/nginx-reload-watcher.sh` from the same release, replace the old one and restart the nginx container, before you work with the new UI. From 0.11 on the UI needs a script that can test a change; with an older one it refuses every nginx change and says so, and nothing else is affected.
 
 From 0.4 on the UI always asks for a login and keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file; to manage them on the Account page instead, see [Users and passwords](#users-and-passwords). An installation without `AUTH_FILE` had no login so far: after the update, read the first user from the log with `docker compose logs openappsec-ui | grep -A4 "first start"`.
 
@@ -210,9 +244,9 @@ In a container, a plain `proxy_pass http://openappsec-ui:8090;` resolves the nam
 
 With `CROWDSEC_LAPI_URL` and `CROWDSEC_BOUNCER_KEY` the event list shows whether a source address is banned. The UI's networks in the example are internal, so it reaches only services in the same project. For a LAPI in another compose project, attach the UI to that project's network (declared as `external: true`); for a LAPI on another host, add a non-internal network to the UI. Keep `docker-api` and `appsec-backend` internal. If the LAPI cannot be reached, the column stays empty.
 
-### Traffic on the dashboard
+### Traffic on the overview
 
-The agent does not count requests, so the dashboard takes them from the nginx access logs. Write one log per site, named `<site>.access.log`, in the default `combined` format:
+The agent does not count requests, so the overview takes them from the nginx access logs. Write one log per site, named `<site>.access.log`, in the default `combined` format:
 
 ```nginx
 server {
@@ -233,7 +267,7 @@ Mount the log directory read-only into the UI and point `NGINX_LOG_DIR` at it:
 
 The UI must be able to read the files (UID 10001). Give it a group that may read the logs with `group_add` (for example the group nginx writes them with, often `adm`), rather than making the logs readable for every user on the host: they contain source addresses and request lines. It reads new lines every 15 seconds and remembers its position and the first bytes of each file, so a restart neither loses nor repeats lines as long as the files stay in place. A file that is replaced or truncated (log rotation, also `copytruncate`) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. If a file cannot be read (for example after a rotation that creates it without read access for the UI), the dashboard says so. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `RETENTION_DAYS`.
 
-The dashboard does not mark periods it could not read: requests in a log that was unreadable and then rotated away are missing from the counts without a note once the new file can be read.
+The overview does not mark periods it could not read: requests in a log that was unreadable and then rotated away are missing from the counts without a note once the new file can be read.
 
 The counts are per site, hour and source address. Going back to a version before 0.6 keeps them in the database without purging them after `RETENTION_DAYS`. To remove them in that case, together with the read positions (so a later update counts the logs again from their start, as on a first start), run this against the running UI:
 
@@ -257,7 +291,7 @@ The site of a request is the name of its log file; for events it is the requeste
 
 ### nginx
 
-The nginx tab has two parts: the hosts, and the access lists they use. A host added in the form is one file, `<host>.conf`, in a directory that belongs to the UI, beside `00-openappsec-ui.conf` with the websocket `map`. Existing files and access lists are only touched if you mount their directories and change them in the UI.
+The Sites page edits two things in nginx: the sites themselves, and, on its tab "Access lists", the lists of addresses they use. A host added in the form is one file, `<host>.conf`, in a directory that belongs to the UI, beside `00-openappsec-ui.conf` with the websocket `map`. Existing files and access lists are only touched if you mount their directories and change them in the UI.
 
 The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container and does two things for every change:
 
@@ -350,7 +384,7 @@ docker compose exec openappsec-ui sh -c 'n=0; for f in /certs/live/*/privkey*.pe
 
 `0 key files checked` means it found none: the path is different, or the two directories are still closed to the UI's user.
 
-The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the dashboard counts the site), the access rule, the usual proxy headers and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
+The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the overview counts the site), the access rule, the usual proxy headers and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
 
 If your server blocks look different (own `listen` snippets, HTTP/3, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets`, `max_body`, `custom_location` and `custom_server`. The standard fields are checked against strict patterns (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are inspected by open-appsec's default rule; add a rule for them on the Hosts page if they need their own mode.
 
@@ -414,12 +448,12 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `TUNING_TENANT` | empty | Sent as `X-Tenant-Id` when set. |
 | `DATA_DIR` | `/data` | Database, policy backups, session key and the built-in users (`htpasswd`). |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
-| `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent tab, in days (at least 1). |
+| `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |
 | `AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `DATA_DIR/htpasswd`. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
-| `NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the dashboard. Empty: the dashboard shows attacks only. |
-| `PROXY_CONF_DIR` | empty | Directory the UI writes its hosts into (read-write mount, included by nginx). Empty: the nginx tab only explains the setup. |
+| `NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the overview. Empty: the overview shows attacks only. |
+| `PROXY_CONF_DIR` | empty | Directory the UI writes its hosts into (read-write mount, included by nginx). Empty: the Sites page shows the rules of the policy only and explains the setup. |
 | `PROXY_EXTRA_CONF_DIR` | empty | Optional second directory of existing hand-written nginx `.conf` files (for example `conf.d`) to view and, when writable for UID 10001, edit and reload via the watcher. |
 | `PROXY_EXTRA_CONF_PATH` | `/etc/nginx/conf.d` | The same directory as nginx sees it. |
 | `PROXY_ACCESS_DIR` | empty | Optional directory with access lists (files with only `allow` and `deny` lines) to view and, when writable for UID 10001, edit. |
@@ -429,14 +463,14 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |
 | `PROXY_ACCESS` | empty | Access choices as `Label=/path/to/snippet.conf; ...`. Empty: private networks only, or public. |
 | `PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
-| `NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when the nginx tab is set up; `0` turns it off. |
-| `TZ` | `Europe/Zurich` | Time zone for displayed times and dashboard periods. |
+| `NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `PROXY_CONF_DIR` is set; `0` turns it off. |
+| `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |
 
 ### Users and passwords
 
 The UI always asks for a user name and password. It keeps its users in `DATA_DIR/htpasswd` (bcrypt). If that file is missing on start, the UI creates it with one user, `admin-` and six random characters, and a random password of 16 characters, and prints both once to its log. Every user can do everything.
 
-The Account page (your user name in the top bar) changes your password and your user name, and adds or removes users. Each change asks for your current password; a wrong one counts as a failed sign-in. A password needs at least 12 characters, at least one of them neither a letter nor a digit, and at most 72 bytes. A new password ends your other sessions; the one you use stays signed in. You cannot remove yourself, so one user always remains.
+The Account page (your user name in the side bar) changes your password and your user name, and adds or removes users. Each change asks for your current password; a wrong one counts as a failed sign-in. A password needs at least 12 characters, at least one of them neither a letter nor a digit, and at most 72 bytes. A new password ends your other sessions; the one you use stays signed in. You cannot remove yourself, so one user always remains.
 
 Forgotten password, for the UI's own users (`AUTH_FILE` not set): stop the UI, delete `/data/htpasswd` and start the UI again; it creates a new user and prints it to the log. Stop it first, so that no change on the Account page can write the old users back. `docker compose run` uses the volume your project mounts at `/data`, whatever its name:
 

@@ -127,7 +127,7 @@
 <div class="list scroll">
 <table class="tb">
   <thead>
-    <tr><th>Time</th><th>Site</th><th>Request</th><th>Source</th><th>Attack type</th><th>Severity</th><th>Result</th>{% if show_bans %}<th>Banned</th>{% endif %}</tr>
+    <tr><th>Time</th><th>Site</th><th>Request</th><th>Source</th><th>Attack type</th><th>Severity</th><th>Result</th></tr>
   </thead>
   <tbody>
   {% for e in events %}
@@ -135,15 +135,12 @@
   <tr class="event{{ ' has-exception' if names }}">
     <td data-l="Time"><a href="/events/{{ e.id }}?back={{ back_q }}">{{ e.event_time|agenttime }}</a></td>
     <td data-l="Site">{{ e.http_host or e.host }}</td>
-    <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path, 36) }}{{ exceptions_badge(names) }}</td>
-    <td data-l="Source"><code>{{ e.source_ip }}</code></td>
+    <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path, 36) }} {{ exceptions_badge(names) }}</td>
+    {% set ban = bans.get(e.source_ip) if show_bans else none %}
+    <td data-l="Source"><code{% if ":" not in e.source_ip %} class="addr"{% endif %}{% if ban is sameas false %} title="not banned"{% endif %}>{{ e.source_ip }}</code>{% if ban is sameas true %} <span class="ban" title="banned by CrowdSec">banned</span>{% endif %}</td>
     <td data-l="Attack type">{{ e.incident_type }}</td>
     <td data-l="Severity">{{ e.severity }}</td>
     <td data-l="Result"><span class="v {{ action_label(e.action) }}">{{ action_label(e.action) }}</span></td>
-    {% if show_bans %}
-    {% set b = bans.get(e.source_ip) %}
-    <td data-l="Banned">{% if b is sameas true %}<span title="banned by CrowdSec">✓</span>{% elif b is sameas false %}<span title="not banned">–</span>{% endif %}</td>
-    {% endif %}
   </tr>
   {% endfor %}
   </tbody>

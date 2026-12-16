@@ -46,12 +46,12 @@
     </table>
     <p><button type="button" class="quiet small" data-row="add" hidden>Add a row</button></p>
     <p class="muted">The first rule that matches an address counts. Empty rows are ignored. Your address is <code>{{ client_ip }}</code>.</p>
-    <label>Everyone else
+    <div class="form-stack"><label>Everyone else
       <select name="default">
         <option value="deny"{% if access.default == 'deny' %} selected{% endif %}>denied</option>
         <option value="allow"{% if access.default != 'deny' %} selected{% endif %}>allowed</option>
       </select>
-    </label>
+    </label></div>
     </div>
   </fieldset>
   <div class="actions">
