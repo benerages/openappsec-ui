@@ -311,6 +311,38 @@ def test_move_a_site_to_the_form(c, dirs):
     assert saved.adopted and saved.upstream.endswith("8091") and "proxy_set_header" not in path.read_text()
 
 
+def test_options_for_a_moved_site(make_client, dirs):
+    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"), proxy_cert_dir=str(CERTS),
+                    proxy_cert_path="/live", proxy_access_dir=str(dirs / "snippets"),
+                    proxy_sign_in="Login=authelia http://authelia:9091")
+    c.app.state.reloader = FakeReloader()
+    (dirs / "snippets" / "security.conf").write_text('add_header Strict-Transport-Security "max-age=9" always;\nadd_header X-A 1;\n')
+    (dirs / "conf.d" / "ui.conf").unlink()
+    site = UI_SITE.replace("appsec.example.com", "git.example.com").replace(
+        "listen 443 ssl;", "listen 443 ssl;\n    include /etc/nginx/snippets/security.conf;")
+    (dirs / "conf.d" / "git.conf").write_text(site)
+    assert csrf_post(c, "/nginx/files/move", {"name": "git.conf", "version": file_version(site)}).status_code == 303
+    path = dirs / "proxy" / "git.example.com.conf"
+    html = c.get("/nginx/edit?host=git.example.com").text
+    assert "As written: max-age=9 (in /etc/nginx/snippets/security.conf)" in html and '<option value="off">Off' in html
+    assert 'name="sign_in"' in html and "PROXY_CLIENT_CA" in html and "PROXY_SIGN_IN" not in html
+    assert 'name="redirect_http"' not in html and 'name="websockets"' not in html
+    h = parse_host_file(path.read_text())
+    form = {"host": h.host, "upstream": h.upstream, "cert": h.cert, "access": h.access, "custom_server": h.custom_server,
+            "custom_location": h.custom_location, "version": file_version(path.read_text())}
+    preview = csrf_post(c, "/nginx/preview", {**form, "hsts": "on"}).text
+    assert "max-age=63072000" in preview and "max-age=9" not in preview
+    # an error keeps the choice as it was made
+    r = csrf_post(c, "/nginx/edit", {**form, "hsts": "off", "max_body": "x"})
+    assert r.status_code == 400 and '<option value="off" selected>' in r.text
+    assert csrf_post(c, "/nginx/edit", {**form, "hsts": "off", "noindex": "1", "sign_in": "login"}).status_code == 303
+    text = path.read_text()
+    assert "max-age" not in text and "add_header X-A 1;" in text and "auth_request /" in text and "X-Robots-Tag" in text
+    assert "sign-in with Login" in c.get("/sites").text
+    html = c.get("/nginx/edit?host=git.example.com").text
+    assert "As written" not in html and 'name="noindex" value="1" checked' in html
+
+
 def test_a_file_the_form_cannot_hold_says_why(c, dirs):
     (dirs / "conf.d" / "x.conf").write_text("server { server_name a.example.com b.example.com; }\n")
     assert "/nginx/files/move?name=x.conf" not in c.get("/nginx").text
@@ -363,17 +395,42 @@ def test_less_protection_for_the_site_of_this_ui_is_not_asked_about(make_client,
     assert edit(sign_in="", client_ca="") == 303
 
 
-def test_a_moved_site_never_claims_an_option_it_does_not_have(make_client, dirs):
+def test_a_protection_for_the_moved_site_of_this_ui_is_asked_about(make_client, dirs):
     c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"),
                     proxy_access_dir=str(dirs / "snippets"), proxy_cert_dir=str(CERTS), proxy_cert_path="/live",
                     proxy_sign_in="Login=authelia http://authelia:9091", proxy_client_ca="Staff=/ca.pem")
     c.app.state.reloader = FakeReloader()
     assert csrf_post(c, "/nginx/files/move", {"name": "ui.conf", "version": file_version(UI_SITE)}).status_code == 303
     path = dirs / "proxy" / "appsec.example.com.conf"
-    r = csrf_post(c, "/nginx/edit", {
-        "host": "appsec.example.com", "upstream": "http://127.0.0.1:8091", "cert": "wild", "access": "file:lan",
-        "custom_server": "listen 443 ssl;", "version": file_version(path.read_text()), "sign_in": "login",
-        "client_ca": "staff", "hsts": "on", "no_request_buffering": "1"})
-    assert r.status_code == 303 and "staff" not in path.read_text() and "hsts" not in path.read_text()
+    form = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8091", "cert": "wild", "access": "file:lan",
+            "custom_server": "listen 443 ssl;", "version": file_version(path.read_text()), "sign_in": "login",
+            "client_ca": "staff", "hsts": "on", "no_request_buffering": "1"}
+    r = csrf_post(c, "/nginx/edit", form)
+    assert r.status_code == 400 and "lock you out" in r.text and "auth_request" not in path.read_text()
+    assert csrf_post(c, "/nginx/edit", {**form, "confirmed": "1"}).status_code == 303
+    text = path.read_text()
+    for line in ("auth_request /.openappsec-ui/auth;", "ssl_verify_client on;", "max-age=63072000", "proxy_request_buffering off;"):
+        assert line in text
     html = c.get("/sites").text
-    assert "sign-in with" not in html and "client certificate" not in html
+    assert "sign-in with Login" in html and "client certificate" in html
+
+
+def test_a_moved_site_shows_buffering_and_odd_values(make_client, dirs):
+    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"), proxy_cert_dir=str(CERTS),
+                    proxy_cert_path="/live", proxy_access_dir=str(dirs / "snippets"))
+    c.app.state.reloader = FakeReloader()
+    site = UI_SITE.replace("appsec.example.com", "git.example.com").replace(
+        "listen 443 ssl;", 'listen 443 ssl;\n    add_header X-Frame-Options "always" always;').replace(
+        "proxy_pass ", "proxy_request_buffering off;\n        proxy_pass ")
+    (dirs / "conf.d" / "git.conf").write_text(site)
+    html = c.get("/nginx/files/move?name=git.conf").text
+    assert "no request buffering" in html and "no response buffering" not in html
+    assert csrf_post(c, "/nginx/files/move", {"name": "git.conf", "version": file_version(site)}).status_code == 303
+    assert "As written: always" in c.get("/nginx/edit?host=git.example.com").text
+    # a null byte is refused with a message
+    text = (dirs / "proxy" / "git.example.com.conf").read_text()
+    h = parse_host_file(text)
+    form = {"host": h.host, "upstream": h.upstream, "cert": h.cert, "access": h.access, "hsts": "on", "version": file_version(text),
+            "custom_location": h.custom_location, "custom_server": h.custom_server + '\ninclude "/etc/nginx/snippets/a\x00b";'}
+    assert csrf_post(c, "/nginx/edit", form).status_code == 400
+    assert csrf_post(c, "/nginx/preview", form).status_code == 200

@@ -12,7 +12,7 @@
 {% if is_ui_host %}
 <div class="note warn" role="status">This file serves this UI (<code>{{ ui_host }}</code>). Removing or breaking its routing can lock you out of openappsec-ui; edits that drop <code>{{ ui_host }}</code> are refused.</div>
 {% endif %}
-{% if item.writable and not item.is_default_server %}<p><a href="/nginx/files/move?name={{ item.filename|urlencode }}">Move this site to the form</a></p>{% endif %}
+{% if item.writable and not item.is_default_server %}<p><a href="/nginx/files/move?name={{ item.filename|urlencode }}">Move this site to the form</a> to choose HSTS, a sign-in and other options there. The directives stay as they are.</p>{% endif %}
 {% if item.is_default_server %}
 <div class="note warn" role="status">This file defines a <code>default_server</code> block (catch-all / default redirect). Review changes carefully.</div>
 {% endif %}

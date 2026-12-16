@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime, timedelta
 
 from .events import Event
@@ -236,6 +236,13 @@ class Store:
             [*params, per_page, (page - 1) * per_page],
         )
         return [self._row(r) for r in rows], total
+
+    def oldest_event(self, f: EventFilter, before: datetime) -> str | None:
+        """The time of the oldest matching event before this one. Events without a valid time do not count."""
+        clause, params = _where(replace(f, since=None))
+        return self._q(f"""SELECT min(event_time) FROM events {clause or 'WHERE 1'} AND event_time > '1' AND event_time < ?
+                           AND event_time GLOB '[1-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'""",
+                       [*params, to_agent_ts(before)])[0][0]
 
     def query_groups(self, f: EventFilter, page: int = 1, per_page: int = 50,
                      order: str = "host", offset: int | None = None,

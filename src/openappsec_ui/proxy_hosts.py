@@ -21,8 +21,8 @@ import secrets
 import ssl
 import stat
 import regex
-from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field, fields
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import asdict, dataclass, field, fields, replace
 from functools import partial
 
 from jinja2 import meta as jinja_meta
@@ -30,8 +30,10 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from . import access_lists
 from .config import Settings
+from .nginx_syntax import _TOKEN, ParseError, Statement
 from .nginx_version import VERSION_FILE
-from .sign_in import SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
+from .sign_in import SERVICES, SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
+from .site_text import Found, SiteText, normalize_custom_config, without
 
 log = logging.getLogger(__name__)
 
@@ -135,7 +137,8 @@ server {
 """
 
 
-# For a site taken over from an existing file: only what the form shows is written by the template.
+# For a site taken over from an existing file: only what the form shows is written by the template
+# (see settled() for options that the file had set itself).
 # Listeners, headers and log files stay as they were, in custom_server and custom_location.
 ADOPTED_TEMPLATE = """\
 server {
@@ -144,6 +147,10 @@ server {
     ssl_certificate     {{ cert_path }}/fullchain.pem;
     ssl_certificate_key {{ cert_path }}/privkey.pem;
 
+{% if server_options %}
+    {{ server_options | indent(4) }}
+
+{% endif %}
 {% if custom_server %}
     {{ custom_server | indent(4) }}
 
@@ -155,6 +162,9 @@ server {
 {% if max_body %}
         client_max_body_size {{ max_body }};
 {% endif %}
+{% if location_options %}
+        {{ location_options | indent(8) }}
+{% endif %}
 {% if custom_location %}
         {{ custom_location | indent(8) }}
 {% endif %}
@@ -162,18 +172,6 @@ server {
     }
 }
 """
-
-
-def normalize_custom_config(text: str) -> str:
-    """Normalize CRLF to LF and trim outer blank lines while preserving inner indentation."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    start = 0
-    end = len(lines)
-    while start < end and not lines[start].strip():
-        start += 1
-    while end > start and not lines[end - 1].strip():
-        end -= 1
-    return "\n".join(lines[start:end])
 
 
 @dataclass
@@ -207,17 +205,19 @@ class ProxyHost:
                    redirect_http, websockets, max_body.strip(),
                    normalize_custom_config(custom_location), normalize_custom_config(custom_server), **switches)
 
-    def adopt_from(self, existing: ProxyHost) -> None:
-        """For an edit: a host taken over from a file stays one, and then has none of the switches."""
+    def adopt_from(self, existing: ProxyHost, settings: Settings) -> None:
+        """For an edit: a host taken over from a file stays one. Its redirect and websockets are where
+        the file has them."""
         self.adopted = existing.adopted
         if self.adopted:
             self.redirect_http = self.websockets = False
-            for name in _SWITCHES:
-                setattr(self, name, _MARKER_OMIT_DEFAULT[name])
+            if existing.upstream_host and not self.upstream_host:
+                _send_own_host(self, settings)
 
 
 HSTS = {"": "", "on": "max-age=63072000", "preload": "max-age=63072000; includeSubDomains; preload"}
 FRAME = ("", "SAMEORIGIN", "DENY")
+OFF = "off"  # for a host taken over from a file, where "" leaves what the file says: take it out
 
 
 @dataclass
@@ -349,9 +349,139 @@ def template_custom_support(settings: Settings) -> tuple[bool, bool]:
     return (True, True) if found is None else ("custom_location" in found, "custom_server" in found)
 
 
-def _own(text: str, name: str) -> list[list[str]]:
-    """The directives of that name in custom directives, not those in blocks inside."""
-    return [words for words in _directives(text, nested=False) if words[0] == name]
+def _sets(directive: str, names: Collection[str]) -> Callable[[Statement], bool]:
+    """Whether a statement is this directive for one of these (lower-case) headers."""
+    return lambda s: s.values[0] == directive and len(s.values) > 1 and s.values[1].lower() in names
+
+
+def _header_names(h: ProxyHost) -> set[str]:
+    """The response headers the form decides about."""
+    return {name.lower() for name, chosen in (
+        ("Strict-Transport-Security", h.hsts), ("X-Robots-Tag", h.noindex), ("X-Frame-Options", h.frame)) if chosen}
+
+
+def _about(h: ProxyHost, settings: Settings) -> list[str]:
+    """The lines that tell the application who the user is."""
+    about = ["proxy_set_header X-SSL-Client-Verify $ssl_client_verify;",
+             "proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;"] if h.client_ca else []
+    service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
+    return about + (sign_in_directives(service, h.host, "").about_user if service else [])
+
+
+def lifted(h: ProxyHost, settings: Settings) -> ProxyHost:
+    """A host taken over from a file, with the directives that are exactly a switch of the form shown
+    as that switch. What nginx reads stays the same."""
+    if not h.adopted:
+        return h
+    for directive, name in (("proxy_request_buffering", "request_buffering"), ("proxy_buffering", "response_buffering")):
+        try:
+            site = SiteText(h.custom_location, settings)
+        except ParseError:
+            return h
+        found = site.named(directive)
+        if site.unreadable or len(found) != 1 or found[0].file or found[0].values != [directive, "off"]:
+            continue
+        text = h.custom_location
+        h = replace(h, custom_location=without(text, 0, len(text), [found[0].statement]), **{name: False})
+    return h
+
+
+def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
+    """A host taken over from a file, ready to be written: the options of the form take the place of the
+    same directives in its own text and in the files that includes. nginx would refuse some of them
+    twice, and send others twice."""
+    if not h.adopted:
+        return h
+    names, about = _header_names(h), {line.split()[1].lower() for line in _about(h, settings)}
+    single = {d for d, on in (("proxy_request_buffering", not h.request_buffering),
+                              ("proxy_buffering", not h.response_buffering),
+                              ("proxy_ssl_server_name", h.upstream_host and h.upstream.startswith("https://"))) if on}
+    if not (names or single or h.upstream_host or h.sign_in or h.client_ca):
+        return h
+    server, location = SiteText(h.custom_server, settings), SiteText(h.custom_location, settings)
+    only_location = not (names or h.upstream_host or h.sign_in or h.client_ca)
+    unreadable = location.unreadable + ([] if only_location else server.unreadable)
+    if unreadable:
+        raise ValueError(f"the UI cannot read {', '.join(dict.fromkeys(unreadable))}, which this site includes, so it "
+                         "cannot tell how the chosen options and that file work together. It reads single files in "
+                         "PROXY_ACCESS_DIR")
+    header, to_app = _sets("add_header", names), about | ({"host"} if h.upstream_host else set())
+    passed, passed_here = _sets("proxy_set_header", about), _sets("proxy_set_header", to_app)
+    h = replace(h, hsts="" if h.hsts == OFF else h.hsts, frame="" if h.frame == OFF else h.frame,
+                custom_server=h.custom_server if only_location else server.take_out(lambda s: header(s) or passed(s)),
+                custom_location=location.take_out(lambda s: header(s) or passed_here(s) or s.values[0] in single))
+    if max(len(text.encode()) for text in (h.custom_server, h.custom_location)) > MAX_CUSTOM_LEN:
+        raise ValueError(f"with the lines of the included files, the custom configuration is longer than {MAX_CUSTOM_LEN} bytes")
+    return h
+
+
+def _send_own_host(h: ProxyHost, settings: Settings) -> None:
+    """The host name of the upstream is no longer wanted. The line with this site's was taken out for
+    it, and without one nginx goes on sending that of the upstream."""
+    if "upstream_host" in written(h, settings):
+        return
+    try:
+        in_server = (SiteText(h.custom_server, settings).named("proxy_set_header")
+                     and not SiteText(h.custom_location, settings).named("proxy_set_header"))
+    except ParseError:
+        return  # validate() says so
+    name = "custom_server" if in_server else "custom_location"  # a line in the location would hide those of the server
+    setattr(h, name, normalize_custom_config(getattr(h, name) + "\nproxy_set_header Host $host;"))
+
+
+def _header_inheritance(server: SiteText, location: SiteText) -> str:
+    """What add_header_inherit says for location /: on (only if it has no add_header), off or merge."""
+    found = location.named("add_header_inherit") or server.named("add_header_inherit")
+    return found[-1].values[-1].lower() if found else "on"
+
+
+def written(h: ProxyHost, settings: Settings) -> dict[str, Found]:
+    """What the text of a host taken over from a file says about the options of the form, and where."""
+    try:
+        server, location = SiteText(h.custom_server, settings), SiteText(h.custom_location, settings)
+    except ParseError:
+        return {}
+    result = {}
+    for key, directive, header in (
+            ("hsts", "add_header", "strict-transport-security"), ("frame", "add_header", "x-frame-options"),
+            ("noindex", "add_header", "x-robots-tag"), ("upstream_host", "proxy_set_header", "host"),
+            ("request_buffering", "proxy_request_buffering", ""), ("response_buffering", "proxy_buffering", "")):
+        found_in = location.found if location.named(directive) else server.found  # nginx takes one or the other
+        if directive == "add_header" and (mode := _header_inheritance(server, location)) != "on":
+            found_in = location.found + (server.found if mode == "merge" else [])
+        wanted = _sets(directive, (header,)) if header else (lambda s, d=directive: s.values[0] == d)
+        found = next((f for f in found_in if wanted(f.statement) and len(f.values) > (2 if header else 1)), None)
+        if found:
+            result[key] = found
+    return result
+
+
+def _clashes(h: ProxyHost, settings: Settings) -> list[str]:
+    """Why a sign-in or client certificate would not hold next to the custom directives."""
+    if not (h.sign_in or h.client_ca):
+        return []
+    try:
+        server, location = SiteText(h.custom_server, settings), SiteText(h.custom_location, settings)
+    except ParseError:
+        return []  # reported as such
+    both, errors = [*server.found, *location.found], []
+    service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
+    if service and any(f.values[0] == "auth_request" for f in both):
+        errors.append("Sign-in: the site has an auth_request of its own for all pages, in its custom directives or a file they "
+                      "include. Take it out, or leave the sign-in off here.")
+    if service and not SERVICES[service.kind].location and any(
+            f.values[0] == "auth_basic" and f.values[1:] != ["off"] for f in both):
+        errors.append(f"Sign-in: the site also asks for a password (auth_basic). With {service.label}, the browser would "
+                      "never show that question. Take auth_basic out, or leave the sign-in off.")
+    if h.client_ca and server.named("ssl_client_certificate", "ssl_verify_client"):
+        errors.append("Client certificate: the site has ssl_client_certificate or ssl_verify_client of its own. Take them out, "
+                      "or leave the client certificate off here.")
+    listens = server.named("listen")
+    if h.client_ca and not h.client_cert_optional and (
+            (h.adopted and not listens) or any(not {"ssl", "quic"} & set(f.values) for f in listens)):
+        errors.append("Client certificate: the site also listens without TLS, where nginx asks nobody for a certificate. Give "
+                      "that listener a server block of its own.")
+    return errors
 
 
 def _access_lines(h: ProxyHost, settings: Settings) -> str:
@@ -362,54 +492,61 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
     """What the switches of the form add: directives for the server block, for location /, and the
     Host header for the upstream. A ValueError for a choice that is not offered (any more): a site
     must not lose its sign-in because a setting is gone."""
-    if h.adopted:  # such a file keeps its directives as they were written
-        return {"server_options": "", "location_options": "", "host_header": "$host"}
+    in_server, in_location = SiteText(h.custom_server, settings), SiteText(h.custom_location, settings)
     headers = [(name, value) for name, value in (
         ("Strict-Transport-Security", HSTS[h.hsts]), ("X-Robots-Tag", "noindex, nofollow" if h.noindex else ""),
         ("X-Frame-Options", h.frame)) if value]
     add = [f'add_header {name} "{value}" always;' for name, value in headers]
     hide = [f"proxy_hide_header {name};" for name, _value in headers]  # the application may send it too
-    server, location, about = [], [], []
+    server, location, about = [], [], _about(h, settings)
     if h.client_ca:
         ca = next((c for c in client_cas(settings) if c.key == h.client_ca), None)
         if ca is None:
             raise ValueError(f"PROXY_CLIENT_CA does not offer {h.client_ca!r}")
         server += [f"ssl_client_certificate {ca.path};",
                    f"ssl_verify_client {'optional' if h.client_cert_optional else 'on'};"]
-        about += ["proxy_set_header X-SSL-Client-Verify $ssl_client_verify;",
-                  "proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;"]
     if h.sign_in:
         service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
         if service is None:
             raise ValueError(f"PROXY_SIGN_IN does not offer {h.sign_in!r}")
         # people who are not on the list must reach the sign-in if one of the two is enough
-        satisfy = _own(h.custom_location, "satisfy") or _own(h.custom_server, "satisfy")
-        either = ["satisfy", "any"] in satisfy
+        satisfy = in_location.named("satisfy") or in_server.named("satisfy")
+        either = any(f.values[-1].lower() == "any" for f in satisfy)
         d = sign_in_directives(service, h.host, "" if either else _access_lines(h, settings))
         server += [*d.ask, *d.remember, *d.blocks]
         add += d.headers
-        about += d.about_user
         # see below; an error page of one's own for 401 stays the only one
-        if _own(h.custom_location, "auth_request_set"):
+        if in_location.named("auth_request_set"):
             location += d.remember
-        pages = [words[1:-1] for words in _own(h.custom_location, "error_page")]
+        pages = [f.values[1:-1] for f in in_location.named("error_page")]
         if pages and not any("401" in codes for codes in pages):
             location.append(d.error_page)
-    # Who it is: here for location /, which has proxy_set_header lines of its own, and in the server
-    # block for further locations that have none
+    # The template's location / has proxy_set_header lines of its own, that of a file may have none and
+    # then gets those of the server block
+    to_app = in_location.named("proxy_set_header")
+    own = bool(to_app) or not h.adopted
+    if h.upstream_host and not own:
+        to_app, own = in_server.named("proxy_set_header"), True
+        location += [" ".join(f.statement.words) + ";" for f in to_app if not _sets("proxy_set_header", {"host"})(f.statement)]
+    # Who it is: here for location /, and in the server block for further locations that have none
     server += about
-    location += about
+    if own:
+        location += about
     # nginx inherits neither directive into a location that has one of its own
-    if _own(h.custom_location, "add_header"):
+    mode = _header_inheritance(in_server, in_location)
+    if mode == "off" or (in_location.named("add_header") and mode != "merge"):
         location += add
-    if _own(h.custom_location, "proxy_hide_header"):
+    if in_location.named("proxy_hide_header"):
         location += hide
     if not h.request_buffering:
         location.append("proxy_request_buffering off;")
     if not h.response_buffering:
         location.append("proxy_buffering off;")
     if h.upstream_host:
-        location.append("proxy_set_header X-Forwarded-Host  $host;")
+        if h.adopted:
+            location.append("proxy_set_header Host              $proxy_host;")
+        if not any(_sets("proxy_set_header", {"x-forwarded-host"})(f.statement) for f in to_app):
+            location.append("proxy_set_header X-Forwarded-Host  $host;")
         if h.upstream.startswith("https://"):
             location.append("proxy_ssl_server_name on;")
     return {"server_options": "\n".join(add + hide + server), "location_options": "\n".join(location),
@@ -430,19 +567,24 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         errors.append("Access: pick one of the listed choices.")
     if h.max_body and not BODY_RE.fullmatch(h.max_body):
         errors.append("Maximum body size: a number with an optional k, m or g, for example 20m.")
-    if h.hsts not in HSTS or h.frame not in FRAME:
+    off = (OFF,) if h.adopted else ()
+    if h.hsts not in (*HSTS, *off) or h.frame not in (*FRAME, *off):
         return [*errors, "HSTS and framing: pick one of the listed choices."]
     service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
     if (h.sign_in and service is None) or (h.client_ca and h.client_ca not in {c.key for c in client_cas(settings)}):
         return [*errors, "Sign-in and client certificate: pick one of the listed choices."]
     if service is not None and h.upstream.rstrip("/").lower() == service.address.lower():
         errors.append(f"This site is {service.label} itself. Behind its own sign-in, nobody could sign in any more.")
-    if h.hsts == "preload" and not h.redirect_http:
+    errors += _clashes(h, settings)
+    if h.hsts == "preload" and not h.redirect_http and not h.adopted:
         errors.append("HSTS with preload needs the redirect from HTTP to HTTPS: browsers' lists accept a site only with it.")
     known = None if h.adopted else template_variables(settings)
     if known is not None:
         plain = switch_directives(ProxyHost(h.host, h.upstream, h.cert, h.access), settings)
-        missing = [k for k, v in switch_directives(h, settings).items() if v != plain[k] and k not in known]
+        try:
+            missing = [k for k, v in switch_directives(h, settings).items() if v != plain[k] and k not in known]
+        except ParseError:  # reported below
+            missing = []
         if missing:
             errors.append(f"Your PROXY_TEMPLATE does not include {', '.join(f'{{{{ {k} }}}}' for k in missing)}, which "
                           "the chosen options need; add it to the template or leave them off.")
@@ -470,10 +612,6 @@ _MARKER_OMIT_DEFAULT = {"rev": "", "custom_location": "", "custom_server": "", "
                         "upstream_host": False, "sign_in": "", "client_ca": "", "client_cert_optional": False}
 
 
-_SWITCHES = ("hsts", "noindex", "frame", "request_buffering", "response_buffering", "upstream_host", "sign_in",
-             "client_ca", "client_cert_optional")
-
-
 def _encode_marker(payload: str) -> str:
     """Encode marker JSON across one or more bounded comment lines (< nginx's 4096-byte limit)."""
     chunks = [payload[i:i + _MARKER_CHUNK] for i in range(0, len(payload), _MARKER_CHUNK)] or [""]
@@ -483,6 +621,7 @@ def _encode_marker(payload: str) -> str:
 
 def render(h: ProxyHost, settings: Settings) -> str:
     """The file for a host: the marker line(s) with its settings, a note, the server blocks."""
+    h = settled(h, settings)
     context = {
         "host": h.host,
         "upstream": h.upstream,
@@ -543,9 +682,6 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
     return h
 
 
-# nginx configuration as nginx splits it: comments, quoted words, the marks ; { } and other words
-_TOKEN = re.compile(r"""#[^\n]*|"(?P<dq>(?:\\.|[^"\\])*)"|'(?P<sq>(?:\\.|[^'\\])*)'|(?P<mark>[;{}])"""
-                    r"""|(?P<word>(?:\\.|\$\{[^}]*\}|[^\s;{\\])+)""", re.DOTALL)
 _PLAIN_NAME = re.compile(r"[a-z0-9.*_-]+")
 
 
@@ -563,15 +699,13 @@ def server_names(text: str) -> list[str]:
     return list(dict.fromkeys(n for n in names if _PLAIN_NAME.fullmatch(n)))
 
 
-def _directives(text: str, nested: bool = True) -> list[list[str]]:
-    """Simple directives (keyword + arguments) in an nginx config, comments stripped; without
-    `nested` only those outside of its blocks."""
-    result, current, depth = [], [], 0
+def _directives(text: str) -> list[list[str]]:
+    """Simple directives (keyword + arguments) in an nginx config, comments stripped."""
+    result, current = [], []
     for m in _TOKEN.finditer(text):
         if m["mark"]:
-            if m["mark"] == ";" and current and (nested or depth == 0):
+            if m["mark"] == ";" and current:
                 result.append(current)
-            depth += (m["mark"] == "{") - (m["mark"] == "}")
             current = []
         elif m.lastgroup:
             current.append(m[m.lastgroup])

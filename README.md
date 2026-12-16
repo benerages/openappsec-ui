@@ -21,7 +21,7 @@
 ## What it does
 
 - **Overview:** what waits for your decision, what was blocked, detected or let through by an exception, requests per hour (from the nginx access logs), the addresses with the most flagged requests and a table per site, for the last 24 hours, 7 days or 30 days.
-- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet.
+- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet. The list starts with the last 7 days; one click adds the older ones.
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Events an exception already matches are marked.
 - **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones.
@@ -390,13 +390,13 @@ The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2,
 
 If your server blocks look different (own `listen` snippets, HTTP/3, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets`, `max_body`, `custom_location`, `custom_server`, and for the options below `server_options` (directives for the HTTPS `server` block), `location_options` (for `location /`) and `host_header` (the value for `proxy_set_header Host`). If a host uses an option and your template lacks the variable it needs, the form says so and does not save. Keep `proxy_set_header` lines in `location /`, and `add_header`, `proxy_hide_header`, `error_page` and `auth_request_set` in the `server` block: nginx drops those of the `server` block for a `location` that has one of its own, which could turn off an option. The standard fields are checked against strict patterns (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are inspected by open-appsec's default rule; add a rule for them to the policy if they need their own mode.
 
-**Options for a site:** they apply to sites written with the form, not to those moved from a file.
+**Options for a site:** in the form, for new sites and for those [moved there from a file](#moved-sites).
 
 - *HTTPS only (HSTS)*: for this site for two years, or with all subdomains and for the browsers' preload list. Browsers remember it, so turning it off here does not take it back.
 - *Show inside other pages* (`X-Frame-Options`) and *Ask search engines not to list this site* (`X-Robots-Tag`). The UI's header replaces one the application sends.
 - *Send the host name of the upstream*: for an application that answers only to its own name; it gets the site's name in `X-Forwarded-Host`.
 - *No request buffering*, *no response buffering*: for large uploads and live output. open-appsec still inspects request bodies.
-- *Sign-in* and *Client certificate*: see below. They are offered when you have set them up.
+- *Sign-in* and *Client certificate*: see below. Until you have set them up, the form shows how.
 
 **Sign-in:** nginx can ask a service about every request (`auth_request`) and send people who are not signed in to its page. Tell the UI which services you run:
 
@@ -415,6 +415,7 @@ If your server blocks look different (own `listen` snippets, HTTP/3, security he
 
 - The address is the one nginx reaches. Like an upstream, its name must resolve when nginx starts.
 - The sign-in holds for the whole site, also for `location` blocks added under Advanced, unless one says `auth_request off;`. If the service does not answer, nobody gets in.
+- The form does not accept a sign-in for a site that has an `auth_request` of its own for all pages, nor, with authentik or oauth2-proxy, one that asks for a password with `auth_basic`.
 - Access counts as well: a client must be on the access list *and* signed in. With `satisfy any;` in the custom directives for `location /`, one of the two is enough there, for example no sign-in from your own network. The service's pages are then open to everybody, so that others can sign in; `satisfy any;` in a `location` block of your own does not open them.
 - The headers with the user's name replace what the client sends, in `location /` and in your own `location` blocks without `proxy_set_header`. A block that has such a line gets none of them from the server block (nginx works that way), and a client could then send `Remote-User` itself. Copy the lines from the preview into such a block. Nobody should be able to reach the application directly.
 - The same goes for `add_header`, `proxy_hide_header`, `error_page` and `auth_request_set`: one line of its own in a `location` block, and nginx takes none of that kind from the server block. For the custom directives in `location /` the UI repeats them, for your own blocks it does not.
@@ -422,7 +423,7 @@ If your server blocks look different (own `listen` snippets, HTTP/3, security he
 - open-appsec inspects requests before and after the sign-in, and those to the service's pages.
 - Authelia, tinyauth and oauth2-proxy were tested with the real services, authentik only with a stand-in.
 
-**Client certificates:** `PROXY_CLIENT_CA: "Staff=/etc/nginx/ca/staff.pem"` names one or more certificate authorities (the path as nginx sees it). A site can then ask for a certificate from one of them; without one, nginx answers 400. The application gets the result in `X-SSL-Client-Verify` (`SUCCESS` or `NONE`) and `X-SSL-Client-S-DN`. With *Also let requests without a client certificate through*, it has to check the first of them itself. What is said above about the user's headers in your own `location` blocks, and about direct access to the application, goes for these two as well. Use nginx 1.26.3, 1.27.4 or later for this: older ones could accept a certificate on a second site that was checked for the first ([CVE-2025-23419](https://nginx.org/en/security_advisories.html)).
+**Client certificates:** `PROXY_CLIENT_CA: "Staff=/etc/nginx/ca/staff.pem"` names one or more certificate authorities (the path as nginx sees it). A site can then ask for a certificate from one of them; without one, nginx answers 400. The application gets the result in `X-SSL-Client-Verify` (`SUCCESS` or `NONE`) and `X-SSL-Client-S-DN`. The form refuses to ask for one if the same server block also listens without TLS, because nothing is checked there. With *Also let requests without a client certificate through*, it has to check the first of them itself. What is said above about the user's headers in your own `location` blocks, and about direct access to the application, goes for these two as well. Use nginx 1.26.3, 1.27.4 or later for this: older ones could accept a certificate on a second site that was checked for the first ([CVE-2025-23419](https://nginx.org/en/security_advisories.html)).
 
 The UI serializes its changes within its process; run it with one worker (as the image does).
 
@@ -445,7 +446,16 @@ Existing files are edited as text, with their comments. Notes:
 - Symlinks in `PROXY_EXTRA_CONF_DIR` (such as a `sites-enabled` layout) are listed as read-only (`symlink`) and never read or overwritten.
 - Files serving the UI's own host or defining `default_server` cannot be removed from the UI, and edits that remove the UI's host are refused.
 
-**Moving a site to the form:** "Move to form" shows the existing file and the new one side by side. The new file has exactly the same directives in the same blocks. The form then holds the host name, upstream, certificate, access list and body limit; everything else (listeners, headers, log files, further locations, includes the UI does not know) stays as it was written, in the fields for custom directives, and `PROXY_TEMPLATE` is not used for such a host. The UI moves one site at a time, and only when you confirm it. It refuses, and says why, if the form cannot hold a file: more than one server block or host name, a default server, a certificate outside `PROXY_CERT_PATH`, or access rules that are not one of the access lists. nginx answers a name it does not know with the first server block it loads, unless one is marked `default_server`; moving a file can change which one is first, so the page warns if it does not see such a mark for every address and port of the site.
+<a id="moved-sites"></a>
+**Moving a site to the form:** "Move to form" shows the existing file and the new one side by side. The new file has exactly the same directives in the same blocks. The form then holds the host name, upstream, certificate, access list, body limit and buffering; everything else (listeners, headers, log files, further locations, includes the UI does not know) stays as it was written, in the fields for custom directives, and `PROXY_TEMPLATE` is not used for such a host. The UI moves one site at a time, and only when you confirm it. It refuses, and says why, if the form cannot hold a file: more than one server block or host name, a default server, a certificate outside `PROXY_CERT_PATH`, or access rules that are not one of the access lists. nginx answers a name it does not know with the first server block it loads, unless one is marked `default_server`; moving a file can change which one is first, so the page warns if it does not see such a mark for every address and port of the site.
+
+A moved site then has the options of the form as well. Where its file or an included one already sets something, such as HSTS, the form shows it as "As written".
+
+- What you choose takes the place of the same directive in the site's own text. nginx would otherwise refuse some of them, and send others twice.
+- If the directive stands in an included file (say `security-headers.conf`), the UI copies the other lines of that file into the site and takes out the `include`. Later changes to the file no longer reach this site. The file itself and other sites stay as they are.
+- For that, the UI must be able to read the included files: it reads single files in `PROXY_ACCESS_DIR`. If a site includes others, it keeps working, but the form does not save an option for it and names the file.
+- If you turn "Send the host name of the upstream" off again, the UI writes `proxy_set_header Host $host;`, whatever the file said before.
+- The redirect from HTTP and websockets stay where the file has them.
 
 **Access lists:** these are files that hold nothing but `allow` and `deny` lines, for a site to `include` in `location /`. To see and edit them, mount their directory into the UI as well:
 

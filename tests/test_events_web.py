@@ -67,6 +67,52 @@ def test_default_range_7_days(client):
     assert "/old" in client.get(f"/events?from={old_day}").text
 
 
+def older_link(html):
+    found = re.search(r'<a class="button quiet" href="([^"]+)">Show older events</a>', html)
+    return html_unescape(found[1]) if found else None
+
+
+def test_a_click_shows_the_older_events(client):
+    assert older_link(client.get("/events").text) is None
+    add(client, ev(path="/recent", minutes_ago=60), ev(path="/old", minutes_ago=60 * 24 * 12),
+        ev(path="/oldest", minutes_ago=60 * 24 * 60, host="shop.example.com", http_host="shop.example.com"))
+    for address in ("/events", "/events?open=1", "/events?view=list"):
+        html = client.get(address).text
+        assert "last 7 days" in html and "/old" not in html
+        html = client.get(older_link(html)).text
+        assert "/recent" in html and "/old" in html and "/oldest" in html
+        assert older_link(html) is None
+        back = html_unescape(re.search(r'<a href="([^"]+)">Back to the last 7 days</a>', html)[1])
+        assert "/old" not in client.get(back).text and ("open=1" in back) == ("open=1" in address)
+    # with the filters kept, and only if one of the older events matches them
+    link = older_link(client.get("/events?host=app.example.com").text)
+    html = client.get(link).text
+    assert "/old" in html and "/oldest" not in html
+    assert older_link(client.get("/events?ip=198.51.100.200").text) is None
+    # nothing in the last days
+    link = older_link(client.get("/events?host=shop.example.com").text)
+    assert "/oldest" in client.get(link).text
+
+
+def test_older_single_events_follow_on_the_last_page(client):
+    add(client, *[ev(path=f"/p{i}", minutes_ago=i + 1) for i in range(60)], ev(path="/old", minutes_ago=60 * 24 * 12))
+    assert older_link(client.get("/events?view=list").text) is None  # the next page comes first
+    html = client.get(older_link(client.get("/events?view=list&page=2").text)).text
+    assert "/p59" in html and "/old" in html and rows(html) == 11
+
+
+def test_older_single_events_after_a_full_page_or_one_that_is_gone(client):
+    add(client, *[ev(path=f"/p{i}", minutes_ago=i + 1) for i in range(50)], ev(path="/old", minutes_ago=60 * 24 * 12))
+    for page in (1, 9):
+        html = client.get(older_link(client.get(f"/events?view=list&page={page}").text)).text
+        assert "/old" in html and rows(html) == 1
+
+
+def test_an_event_without_a_time_does_not_hide_the_older_ones(client):
+    add(client, ev(path="/old", minutes_ago=60 * 24 * 12), ev(event_time=""), ev(event_time="0000-bad", path="/bad"))
+    assert "/old" in client.get(older_link(client.get("/events").text)).text
+
+
 def test_invalid_dates_fall_back(client):
     add(client, ev(path="/recent"))
     r = client.get("/events?from=yesterday&to=2026-13-45")

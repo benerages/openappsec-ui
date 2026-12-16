@@ -11,13 +11,15 @@
 <pre class="raw">{{ old }}</pre>
 {% else %}
 <p>The site stays the same: the new file has exactly the same nginx directives. Afterwards you edit the fields below in
-  the form, and everything else as custom directives.</p>
+  the form, and everything else as custom directives. There you can also turn on options such as HSTS, a sign-in or client certificates.</p>
 <dl class="fields">
   <dt>Host name</dt><dd><code>{{ h.host }}</code></dd>
   <dt>Upstream</dt><dd><code>{{ h.upstream }}</code></dd>
   <dt>Certificate</dt><dd>{{ h.cert }}</dd>
   <dt>Access</dt><dd>{{ access_label }}{% if h.access == 'public' %} <span class="muted">(no access list the UI knows in <code>location /</code>)</span>{% endif %}</dd>
   <dt>Maximum request body</dt><dd>{{ h.max_body or 'not set' }}</dd>
+  {% if not h.request_buffering or not h.response_buffering %}<dt>Buffering</dt><dd>{{ 'no request buffering' if not h.request_buffering }}{{ ', ' if not h.request_buffering and not h.response_buffering }}{{ 'no response buffering' if not h.response_buffering }}</dd>{% endif %}
+
 </dl>
 <div class="compare">
   <section><h2>Now: <code>{{ item.filename }}</code></h2><pre class="raw">{{ old }}</pre></section>

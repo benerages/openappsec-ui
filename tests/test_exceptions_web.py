@@ -647,6 +647,19 @@ def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
     assert html.count('<div class="grp') == 2  # the unchecked group stays visible
 
 
+def test_covered_offers_no_older_events_where_the_check_ends_before_them(client, policy, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    add_event(client, event_time="2026-12-14T08:12:00.000")
+    add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
+    add_event(client, path="/old", event_time="2026-12-01T08:13:00.000")
+    period = "/events?from=2026-12-10&to=2026-12-31"
+    assert "Show older events" in client.get(f"{period}&open=0").text
+    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    assert "Show older events" not in client.get(f"{period}&open=0").text
+    assert "Show older events" in client.get(f"{period}&open=1").text
+
+
 def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
     from openappsec_ui.web import routes_events
 
