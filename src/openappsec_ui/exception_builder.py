@@ -92,7 +92,11 @@ _HOST_NAME = (  # one host name as a person writes it, and as a pattern; an unes
 )
 ANY_CASE = "(?i)"
 ANY_SPELLING_END = r"\.?(:[0-9]*)?$"
-_COVERS_THE_END = re.compile(r".*(?:\\\.\?\((?:\?:)?:(?:\[0-9\]|\\d)\*\)\?|(?<!\\)\.\*)\$?", re.DOTALL)
+_COVERS_THE_END = re.compile(r"(.*)(?:\\\.\?\((?:\?:)?:(?:\[0-9\]|\\d)\*\)\?|(?<!\\)\.\*)\$?", re.DOTALL)
+# what may stand before that: names, wildcards and groups of them. Anything else, such as a port or a
+# look-ahead, may ask for one spelling after all.
+_NAMES = re.compile(r"\^?(?:[A-Za-z0-9_.*+?{},|)-]|\\[.dw-]"
+                    r"|\[\^(?:\\.|[^\]\\])+\]|\[(?!\^)(?:\\[.dw-]|[^\]\\:])+\]|\((?:\?:|(?!\?)))*")
 _ANY_HOST = frozenset({".*", "^.*$", "^.*", ".*$", ".+", "^.+$", "^.+", ".+$"})
 
 
@@ -134,8 +138,10 @@ def _has_alternatives(pattern: str) -> bool:
 
 
 def _names_every_spelling(pattern: str) -> bool:
-    return pattern in _ANY_HOST or (pattern.startswith(ANY_CASE) and not _has_alternatives(pattern)
-                                    and _COVERS_THE_END.fullmatch(pattern) is not None)
+    if pattern in _ANY_HOST:
+        return True
+    form = _COVERS_THE_END.fullmatch(pattern.removeprefix(ANY_CASE)) if pattern.startswith(ANY_CASE) else None
+    return form is not None and _NAMES.fullmatch(form[1]) is not None and not _has_alternatives(pattern)
 
 
 def avoidable(exc: PolicyException) -> bool:

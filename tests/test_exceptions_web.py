@@ -7,6 +7,7 @@ import pytest
 
 from conftest import csrf_post
 from openappsec_ui.events import Event
+from openappsec_ui.policy import PolicyWriteError
 from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.web.routes_exceptions import safe_back
 
@@ -1330,6 +1331,25 @@ def test_the_edit_page_says_that_a_block_can_be_avoided(client, policy):
                      cond_url="^/x$", cond_paramName="")
     html = csrf_post(client, "/exceptions/edit/preview", same).text
     assert "Nothing to change" in html and "avoid this block" in html
+
+
+def test_after_an_error_the_note_is_about_the_entered_host_pattern(client, policy, monkeypatch):
+    _with_exceptions(policy, {"app.example.com": ["old"]}, "  - name: old\n    action: drop\n"
+                     "    hostName: ['^app\\.example\\.com$']\n    url: ['^/x$']\n")
+
+    def note(host, url):
+        r = csrf_post(client, "/exceptions/edit", edit_data(policy, "old", action="drop", cond_hostName=host,
+                                                            cond_url=url, cond_paramName=""))
+        assert r.status_code in (400, 500) and "avoid this block" in r.text
+        return "Save it to fix that." in r.text
+
+    assert not note(r"^(app|api)\.example\.com$", "^/(")
+
+    def full(*_args):
+        raise PolicyWriteError("disk full")
+    monkeypatch.setattr("openappsec_ui.policy.PolicyFile.update_exception", full)
+    assert not note(r"^(app|api)\.example\.com$", "^/x$")
+    assert note(r"^app\.example\.com$", "^/x$")
 
 
 def test_a_block_turned_into_an_allow_does_not_stay_wide(client, policy):

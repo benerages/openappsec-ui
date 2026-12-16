@@ -85,15 +85,18 @@ def _quoted(values: list[str]) -> list[dict[str, str]]:
     return [{"text": readable(v), "pattern": v} for v in values]
 
 
-def _avoidable_note(request: Request, exc: PolicyException, saving: str = "Open it and save it to fix that.") -> str:
-    """A warning for a block that can be avoided. `saving` only if the form does save it as it is."""
+def _avoidable_note(request: Request, exc: PolicyException, saving: str = "Open it and save it to fix that.",
+                    action: str | None = None, texts: dict[str, str] | None = None) -> str:
+    """A warning for a block that can be avoided. `saving` only if saving the form as it is shown, with
+    `action` and `texts` if they differ from the exception, works and fixes it."""
     if not avoidable(exc):
         return ""
     try:
-        fixed = _check_edit(request, exc, exc.action, _entered(_texts(exc)))
+        action = exc.action if action is None else action
+        fixed = _check_edit(request, exc, action, _entered(_texts(exc) if texts is None else texts))
     except ValueError:
         return f"{AVOIDABLE} {AVOIDABLE_PATTERN}"
-    return f"{AVOIDABLE} {AVOIDABLE_PATTERN if avoidable(replace(exc, conditions=fixed)) else saving}"
+    return f"{AVOIDABLE} {AVOIDABLE_PATTERN if avoidable(replace(exc, action=action, conditions=fixed)) else saving}"
 
 
 def sentence(exc: PolicyException) -> dict:
@@ -438,7 +441,7 @@ def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: s
         "exc": exc, "sha256": sha256, "action": exc.action if action is None else action,
         "comment": exc.comment if comment is None else comment, "actions": actions,
         "choices": EDIT_ACTION_CHOICES, "broad": allows_whole_request(exc),
-        "avoidable": _avoidable_note(request, exc, "Save it to fix that."),
+        "avoidable": _avoidable_note(request, exc, "Save it to fix that.", action, texts),
         "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
         "extra": extra, "multiline": _multiline(exc), "message": message,
     }, status_code=status_code)
