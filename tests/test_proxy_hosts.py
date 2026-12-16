@@ -802,7 +802,7 @@ server {
 
 
 def test_parse_manual_config(settings):
-    from openappsec_ui.proxy_hosts import covers_host_config, parse_manual_config
+    from openappsec_ui.proxy_hosts import covers_host_config, has_default_server, parse_manual_config
 
     s = replace(settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin.conf")
     m = parse_manual_config(SAMPLE_MANUAL, "git.example.com.conf", True, s)
@@ -818,6 +818,8 @@ def test_parse_manual_config(settings):
     m0 = parse_manual_config(default_conf, "00-default.conf", True, s)
     assert m0.server_names == ["_"] and m0.upstreams == [] and m0.access == ""
     assert m0.is_default_server is True
+    short = default_conf.replace("default_server", "default")  # another name for the same
+    assert parse_manual_config(short, "00-default.conf", True, s).is_default_server and has_default_server(short)
 
     rx_conf = "server {\n    server_name ~^appsec\\.example\\.com$;\n}\n"
     assert covers_host_config(rx_conf, "appsec.example.com")
@@ -1377,6 +1379,8 @@ def test_http3_with_a_template_that_would_refuse_it(settings, tmp_path):
     with pytest.raises(ValueError, match="http_host"):
         render(host(http3="on"), ready)
     path.write_text("server { listen 443 ssl; {{ server_options }} {% if not http3 %}" + check + "{% endif %} }")
+    assert "listen 443 quic;" in render(host(http3="on"), ready)
+    path.write_text("server { listen 80; " + check + " } server { listen 443 ssl; {{ server_options }} }")
     assert "listen 443 quic;" in render(host(http3="on"), ready)
     path.write_text("server { listen 443 ssl; }")
     assert "server_options" in " ".join(validate(host(http3="on"), ready))

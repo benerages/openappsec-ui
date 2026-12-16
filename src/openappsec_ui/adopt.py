@@ -14,7 +14,7 @@ from collections.abc import Sequence
 
 from .access_changes import include_matches, site_texts, snippet_files
 from .config import Settings
-from .nginx_syntax import ParseError, Statement, parse
+from .nginx_syntax import ParseError, Statement, marks_default, parse
 from .proxy_hosts import (
     BODY_RE,
     HOST_RE,
@@ -79,7 +79,7 @@ def _listeners(text: str, snippets: dict[str, str]) -> tuple[set[str], set[str],
                 collect(s.children, seen)
             elif s.values[0] == "listen" and len(s.values) > 1:
                 found.add(_listener(s.values[1], s.values[2:]))
-                if "default_server" in s.values[2:]:
+                if marks_default(s.values):
                     defaults.add(_listener(s.values[1], s.values[2:]))
             elif s.values[0] == "include" and len(s.values) == 2:
                 paths = [path for path in snippets if include_matches(s.values[1], path)]
@@ -173,7 +173,7 @@ def adopt(text: str, settings: Settings, certs: Sequence[Certificate] | None = N
     if len(top) != 1 or top[0].words != ["server"] or top[0].body is None:
         raise NotAdoptable("the form holds files with exactly one server block and nothing beside it")
     server = top[0]
-    if any(s.values[0] == "listen" and "default_server" in s.values for s in server.children):
+    if any(s.values[0] == "listen" and marks_default(s.values) for s in server.children):
         raise NotAdoptable("it is a default server")
 
     name = _one(server.children, "server_name", "the server block")

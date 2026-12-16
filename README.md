@@ -431,7 +431,7 @@ If your server blocks look different (own `listen` snippets, security headers), 
 
 1. Use the NGINX image from [deploy/nginx-image](deploy/nginx-image/Dockerfile) as of version 0.14 of this repository ([how to build it](#the-nginx-image)). open-appsec's attachment does not see the host name over HTTP/3. Attacks are still blocked, but exceptions with a host name do not apply, also those with the action Drop. The image has a fix for that, see [docs/agent-behavior.md](docs/agent-behavior.md#http3).
 2. Let UDP port 443 through, in the firewall and from Docker to nginx (`"443:443/udp"` under `ports`; not needed with host networking).
-3. Add a server block for unknown names that also opens the UDP port, or the two `quic` lines to the one you have. `reuseport` must be there exactly once per address; without it, some connections fail if nginx has more than one worker process.
+3. Add a server block for unknown names that also opens the UDP port, or the two `quic` lines to the one you have. `reuseport` must be there exactly once per address; without it, connections fail if nginx has more than one worker process.
 
    ```nginx
    server {
@@ -449,7 +449,8 @@ If your server blocks look different (own `listen` snippets, security headers), 
 Notes:
 - The UI cannot check steps 1 to 3. nginx's test shows only some mistakes, such as a second `reuseport`.
 - A reload of nginx can stop uploads that run over HTTP/3, and the UI reloads nginx with every change of a site or access list. Over HTTP/2 they go on. Leave HTTP/3 off for sites with large uploads from a browser.
-- For a moved site, the UI adds a `quic` listener next to each of its `listen` directives with `ssl`. If the site compares `$http_host`, it has to allow for HTTP/3, where that can be empty; otherwise the form refuses and says so.
+- For a moved site, the UI adds a `quic` listener next to each of its `listen` directives with `ssl`. Over HTTP/3, `$http_host` can be empty. If the site answers by it (`if`), or reads it and also passes it on (`proxy_set_header Host`), the form refuses and says what to use instead. It does not see comparisons outside of the site, such as a `map`, or in files it cannot read.
+- With your own `PROXY_TEMPLATE`, `server_options` then also has `listen 443 quic;`, `listen [::]:443 quic;` and the `Alt-Svc` header for port 443. If your template listens elsewhere or has `quic` lines of its own, leave the choice off in the form.
 - Turned off again, browsers that remember the offer (one day) try HTTP/3 once more and then go on over HTTP/2.
 
 The UI serializes its changes within its process; run it with one worker (as the image does).

@@ -350,13 +350,23 @@ def test_http3_of_the_file_can_stay_or_be_turned_off(settings):
 @pytest.mark.parametrize("old, new, choice, reason", [
     ("include /etc/nginx/snippets/listen.conf;", "listen 443 ssl; listen 443 quic reuseport;", "off", "reuseport"),
     ("include /etc/nginx/snippets/listen.conf;", "listen 443 quic;", "off", "not listen"),
+    ("include /etc/nginx/snippets/listen.conf;", "listen 80; listen 443 quic;", "off", "not listen"),
     ("include /etc/nginx/snippets/listen.conf;", "listen unix:/run/a.sock ssl;", "on", "no listen"),
     ("access_log", 'set $n "$host $http_host"; if ($n !~ x) { return 400; } access_log', "on", "http_host"),
+    ("access_log", 'set $n "$host ${http_host}"; if ($n !~ x) { return 400; } access_log', "on", "http_host"),
+    ("access_log", 'set $bad 1; if ($http_host = git.example.com) { set $bad 0; } if ($bad) { return 400; } access_log', "on", "http_host"),
+    ("proxy_pass", 'if ($HTTP_HOST != git.example.com) { return 400; } proxy_pass', "on", "http_host"),
     ("access_log", 'if ($http_host != git.example.com) { return 400; } access_log', "on", "http_host")])
 def test_where_http3_would_not_work(settings, old, new, choice, reason):
     site = (SITE if "listen.conf" in old else TCP_SITE).replace(old, new, 1)
     with pytest.raises(ValueError, match=reason):
         render(moved(settings, site, http3=choice), settings)
+
+
+def test_http3_stays_on_where_the_listener_is_the_default(settings, tmp_path):
+    (tmp_path / "listen.conf").write_text("listen 443 ssl;\nlisten 443 quic default;\n")  # the old word for default_server
+    with pytest.raises(ValueError, match="default_server"):
+        render(moved(settings, http3="off"), settings)
 
 
 def test_a_check_of_the_names_that_knows_http3(settings, tmp_path):
@@ -366,3 +376,40 @@ def test_a_check_of_the_names_that_knows_http3(settings, tmp_path):
     (tmp_path / "names.conf").write_text('set $n "$host $http_host";\nif ($n !~ x) { return 400; }\n')
     with pytest.raises(ValueError, match="http_host"):
         render(moved(settings, site, http3="on"), settings)
+    (tmp_path / "names.conf").write_text("if ($http_host != git.example.com) { return 400; }\n")
+    with pytest.raises(ValueError, match="http_host"):
+        render(moved(settings, site, http3="on"), settings)
+
+
+@pytest.mark.parametrize("lines", [
+    'if ($http_host_override = 1) { return 403; }',
+    'set $names "$host $http_host"; if ($http3) { set $names "$host $host"; } if ($names !~* x) { return 400; }',
+    'set $own $http_host; if ($own = "") { set $own $host; }',
+    'if ($http3) { set $own $host; } proxy_set_header Host $own;',
+    'proxy_set_header Host $http_host;',  # the attachment adds it before nginx looks
+    'set $own $http_host; if ($request_method = TRACE) { return 405; }'])
+def test_sites_that_http3_does_not_break(settings, lines):
+    site = TCP_SITE.replace("access_log", lines + "\n    access_log", 1)
+    assert "listen 443 quic;" in render(moved(settings, site, http3="on"), settings)
+
+
+@pytest.mark.parametrize("lines, value", [
+    ('set $n "$http3 $host $http_host"; if ($n !~ x) { return 400; }', "$http_host"),
+    ("set $own $http_host;", "$own")])
+def test_the_application_would_get_no_host_over_http3(settings, lines, value):
+    """Measured: nginx keeps the empty value of $http_host it read for a set or if."""
+    site = TCP_SITE.replace("access_log", lines + "\n    access_log", 1)
+    h = moved(settings, site.replace("include /etc/nginx/snippets/proxy.conf", f"proxy_set_header Host {value}"), http3="on")
+    with pytest.raises(ValueError, match=r"use \$host"):
+        render(h, settings)
+    assert "listen 443 quic;" in render(replace(h, upstream_host=True), settings)  # that line is gone then
+
+
+def test_http3_is_offered_for_every_port_of_the_site(settings):
+    site = TCP_SITE.replace("listen 80;", "listen 8443 ssl; listen [::]:8443 ssl;")
+    assert """add_header Alt-Svc 'h3=":443"; ma=86400, h3=":8443"; ma=86400' always;""" in render(moved(settings, site, http3="on"), settings)
+
+
+def test_turning_http3_off_where_it_is_not_on(settings):
+    site = SITE.replace("include /etc/nginx/snippets/listen.conf;", "listen 80;")
+    assert "listen 80" in block(render(moved(settings, site, http3="off"), settings))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 # nginx configuration as nginx splits it: comments, quoted words, the marks ; { } and other words
@@ -54,3 +55,8 @@ def parse(text: str) -> list[Statement]:
     if current is not None or stack:
         raise ParseError("its last directive or block is not closed")
     return top
+
+
+def marks_default(listen: Sequence[str]) -> bool:
+    """Whether the words of a listen directive make its server block the default. nginx knows two."""
+    return any(word in ("default_server", "default") for word in listen[2:])

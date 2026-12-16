@@ -122,6 +122,9 @@ if ($names !~* "^(h3 [^ ]+ |(h3)? ([^ ]+) \3\.?(:[0-9]*)?)$") {
 }
 ```
 
+With this check, pass the name on with `proxy_set_header Host $host;`. nginx keeps the empty `$http_host`
+it has read here, so over HTTP/3 the application would get no name.
+
 There is a second way to a wrong name. If no server block is marked `default_server`, nginx sends
 requests for names it does not know to the first one it loads. The agent does not know the name either
 and applies the default rule: measured with a site in `prevent-learn` mode and a default rule that only

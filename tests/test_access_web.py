@@ -274,6 +274,8 @@ def test_the_move_page_warns_when_the_order_of_the_files_matters(c, dirs):
                            ("0.0.0.0:443", False)):
         default.write_text(f"server {{ listen {listen} default_server; }}\n")
         assert warns() is warned, listen
+    default.write_text("server { listen 443 default; }\n")  # another name for the same
+    assert not warns()
     ui.write_text(UI_SITE.replace("listen 443 ssl;", "listen 443 ssl; listen [::]:443 ssl;"))
     assert warns()
     ui.write_text(UI_SITE.replace("listen 443 ssl;", "include /etc/nginx/snippets/listen.conf;"))

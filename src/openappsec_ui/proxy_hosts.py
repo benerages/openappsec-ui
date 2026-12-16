@@ -21,7 +21,7 @@ import secrets
 import ssl
 import stat
 import regex
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
 from functools import partial
 
@@ -30,10 +30,10 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from . import access_lists
 from .config import Settings
-from .nginx_syntax import _TOKEN, ParseError, Statement, parse
+from .nginx_syntax import _TOKEN, ParseError, Statement, marks_default, parse
 from .nginx_version import VERSION_FILE
 from .sign_in import SERVICES, SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
-from .site_text import Found, SiteText, normalize_custom_config, without
+from .site_text import Found, SiteText, expanded, normalize_custom_config, without
 
 log = logging.getLogger(__name__)
 
@@ -387,22 +387,50 @@ def _http3_directives(h: ProxyHost, server: SiteText) -> tuple[list[str], str]:
     addresses = _tls_addresses(h, server)
     if not addresses:
         raise ValueError("HTTP/3: the site has no listen directive with ssl to go by")
-    port = re.search(r"(?:^|:)([0-9]+)$", addresses[0])
+    ports = dict.fromkeys(m[1] if (m := re.search(r"(?:^|:)([0-9]+)$", address)) else "80" for address in addresses)
+    offer = ", ".join(f'h3=":{port}"; ma=86400' for port in ports)
     return ([f"listen {address} quic;" for address in addresses],
-            f"""add_header Alt-Svc 'h3=":{port[1] if port else 80}"; ma=86400' always;""")
+            f"add_header Alt-Svc '{offer}' always;")
 
 
-def _refuses_http3(text: str, settings: Settings) -> bool:
-    """Whether a server block compares the Host header, which HTTP/3 requests need not have, without
-    making a difference for them."""
-    for s in parse(text):
-        if s.values[0] == "server" and s.body is not None:
-            block = text[slice(*s.body)]
-            checks = [f.values for f in SiteText(block, settings).named("set")]
-            checks += [inner.values for inner in s.children if inner.values[0] == "if"]
-            if any("$http_host" in " ".join(words) and "$http3" not in " ".join(words) for words in checks):
-                return True
-    return False
+def _variables(words: Sequence[str]) -> set[str]:
+    return {(m[1] or m[2]).lower() for m in re.finditer(r"\$(?:\{(\w+)\}|(\w+))", " ".join(words))}
+
+
+def _against_http3(text: str, settings: Settings) -> str:
+    """What in a server block with HTTP/3 would not work there, where requests need not have a Host
+    header. nginx keeps an empty $http_host that a set or if has read, even if the attachment adds the
+    header afterwards."""
+    def walk(statements: Sequence[Statement], conditions: tuple[Statement, ...] = ()) -> Iterator[tuple[Statement, set[str]]]:
+        """Each directive with the variables it depends on: its own and those of the if around it."""
+        for s in statements:
+            around = (*conditions, s) if s.values[0] == "if" else conditions
+            yield s, _variables([word for c in (s, *conditions) for word in c.values[1:]])
+            yield from walk(s.children, around)
+
+    for server in expanded(parse(text), settings):
+        if server.values[0] != "server" or not any(_has_quic(s) for s in server.children):
+            continue
+        found = list(walk(server.children))
+        early = {name for s, used in found if s.values[0] in ("if", "set") for name in used}
+        by_host, before = {"http_host"}, 0
+        while len(by_host) != before:  # variables that are set from others
+            before = len(by_host)
+            for s, used in found:
+                if s.values[0] == "set" and len(s.values) == 3 and (used - _variables(s.values[1:2])) & by_host:
+                    by_host |= _variables(s.values[1:2])
+        if "http3" in early:  # it makes a difference for them
+            by_host = {"http_host"}
+        for s, _used in found:
+            own = _variables(s.values[1:]) & by_host
+            if own and "http3" not in early and s.values[0] == "if" and any(
+                    inner.values[0] in ("return", "rewrite") for inner in s.children):
+                return ("the site compares $http_host, which is empty there, so nobody could open it that way. Use the "
+                        "check for HTTP/3 in docs/agent-behavior.md instead")
+            if own and "http_host" in early and _sets("proxy_set_header", {"host"})(s):
+                return ("the site passes $http_host on to the application, which is empty there after the set or if that "
+                        "reads it; use $host in proxy_set_header Host")
+    return ""
 
 
 def _about(h: ProxyHost, settings: Settings) -> list[str]:
@@ -458,10 +486,10 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
     if no_quic:
         listens = server.named("listen")
         quic = [f for f in listens if _has_quic(f.statement)]
-        if any({"reuseport", "default_server"} & set(f.values) for f in quic):
+        if any("reuseport" in f.values or marks_default(f.values) for f in quic):
             raise ValueError("HTTP/3: the listen directive of this site has reuseport or default_server, which counts for every "
                              "site with HTTP/3. Move it to a server block of its own first")
-        if len(quic) == len(listens):
+        if quic and not any("ssl" in f.values[2:] for f in listens):
             raise ValueError("HTTP/3: without it, this site would not listen for HTTPS at all")
     h = replace(h, hsts="" if h.hsts == OFF else h.hsts, frame="" if h.frame == OFF else h.frame, http3="" if no_quic else h.http3,
                 custom_server=h.custom_server if only_location else server.take_out(
@@ -719,9 +747,8 @@ def render(h: ProxyHost, settings: Settings) -> str:
         body = env.from_string(source).render(**context)
     except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
         raise ValueError(f"the proxy host template could not be rendered: {exc}") from exc
-    if h.http3 == "on" and _refuses_http3(body, settings):
-        raise ValueError("HTTP/3: the site compares $http_host, which is empty there, so nobody could open it that way. Use the "
-                         "check for HTTP/3 in docs/agent-behavior.md instead")
+    if h.http3 == "on" and (reason := _against_http3(body, settings)):
+        raise ValueError(f"HTTP/3: {reason}")
     payload = json.dumps({k: v for k, v in asdict(h).items() if _MARKER_OMIT_DEFAULT.get(k) != v}, sort_keys=True)
     return f"{_encode_marker(payload)}\n{NOTE}\n{body.rstrip()}\n"
 
@@ -843,7 +870,7 @@ def regex_server_names(text: str) -> list[str]:
 
 def has_default_server(text: str) -> bool:
     """Whether any listen directive in the config marks a default_server."""
-    return any(d[:1] == ["listen"] and "default_server" in d[1:] for d in _directives(text))
+    return any(d[:1] == ["listen"] and marks_default(d) for d in _directives(text))
 
 
 def covers_host_config(text: str, host: str) -> bool:
@@ -893,7 +920,7 @@ def parse_manual_config(text: str, filename: str, writable: bool,
             includes.append(d[1])
         elif kw == "deny" and len(d) >= 2 and d[1] == "all":
             has_deny_all = True
-        elif kw == "listen" and "default_server" in d[1:]:
+        elif kw == "listen" and marks_default(d):
             is_default = True
 
     access = ""
