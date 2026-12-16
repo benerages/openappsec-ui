@@ -87,8 +87,8 @@ def default_condition_text(e: Event, key: str) -> str:
 # it. An exception that lets something through may miss those; a block must not.
 _LABEL = r"[A-Za-z0-9_-]+"
 _HOST_NAME = (  # one host name as a person writes it, and as a pattern; an unescaped dot in one is a wildcard
-    re.compile(rf"(?:\(\?i\))?((?:{_LABEL}\.)*{_LABEL})\.?(?::[0-9]+)?"),
-    re.compile(rf"(?:\(\?i\))?\^?((?:{_LABEL}\\\.)*{_LABEL})(?:\\\.)?(?::[0-9]+)?\$?"),
+    re.compile(rf"((?:{_LABEL}\.)*{_LABEL})\.?(?::[0-9]*)?"),
+    re.compile(rf"(?:\(\?i\))?\^?((?:{_LABEL}\\\.)*{_LABEL})(?:\\\.)?(?::[0-9]*)?\$?"),
 )
 ANY_CASE = "(?i)"
 ANY_SPELLING_END = r"\.?(:[0-9]*)?$"

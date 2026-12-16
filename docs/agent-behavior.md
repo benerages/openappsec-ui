@@ -112,7 +112,9 @@ if ($names !~* "^([^ ]+) \1\.?(:[0-9]*)?$") {
 }
 ```
 
-The sites the UI writes have it. Do not use it for a site with HTTP/3, where `$http_host` is empty.
+The built-in template of the site form has it, so new sites do, and older ones after you save them
+again. Sites moved to the form keep their own directives, and your own `PROXY_TEMPLATE` is used as it
+is: add the lines there yourself. Do not use it for a site with HTTP/3, where `$http_host` is empty.
 
 ## HTTP/3
 

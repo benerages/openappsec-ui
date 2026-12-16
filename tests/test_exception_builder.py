@@ -493,7 +493,8 @@ def test_suggestions_for_very_deep_paths_are_quick(ev):
 
 @pytest.mark.parametrize("pattern", [
     r"^app\.example\.com$", "app.example.com", r"^app\.example\.com:8443$", r"(?i)^app\.example\.com$",
-    "app.example.com.", r"^app\.example\.com\.$", r"^app\.example\.com\.:443$", "app.example.com:443"])
+    "app.example.com.", r"^app\.example\.com\.$", r"^app\.example\.com\.:443$", "app.example.com:443",
+    "app.example.com:", r"^app\.example\.com:$", r"^app\.example\.com\.:$"])
 def test_a_block_matches_every_way_to_write_the_host_name(pattern):
     """Tested with the agent: nginx serves all of these as app.example.com, and the rule matches."""
     from openappsec_ui.exception_builder import any_spelling
@@ -508,7 +509,7 @@ def test_a_block_matches_every_way_to_write_the_host_name(pattern):
 
 
 @pytest.mark.parametrize("pattern", [r"^.*\.example\.com$", r"^(a|b)\.example\.com$", "", "^$",
-                                     r"^app.example\.com$", "^app.example.com$"])  # a wildcard, not a dot
+                                     r"^app.example\.com$", "^app.example.com$", "(?i)app.example.com"])  # a wildcard, not a dot
 def test_own_host_patterns_stay_as_entered(pattern):
     from openappsec_ui.exception_builder import any_spelling
 
