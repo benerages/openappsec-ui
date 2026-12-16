@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Policy backups{% endblock %}
 {% block content %}
+<a class="back" href="/settings">{{ icon('back') }}Settings</a>
 <h1>Policy backups</h1>
-<p><a href="/settings">Back to settings</a></p>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
@@ -10,15 +10,16 @@
 current file; the current file is saved as a new copy first. The last 30 copies are kept.</p>
 
 {% if backups %}
-<table>
+<div class="list scroll">
+<table class="tb">
   <thead><tr><th>Saved</th><th>File</th><th></th></tr></thead>
   <tbody>
   {% for name in backups %}
   {% set stamp = name[18:] %}
   <tr>
-    <td>{{ stamp[6:8] }}.{{ stamp[4:6] }}.{{ stamp[0:4] }} {{ stamp[9:11] }}:{{ stamp[11:13] }}:{{ stamp[13:15] }} UTC</td>
-    <td><code>{{ name }}</code></td>
-    <td>
+    <td class="wide"><strong>{{ stamp[6:8] }}.{{ stamp[4:6] }}.{{ stamp[0:4] }} {{ stamp[9:11] }}:{{ stamp[11:13] }}:{{ stamp[13:15] }} UTC</strong></td>
+    <td class="wide"><code>{{ name }}</code></td>
+    <td class="num">
       <form method="post" action="/settings/backups/restore" data-confirm="Restore {{ name }}? The current policy is replaced.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
@@ -30,6 +31,7 @@ current file; the current file is saved as a new copy first. The last 30 copies 
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}
 <p class="muted">No backups yet. One is saved before every change made here.</p>
 {% endif %}

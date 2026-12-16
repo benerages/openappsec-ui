@@ -170,4 +170,4 @@ def test_password_field_is_styled_like_other_inputs(auth_client):
     selector = next(block for block in css.split("}") if "font: inherit;" in block and "input" in block)
     assert 'input[type="password"]' in selector.split("{")[0]
     html = auth_client.get("/login").text
-    assert '<div class="signin-card">' in html and '<p class="brand">open-appsec</p>' in html
+    assert '<div class="signin-card">' in html and '<p class="brand">' in html

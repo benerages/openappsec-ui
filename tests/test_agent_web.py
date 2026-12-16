@@ -60,6 +60,16 @@ def test_agent_raw_escaped(client):
 
 
 def test_nav_has_agent(client):
-    html = client.get("/hosts").text
+    html = client.get("/exceptions").text
     assert '<a href="/agent"' in html
-    assert html.index('href="/tuning"') < html.index('href="/agent"') < html.index('href="/settings"')
+    assert html.index('href="/sites"') < html.index('href="/agent"') < html.index('href="/settings"')
+
+
+def test_agent_line_says_which_request_and_what_happened(client):
+    data = {"httpHostName": "app.example.com", "httpUriPath": "/search", "securityAction": "Prevent",
+            "waapIncidentType": "SQL Injection"}
+    line(client, 1, 5, kind="security", name="Web Request", raw=json.dumps({"eventData": data}))
+    line(client, 2, 4, kind="security", name="Web Request", raw=json.dumps({"eventData": ["odd"]}))
+    html = client.get("/agent").text
+    assert "Web Request: <code>/search</code>" in html and "app.example.com, SQL Injection" in html
+    assert html.count('<span class="v blocked">blocked</span>') == 1 and rows(html) == 2

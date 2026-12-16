@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ 'Edit ' ~ access.name if item else 'Add an access list' }}{% endblock %}
 {% block content %}
-<p><a href="/nginx/access">Back to the access lists</a></p>
+<a class="back" href="/nginx/access">{{ icon('back') }}Access lists</a>
 <h1>{% if item %}Edit <code>{{ access.name }}</code>{% else %}Add an access list{% endif %}</h1>
 {% if item and item.usage.files %}<p class="muted">Used by {% for f in item.usage.files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A change counts for all of them.</p>{% endif %}
 {% if item and item.usage.by_ui %}<div class="note warn" role="status">The site of this UI uses this list. A change that denies your address ({{ client_ip }}) is refused.</div>{% endif %}
@@ -16,7 +16,7 @@
   {% if risk %}<div class="note warn" role="alert">{{ risk }}
     <label class="check"><input type="checkbox" name="confirmed" value="1"> Save it anyway</label></div>{% endif %}
   <fieldset>
-    <div class="fields-stack">
+    <div class="form-stack">
     <label>Name
       <input name="name" value="{{ access.name }}" class="mono" size="30" required autocomplete="off" placeholder="lan-only"{% if item %} readonly{% endif %}>
     </label>
@@ -54,7 +54,7 @@
     </label>
     </div>
   </fieldset>
-  <div class="row">
+  <div class="actions">
     <button type="submit">{{ 'Save and reload nginx' if item else 'Add' }}</button>
     <button type="submit" class="quiet" name="test" value="1">Test only</button>
     <a href="/nginx/access">Cancel</a>

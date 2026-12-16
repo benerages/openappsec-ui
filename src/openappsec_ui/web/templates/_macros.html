@@ -1,0 +1,30 @@
+{% macro learn(l) %}{% if l and l.name %}<span class="learn"{% if l.tip %} title="{{ l.tip }}"{% endif %}>{% if l.level %}<span class="ladder" role="img" aria-label="Level {{ l.level }} of 5:">{% for i in range(1, 6) %}<i{% if i <= l.level %} class="on"{% endif %}></i>{% endfor %}</span>{% endif %}<span>{{ l.name }}</span></span>{% else %}<span class="muted">No data yet</span>{% endif %}{% endmacro %}
+
+{% macro chart(c, name, classes) %}
+<svg class="chart" viewBox="0 0 {{ c.width }} {{ c.height }}" role="group" aria-label="{{ name }}">
+  {% for t in c.ticks %}
+  <line class="grid" x1="{{ c.left }}" x2="{{ c.right_edge }}" y1="{{ t.y }}" y2="{{ t.y }}"></line>
+  <text class="tick" x="{{ c.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>
+  {% endfor %}
+  {% for b in c.bars %}
+  <g class="col" tabindex="{{ 0 if loop.first else -1 }}" role="img" aria-label="{{ b.title }}"><title>{{ b.title }}</title>
+    <rect class="hit" x="{{ b.x }}" y="0" width="{{ b.w }}" height="{{ c.baseline }}"></rect>
+    {% for s in b.segments %}<path class="{{ classes[s.series] }}" d="{{ s.d }}"></path>{% endfor %}
+  </g>
+  {% endfor %}
+  <line class="axis" x1="{{ c.left }}" x2="{{ c.right_edge }}" y1="{{ c.baseline }}" y2="{{ c.baseline }}"></line>
+  {% for x in c.xlabels %}
+  <text class="tick" x="{{ x.x }}" y="{{ c.height - 6 }}" text-anchor="middle">{{ x.label }}</text>
+  {% endfor %}
+</svg>
+{% endmacro %}
+
+{% macro group_meta(g, types) %}
+<span class="meta">
+  {% if g.http_host and g.http_host != g.host %}<span class="site">{{ g.http_host }}</span>{% endif %}
+  {% if g.matched_parameter %}<span>parameter <code class="param">{{ g.matched_parameter }}</code></span>{% else %}<span>no parameter</span>{% endif %}
+  {% for t in types[:2] %}<span class="tag">{{ t }}</span>{% endfor %}
+  {% if types|length > 2 %}<span class="tag more" title="{{ types[2:]|join(', ') }}">+{{ types|length - 2 }} more</span>{% endif %}
+  {% if not types %}<span class="tag more">attack type unknown</span>{% endif %}
+</span>
+{% endmacro %}

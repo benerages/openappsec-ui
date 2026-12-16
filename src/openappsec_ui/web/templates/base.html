@@ -1,35 +1,50 @@
+{% from "_icons.html" import icon, logo %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_head.html" %}
 <meta name="csrf" content="{{ csrf }}">
-<title>{% block title %}open-appsec{% endblock %} · open-appsec</title>
-<link rel="stylesheet" href="/static/style.css">
-<script src="/static/htmx.min.js" defer></script>
-<script src="/static/app.js" defer></script>
+<title>{% block title %}openappsec-ui{% endblock %} · openappsec-ui</title>
+<script src="{{ asset('htmx.min.js') }}" defer></script>
+<script src="{{ asset('app.js') }}" defer></script>
 </head>
 <body>
-<header class="bar">
-  <a class="name" href="/">open-appsec</a>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="side" id="menu">
+  <a class="brand" href="/">{{ logo(24) }}openappsec-ui</a>
   <nav aria-label="Main">
-    {% for href, label in nav %}
-    <a href="{{ href }}"{% if active == href or active.startswith(href ~ '/') %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% for item in nav %}
+    <a href="{{ item.href }}"{% if item == current %} aria-current="page"{% endif %}>{{ icon(item.icon) }}{{ item.label }}{% if item.icon == 'events' %}<span class="badge" data-open-count></span>{% endif %}</a>
     {% endfor %}
   </nav>
-  <div class="status">
+  <a class="close" href="#main">Close menu</a>
+  <div class="sys">
     {% include "_policy_status.html" %}
-    <span title="{{ ingest_status }}"><span class="dot {{ 'ok' if ingest_ok else 'bad' }}"></span>{{ 'Collecting events' if ingest_ok else 'Event collection disconnected' }}</span>
+    <span title="{{ ingest_status }}"><span class="dot {{ 'ok' if ingest_ok else 'bad' }}"></span>{{ 'Agent connected' if ingest_ok else 'Event collection disconnected' }}</span>
     {% if user %}
-    <form class="inline signout" method="post" action="/logout">
+    <form class="who" method="post" action="/logout">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <a href="/account" title="Account">{{ user }}</a> <button type="submit">Sign out</button>
+      <a href="/account" title="Account">{{ user }}</a> <button type="submit" class="link">Sign out</button>
     </form>
     {% endif %}
+    <div class="seg theme" role="group" aria-label="Colors" hidden>
+      <button type="button" data-theme-choice="light">Light</button>
+      <button type="button" data-theme-choice="dark">Dark</button>
+      <button type="button" data-theme-choice="" title="Follow this device">Auto</button>
+    </div>
   </div>
 </header>
-<main>
+<main id="main" tabindex="-1">
 {% block content %}{% endblock %}
 </main>
+<nav class="bar" aria-label="Main, short">
+  {% for item in bar %}
+  <a href="{{ item.href }}"{% if item == current %} aria-current="page"{% endif %}>{{ icon(item.icon) }}{{ item.label }}{% if item.icon == 'events' %}<span class="badge" data-open-count></span>{% endif %}</a>
+  {% endfor %}
+  <a href="#menu"{% if current not in bar %} aria-current="true"{% endif %}>{{ icon('more') }}More</a>
+</nav>
+</div>
+<div hidden hx-get="/_status/open-count" hx-trigger="load" id="open-count"></div>
 </body>
 </html>

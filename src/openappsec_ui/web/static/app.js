@@ -6,6 +6,107 @@ document.addEventListener("htmx:configRequest", function (event) {
   }
 });
 
+// Colors by hand: light, dark, or as the device says. theme.js applies the choice on the next page.
+document.addEventListener("DOMContentLoaded", function () {
+  var group = document.querySelector(".theme");
+  if (!group) {
+    return;
+  }
+  function mark() {
+    var current = document.documentElement.dataset.theme || "";
+    group.querySelectorAll("button").forEach(function (button) {
+      button.setAttribute("aria-pressed", String(button.dataset.themeChoice === current));
+    });
+  }
+  group.hidden = false;
+  mark();
+  group.addEventListener("click", function (event) {
+    var button = event.target.closest("button");
+    if (!button) {
+      return;
+    }
+    var choice = button.dataset.themeChoice;
+    if (choice) {
+      document.documentElement.dataset.theme = choice;
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    try {
+      if (choice) {
+        localStorage.setItem("theme", choice);
+      } else {
+        localStorage.removeItem("theme");
+      }
+    } catch (error) { /* storage blocked: the choice holds for this page */ }
+    mark();
+  });
+});
+
+// The number of groups waiting for a decision, in both menus.
+document.addEventListener("htmx:afterSwap", function (event) {
+  if (event.target.id !== "open-count") {
+    return;
+  }
+  var answer = event.target.querySelector("[data-count]");
+  document.querySelectorAll("[data-open-count]").forEach(function (badge) {
+    badge.textContent = answer ? answer.dataset.count : "";
+    badge.title = (answer && answer.dataset.label) || "";
+  });
+});
+
+// Events: where the pane is next to the list, a group opens there. On smaller screens, with a
+// modifier key or without scripts, the link opens the event's own page.
+document.addEventListener("click", function (event) {
+  var link = event.target.closest && event.target.closest("a[data-pane]");
+  var pane = document.getElementById("pane");
+  if (!link || !pane || !window.htmx || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+      window.getComputedStyle(pane).display === "none") {
+    return;
+  }
+  event.preventDefault();
+  window.htmx.ajax("GET", link.dataset.pane, { target: pane, swap: "innerHTML show:none" });
+  document.querySelectorAll("a[data-pane]").forEach(function (other) {
+    var chosen = other === link;
+    other.closest(".grp").classList.toggle("selected", chosen);
+    if (chosen) {
+      other.setAttribute("aria-current", "true");
+    } else {
+      other.removeAttribute("aria-current");
+    }
+  });
+});
+document.addEventListener("htmx:afterSwap", function (event) {
+  if (event.target.id === "pane") {
+    event.target.scrollTop = 0;
+  }
+});
+// If the group cannot be loaded into the pane, open its page: that one says why.
+document.addEventListener("htmx:responseError", openPage);
+document.addEventListener("htmx:sendError", openPage);
+function openPage(event) {
+  if (event.detail.target && event.detail.target.id === "pane") {
+    var link = document.querySelector('a[data-pane][aria-current="true"]');
+    if (link) {
+      window.location.href = link.href;
+    }
+  }
+}
+
+// Charts: one stop for the Tab key, the arrow keys go from bar to bar.
+document.addEventListener("keydown", function (event) {
+  var bar = event.target.closest && event.target.closest("svg.chart .col");
+  if (!bar || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) {
+    return;
+  }
+  var next = event.key === "ArrowRight" ? bar.nextElementSibling : bar.previousElementSibling;
+  if (next && next.classList.contains("col")) {
+    event.preventDefault();
+    bar.setAttribute("tabindex", "-1");
+    next.setAttribute("tabindex", "0");
+    next.focus();
+  }
+});
+
 // Changing a host's mode asks for confirmation, then submits the form.
 document.addEventListener("change", function (event) {
   var select = event.target;
@@ -33,7 +134,7 @@ document.addEventListener("submit", function (event) {
 // Editing an unchecked condition checks its field automatically.
 document.addEventListener("input", function (event) {
   var target = event.target;
-  var form = target.closest && target.closest("#exception-form");
+  var form = target.closest && target.closest("#exception-form, form.quick");
   if (!form) {
     return;
   }

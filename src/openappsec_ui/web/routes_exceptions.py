@@ -31,6 +31,7 @@ from ..exception_builder import (
 )
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render
+from .display import readable
 from .routes_hosts import CONFLICT, mark_written, write_error
 
 router = APIRouter()
@@ -78,10 +79,34 @@ def describe(exc: PolicyException) -> dict[str, str]:
     return {"name": exc.name, "action": exc.action, "label": label, "effect": effect, "scope": scope}
 
 
+def _quoted(values: list[str]) -> list[dict[str, str]]:
+    return [{"text": readable(v), "pattern": v} for v in values]
+
+
+def sentence(exc: PolicyException) -> dict:
+    """An exception in words, for the list: what it does, to what, where, and what that means.
+    Conditions on an unknown key are listed under `other` with their name."""
+    cond = exc.conditions
+    skips_parameter = exc.action == "skip" and any(key in PARAM_KEYS for key in cond)
+    verb = {"skip": "Skip" if skips_parameter else "Skip inspection", "accept": "Allow",
+            "suppressLog": "Stop logging", "drop": "Block"}.get(exc.action, exc.action)
+    known = {key for key, _label, _getter in FIELDS}
+    return {
+        "verb": verb, "skips_parameter": skips_parameter,
+        "params": _quoted(cond.get("paramName", [])), "param_values": _quoted(cond.get("paramValue", [])),
+        "paths": _quoted(cond.get("url", [])), "sites": _quoted(cond.get("hostName", [])),
+        "sources": _quoted(cond.get("sourceIp", [])),
+        "other": {key: values for key, values in cond.items() if key not in known},
+        "effect": describe(exc)["effect"],
+        "every_site": DEFAULT_HOST in exc.hosts and "hostName" not in cond,
+    }
+
+
 def covering_details(event: Event, exceptions: list[PolicyException],
                      budget: MatchBudget | None = None) -> list[dict[str, str]]:
     by_name = {e.name: e for e in exceptions}
     return [describe(by_name[name]) for name in covering(event, exceptions, budget)]
+
 EDIT_CONFLICT = ("The policy was changed in the meantime. This is the exception as it is now; "
                  "make your changes again.")
 EVENTS = "/events"
@@ -105,7 +130,7 @@ def back_param(back: str) -> str:
     return quote(back, safe="")
 
 
-def _event(request: Request, event_id: int) -> Event:
+def stored_event(request: Request, event_id: int) -> Event:
     event = request.app.state.store.get_event(event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -221,9 +246,36 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
     }, status_code=status_code)
 
 
+QUICK_FIELDS = (("hostName", "Site"), ("url", "Path"), ("paramName", "Parameter"), ("sourceIp", "Source"))
+AUTO = "auto"  # the short form sends no effect: it follows from the checked fields
+
+
+def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
+    """What the event pane shows: the event, the exceptions that cover it and a short form for a
+    new one. Everything the short form leaves out is on the full form (More options)."""
+    policy_error = ""
+    try:
+        snapshot = policy_file(request).read()
+        sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
+        budget = MatchBudget()
+        existing, incomplete = covering_details(event, snapshot.exceptions, budget), budget.incomplete
+    except Exception as exc:  # noqa: BLE001 - show the event and the reason
+        sha256, hosts, existing, incomplete, policy_error = "", [], [], False, str(exc)
+    rows = [{"key": key, "label": label, "text": default_condition_text(event, key), "checked": key in PRESELECTED}
+            for key, label in QUICK_FIELDS if default_condition_text(event, key)]
+    params = [("event", str(event.id)), *([("n", str(n))] if n else []), ("back", back)]
+    return {
+        "event": event, "n": n, "back": back, "sha256": sha256, "existing": existing, "rows": rows,
+        "incomplete": incomplete, "policy_error": policy_error, "patterns": len(_suggestions(request, event)),
+        "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
+        "full_url": "/exceptions/new?" + urlencode(params),
+        "page_url": f"/events/{event.id}?" + urlencode(params[1:]),
+    }
+
+
 @router.get("/exceptions/new")
 def new_exception(request: Request, event: int, back: str = "", n: int = 0) -> Response:
-    return _form(request, _event(request, event), back=back, n=n)
+    return _form(request, stored_event(request, event), back=back, n=n)
 
 
 @router.post("/exceptions/preview")
@@ -232,7 +284,7 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
             texts: dict[str, str | None] = Depends(_cond_texts),
             csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    ev = _event(request, event)
+    ev = stored_event(request, event)
     try:
         exc = _build(request, ev, fields, action, comment, texts=texts)
         diff = policy_file(request).preview_exception(exc.hosts[0], exc)
@@ -259,7 +311,9 @@ def create(request: Request, event: int = Form(...), fields: list[str] = Form(de
            texts: dict[str, str | None] = Depends(_cond_texts),
            csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    ev = _event(request, event)
+    ev = stored_event(request, event)
+    if action == AUTO:
+        action = default_action(ev, fields)
     kept = {"fields": fields, "action": action, "comment": comment, "back": back, "n": n,
             "auto_action": auto == "1", "texts": texts}
     if not fields:
@@ -291,7 +345,7 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
     hosts = [r.host for r in snapshot.rules]
     items = [e for e in snapshot.exceptions if not host or host in e.hosts]
     return render(request, "exceptions.html", {
-        "exceptions": items, "sha256": snapshot.sha256, "host": host if host in hosts else "", "hosts": hosts,
+        "exceptions": [(e, sentence(e)) for e in items], "sha256": snapshot.sha256, "host": host if host in hosts else "", "hosts": hosts,
         "labels": ACTION_LABELS, "message": message, "updated": updated,
         "broad": {e.name for e in items if allows_whole_request(e)},
     }, status_code=status_code)

@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Tuning requests{% endblock %}
 {% block content %}
+<a class="back" href="/tuning?host={{ host|urlencode }}">{{ icon('back') }}Learning for {{ 'the default rule' if host == 'Any' else host }}</a>
 <h1>Requests behind a suggestion</h1>
-<p><a href="/tuning?host={{ host|urlencode }}">Back to tuning for {{ 'the default rule' if host == 'Any' else host }}</a></p>
 
 {% if error %}
 <div class="note error" role="alert">{{ error }}</div>
 {% elif rows %}
-<div class="scroll">
+<div class="list scroll">
 <table>
   <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
   <tbody>

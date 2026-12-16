@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 ELLIPSIS = "…"
 
 
@@ -30,3 +32,38 @@ def short_path(path: str, limit: int = 60) -> str:
 def attack_types(text: str) -> list[str]:
     """The attack types of an event; the agent joins several with commas."""
     return [part.strip() for part in text.split(",") if part.strip()]
+
+
+# the agent's learning levels, lowest first
+LEVELS = ("kindergarten", "primary school", "high school", "graduate", "phd")
+
+
+def learning(stats: dict | None) -> dict | None:
+    """Learning level and recommendation from the tuning service's statistics. level is 0 for a
+    name this list does not know; the name is shown then without the steps."""
+    if not stats:
+        return None
+    name = str(stats.get("readinessDisplayName") or stats.get("readiness") or "")
+    key = name.lower().strip()
+    return {
+        "level": LEVELS.index(key) + 1 if key in LEVELS else 0,
+        "name": name,
+        "tip": str(stats.get("readinessToolTip") or ""),
+        "advice": str(stats.get("recommendationDisplayName") or stats.get("recommendation") or ""),
+        "advice_tip": str(stats.get("recommendationToolTip") or ""),
+    }
+
+
+_META = re.compile(r"[\\.^$|?*+()\[\]{}]")
+
+
+def readable(pattern: str) -> str:
+    """A condition as a person would write it: an anchored pattern that stands for one text only
+    is shown as that text, anything else stays as it is."""
+    text = pattern
+    if text.startswith("^") and text.endswith("$") and not text.endswith("\\$"):
+        text = text[1:-1]
+    plain = re.sub(r"\\([^A-Za-z0-9])", "", text)  # without the escaped characters
+    if not plain and not text or _META.search(plain):
+        return pattern
+    return re.sub(r"\\([^A-Za-z0-9])", r"\1", text)

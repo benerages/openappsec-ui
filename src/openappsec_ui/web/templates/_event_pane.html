@@ -1,0 +1,4 @@
+<h2>{{ pane.event.incident_type or 'Attack type unknown' }}</h2>
+<p class="muted">{% if pane.n > 1 %}{{ pane.n }} requests, the last one{% else %}One request{% endif %} on {{ pane.event.http_host or pane.event.host or 'an unknown site' }}{% if pane.event.event_time %} at {{ pane.event.event_time|agenttime }}{% endif %}. <a href="{{ pane.page_url }}">All details</a></p>
+{% include "_event_facts.html" %}
+{% include "_quick_exception.html" %}

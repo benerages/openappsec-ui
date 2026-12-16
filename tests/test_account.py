@@ -55,10 +55,10 @@ def test_change_password(client):
 
 def test_change_password_ends_other_sessions(make_client):
     a, b = make_client(), make_client()
-    assert b.get("/hosts", follow_redirects=False).status_code == 200
+    assert b.get("/sites", follow_redirects=False).status_code == 200
     assert post(a, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD).status_code == 303
-    assert a.get("/hosts", follow_redirects=False).status_code == 200
-    r = b.get("/hosts", follow_redirects=False)
+    assert a.get("/sites", follow_redirects=False).status_code == 200
+    r = b.get("/sites", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("/login")
 
 
@@ -138,8 +138,8 @@ def test_rename_ends_other_sessions_even_after_renaming_back(make_client):
     a, b = make_client(), make_client()
     assert post(a, "/account/name", name="carol").status_code == 303
     assert post(a, "/account/name", name=TEST_USER, as_user="carol").status_code == 303
-    assert a.get("/hosts", follow_redirects=False).status_code == 200
-    assert b.get("/hosts", follow_redirects=False).status_code == 303
+    assert a.get("/sites", follow_redirects=False).status_code == 200
+    assert b.get("/sites", follow_redirects=False).status_code == 303
 
 
 def test_long_password_refused_through_route(client):

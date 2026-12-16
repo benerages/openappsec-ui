@@ -53,7 +53,7 @@ def test_hosts_lists_rules_with_labels(client, policy):
         assert f">{label}</option>" in app_row
     assert "Kindergarten" in app_row and "Keep learning" in app_row
     assert "No data yet" in row(html, "shop.example.com")
-    assert "Default (all other hosts)" in row(html, "Any")
+    assert "All other sites" in row(html, "Any")
     assert f'name="sha256" value="{sha(policy)}"' in html
 
 
@@ -64,14 +64,15 @@ def test_hosts_counts_events(client, policy):
     store.insert_event("2", "h2", event("app.example.com", "Detect"))
     store.insert_event("3", "h3", event("app.example.com", "Prevent", minutes_ago=60 * 25))
     html = client.get("/hosts").text
-    assert "2 (1 blocked)" in row(html, "app.example.com")
-    assert ">0<" in row(html, "shop.example.com")
+    assert "2 in 24 h (1 blocked)" in row(html, "app.example.com")
+    assert "<strong>1 open</strong>" in row(html, "app.example.com")  # one group: same path, type and parameter
+    assert "0 in 24 h" in row(html, "shop.example.com") and "none open" in row(html, "shop.example.com")
 
 
 def test_switch_mode_writes_policy(client, policy):
     with_tuning(client, stats_handler)
     r = csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent-learn", "sha256": sha(policy)})
-    assert r.status_code == 303 and r.headers["location"] == "/hosts"
+    assert r.status_code == 303 and r.headers["location"] == "/sites"
     text = policy.read_text()
     assert '- host: "shop.example.com"\n      mode: prevent-learn' in text
     assert '- host: "app.example.com"\n      mode: detect-learn' in text
@@ -141,7 +142,7 @@ def test_status_waiting_then_loaded(client):
     assert 'hx-trigger="every 3s"' in r.text
     _set(client, policy_loaded_at=to_agent_ts(now))
     r = client.get("/_status")
-    assert "Policy loaded" in r.text and "✓" in r.text
+    assert "Policy loaded" in r.text and 'class="dot ok"' in r.text
     assert "hx-trigger" not in r.text
 
 

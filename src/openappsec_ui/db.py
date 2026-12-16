@@ -142,9 +142,8 @@ def _where(f: EventFilter) -> tuple[str, list]:
 class DashboardEvents:
     """Event aggregates for the dashboard. A site is the request's host name, else the rule."""
     totals: dict[str, int]
-    by_hour: dict[tuple[str, str], int]  # (UTC hour "YYYY-MM-DDTHH", "Critical" | "High" | "Other")
+    by_hour: dict[tuple[str, str], int]  # (UTC hour "YYYY-MM-DDTHH", "by_exception" | "detected" | "blocked")
     top_ips: list[tuple[str, int]]
-    top_sites: list[tuple[str, int]]
     sites: dict[str, dict[str, int]]
     rules: dict[str, str]  # site -> the rule most of its events matched
 
@@ -336,12 +335,8 @@ class Store:
             result.update({r["id"]: self._row(r) for r in rows})
         return result
 
-    def counts_by_host(self, since: datetime) -> dict[str, tuple[int, int]]:
-        rows = self._q(
-            "SELECT host, count(*), sum(action = 'Prevent') FROM events WHERE event_time >= ? GROUP BY host",
-            (to_agent_ts(since),),
-        )
-        return {r[0]: (r[1], r[2] or 0) for r in rows}
+    def last_event_id(self) -> int:
+        return self._q("SELECT coalesce(max(id), 0) FROM events")[0][0]
 
     def similar_paths(self, host: str, http_host: str, matched_parameter: str,
                       incident_type: str, limit: int = 200) -> list[tuple[str, int]]:
@@ -437,34 +432,29 @@ class Store:
         Accept or Ignore). Detected only: the rest."""
         rows = self._q("""
             SELECT coalesce(nullif(http_host, ''), host) AS site, source_ip, substr(event_time, 1, 13) AS hour,
-                   CASE WHEN severity IN ('Critical', 'High') THEN severity ELSE 'Other' END AS sev,
                    action = 'Prevent' AS blocked, override IN ('Accept', 'Ignore') AS by_exception, host,
                    count(*) AS n
             FROM events WHERE event_time >= ?
-            GROUP BY 1, 2, 3, 4, 5, 6, 7""", (to_agent_ts(since),))
+            GROUP BY 1, 2, 3, 4, 5, 6""", (to_agent_ts(since),))
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}
         ips: dict[str, int] = {}
         sites: dict[str, dict[str, int]] = {}
         rule_counts: dict[str, dict[str, int]] = {}
-        for site, ip, hour, sev, blocked, by_exception, rule, n in rows:
+        for site, ip, hour, blocked, by_exception, rule, n in rows:
             per_rule = rule_counts.setdefault(site, {})
             per_rule[rule] = per_rule.get(rule, 0) + n
             kind = "blocked" if blocked else "by_exception" if by_exception else "detected"
             totals["events"] += n
             totals[kind] += n
-            by_hour[(hour, sev)] = by_hour.get((hour, sev), 0) + n
+            by_hour[(hour, kind)] = by_hour.get((hour, kind), 0) + n
             ips[ip] = ips.get(ip, 0) + n
-            row = sites.setdefault(site, {"events": 0, "blocked": 0, "detected": 0, "critical": 0, "high": 0,
-                                          "by_exception": 0})
+            row = sites.setdefault(site, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
             row["events"] += n
             row[kind] += n
-            if sev != "Other":
-                row[sev.lower()] += n
         totals["sites"], totals["ips"] = len(sites), len(ips)
         rules = {site: _top(counts, 1)[0][0] for site, counts in rule_counts.items()}
-        return DashboardEvents(totals, by_hour, _top(ips),
-                               _top({site: row["events"] for site, row in sites.items()}), sites, rules)
+        return DashboardEvents(totals, by_hour, _top(ips), sites, rules)
 
     # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
     def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:

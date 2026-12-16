@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Move {{ item.filename }} to the form{% endblock %}
 {% block content %}
-<p><a href="/nginx">Back to the hosts</a></p>
+<a class="back" href="/sites">{{ icon('back') }}Sites</a>
 <h1>Move <code>{{ item.filename }}</code> to the form</h1>
 {% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
 {% for e in errors %}<div class="note error" role="alert">{{ e }}</div>{% endfor %}
@@ -29,13 +29,13 @@
   one is first. Give one site <code>default_server</code> in its <code>listen</code> lines to settle that.</div>
 {% endif %}
 {% if item.writable %}
-<form method="post" action="/nginx/files/move" class="row">
+<form method="post" action="/nginx/files/move" class="actions">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="name" value="{{ item.filename }}">
   <input type="hidden" name="version" value="{{ item.version }}">
   <button type="submit">Move to the form and reload nginx</button>
   <button type="submit" class="quiet" name="test" value="1">Test only</button>
-  <a href="/nginx">Cancel</a>
+  <a href="/sites">Cancel</a>
 </form>
 <p class="muted">nginx tests the change in a copy of its configuration before any file is written. The old file is removed
   once the new one is in place, and comes back if nginx does not load it.</p>

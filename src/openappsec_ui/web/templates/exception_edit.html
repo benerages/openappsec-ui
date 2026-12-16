@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Edit exception{% endblock %}
 {% block content %}
-<p><a href="/exceptions">Back to exceptions</a></p>
+<a class="back" href="/exceptions">{{ icon('back') }}Exceptions</a>
 <h1>Edit exception <code>{{ exc.name }}</code></h1>
 <p class="muted">Attached to
 {% for h in exc.hosts %}{{ 'the default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no rule{% endfor %}.
@@ -42,9 +42,9 @@ Name and attachment stay as they are.</p>
 
   <label>Comment <input name="comment" value="{{ comment }}" size="50"></label>
 
-  <div class="row actions">
-    <button type="button" class="quiet" hx-post="/exceptions/edit/preview" hx-include="#exception-form" hx-target="#preview">Preview change</button>
+  <div class="actions">
     <button type="submit">Save changes</button>
+    <button type="button" class="quiet" hx-post="/exceptions/edit/preview" hx-include="#exception-form" hx-target="#preview">Preview change</button>
   </div>
 </form>
 

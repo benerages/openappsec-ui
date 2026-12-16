@@ -1,12 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Tuning{% endblock %}
+{% from "_macros.html" import learn %}
+{% block title %}Learning{% endblock %}
 {% block content %}
-<h1>Tuning</h1>
+<div class="head"><h1>Sites</h1></div>
+{% with tab = 'learning' %}{% include "_sites_tabs.html" %}{% endwith %}
 
 {% if overview_error %}<div class="note warn">Not every host could be checked. {{ overview_error }}</div>{% endif %}
 {% if checked %}
 {% if pending %}
-<p class="muted">Hosts with open suggestions:</p>
+<p class="muted">Rules with open suggestions:</p>
 <ul class="overview">
   {% for h in pending %}<li><a href="/tuning?host={{ h|urlencode }}"{% if h == host %} aria-current="page"{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}<span class="count">{{ counts[h] }}</span></a></li>{% endfor %}
 </ul>
@@ -16,7 +18,7 @@
 {% endif %}
 
 <form class="row" method="get" action="/tuning">
-  <label>Host
+  <label>Rule
     <select name="host">
       {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}{% if counts.get(h) %} ({{ counts[h] }} open){% endif %}</option>{% endfor %}
     </select>
@@ -32,34 +34,33 @@
 {% if not error %}
 <h2>Learning status</h2>
 {% if stats %}
-<table>
-  <tbody>
-    <tr><th scope="row">Status</th><td>{{ stats.status or '–' }}</td></tr>
-    <tr><th scope="row">Learning level</th><td><span class="learn" title="{{ stats.readinessToolTip or '' }}">{{ stats.readinessDisplayName or stats.readiness or '–' }}</span></td></tr>
-    <tr><th scope="row">Recommendation</th><td title="{{ stats.recommendationToolTip or '' }}">{{ stats.recommendationDisplayName or stats.recommendation or '–' }}</td></tr>
-    <tr><th scope="row">Requests analysed</th><td class="mono">{{ stats.totalRequests if stats.totalRequests is not none else '–' }}</td></tr>
-    {% if stats.elapsedTime %}<tr><th scope="row">Learning for</th><td>{{ stats.elapsedTime }}</td></tr>{% endif %}
-  </tbody>
-</table>
+<dl class="fields">
+  <dt>Learning level</dt><dd>{{ learn(level) }}{% if level and level.tip %}<div class="muted small-text">{{ level.tip }}</div>{% endif %}</dd>
+  <dt>Recommendation</dt><dd>{{ level.advice or '–' }}{% if level.advice_tip %}<div class="muted small-text">{{ level.advice_tip }}</div>{% endif %}</dd>
+  <dt>Requests analysed</dt><dd>{{ stats.totalRequests if stats.totalRequests is not none else '–' }}</dd>
+  {% if stats.elapsedTime %}<dt>Learning for</dt><dd>{{ stats.elapsedTime }}</dd>{% endif %}
+  <dt>Status</dt><dd>{{ stats.status or '–' }}</dd>
+</dl>
 {% else %}
-<p class="muted">No learning data yet for this host.</p>
+<p class="muted">No learning data yet for this rule.</p>
 {% endif %}
 {% endif %}
 
 {% if suggestions_known %}
 <h2>Open suggestions</h2>
 {% if suggestions %}
-<table>
+<div class="list scroll">
+<table class="tb">
   <thead><tr><th>Suggestion</th><th>Type</th><th>Severity</th><th>Seen</th><th>Attack types</th><th>Decision</th></tr></thead>
   <tbody>
   {% for s in suggestions %}
   <tr>
-    <td><code>{{ s.eventTitle }}</code><br><a href="/tuning/logs?host={{ host|urlencode }}&amp;id={{ s.id|urlencode }}">Requests</a></td>
-    <td>{{ s.eventType }}</td>
-    <td>{{ s.severity }}</td>
-    <td>{% for m in s.metrics or [] %}{{ m.count }} {{ m.metric }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
-    <td>{{ (s.attackTypes or [])|join(', ') }}</td>
-    <td>
+    <td class="wide"><code>{{ s.eventTitle }}</code><br><a href="/tuning/logs?host={{ host|urlencode }}&amp;id={{ s.id|urlencode }}">Requests</a></td>
+    <td data-l="Type">{{ s.eventType }}</td>
+    <td data-l="Severity">{{ s.severity }}</td>
+    <td data-l="Seen">{% for m in s.metrics or [] %}{{ m.count }} {{ m.metric }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+    <td data-l="Attack types">{{ (s.attackTypes or [])|join(', ') }}</td>
+    <td class="wide">
       <form class="row" method="post" action="/tuning/decide">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ host }}">
@@ -73,6 +74,7 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}
 <p class="muted">No suggestions yet. The tuning service evaluates traffic once a day.</p>
 {% endif %}
@@ -81,19 +83,21 @@
 {% if not error %}
 <h2>Decisions made</h2>
 {% if reviewed %}
-<table>
+<div class="list scroll">
+<table class="tb">
   <thead><tr><th>Suggestion</th><th>Type</th><th>Severity</th><th>Decision</th></tr></thead>
   <tbody>
   {% for s in reviewed %}
   <tr>
-    <td><code>{{ s.eventTitle }}</code></td>
-    <td>{{ s.eventType }}</td>
-    <td>{{ s.severity }}</td>
-    <td>{{ labels.get(s.decision, s.decision) }}</td>
+    <td class="wide"><code>{{ s.eventTitle }}</code></td>
+    <td data-l="Type">{{ s.eventType }}</td>
+    <td data-l="Severity">{{ s.severity }}</td>
+    <td data-l="Decision">{{ labels.get(s.decision, s.decision) }}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}
 <p class="muted">No decisions yet.</p>
 {% endif %}

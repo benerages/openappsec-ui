@@ -4,7 +4,7 @@
 <h1>Account</h1>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
-{% if done %}<div class="note" role="status">{{ done }}</div>{% endif %}
+{% if done %}<div class="note ok" role="status">{{ done }}</div>{% endif %}
 {% if unsynced %}<div class="note warn" role="status">The change is in effect, but the storage did not confirm it is on disk, so it may not survive a crash of the host. Check the users after such a crash.</div>{% endif %}
 
 <p>Signed in as <strong>{{ user }}</strong>.</p>
@@ -16,48 +16,45 @@
 at least one of them neither a letter nor a digit.</p>
 
 <h2>Change your password</h2>
-<form class="row" method="post" action="/account/password">
+<p class="muted">Your other sessions end; this one stays signed in.</p>
+<form class="panel form-stack" method="post" action="/account/password">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="as_user" value="{{ user }}">
   <input type="text" name="username" value="{{ user }}" autocomplete="username" hidden>
   <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
   <label>New password <input type="password" name="new" autocomplete="new-password" minlength="12" required></label>
   <label>Repeat new password <input type="password" name="confirm" autocomplete="new-password" minlength="12" required></label>
-  <button type="submit">Change password</button>
+  <div><button type="submit">Change password</button></div>
 </form>
-<p class="muted">Your other sessions end; this one stays signed in.</p>
 
 <h2>Change your user name</h2>
-<form class="row" method="post" action="/account/name">
+<form class="panel form-stack" method="post" action="/account/name">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="as_user" value="{{ user }}">
   <label>New user name <input name="name" value="{{ user }}" autocomplete="off" pattern="[A-Za-z0-9._\-]{1,32}" maxlength="32" required></label>
   <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
-  <button type="submit">Change user name</button>
+  <div><button type="submit">Change user name</button></div>
 </form>
 
 <h2>Users</h2>
-<table>
-  <thead><tr><th>User name</th></tr></thead>
-  <tbody>
-  {% for name in names %}<tr><td>{{ name }}{% if name == user %} <span class="muted">(you)</span>{% endif %}</td></tr>{% endfor %}
-  </tbody>
-</table>
+<div class="list">
+  {% for name in names %}<div class="entry"><span>{{ name }}{% if name == user %} <span class="muted">(you)</span>{% endif %}</span></div>{% endfor %}
+</div>
 
 <h2>Add a user</h2>
-<form class="row" method="post" action="/account/users/add">
+<form class="panel form-stack" method="post" action="/account/users/add">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="as_user" value="{{ user }}">
   <label>User name <input name="name" autocomplete="off" pattern="[A-Za-z0-9._\-]{1,32}" maxlength="32" required></label>
   <label>Password <input type="password" name="new" autocomplete="new-password" minlength="12" required></label>
   <label>Repeat password <input type="password" name="confirm" autocomplete="new-password" minlength="12" required></label>
   <label>Your current password <input type="password" name="current" autocomplete="current-password" required></label>
-  <button type="submit">Add user</button>
+  <div><button type="submit">Add user</button></div>
 </form>
 
 {% if names|length > 1 %}
 <h2>Remove a user</h2>
-<form class="row" method="post" action="/account/users/remove">
+<form class="panel form-stack" method="post" action="/account/users/remove">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="as_user" value="{{ user }}">
   <input type="hidden" name="version" value="{{ version }}">
@@ -67,7 +64,7 @@ at least one of them neither a letter nor a digit.</p>
     </select>
   </label>
   <label>Your current password <input type="password" name="current" autocomplete="current-password" required></label>
-  <button type="submit" class="danger">Remove user</button>
+  <div><button type="submit" class="danger">Remove user</button></div>
 </form>
 {% endif %}
 {% endif %}

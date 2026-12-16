@@ -1,4 +1,4 @@
-"""Tuning page: suggestions from the local tuning service and decisions on them."""
+"""Sites, tab Learning: suggestions from the local tuning service and decisions on them."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse, Response
 from ..csrf import verify_csrf
 from ..tuning import DECISIONS, TuningUnavailable
 from .common import in_thread, policy_hosts, render_async
+from .display import learning
 
 router = APIRouter()
 
@@ -120,6 +121,7 @@ async def _page(request: Request, host: str, message: str = "", status_code: int
         "suggestions_known": open_items is not None,
         "reviewed": reviewed,
         "labels": DECISION_LABELS,
+        "level": learning(stats),
         "decisions": DECISIONS,
     }, status_code=status_code)
 

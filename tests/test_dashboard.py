@@ -35,7 +35,7 @@ def text(html):
 
 def test_root_is_the_dashboard(client, policy):
     html = client.get("/").text
-    assert "<h1>Dashboard</h1>" in html
+    assert "<h1>Overview</h1>" in html
     assert 'href="/dashboard" aria-current="page"' in html
     assert client.get("/dashboard").status_code == 200
 
@@ -55,11 +55,11 @@ def test_numbers(make_client, policy, tmp_path):
     client.app.state.store.add_traffic({(hour(), "app.example.com", "192.0.2.7"): (1200, 3, 1),
                                         (hour(), "www.example.org", "192.0.2.9"): (300, 0, 0)}, {})
     t = text(client.get("/dashboard").text)
-    assert "1.5K requests" in t and "2 source addresses" in t
-    assert "3 attacks" in t and "2 sites attacked" in t and "2 attacking addresses" in t
+    assert "3 of 1.5K requests were flagged in the last 24 hours, on 2 sites and from 2 addresses." in t
+    assert "1.5K from 2 addresses" in t
     assert "1 blocked" in t and "1 detected only" in t and "1 let through by exception" in t
     t7 = text(client.get("/dashboard?range=7d").text)
-    assert "4 attacks" in t7
+    assert "4 of 1.5K requests were flagged in the last 7 days" in t7
 
 
 def test_sites_table_and_links(make_client, policy, tmp_path):
@@ -145,7 +145,7 @@ def test_attack_link_and_site_links_cover_the_dashboard_period(client, policy):
     add(client, event())
     html = html_unescape(client.get("/dashboard?range=30d").text)
     since = (datetime.now(UTC) - timedelta(days=30)).date()
-    m = re.search(r'<a href="(/events\?view=list[^"]*)"><span class="v">', html)
+    m = re.search(r'<a href="(/events\?view=list[^"]*)">1 request</a>', html)
     assert m and "from=" in m.group(1)
     assert "whole days" in html
 
@@ -179,7 +179,7 @@ def test_unreadable_traffic_does_not_break_the_dashboard(make_client, tmp_path, 
     r = client.get("/dashboard")
     assert r.status_code == 200
     t = text(r.text)
-    assert "cannot read the traffic counts: database disk image is malformed" in t and "1 attack" in t
+    assert "cannot read the traffic counts: database disk image is malformed" in t and "1 request was flagged" in t
     # unavailable, not zero: no request numbers, chart or columns
     assert "0 requests" not in t and "Requests over time" not in r.text and ">Requests</th>" not in r.text
 
@@ -194,4 +194,31 @@ def test_empty_sites_do_not_claim_zero_requests_when_counts_are_missing(make_cli
 
     monkeypatch.setattr(client.app.state.store, "traffic_summary", broken)
     t = text(client.get("/dashboard").text)
-    assert "No requests or attacks" not in t and "No attacks in this period" in t
+    assert "No requests or flagged" not in t and "No flagged requests in this period" in t
+
+
+def test_hero_counts_what_waits_for_a_decision(client, policy):
+    add(client, event(), event(ip="192.0.2.8"), event(override="Accept", site="b.example.com", rule="Any"))
+    html = client.get("/dashboard").text
+    assert "3 flagged requests need your decision" in text(html)  # no exception in the policy covers any
+    assert "Nothing was blocked" in text(html)
+    links = [html_unescape(u) for u in re.findall(r'<a class="path" href="(/events/[^"]+)"', html)]
+    assert len(links) == 2 and all(client.get(u).status_code == 200 for u in links)
+
+
+def test_hero_without_events_and_without_policy(client, policy):
+    assert "No request was flagged" in text(client.get("/dashboard").text)
+    add(client, event())
+    policy.write_text("policies: [unclosed\n")
+    t = text(client.get("/dashboard").text)
+    assert "1 flagged request was not let through by an exception" in t and "Not known while the policy" in t
+
+
+def test_hero_says_when_everything_is_covered(client, policy):
+    add(client, event())
+    rule = '    - host: "app.example.com"\n'
+    policy.write_text(policy.read_text().replace(rule, rule + "      exceptions: [all]\n", 1)
+                      + "\nexceptions:\n  - name: all\n    action: accept\n    hostName:\n      - ^app\\.example\\.com$\n")
+    t = text(client.get("/dashboard").text)
+    assert "Nothing waits for your decision" in t
+    assert "Exceptions in the policy now cover 1 of those not let through." in t

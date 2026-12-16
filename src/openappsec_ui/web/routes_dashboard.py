@@ -1,4 +1,4 @@
-"""Dashboard (start page): traffic from nginx access logs, attacks and agent actions from events."""
+"""Overview (start page): what waits for a decision, what the agent did, traffic from nginx access logs."""
 
 from __future__ import annotations
 
@@ -16,6 +16,9 @@ from fastapi.responses import Response
 
 from ..policy import DEFAULT_HOST, MODES
 from .common import in_thread, policy_file, render_async
+from .display import learning
+from .open_events import open_summary
+from .routes_sites import stats_by_rule
 
 log = logging.getLogger(__name__)
 
@@ -28,12 +31,16 @@ RANGES = {
     "30d": ("30 days", timedelta(days=30), "day"),
 }
 DEFAULT_RANGE = "24h"
-SEVERITY_SERIES = ("Critical", "High", "Other")
+# what happened to a flagged request; the order in which the bars are stacked
+VERDICTS = (("by_exception", "let through by exception", "exception"), ("detected", "detected only", "detected"),
+            ("blocked", "blocked", "blocked"))
+WAITING_SHOWN = 5
+STATS_SECONDS = 2.0  # the start page does not wait longer for the tuning service
 
 # chart geometry (SVG user units)
-WIDTH, HEIGHT = 640, 180
-LEFT, RIGHT, TOP, BOTTOM = 40, 8, 10, 22
-BAR_MAX, GAP, RADIUS = 24, 2, 4
+WIDTH, HEIGHT = 400, 150
+LEFT, RIGHT, TOP, BOTTOM = 36, 4, 10, 22
+BAR_MAX, GAP, RADIUS = 24, 2, 3
 
 
 @dataclass
@@ -132,7 +139,7 @@ def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str
         if t is None:
             continue
         chart.ticks.append({"y": round(TOP + plot_h - plot_h * t / top, 1), "label": compact(t)})
-    step = max(1, math.ceil(n / 6))
+    step = max(1, math.ceil(n / 4))
     for i in range(0, n, step):
         chart.xlabels.append({"x": round(LEFT + band * (i + 0.5), 1), "label": labels[i]})
     for i, row in enumerate(values):
@@ -157,15 +164,6 @@ def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str
         chart.bars.append({"x": round(LEFT + band * i, 1), "w": round(band, 1), "segments": segments,
                            "title": title})
     return chart
-
-
-def _mode(site: str, rule: str | None, modes: dict[str, str], default_mode: str) -> str:
-    """The mode of the rule the site's events matched; without events, of a rule named like the
-    site, else of the default rule."""
-    rule = rule or (site if site in modes else DEFAULT_HOST)
-    if rule == DEFAULT_HOST:
-        return f"{default_mode} (default rule)" if default_mode else "–"
-    return modes.get(rule, "–")
 
 
 def plural(n: int, one: str, many: str) -> str:
@@ -194,18 +192,19 @@ async def dashboard(request: Request) -> Response:
     if traffic_on:
         try:
             (requests, addresses), by_hour, by_site = await in_thread(store.traffic_summary, bs.since)
-        except sqlite3.Error as exc:  # the attacks do not depend on the traffic counts
+        except sqlite3.Error as exc:  # the events do not depend on the traffic counts
             log.warning("cannot read the traffic counts: %s", exc)
             requests, addresses, by_hour, by_site = 0, 0, {}, {}
             traffic_status = f"cannot read the traffic counts: {exc}"
             traffic_read = False
 
     n = len(bs.starts)
-    attack_values = [[0, 0, 0] for _ in range(n)]
-    for (hour, sev), count in ev.by_hour.items():
+    kinds = [key for key, _label, _css in VERDICTS]
+    flagged_values = [[0, 0, 0] for _ in range(n)]
+    for (hour, kind), count in ev.by_hour.items():
         i = bs.of_hour.get(hour)
         if i is not None:
-            attack_values[i][SEVERITY_SERIES.index(sev)] += count
+            flagged_values[i][kinds.index(kind)] += count
     request_values = [[0] for _ in range(n)]
     for hour, count in by_hour.items():
         i = bs.of_hour.get(hour)
@@ -218,14 +217,13 @@ async def dashboard(request: Request) -> Response:
         ips = [ip for ip, _n in ev.top_ips]
         bans = dict(zip(ips, await asyncio.gather(*(crowdsec.is_banned(ip) for ip in ips)), strict=True))
 
-    modes, default_mode, policy_error = {}, "", ""
+    modes: dict[str, str] = {}  # rule -> mode as in the policy
+    policy_error = ""
     try:
-        snapshot = await in_thread(policy_file(request).read)
-        for rule in snapshot.rules:
-            modes[rule.host] = MODES.get(rule.mode, rule.mode or "not set")
-        default_mode = modes.get(DEFAULT_HOST, "")
-    except Exception as exc:  # noqa: BLE001 - the dashboard works without the policy
+        modes = {rule.host: rule.mode for rule in (await in_thread(policy_file(request).read)).rules}
+    except Exception as exc:  # noqa: BLE001 - the page works without the policy
         policy_error = str(exc)
+    waiting = await open_summary(request, bs.since)
 
     local_now = now.astimezone(ZoneInfo(settings.tz))
     period = [("from", bs.since.astimezone(ZoneInfo(settings.tz)).date().isoformat()),
@@ -234,25 +232,32 @@ async def dashboard(request: Request) -> Response:
     def events_url(*params: tuple[str, str]) -> str:
         return "/events?" + urlencode([*params, *period])
 
-    names = set(ev.sites) | set(by_site)
     sites = []
-    for name in names:
+    for name in set(ev.sites) | set(by_site):
         counts = ev.sites.get(name, {})
-        req = by_site.get(name, (0, 0, 0))
+        # the rule the site's events matched; without events, one named like the site, else the default rule
+        rule = ev.rules.get(name) or (name if name in modes else DEFAULT_HOST)
+        mode = modes.get(rule, "")
         sites.append({
-            "name": name,
-            "mode": _mode(name, ev.rules.get(name), modes, default_mode),
-            "requests": req[0], "events": counts.get("events", 0), "blocked": counts.get("blocked", 0),
-            "detected": counts.get("detected", 0), "critical": counts.get("critical", 0),
-            "high": counts.get("high", 0), "by_exception": counts.get("by_exception", 0),
-            "url": events_url(("site", name)),
+            "name": name, "rule": rule, "mode": MODES.get(mode, mode or ("not set" if rule in modes else "–")),
+            "default_rule": rule == DEFAULT_HOST and rule in modes,
+            "requests": by_site.get(name, (0, 0, 0))[0], "events": counts.get("events", 0),
+            "blocked": counts.get("blocked", 0), "by_exception": counts.get("by_exception", 0),
+            "open": sum(groups for (site, _rule), groups in waiting.sites.items() if site == name),
+            "url": events_url(("view", "list"), ("site", name)), "open_url": events_url(("open", "1"), ("site", name)),
         })
     sites.sort(key=lambda s: (-s["requests"], -s["events"], s["name"]))
+    stats = await stats_by_rule(request, sorted({s["rule"] for s in sites if s["rule"] in modes}), STATS_SECONDS)
+    for site in sites:
+        answer = stats.get(site["rule"])
+        site["learning"] = None if isinstance(answer, BaseException) else learning(answer)
+
+    def group_url(g) -> str:
+        back = events_url(("open", "1"))
+        return f"/events/{g.latest_id}?" + urlencode({"n": g.count, "back": back})
 
     top_ip_max = max((c for _ip, c in ev.top_ips), default=1)
-    top_site_max = max((c for _s, c in ev.top_sites), default=1)
-    table = [{"label": bs.labels[i], "requests": request_values[i][0], "critical": attack_values[i][0],
-              "high": attack_values[i][1], "other": attack_values[i][2]} for i in range(n)]
+    table = [{"label": bs.labels[i], "requests": request_values[i][0], "flagged": flagged_values[i]} for i in range(n)]
     return await render_async(request, "dashboard.html", {
         "ranges": [(key, label) for key, (label, _l, _u) in RANGES.items()],
         "range_key": range_key,
@@ -266,15 +271,19 @@ async def dashboard(request: Request) -> Response:
         "banned": sum(1 for b in bans.values() if b),
         "banned_of": sum(1 for b in bans.values() if b is not None),
         "bans_unknown": sum(1 for b in bans.values() if b is None),
-        "attacks_url": events_url(("view", "list")),
+        "waiting": waiting,
+        "waiting_shown": waiting.groups[:WAITING_SHOWN],
+        "group_url": group_url,
+        "open_url": events_url(("open", "1")),
+        "flagged_url": events_url(("view", "list")),
+        "range_label": RANGES[range_key][0],
+        "verdicts": VERDICTS,
+        "only_detects": bool(modes) and not any(m.startswith("prevent") for m in modes.values()),
         "top_ips": [{"ip": ip, "count": c, "pct": round(100 * c / top_ip_max, 1), "banned": bans.get(ip),
                      "url": events_url(("view", "list"), ("ip", ip))} for ip, c in ev.top_ips],
-        "top_sites": [{"name": s, "count": c, "pct": round(100 * c / top_site_max, 1),
-                       "url": events_url(("site", s))} for s, c in ev.top_sites],
         "sites": sites,
-        "requests_chart": bar_chart(request_values, ("Requests",), bs.labels, "requests"),
-        "attacks_chart": bar_chart(attack_values, SEVERITY_SERIES, bs.labels, "attacks"),
-        "series": SEVERITY_SERIES,
+        "requests_chart": bar_chart(request_values, ("requests",), bs.labels, "requests"),
+        "flagged_chart": bar_chart(flagged_values, tuple(label for _k, label, _c in VERDICTS), bs.labels, "flagged"),
         "table": table,
         "policy_error": policy_error,
         "compact": compact,
