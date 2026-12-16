@@ -97,6 +97,8 @@ _COVERS_THE_END = re.compile(r"(.*)(?:\\\.\?\((?:\?:)?:(?:\[0-9\]|\\d)\*\)\?|(?<
 # look-ahead, may ask for one spelling after all.
 _NAMES = re.compile(r"\^?(?:[A-Za-z0-9_.*+?{},|)-]|\\[.dw-]"
                     r"|\[\^(?:\\.|[^\]\\])+\]|\[(?!\^)(?:\\[.dw-]|[^\]\\:])+\]|\((?:\?:|(?!\?)))*")
+# a number right after a wildcard, which may stand for the colon
+_ENDS_IN_A_PORT = re.compile(r"(?<!\\)[.\]][*+?]?\(?(?:[0-9]|\\d|\[0-9\])+[*+?]?\)?$")
 _ANY_HOST = frozenset({".*", "^.*$", "^.*", ".*$", ".+", "^.+$", "^.+", ".+$"})
 
 
@@ -141,7 +143,8 @@ def _names_every_spelling(pattern: str) -> bool:
     if pattern in _ANY_HOST:
         return True
     form = _COVERS_THE_END.fullmatch(pattern.removeprefix(ANY_CASE)) if pattern.startswith(ANY_CASE) else None
-    return form is not None and _NAMES.fullmatch(form[1]) is not None and not _has_alternatives(pattern)
+    return (form is not None and _NAMES.fullmatch(form[1]) is not None and not _ENDS_IN_A_PORT.search(form[1])
+            and not _has_alternatives(pattern))
 
 
 def avoidable(exc: PolicyException) -> bool:

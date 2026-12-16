@@ -502,3 +502,57 @@ def test_custom_template_without_advanced_vars_warns_and_refuses(make_client, co
     assert "PROXY_TEMPLATE" in html and "custom_location" in html and "custom_server" in html
     r = csrf_post(c, "/nginx", form(custom_location="proxy_buffering off;"))
     assert r.status_code == 400 and "PROXY_TEMPLATE" in r.text and not (conf / "app.example.com.conf").exists()
+
+
+def test_switches_are_saved_and_shown_again(pclient):
+    data = form(hsts="on", frame="DENY", noindex="1", upstream_host="1", no_request_buffering="1",
+                no_response_buffering="1")
+    assert csrf_post(pclient, "/nginx", data).status_code == 303
+    html = pclient.get("/nginx/edit?host=app.example.com").text
+    for field in ("noindex", "upstream_host", "no_request_buffering", "no_response_buffering"):
+        assert f'name="{field}" value="1" checked' in html, field
+    assert 'value="on" selected' in html and 'value="DENY" selected' in html
+    preview = csrf_post(pclient, "/nginx/preview", data).text
+    assert "Strict-Transport-Security" in preview and "proxy_request_buffering off;" in preview
+
+
+def test_switches_are_off_for_a_new_site(pclient):
+    html = pclient.get("/nginx/new").text
+    for field in ("noindex", "upstream_host", "no_request_buffering", "no_response_buffering"):
+        assert f'name="{field}" value="1">' in html, field
+
+
+@pytest.fixture
+def sign_in_client(make_client, conf):
+    c = make_client(proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS), proxy_cert_path="/etc/nginx/certs/live",
+                    proxy_sign_in="My login=authelia http://authelia:9091", proxy_client_ca="Staff=/etc/nginx/ca.pem")
+    c.app.state.reloader = FakeReloader()
+    return c
+
+
+def test_sign_in_and_client_certificate_in_the_form(sign_in_client, pclient, conf):
+    c = sign_in_client
+    html = c.get("/nginx/new").text
+    assert "My login" in html and "From Staff" in html
+    data = form(sign_in="my-login", client_ca="staff", client_cert_optional="1")
+    assert "auth_request" in csrf_post(c, "/nginx/preview", data).text
+    assert csrf_post(c, "/nginx", data).status_code == 303
+    html = c.get("/nginx/edit?host=app.example.com").text
+    assert 'value="my-login" selected' in html and 'value="staff" selected' in html
+    assert 'name="client_cert_optional" value="1" checked' in html
+    html = c.get("/sites").text
+    assert "sign-in with My login" in html and "client certificate (optional)" in html
+
+
+def test_a_sign_in_that_is_gone_is_kept_until_the_user_decides(sign_in_client, make_client, conf):
+    assert csrf_post(sign_in_client, "/nginx", form(sign_in="my-login")).status_code == 303
+    c = make_client(proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS), proxy_cert_path="/etc/nginx/certs/live")
+    c.app.state.reloader = FakeReloader()
+    assert "not in PROXY_SIGN_IN any more" in c.get("/nginx/edit?host=app.example.com").text
+    r = csrf_post(c, "/nginx/edit", form(sign_in="my-login", version=version(conf)))
+    assert r.status_code == 400 and "auth_request" in (conf / "app.example.com.conf").read_text()
+
+
+def test_no_choice_without_the_setting(pclient):
+    html = pclient.get("/nginx/new").text
+    assert 'name="sign_in"' not in html and 'name="client_ca"' not in html

@@ -323,3 +323,57 @@ def test_old_links(client):
     assert client.get("/proxy-hosts/manual/edit?name=a", follow_redirects=False).headers["location"] == \
         "/nginx/files/edit?name=a"
     assert client.get("/proxy-hosts/nothing").status_code == 404
+
+
+def test_a_sign_in_for_the_site_of_this_ui_is_asked_about(make_client, dirs):
+    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_cert_dir=str(CERTS),
+                    proxy_sign_in="Login=authelia http://authelia:9091", proxy_client_ca="Staff=/ca.pem")
+    c.app.state.reloader = FakeReloader()
+    site = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8090", "cert": "wild", "access": "public"}
+    for extra in ({"sign_in": "login"}, {"client_ca": "staff"}):
+        r = csrf_post(c, "/nginx", {**site, **extra})
+        assert r.status_code == 400 and "lock you out" in r.text and 'name="confirmed"' in r.text
+    assert csrf_post(c, "/nginx", {**site, "client_ca": "staff", "client_cert_optional": "1"}).status_code == 303
+    path = dirs / "proxy" / "appsec.example.com.conf"
+    edit = {**site, "sign_in": "login", "version": file_version(path.read_text())}
+    assert csrf_post(c, "/nginx/edit", edit).status_code == 400
+    assert csrf_post(c, "/nginx/edit", {**edit, "confirmed": "1"}).status_code == 303
+    again = {**edit, "version": file_version(path.read_text()), "max_body": "5m"}
+    assert csrf_post(c, "/nginx/edit", again).status_code == 303  # it was accepted before
+
+
+def test_less_protection_for_the_site_of_this_ui_is_not_asked_about(make_client, dirs):
+    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_cert_dir=str(CERTS),
+                    proxy_sign_in="Login=authelia http://authelia:9091", proxy_client_ca="Staff=/ca.pem")
+    c.app.state.reloader = FakeReloader()
+    path = dirs / "proxy" / "appsec.example.com.conf"
+    both = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8090", "cert": "wild", "access": "public",
+            "sign_in": "login", "client_ca": "staff"}
+    assert csrf_post(c, "/nginx", {**both, "confirmed": "1"}).status_code == 303
+
+    def edit(**kw):
+        return csrf_post(c, "/nginx/edit", {**both, "version": file_version(path.read_text()), **kw}).status_code
+
+    assert edit(client_cert_optional="1") == 303
+    assert edit() == 400  # required again
+    assert edit(client_ca="") == 303
+    assert edit(client_ca="", client_cert_optional="1") == 303
+    assert edit(sign_in="") == 400  # the certificate is new now
+    assert edit(sign_in="", confirmed="1") == 303
+    assert edit(sign_in="", client_ca="") == 303
+
+
+def test_a_moved_site_never_claims_an_option_it_does_not_have(make_client, dirs):
+    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"),
+                    proxy_access_dir=str(dirs / "snippets"), proxy_cert_dir=str(CERTS), proxy_cert_path="/live",
+                    proxy_sign_in="Login=authelia http://authelia:9091", proxy_client_ca="Staff=/ca.pem")
+    c.app.state.reloader = FakeReloader()
+    assert csrf_post(c, "/nginx/files/move", {"name": "ui.conf", "version": file_version(UI_SITE)}).status_code == 303
+    path = dirs / "proxy" / "appsec.example.com.conf"
+    r = csrf_post(c, "/nginx/edit", {
+        "host": "appsec.example.com", "upstream": "http://127.0.0.1:8091", "cert": "wild", "access": "file:lan",
+        "custom_server": "listen 443 ssl;", "version": file_version(path.read_text()), "sign_in": "login",
+        "client_ca": "staff", "hsts": "on", "no_request_buffering": "1"})
+    assert r.status_code == 303 and "staff" not in path.read_text() and "hsts" not in path.read_text()
+    html = c.get("/sites").text
+    assert "sign-in with" not in html and "client certificate" not in html

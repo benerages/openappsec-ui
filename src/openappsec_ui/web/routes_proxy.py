@@ -22,12 +22,14 @@ from ..proxy_hosts import (
     apply_change,
     apply_manual_change,
     certificates,
+    client_cas,
     covers,
     covers_host_config,
     nginx_name_matches,
     normalize_manual_config,
     reload_nginx,
     render,
+    sign_ins,
     template_custom_support,
     validate,
     validate_manual_config,
@@ -44,9 +46,16 @@ NO_FILE = "No nginx configuration file of that name was found."
 
 def host_form(host: str = Form(""), upstream: str = Form(""), cert: str = Form(""), access: str = Form(""),
               redirect_http: str = Form(""), websockets: str = Form(""), max_body: str = Form(""),
-              custom_location: str = Form(""), custom_server: str = Form("")) -> ProxyHost:
+              custom_location: str = Form(""), custom_server: str = Form(""),
+              hsts: str = Form(""), frame: str = Form(""), noindex: str = Form(""), upstream_host: str = Form(""),
+              no_request_buffering: str = Form(""), no_response_buffering: str = Form(""),
+              sign_in: str = Form(""), client_ca: str = Form(""), client_cert_optional: str = Form("")) -> ProxyHost:
     return ProxyHost.from_form(host, upstream, cert, access, redirect_http == "1", websockets == "1",
-                               max_body, custom_location, custom_server)
+                               max_body, custom_location, custom_server, hsts=hsts, frame=frame,
+                               noindex=noindex == "1", upstream_host=upstream_host == "1",
+                               request_buffering=no_request_buffering != "1",
+                               response_buffering=no_response_buffering != "1", sign_in=sign_in, client_ca=client_ca,
+                               client_cert_optional=client_cert_optional == "1")
 
 
 def _access_of(key: str, settings: Settings) -> AccessList | None:
@@ -77,6 +86,13 @@ def _keeps_client(h: ProxyHost, settings: Settings, client: IPAddress, confirmed
         elif not confirmed and (current is None or current.access != h.access):
             raise LockoutRisk(f"{h.host} serves this UI, and the UI cannot read the rules of the chosen access. If "
                               f"they do not allow your address {client}, this would lock you out.")
+        # only for what is new with this save
+        sign_in = h.sign_in and (current is None or current.sign_in != h.sign_in)
+        certificate = h.client_ca and not h.client_cert_optional and (
+            current is None or current.client_ca != h.client_ca or current.client_cert_optional)
+        if not confirmed and (sign_in or certificate):
+            raise LockoutRisk(f"{h.host} serves this UI. If the sign-in does not work, or your browser does not have "
+                              "the client certificate, this would lock you out.")
     return guard
 
 
@@ -86,6 +102,8 @@ def _context(request: Request) -> dict:
     return {
         "certs": certificates(settings),
         "accesses": access_choices(settings),
+        "sign_ins": sign_ins(settings),
+        "client_cas": client_cas(settings),
         "supports_custom_location": supports_loc,
         "supports_custom_server": supports_srv,
     }
@@ -148,7 +166,7 @@ async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, tes
     if editing:
         if existing is None:
             raise HTTPException(404, NO_HOST)
-        h.adopted = existing.adopted
+        h.adopt_from(existing)
     errors = await in_thread(validate, h, settings)
     if not errors and not editing:
         if existing is not None:
@@ -221,7 +239,8 @@ async def preview(request: Request, h: ProxyHost = Depends(host_form), csrf: str
     verify_csrf(request, csrf)
     settings, files = request.app.state.settings, proxy_files(request)
     existing = await in_thread(files.get, h.host) if files is not None else None
-    h.adopted = existing is not None and existing.adopted
+    if existing is not None:
+        h.adopt_from(existing)
     errors = await in_thread(validate, h, settings)
     text = ""
     if not errors:

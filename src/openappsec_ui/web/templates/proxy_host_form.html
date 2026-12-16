@@ -4,7 +4,7 @@
 <a class="back" href="/sites">{{ icon('back') }}Sites</a>
 <h1>{% if editing %}Edit {{ h.host }}{% else %}Add a site{% endif %}</h1>
 
-{% if is_ui_host %}<div class="note warn" role="status">This host serves this UI. A change that denies your address ({{ client_ip }}) is refused, but a wrong upstream can still lock you out.</div>{% endif %}
+{% if is_ui_host %}<div class="note warn" role="status">This host serves this UI. A change that denies your address ({{ client_ip }}) is refused, but a wrong upstream, or a sign-in that does not work, can still lock you out.</div>{% endif %}
 {% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
 {% for e in errors %}<div class="note error" role="alert">{{ e }}</div>{% endfor %}
 {% if nginx_output %}<h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre>{% endif %}
@@ -39,15 +39,70 @@
         {% for a in accesses %}<option value="{{ a.key }}"{% if a.key == h.access %} selected{% endif %}>{{ a.label }}</option>{% endfor %}
       </select>
     </label>
+    {% if not h.adopted and (sign_ins or h.sign_in) %}
+    <label>Sign-in
+      <select name="sign_in">
+        <option value="">None</option>
+        {% for s in sign_ins %}<option value="{{ s.key }}"{% if s.key == h.sign_in %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
+        {% if h.sign_in and h.sign_in not in sign_ins|map(attribute='key') %}<option value="{{ h.sign_in }}" selected>{{ h.sign_in }} (not in PROXY_SIGN_IN any more)</option>{% endif %}
+      </select>
+    </label>
+    <p class="muted">Holds for the whole site, also for locations added under Advanced, and in addition to Access. The application gets the name of
+      the user in headers. A location of your own that sets headers itself has to set these too, otherwise a client can send its own.</p>
+    {% endif %}
+    {% if not h.adopted and (client_cas or h.client_ca) %}
+    <label>Client certificate
+      <select name="client_ca">
+        <option value="">Not asked for</option>
+        {% for c in client_cas %}<option value="{{ c.key }}"{% if c.key == h.client_ca %} selected{% endif %}>From {{ c.label }}</option>{% endfor %}
+        {% if h.client_ca and h.client_ca not in client_cas|map(attribute='key') %}<option value="{{ h.client_ca }}" selected>{{ h.client_ca }} (not in PROXY_CLIENT_CA any more)</option>{% endif %}
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="client_cert_optional" value="1"{% if h.client_cert_optional %} checked{% endif %}> Also let requests without a client certificate through; the application decides</label>
+    <p class="muted">The application gets the result in headers. The same applies to them as to those of the sign-in: a location of your own that
+      sets headers itself has to set these too.</p>
+    {% endif %}
     <label>Maximum request body (optional)
       <input name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m">
     </label>
     {% if h.adopted %}<p class="muted">This host was moved here from an existing file. Its listeners, headers and log files are under Advanced, as they were written.</p>{% else %}
-    <label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>
-    <label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>
     {% endif %}
     </div>
   </fieldset>
+  {% if not h.adopted %}
+  <fieldset>
+    <legend>Browser</legend>
+    <div class="form-stack">
+    <label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>
+    <label>HTTPS only (HSTS)
+      <select name="hsts">
+        <option value="">Off</option>
+        <option value="on"{% if h.hsts == 'on' %} selected{% endif %}>This site, for two years</option>
+        <option value="preload"{% if h.hsts == 'preload' %} selected{% endif %}>With all subdomains, and for the browsers' preload list</option>
+      </select>
+    </label>
+    <p class="muted">A browser that has seen this opens the site only with HTTPS for two years, even after you turn it off here. The
+      second choice does the same for every subdomain, also those this server does not serve, and a place on the preload list takes months to undo.</p>
+    <label>Show inside other pages (X-Frame-Options)
+      <select name="frame">
+        <option value="">As the application says</option>
+        <option value="SAMEORIGIN"{% if h.frame == 'SAMEORIGIN' %} selected{% endif %}>Only in its own pages</option>
+        <option value="DENY"{% if h.frame == 'DENY' %} selected{% endif %}>Never</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="noindex" value="1"{% if h.noindex %} checked{% endif %}> Ask search engines not to list this site</label>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Connection to the application</legend>
+    <div class="form-stack">
+    <label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>
+    <label class="check"><input type="checkbox" name="upstream_host" value="1"{% if h.upstream_host %} checked{% endif %}> Send the host name of the upstream instead of this site's</label>
+    <label class="check"><input type="checkbox" name="no_request_buffering" value="1"{% if not h.request_buffering %} checked{% endif %}> Pass uploads on while they arrive (no request buffering)</label>
+    <label class="check"><input type="checkbox" name="no_response_buffering" value="1"{% if not h.response_buffering %} checked{% endif %}> Pass answers on at once, for live output (no response buffering)</label>
+    </div>
+  </fieldset>
+  {% endif %}
   <details class="advanced"{% if h.custom_location or h.custom_server %} open{% endif %}>
     <summary>Advanced: custom nginx configuration</summary>
     <div class="advanced-body">

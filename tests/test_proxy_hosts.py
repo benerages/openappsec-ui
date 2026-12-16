@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ from openappsec_ui.proxy_hosts import (
     MAP_FILE,
     MAP_TEXT,
     MARKER,
+    ClientCA,
     ProxyHost,
     ProxyHostChanged,
     ProxyHostFiles,
@@ -24,12 +26,14 @@ from openappsec_ui.proxy_hosts import (
     access_choices,
     apply_change,
     certificates,
+    client_cas,
     covers,
     file_version,
     parse_host_file,
     render,
     server_names,
     settle,
+    sign_ins,
     validate,
 )
 
@@ -1119,3 +1123,232 @@ def test_a_request_with_two_different_host_names_is_refused(settings):
         assert re.search(pattern, f"app.example.com {header}", re.I), header
     for header in ("other.example.com", "app.example.com.evil.example", "", "app.example.com app.example.com"):
         assert not re.search(pattern, f"app.example.com {header}", re.I), header
+
+
+# --- switches for headers, buffering and the upstream's host name --------------------------------
+def words(text):
+    return [" ".join(line.split()) for line in text.splitlines()]
+
+
+def location(text):
+    """The lines of the HTTPS server's `location /`."""
+    https = text[text.rindex("server {"):]
+    return words(https[https.index("    location / {"):https.index("\n    }", https.index("    location / {"))])
+
+
+def test_no_switch_changes_nothing(settings):
+    """A host saved by an older version is written the same way again."""
+    text = render(host(), settings)
+    assert "add_header" not in text and "buffering" not in text and "proxy_hide_header" not in text
+    assert not {"hsts", "noindex", "frame", "upstream_host"} & set(json.loads(text.split("\n")[0][len(MARKER):]))
+
+
+def test_header_switches(settings):
+    h = host(hsts="on", noindex=True, frame="SAMEORIGIN")
+    text = render(h, settings)
+    lines = words(text)
+    for name, value in (("Strict-Transport-Security", "max-age=63072000"), ("X-Robots-Tag", "noindex, nofollow"),
+                        ("X-Frame-Options", "SAMEORIGIN")):
+        assert f'add_header {name} "{value}" always;' in lines
+        assert f"proxy_hide_header {name};" in lines  # not twice when the application sends it too
+    assert "add_header" not in " ".join(location(text))
+    assert "add_header" not in text[:text.rindex("server {")]  # nothing for plain HTTP
+    assert parse_host_file(text) == h
+    preload = words(render(host(hsts="preload"), settings))
+    assert 'add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;' in preload
+
+
+def test_headers_survive_own_headers_in_the_location(settings):
+    """nginx drops the server's add_header lines for a location that has one itself."""
+    text = render(host(noindex=True, custom_location='add_header X-Own "1";'), settings)
+    assert 'add_header X-Robots-Tag "noindex, nofollow" always;' in location(text)
+    text = render(host(noindex=True, custom_location="proxy_hide_header X-Powered-By;"), settings)
+    assert "proxy_hide_header X-Robots-Tag;" in location(text) and "add_header" not in " ".join(location(text))
+    text = render(host(noindex=True, custom_location="# add_header X-Own 1;"), settings)
+    assert "add_header X-Robots-Tag" not in " ".join(location(text))
+
+
+def test_buffering_and_upstream_host(settings):
+    lines = location(render(host(request_buffering=False, response_buffering=False, upstream_host=True,
+                                 upstream="https://backend.example.net"), settings))
+    assert {"proxy_request_buffering off;", "proxy_buffering off;", "proxy_set_header Host $proxy_host;",
+            "proxy_set_header X-Forwarded-Host $host;", "proxy_ssl_server_name on;"} <= set(lines)
+    assert "proxy_set_header Host $host;" not in lines
+    assert "proxy_ssl_server_name on;" not in location(render(host(upstream_host=True), settings))
+
+
+def test_switch_values_are_checked(settings):
+    assert validate(host(hsts="yes; x"), settings) and validate(host(frame='DENY"; x'), settings)
+    assert validate(host(hsts="preload", redirect_http=False), settings)  # the preload list asks for the redirect
+    assert validate(host(hsts="on", redirect_http=False), settings) == []
+    assert validate(host(hsts="preload", frame="DENY", noindex=True), settings) == []
+
+
+def test_a_template_without_the_switches_is_not_ignored(settings, tmp_path):
+    template = tmp_path / "t.j2"
+    template.write_text("server { server_name {{ host }}; location / { proxy_pass {{ upstream }}; } }")
+    old = replace(settings, proxy_template=str(template))
+    assert validate(host(), old) == []
+    assert "server_options" in " ".join(validate(host(noindex=True), old))
+    assert "location_options" in " ".join(validate(host(response_buffering=False), old))
+    assert "host_header" in " ".join(validate(host(upstream_host=True), old))
+    template.write_text("server { {{ server_options }} location / { {{ location_options }} "
+                        "proxy_set_header Host {{ host_header }}; proxy_pass {{ upstream }}; } }")
+    assert validate(host(noindex=True, response_buffering=False, upstream_host=True), old) == []
+
+
+def test_marker_with_a_wrong_type_is_not_a_host_of_the_ui(settings):
+    text = render(host(noindex=True), settings)
+    for wrong in ('"noindex": "x"', '"noindex": true, "hsts": []', '"noindex": true, "frame": "ALLOWALL"'):
+        assert parse_host_file(text.replace('"noindex": true', wrong)) is None
+
+
+# --- sign-in and client certificates ----------------------------------------------------------------
+@pytest.fixture
+def guarded(settings):
+    return replace(settings, proxy_sign_in="Authelia=authelia http://authelia:9091; SSO=authentik http://authentik:9000;"
+                                           "Google=oauth2-proxy http://o2p:4180/; Tiny=tinyauth https://tiny:3000",
+                   proxy_client_ca="Staff=/etc/nginx/ca/staff.pem")
+
+
+def block(text, head):
+    """The lines of one block inside the server block."""
+    https = text[text.rindex("server {"):]
+    start = https.index(f"    {head} {{")
+    return words(https[start:https.index("\n    }", start)])
+
+
+@pytest.mark.parametrize("key,check,header", [
+    ("authelia", "http://authelia:9091/api/authz/auth-request", "Remote-User"),
+    ("sso", "http://authentik:9000/outpost.goauthentik.io/auth/nginx", "X-authentik-username"),
+    ("google", "http://o2p:4180/oauth2/auth", "X-Forwarded-User"),
+    ("tiny", "https://tiny:3000/api/auth/nginx", "Remote-User")])
+def test_sign_in_asks_the_service(guarded, key, check, header):
+    h = host(sign_in=key)
+    assert validate(h, guarded) == []
+    text = render(h, guarded)
+    assert parse_host_file(text) == h
+    before = words(text[text.rindex("server {"):].split("location", 1)[0])
+    assert "auth_request /.openappsec-ui/auth;" in before and "error_page 401 = @openappsec_ui_sign_in;" in before
+    asked = block(text, "location = /.openappsec-ui/auth")
+    assert f"proxy_pass {check};" in asked
+    assert {"internal;", "auth_request off;", "proxy_pass_request_body off;", 'proxy_set_header Content-Length "";',
+            "proxy_cache off;", "client_max_body_size 0;"} <= set(asked)
+    # the name of the user comes from the service, whatever the client sends
+    assert any(line.startswith(f"proxy_set_header {header} $openappsec_ui_user") for line in location(text))
+
+
+@pytest.mark.parametrize("key", ["authelia", "sso", "google", "tiny"])
+def test_the_service_is_told_the_site_not_what_the_client_says(guarded, key):
+    asked = block(render(host(sign_in=key), guarded), "location = /.openappsec-ui/auth")
+    assert "proxy_set_header X-Original-URL https://app.example.com$request_uri;" in asked
+    assert "proxy_set_header X-Forwarded-Host app.example.com;" in asked
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in asked
+    assert not any("$host" in line or "$http_" in line or "$proxy_add" in line for line in asked)
+
+
+def test_pages_of_the_service_keep_the_access_rule(guarded):
+    text = render(host(sign_in="google"), guarded)
+    pages = block(text, "location ^~ /oauth2/")
+    assert "deny all;" in pages and "auth_request off;" in pages and "proxy_pass http://o2p:4180;" in pages
+    assert "deny all;" not in block(render(host(sign_in="google", access="public"), guarded), "location ^~ /oauth2/")
+    assert "location ^~" not in render(host(sign_in="authelia"), guarded)
+
+
+def test_a_renewed_session_reaches_the_browser(guarded):
+    cookie = "add_header Set-Cookie $openappsec_ui_cookie;"
+    text = render(host(sign_in="sso"), guarded)
+    assert cookie in words(text) and cookie not in location(text)
+    assert cookie in location(render(host(sign_in="sso", custom_location="add_header X-Own 1;"), guarded))
+
+
+def test_a_sign_in_that_is_not_offered_any_more_is_not_dropped(settings, guarded):
+    h = host(sign_in="authelia")
+    assert validate(h, settings)
+    with pytest.raises(ValueError, match="PROXY_SIGN_IN"):
+        render(h, settings)
+    with pytest.raises(ValueError, match="PROXY_CLIENT_CA"):
+        render(host(client_ca="staff"), settings)
+    assert "itself" in " ".join(validate(host(sign_in="authelia", upstream="http://authelia:9091/"), guarded))
+
+
+def test_sign_in_setting_is_checked(settings):
+    def keys(text):
+        return [s.key for s in sign_ins(replace(settings, proxy_sign_in=text))]
+    assert keys("") == []
+    assert keys("A=authelia http://a:1; B b=TinyAuth http://b") == ["a", "b-b"]
+    for wrong in ("A=authelia", "A=keycloak http://a", "A=authelia a:1", "A=authelia http://a/path",
+                  "A=authelia http://a:1 {", "=authelia http://a", "http://a"):
+        assert keys(wrong) == [], wrong
+    assert len(keys("A=authelia http://a; a=authelia http://b")) == 1
+
+
+def test_client_certificate(guarded):
+    text = render(host(client_ca="staff"), guarded)
+    assert {"ssl_client_certificate /etc/nginx/ca/staff.pem;", "ssl_verify_client on;"} <= set(words(text))
+    assert "proxy_set_header X-SSL-Client-Verify $ssl_client_verify;" in location(text)
+    h = host(client_ca="staff", client_cert_optional=True)
+    assert "ssl_verify_client optional;" in words(render(h, guarded)) and validate(h, guarded) == []
+    assert parse_host_file(render(h, guarded)) == h
+    assert "ssl_verify_client" not in render(host(client_cert_optional=True), guarded)
+    assert validate(host(client_ca="other"), guarded)
+    assert client_cas(replace(guarded, proxy_client_ca="A=ca.pem; B=/ca.pem;x; =/c.pem")) == [ClientCA("b", "B", "/ca.pem")]
+
+
+@pytest.mark.parametrize("key", ["authelia", "google"])
+def test_own_directives_do_not_turn_the_sign_in_off(guarded, key):
+    """nginx takes none of a kind from the server block once a location has one of its own."""
+    page = "error_page 401 = @openappsec_ui_sign_in;"
+    plain = location(render(host(sign_in=key), guarded))
+    assert page not in plain and not any(line.startswith("auth_request_set") for line in plain)
+    lines = location(render(host(sign_in=key, custom_location="error_page 502 /502.html;"), guarded))
+    assert page in lines and lines.index(page) < lines.index("error_page 502 /502.html;")
+    assert page not in location(render(host(sign_in=key, custom_location="error_page 401 403 /no.html;"), guarded))
+    text = render(host(sign_in=key, custom_location="auth_request_set $t $upstream_http_x_t;"), guarded)
+    repeated = {line for line in location(text) if line.startswith("auth_request_set $openappsec_ui")}
+    assert repeated and repeated == {line for line in words(text) if line.startswith("auth_request_set $openappsec_ui")}
+
+
+def test_the_sign_in_is_reachable_if_the_access_list_or_it_is_enough(guarded):
+    text = render(host(sign_in="google", access="private", custom_location="satisfy any;"), guarded)
+    assert "deny all;" not in block(text, "location ^~ /oauth2/") and "deny all;" in location(text)
+    text = render(host(sign_in="google", access="private", custom_location="satisfy all;"), guarded)
+    assert "deny all;" in block(text, "location ^~ /oauth2/")
+
+
+def test_only_the_locations_own_directives_count(guarded):
+    """A line in a block inside does not replace what the location inherits."""
+    page = "error_page 401 = @openappsec_ui_sign_in;"
+    inner = "error_page 502 /502.html;\nlocation /api/ {\n    error_page 401 /401.json;\n}"
+    assert page in location(render(host(sign_in="google", custom_location=inner), guarded))
+    inner = 'if ($arg_x = "}") {\n    add_header X-Own 1;\n}'
+    assert "add_header Set-Cookie $openappsec_ui_cookie;" not in location(
+        render(host(sign_in="google", custom_location=inner), guarded))
+
+    def open_to_all(**custom):
+        text = render(host(sign_in="google", access="private", **custom), guarded)
+        return "deny all;" not in block(text, "location ^~ /oauth2/")
+    hook = "location /hook/ {\n    satisfy any;\n    auth_request off;\n    proxy_pass http://a;\n}"
+    assert not open_to_all(custom_server=hook) and not open_to_all(custom_location=hook)
+    assert open_to_all(custom_server="satisfy any;")
+    assert not open_to_all(custom_server="satisfy any;", custom_location="satisfy all;")
+
+
+def test_the_services_own_names_of_the_headers_do_not_come_from_the_client(guarded):
+    lines = location(render(host(sign_in="google"), guarded))
+    assert 'proxy_set_header X-Auth-Request-User "";' in lines and 'proxy_set_header X-Auth-Request-Groups "";' in lines
+    assert not any(line.endswith('"";') and "Remote-" in line for line in location(render(host(sign_in="authelia"), guarded)))
+
+
+def test_an_adopted_host_keeps_no_options_of_the_form():
+    h = host(redirect_http=True, websockets=True, noindex=True)
+    h.adopt_from(host(adopted=True))
+    assert h.adopted and not (h.redirect_http or h.websockets or h.noindex)
+
+
+def test_further_locations_get_the_headers_about_the_user_too(guarded):
+    text = render(host(sign_in="authelia", client_ca="staff", custom_server="location /api/ { proxy_pass http://a; }"), guarded)
+    in_server = [" ".join(line.split()) for line in text.splitlines() if re.match(r" {4}\S", line)]
+    for line in ("proxy_set_header Remote-User $openappsec_ui_user0;",
+                 "proxy_set_header X-SSL-Client-Verify $ssl_client_verify;"):
+        assert line in in_server and line in location(text)

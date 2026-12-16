@@ -538,6 +538,9 @@ def test_only_a_block_gets_the_wider_host_condition(ev):
     (r"(?i)^app\.example\.com:443.*$", True), (r"(?i)^app\.example\.com(:443).*$", True),
     (r"(?i)^app\.example\.com\x3a443.*$", True), (r"(?i)^app\.example\.com[:]443.*$", True),
     (r"(?i)^(?=.*:443)app\.example\.com.*$", True), (r"(?i)^(?-i:app)\.example\.com\.?(:[0-9]*)?$", True),
+    (r"(?i)^app\.example\.com[^x]443.*$", True), (r"(?i)^app\.example\.com.(443).*$", True),
+    (r"(?i)^app\.example\.com.+\d+\.?(:[0-9]*)?$", True), (r"(?i)^10\.0\.0\.1\.?(:[0-9]*)?$", False),
+    (r"(?i)^app.example.com2\.?(:[0-9]*)?$", False),
     (r"(?i)^[^.:]+\.example\.com\.?(:[0-9]*)?$", False), (r"(?i)^(?:app|api-\d+)\.example\.com\.?(:[0-9]*)?$", False),
     (r"(?i)^.*\.example\.com\.?(:[0-9]*)?$", False), (r"(?i)^[a-z0-9-]{2,9}\.example\.com\.?(:[0-9]*)?$", False),
     (r"(?i)^[|)(]app\.?(:[0-9]*)?$", False), (r"(?i)^app\.example\.com.*$", False), (".*", False), ("^.*$", False)])
