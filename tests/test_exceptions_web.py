@@ -1277,3 +1277,27 @@ def test_short_form_heading_follows_the_parameter(client, policy):
     heading = re.search(r"<h2>False alarm\?.*?</h2>", pane, re.S).group(0)
     assert re.search(r'class="only-parameter">Stop inspecting <code>id</code> here<', heading)
     assert 'class="whole-request">Let the whole request through<' in heading
+
+
+def test_a_saved_block_with_an_exact_host_name_is_reported_and_fixed_by_saving(client, policy):
+    """Until 0.12.0 the UI wrote a pattern that a port or a capital letter in the Host header avoids."""
+    item = "  - name: {0}\n    action: drop\n    hostName: ['{1}']\n    url: ['^/x$']\n"
+    _with_exceptions(policy, {"app.example.com": ["old", "own"]}, item.format("old", r"^app\.example\.com$"),
+                     item.format("own", r"^(app|api)\.example\.com$"))
+    html = client.get("/exceptions").text
+    assert html.count("avoid this block") == 2 and html.count("Open it and save it") == 1
+    own = edit_data(policy, "own", action="drop", cond_hostName=r"^(app|api)\.example\.com$", cond_paramName="")
+    assert "avoid this block" in csrf_post(client, "/exceptions/edit/preview", own).text
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, "old", action="drop", cond_hostName=r"^app\.example\.com$",
+                                                        cond_url="^/x$", cond_paramName=""))
+    assert r.status_code == 303 and r"(?i)^app\.example\.com\.?(:[0-9]+)?$" in policy.read_text()
+    html = client.get("/exceptions").text
+    assert html.count("avoid this block") == 1 and "Open it and save it" not in html
+
+
+def test_preview_warns_for_a_block_with_an_own_host_pattern(client, policy):
+    eid = add_event(client)
+    data = {"event": eid, "fields": ["hostName", "url"], "action": "drop"}
+    assert "avoid this block" not in csrf_post(client, "/exceptions/preview", data).text
+    data["cond_hostName"] = r"^(app|api)\.example\.com$"
+    assert "avoid this block" in csrf_post(client, "/exceptions/preview", data).text

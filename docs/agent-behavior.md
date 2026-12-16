@@ -76,6 +76,36 @@ harmless `id=1` and the attack in `q`, and `C` without an attack (`q=hello`).
 - Without its own source identifier settings, `sourceIdentifier` is the client address, the
   same as `sourceIp`.
 
+## The host name as the client writes it
+
+A site in `prevent-learn` mode with its own rule, requests to nginx with different `Host` headers:
+
+| `Host` | Attack (no exception) | `drop` with `^app\.example\.com$` | `drop` with `(?i)^app\.example\.com\.?(:[0-9]+)?$` |
+|---|---|---|---|
+| `app.example.com` | 403 | 403 | 403 |
+| `app.example.com:443` | 403 | **200** | 403 |
+| `APP.example.com` | 403 | **200** | 403 |
+| `app.example.com.` | 403 | **200** | 403 |
+
+The agent finds the rule in all cases, so attacks are blocked whatever the spelling. `hostName`,
+however, is compared with the header as the client sent it. For an exception that lets something
+through this is harmless (it does not apply, and the request is inspected), but a `drop` exception
+can be avoided that way.
+
+## HTTP/3
+
+Tested with nginx 1.30.9 and the attachment at commit `4c88f638`: attacks over HTTP/3 are detected
+and blocked like those over HTTP/1.1 and HTTP/2, and the right rule decides. But the agent gets no
+host name: a browser sends only `:authority`, nginx makes a `Host` header of it for HTTP/2 but not
+for HTTP/3, and the attachment reads that header. So over HTTP/3
+
+- events have an empty `httpHostName`; the UI shows the rule instead,
+- an exception with a `hostName` condition does not apply, and a `drop` exception with one is avoided.
+
+Without the `hostName` condition both work. Until the attachment is fixed, do not turn on HTTP/3 for
+a site that depends on such an exception, or attach the exception to the site's own rule and leave
+the condition out.
+
 ## Conclusions for the UI
 
 - `hostName`, `url`, `paramName` and `paramValue` are matched as a regular
@@ -84,6 +114,8 @@ harmless `id=1` and the attack in `q`, and `C` without an attack (`q=hello`).
   a value with regex metacharacters (such as `.` in a path) matches only
   itself. It escapes only regex metacharacters (`\.^$|?*+()[]{}`) and leaves
   other characters as they are.
+- For a `drop` exception the UI turns a plain host name into a pattern for every way to write it,
+  `(?i)^app\.example\.com\.?(:[0-9]+)?$`, and the list marks saved ones that can be avoided.
 - `sourceIp` takes a single address or a CIDR range; the UI writes the address
   as it is.
 - `protectionName` is not applied to web application (WAAP) events; in the

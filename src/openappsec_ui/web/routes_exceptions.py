@@ -19,11 +19,13 @@ from ..exception_builder import (
     ConditionSuggestion,
     MatchBudget,
     allows_whole_request,
+    avoidable,
     blocks_ui,
     build_exception,
     covering,
     default_action,
     default_condition_text,
+    for_action,
     matches,
     suggest_param_patterns,
     suggest_url_patterns,
@@ -83,6 +85,11 @@ def _quoted(values: list[str]) -> list[dict[str, str]]:
     return [{"text": readable(v), "pattern": v} for v in values]
 
 
+def _avoidable_note(exc: PolicyException) -> str:
+    fixed = replace(exc, conditions=for_action(exc.action, exc.conditions))
+    return f"{AVOIDABLE} " + (AVOIDABLE_PATTERN if avoidable(fixed) else "Open it and save it to fix that.")
+
+
 def sentence(exc: PolicyException) -> dict:
     """An exception in words, for the list: what it does, to what, where, and what that means.
     Conditions on an unknown key are listed under `other` with their name."""
@@ -101,6 +108,7 @@ def sentence(exc: PolicyException) -> dict:
         "sources": _quoted(cond.get("sourceIp", [])),
         "other": {key: values for key, values in cond.items() if key not in known},
         "effect": describe(exc)["effect"],
+        "avoidable": _avoidable_note(exc) if avoidable(exc) else "",
         "every_site": DEFAULT_HOST in exc.hosts and "hostName" not in cond,
     }
 
@@ -156,6 +164,10 @@ EVERY_HOST = ("This exception applies to every host, also to hosts with their ow
               "Keep a single-host Host condition to limit it to this host.")
 BROAD_HOST = ("This exception is attached to the default rule and its Host condition can match "
               "more than this host alone.")
+AVOIDABLE = ("A request that writes the host name another way, in capitals, with a port or with a dot at the end, "
+             "can avoid this block.")
+AVOIDABLE_PATTERN = ("Start your pattern with (?i) and end it with \\.?(:[0-9]+)?$, or leave out the Host condition if "
+                     "the exception is attached to the site's own rule.")
 NO_EVENT_MATCH = ("These conditions do not match this event. Host, URL, parameter and value regexes "
                   "are matched against the whole value (for example ^/path/.*$).")
 
@@ -300,8 +312,10 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
             warnings.append(EVERY_HOST)
         else:
             expected_host = default_condition_text(ev, "hostName")
-            if not expected_host or exc.conditions["hostName"] != [expected_host]:
+            if not expected_host or exc.conditions["hostName"] != for_action(action, {"hostName": [expected_host]})["hostName"]:
                 warnings.append(BROAD_HOST)
+    if avoidable(exc):
+        warnings.append(f"{AVOIDABLE} {AVOIDABLE_PATTERN}")
     budget = MatchBudget()
     if not matches(ev, exc, budget) and not budget.incomplete:
         warnings.append(NO_EVENT_MATCH)
@@ -430,7 +444,7 @@ def _check_edit(request: Request, exc: PolicyException, action: str,
     if multiline:
         raise ValueError(f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
                          "change it in the policy file")
-    cleaned = validate_conditions(conditions)
+    cleaned = for_action(action, validate_conditions(conditions))
     check_ui_reachable(request, replace(exc, action=action, conditions=cleaned))
     return cleaned
 
@@ -457,7 +471,9 @@ def edit_preview(request: Request, name: str = Form(...), action: str = Form("")
         return render(request, "_exception_preview.html", {"error": str(err)})
     if not diff:
         return render(request, "_exception_preview.html", {"error": "", "diff": "", "unchanged": True})
-    return render(request, "_exception_preview.html", {"diff": diff, "error": ""})
+    weak = avoidable(replace(exc, action=action, conditions=conditions))
+    return render(request, "_exception_preview.html", {
+        "diff": diff, "error": "", "warnings": [f"{AVOIDABLE} {AVOIDABLE_PATTERN}"] if weak else []})
 
 
 @router.post("/exceptions/edit")

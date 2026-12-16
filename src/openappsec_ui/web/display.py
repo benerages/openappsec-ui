@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from ..exception_builder import ANY_CASE, ANY_SPELLING_END
+
 ELLIPSIS = "…"
 
 
@@ -60,6 +62,9 @@ _META = re.compile(r"[\\.^$|?*+()\[\]{}]")
 def readable(pattern: str) -> str:
     """A condition as a person would write it: an anchored pattern that stands for one text only
     is shown as that text, anything else stays as it is."""
+    if pattern.startswith(ANY_CASE + "^") and pattern.endswith(ANY_SPELLING_END):  # a block's host name
+        name = "^" + pattern[len(ANY_CASE) + 1:-len(ANY_SPELLING_END)] + "$"
+        return text if (text := readable(name)) != name else pattern
     text = pattern
     if text.startswith("^") and text.endswith("$") and not text.endswith("\\$"):
         text = text[1:-1]

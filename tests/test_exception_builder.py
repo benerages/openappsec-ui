@@ -488,3 +488,35 @@ def test_suggestions_for_very_deep_paths_are_quick(ev):
     assert time.monotonic() - started < 1.5
     values = [s.value for s in suggestions]
     assert values == ["^" + deep + ".*$", "^/a/.*$"]
+
+
+@pytest.mark.parametrize("pattern", [r"^app\.example\.com$", "app.example.com", r"^app\.example\.com:8443$"])
+def test_a_block_matches_every_way_to_write_the_host_name(pattern):
+    """Tested with the agent: nginx serves all of these as app.example.com, and the rule matches."""
+    from openappsec_ui.exception_builder import any_spelling
+
+    found = re.compile(any_spelling(pattern))
+    assert any_spelling(any_spelling(pattern)) == any_spelling(pattern)
+    for host in ("app.example.com", "app.example.com:443", "APP.Example.com", "app.example.com.", "app.example.com.:443"):
+        assert found.fullmatch(host), host
+    for host in ("xapp.example.com", "app.example.com.evil.example", "appXexample.com", "app.example.com:443x"):
+        assert not found.fullmatch(host), host
+
+
+@pytest.mark.parametrize("pattern", [r"^.*\.example\.com$", r"^(a|b)\.example\.com$", "", "^$"])
+def test_own_host_patterns_stay_as_entered(pattern):
+    from openappsec_ui.exception_builder import any_spelling
+
+    assert any_spelling(pattern) == pattern
+
+
+def test_only_a_block_gets_the_wider_host_condition(ev):
+    from openappsec_ui.exception_builder import avoidable
+
+    now = datetime(2026, 12, 14, 9, 30, 0)
+    fields = {"hostName", "url"}
+    block = build_exception(ev, fields, "drop", "c", now)
+    assert block.conditions["hostName"] == [r"(?i)^app\.example\.com\.?(:[0-9]+)?$"] and not avoidable(block)
+    allow = build_exception(ev, fields, "accept", "c", now)
+    assert allow.conditions["hostName"] == [r"^app\.example\.com$"] and not avoidable(allow)
+    assert avoidable(replace(block, conditions=allow.conditions))

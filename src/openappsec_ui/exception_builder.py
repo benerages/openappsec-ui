@@ -82,6 +82,35 @@ def default_condition_text(e: Event, key: str) -> str:
     return "^" + regex_literal(value) + "$" if key in REGEX_KEYS else value
 
 
+# nginx and the agent's rules take App.Example.com, app.example.com:443 and app.example.com. for
+# the same site, but hostName is compared with the header as the client wrote it. An exception
+# that lets something through may miss those; a block must not.
+_HOST_NAME = re.compile(r"\^?((?:[A-Za-z0-9_-]+\\?\.)*[A-Za-z0-9_-]+)(?::[0-9]+)?\$?")
+ANY_CASE = "(?i)"
+ANY_SPELLING_END = r"\.?(:[0-9]+)?$"
+
+
+def any_spelling(pattern: str) -> str:
+    """For a pattern that is one host name: the pattern for every way to write that name in a
+    request. Another pattern stays as it is."""
+    plain = _HOST_NAME.fullmatch(pattern)
+    if plain is None:
+        return pattern
+    return ANY_CASE + "^" + regex_literal(plain.group(1).replace("\\", "")) + ANY_SPELLING_END
+
+
+def for_action(action: str, conditions: dict[str, list[str]]) -> dict[str, list[str]]:
+    """The conditions as they are saved: a block names its hosts in every spelling."""
+    if action != "drop" or "hostName" not in conditions:
+        return conditions
+    return {**conditions, "hostName": [any_spelling(p) for p in conditions["hostName"]]}
+
+
+def avoidable(exc: PolicyException) -> bool:
+    """Whether a client may get around this block by writing the host name differently."""
+    return exc.action == "drop" and any(not p.startswith(ANY_CASE) for p in exc.conditions.get("hostName", []))
+
+
 def build_exception(
     e: Event, selected: set[str], action: str, comment: str, now: datetime, *,
     taken: Collection[str] = (),
@@ -114,7 +143,7 @@ def build_exception(
             value = "^" + regex_literal(value) + "$"
         raw_conditions[key] = [value]
 
-    conditions = validate_conditions(raw_conditions) if raw_conditions else {}
+    conditions = for_action(action, validate_conditions(raw_conditions)) if raw_conditions else {}
 
     prefix = f"ui-{now:%Y%m%d-%H%M%S}-"
     name = prefix + _slug(e.incident_type, _NAME_MAX - len(prefix))

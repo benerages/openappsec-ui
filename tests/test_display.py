@@ -46,3 +46,8 @@ def test_learning_levels():
     assert learning({"readinessDisplayName": "High School", "recommendationDisplayName": "Keep learning"}) == {
         "level": 3, "name": "High School", "tip": "", "advice": "Keep learning", "advice_tip": ""}
     assert learning({"readiness": "Something new"})["level"] == 0
+
+
+def test_readable_host_of_a_block():
+    assert readable(r"(?i)^app\.example\.com\.?(:[0-9]+)?$") == "app.example.com"
+    assert readable(r"(?i)^(a|b)\.?(:[0-9]+)?$") == r"(?i)^(a|b)\.?(:[0-9]+)?$"
