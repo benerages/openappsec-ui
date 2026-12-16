@@ -30,6 +30,7 @@ OPEN_BUDGET_SECONDS = 2.0
 # more variants are judged by their newest ones
 VARIANT_LIMIT = 50
 DEFAULT_DAYS = 7
+SITES_MAX = 200  # site names in one address
 SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("all", "All", ""))
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
@@ -91,7 +92,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     only_open = segment == "open"
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
     exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype"), "asset": q.get("asset"),
-             "site": q.get("site")}
+             "site": q.getlist("site")[:SITES_MAX] or None}  # several for a server block with several names
     if filters["host"]:
         exact["asset"] = None  # a host picked in the filter form wins over "events without a rule"
     store = request.app.state.store
@@ -99,7 +100,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
     event_filter = EventFilter(
         since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
         severity=filters["severity"], action=ACTIONS.get(filters["action"], ""),
-        path=exact["path"], param=exact["param"], incident_exact=exact["itype"], host_exact=exact["asset"], site=exact["site"])
+        path=exact["path"], param=exact["param"], incident_exact=exact["itype"], host_exact=exact["asset"],
+        sites=tuple(exact["site"]) if exact["site"] else None)
     per_page = PER_PAGE
     events, groups = [], []
     exceptions, policy_unread = await in_thread(policy_exceptions, request)
@@ -134,7 +136,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     narrowed = [(k, v) for k, v in exact.items() if v is not None]
 
     def url(params: list[tuple[str, str]]) -> str:
-        return "/events?" + urlencode(params) if params else "/events"
+        return "/events?" + urlencode(params, doseq=True) if params else "/events"
 
     view_param = [("view", "list")] if view == "list" else []
 

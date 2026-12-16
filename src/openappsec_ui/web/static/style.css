@@ -255,6 +255,7 @@ h2.host-head a { margin-left: auto; }
 .covered { position: relative; z-index: 1; display: inline-flex; flex-wrap: wrap; gap: 0.1rem 0.7rem; font-size: 0.9rem; font-weight: 600; }
 .covered a { color: var(--ok-text); }
 .pane { padding: 1.1rem 1.15rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.pane[inert] { opacity: 0.55; }
 .pane h1, .pane h2 { margin: 0 0 0.25rem; } .pane > .request:first-child { margin-top: 0; }
 .request { margin: 0.8rem 0; padding: 0.7rem 0.85rem; background: var(--sunk); border-radius: 5px; font: 0.92rem/1.5 var(--mono); overflow-wrap: anywhere; }
 .request mark { padding: 0.05rem 0.2rem; border-radius: 3px; color: inherit; background: color-mix(in srgb, var(--detect) 32%, transparent); }

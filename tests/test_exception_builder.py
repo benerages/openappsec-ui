@@ -1,4 +1,5 @@
 import re
+import time
 from dataclasses import replace
 from datetime import datetime
 
@@ -475,3 +476,15 @@ def test_suggest_param_patterns(ev):
     # Too many distinct parameters -> do not suggest
     many = [(f"p{i}", 1) for i in range(6)]
     assert suggest_param_patterns(e_tree, many) == []
+
+
+def test_suggestions_for_very_deep_paths_are_quick(ev):
+    """The short form asks for them whenever an event is opened; the paths come from outside."""
+    from openappsec_ui.exception_builder import suggest_url_patterns
+
+    deep = "/" + "a/" * 2000
+    started = time.monotonic()
+    suggestions = suggest_url_patterns(replace(ev, path=deep + "x"), [(deep + "x", 1), (deep + "y/z", 1), ("/a/b", 2)])
+    assert time.monotonic() - started < 1.5
+    values = [s.value for s in suggestions]
+    assert values == ["^" + deep + ".*$", "^/a/.*$"]

@@ -312,3 +312,9 @@ def test_site_filter_kept_in_group_and_host_links(client):
     html = html_unescape(client.get("/events?site=www.example.org").text)
     links = re.findall(r'href="(/events\?view=list[^"]*)"', html)
     assert links and all("site=www.example.org" in link for link in links), links
+
+
+def test_pane_cannot_be_used_while_another_group_loads(client):
+    """Otherwise the form of the group before could be sent for the one just chosen."""
+    js = client.get("/static/app.js").text
+    assert "pane.inert = true" in js and "pane.inert = false" in js

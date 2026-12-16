@@ -68,7 +68,7 @@ class EventFilter:
     param: str | None = None  # matched parameter, same rule
     incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
     host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
-    site: str | None = None  # request host name, exact; for events without one, their rule
+    sites: tuple[str, ...] | None = None  # any of these request host names, exact; for events without one, their rule
 
 
 @dataclass
@@ -129,9 +129,9 @@ def _where(f: EventFilter) -> tuple[str, list]:
         if exact is not None:
             where.append(f"{col} = ?")
             params.append(exact)
-    if f.site is not None:
-        where.append("coalesce(nullif(http_host, ''), host) = ?")
-        params.append(f.site)
+    if f.sites is not None:
+        where.append(f"coalesce(nullif(http_host, ''), host) IN ({', '.join('?' * len(f.sites))})")
+        params.extend(f.sites)
     if f.incident:
         where.append("instr(lower(incident_type), lower(?)) > 0")
         params.append(f.incident)

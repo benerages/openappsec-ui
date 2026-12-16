@@ -30,7 +30,7 @@
   {% if exact.param is not none %}<input type="hidden" name="param" value="{{ exact.param }}">{% endif %}
   {% if exact.itype is not none %}<input type="hidden" name="itype" value="{{ exact.itype }}">{% endif %}
   {% if exact.asset is not none %}<input type="hidden" name="asset" value="{{ exact.asset }}">{% endif %}
-  {% if exact.site is not none %}<input type="hidden" name="site" value="{{ exact.site }}">{% endif %}
+  {% for site in exact.site or [] %}<input type="hidden" name="site" value="{{ site }}">{% endfor %}
   {% if filters.open %}<input type="hidden" name="open" value="{{ filters.open }}">{% endif %}
   <div class="row">
   <label>Site rule
@@ -83,7 +83,7 @@
   {%- if exact.param is not none %}{{ sep() }} parameter <code>{{ exact.param or '(none)' }}</code>{% endif %}
   {%- if exact.itype is not none %}{{ sep() }} attack type {{ exact.itype or '(none)' }}{% endif %}
   {%- if exact.asset is not none %}{{ sep() }} rule {{ exact.asset or '(none)' }}{% endif %}
-  {%- if exact.site is not none %}{{ sep() }} site <code>{{ exact.site or '(none)' }}</code>{% endif %}.</span>
+  {%- if exact.site is not none %}{{ sep() }} {{ 'site' if exact.site|length == 1 else 'sites' }} {% for site in exact.site %}<code>{{ site or '(none)' }}</code>{{ ', ' if not loop.last }}{% endfor %}{% endif %}.</span>
   <a href="{{ clear_url }}">Remove these filters</a>
 </p>{% endif %}
 

@@ -451,19 +451,25 @@ def suggest_url_patterns(
                 if cand is not None:
                     candidates.append(cand)
 
-    # 2. Common directory prefix wildcard (e.g. ^/org/repo/_edit/.*$) for variable-depth paths
+    # 2. Common directory prefix wildcard (e.g. ^/org/repo/_edit/.*$) for variable-depth paths.
+    # Compared by segment, without a regular expression per prefix: a path from outside can have
+    # thousands. Only a prefix where another path joins can cover more than the narrower ones.
     ctx = _similarity_context(e)
-    for prefix_len in range(len(target_segs) - 1, 0, -1):
+    shared: dict[str, int] = {}  # path -> longest prefix it has in common with the event's, in segments
+    for p, _c in all_paths:
+        segs = p.split("/")[1:]
+        n = 0
+        while n < min(len(segs), len(target_segs)) - 1 and segs[n] == target_segs[n] and segs[n]:
+            n += 1
+        shared[p] = n
+    for prefix_len in sorted({n for p, n in shared.items() if n and p != e.path}, reverse=True):
         prefix_segs = target_segs[:prefix_len]
-        if any(not s for s in prefix_segs):
+        # "." matches no line break
+        matched = [(p, c) for p, c in all_paths
+                   if shared[p] >= prefix_len and "\n" not in "/".join(p.split("/")[prefix_len + 1:])]
+        if len(matched) < 2 or e.path not in dict(matched):
             continue
         pattern = "^/" + "/".join(regex_literal(s) for s in prefix_segs) + "/.*$"
-        compiled = _compiled(pattern)
-        if compiled is None or compiled.fullmatch(e.path, timeout=MATCH_TIMEOUT_SECONDS) is None:
-            continue
-        matched = [(p, c) for p, c in all_paths if compiled.fullmatch(p, timeout=MATCH_TIMEOUT_SECONDS) is not None]
-        if len(matched) < 2:
-            continue
         matched_paths = [p for p, _c in matched]
         prefix_display = "/" + "/".join(prefix_segs) + "/"
         n_paths = len(matched)

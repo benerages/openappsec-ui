@@ -4,8 +4,9 @@ nginx sends it (server blocks, if the UI manages them), in one list."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -23,9 +24,12 @@ from .nginx_changes import proxy_files, required_files
 from .open_events import default_since, open_summary
 from .routes_hosts import CONFLICT, mark_written, write_error
 
+log = logging.getLogger(__name__)
+
 router = APIRouter()
 
 STATS_SECONDS = 5.0  # the page waits this long for the tuning service, all rules together
+URL_MAX = 2000  # characters of a link that names the sites it lists
 
 
 DONE = {"added": "Added; nginx tested and loaded the configuration.",
@@ -37,7 +41,7 @@ DONE = {"added": "Added; nginx tested and loaded the configuration.",
 
 @dataclass
 class Site:
-    """One row: a server block of nginx, a rule of the policy, or both."""
+    """One row: a server block of nginx (or its names with the same rule), a rule of the policy, or both."""
     name: str
     names: list[str]
     kind: str = ""  # "form": written by the UI, "file": an existing file, "": only a rule
@@ -48,18 +52,21 @@ class Site:
     mode: str = ""
     exceptions: int = 0
     open: dict[str, int] = field(default_factory=dict)  # request host name -> open groups
-    events: int = 0  # in the last 24 hours
+    seen: set[str] = field(default_factory=set)  # request host names of the events in the last 24 hours
+    events: int = 0  # how many those are
     blocked: int = 0
     learning: dict | None = None
     learning_error: bool = False
 
     def url(self, **params: str) -> str:
-        """The event list for this site: by the site's name, or by the rule for a row without one."""
-        sites = list(self.open) if params.get("open") else self.names
-        exact = len(sites) == 1 and sites[0] != "_" and "*" not in sites[0] and not sites[0].startswith("~")
-        if self.kind and exact:
-            return "/events?" + urlencode({**params, "site": sites[0]})
-        return "/events?" + urlencode({**params, "host": self.rule} if self.rule else params)
+        """The event list for this row: the host names counted in it, and the rule for a row without
+        a server block. The rule alone if there are no names, or too many for an address."""
+        sites = sorted(self.open if params.get("open") else self.seen)
+        rule = {"host": self.rule} if self.rule else {}
+        if not self.kind and sites == [self.rule]:
+            sites = []  # the rule says it already
+        url = "/events?" + urlencode({**params, **({} if self.kind else rule), "site": sites}, doseq=True)
+        return url if sites and len(url) <= URL_MAX else "/events?" + urlencode({**params, **rule})
 
 
 async def stats_by_rule(request: Request, rules: list[str], seconds: float) -> dict[str, dict | None | Exception]:
@@ -75,21 +82,28 @@ async def stats_by_rule(request: Request, rules: list[str], seconds: float) -> d
 
 def _rows(nginx: list[Site], rules) -> list[Site]:
     """The server blocks with the rule that decides for each, then the rules nginx has no block for.
+    A block whose names have different rules is a row per rule, so that a mode is never shown, or
+    changed, for a name it does not apply to.
     Sorted by name; the block for any other name and the default rule come last."""
     by_host = {r.host.lower(): r for r in rules}
     default = by_host.get(DEFAULT_HOST.lower())
-    used = set()
+    used, blocks = set(), []
     for site in nginx:
-        rule = next((by_host[n.lower()] for n in site.names if n.lower() in by_host), None) or \
-            next((r for r in rules for n in site.names if nginx_name_matches(r.host, n)), None)
-        site.own_rule = rule is not None
-        rule = rule or default
-        if rule is not None:
-            used.add(rule.host)
-            site.rule, site.mode, site.exceptions = rule.host, rule.mode, len(rule.exceptions)
+        split: dict[str, list[str]] = {}  # rule -> the names it decides for
+        for n in site.names:
+            rule = by_host.get(n.lower()) or next((r for r in rules if nginx_name_matches(r.host, n)), default)
+            split.setdefault(rule.host if rule else "", []).append(n)
+        for host, names in split.items():
+            row = replace(site, name=names[0], names=names, open={}, seen=set())
+            rule = by_host.get(host.lower())
+            if rule is not None:
+                used.add(rule.host)
+                row.own_rule = rule is not default
+                row.rule, row.mode, row.exceptions = rule.host, rule.mode, len(rule.exceptions)
+            blocks.append(row)
     others = [Site(r.host, [r.host], rule=r.host, own_rule=r is not default, mode=r.mode, exceptions=len(r.exceptions))
               for r in rules if r is default or r.host not in used]
-    return sorted([*nginx, *others], key=lambda s: (s.name == DEFAULT_HOST, s.name == "_", s.name.lower()))
+    return sorted([*blocks, *others], key=lambda s: (s.name == DEFAULT_HOST, s.name == "_", s.name.lower()))
 
 
 def _row_for(rows: list[Site], name: str, rule: str) -> Site | None:
@@ -170,13 +184,18 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     asked = list(dict.fromkeys(row.rule for row in rows if row.rule))
     day, summary, stats = await asyncio.gather(
         in_thread(store.dashboard_events, datetime.now(UTC) - timedelta(hours=24)),
-        open_summary(request, default_since(request)), stats_by_rule(request, asked, STATS_SECONDS))
-    for name, counts in day.sites.items():
+        open_summary(request, default_since(request)), stats_by_rule(request, asked, STATS_SECONDS),
+        return_exceptions=True)
+    events_error = next((str(r) or type(r).__name__ for r in (day, summary) if isinstance(r, BaseException)), "")
+    if events_error:  # nginx and the modes can be managed without them, also after a change just made
+        log.warning("cannot count the events of the sites: %s", events_error)
+    for name, counts in ({} if events_error else day.sites).items():
         row = _row_for(rows, name, day.rules.get(name, ""))
         if row is not None:
+            row.seen.add(name)
             row.events += counts["events"]
             row.blocked += counts["blocked"]
-    for (name, rule), groups in summary.sites.items():
+    for (name, rule), groups in ({} if events_error else summary.sites).items():
         row = _row_for(rows, name, rule)
         if row is not None:
             row.open[name] = row.open.get(name, 0) + groups
@@ -186,7 +205,8 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         row.learning = None if row.learning_error else learning(answer)
     return await render_async(request, "sites.html", {
         "rows": rows, "sha256": sha256, "modes": MODES, "default": DEFAULT_HOST, "message": message,
-        "open_unknown": bool(summary.error or summary.unchecked), "policy_error": policy_error, **context, **extra,
+        "events_error": events_error, "open_unknown": bool(events_error) or summary.partial,
+        "policy_error": policy_error, **context, **extra,
     }, status_code=status_code)
 
 
@@ -224,4 +244,5 @@ def old_pages(request: Request) -> Response:
 async def open_count(request: Request) -> Response:
     """The number in the menu. Loaded after the page, so that no page waits for it."""
     summary = await open_summary(request, default_since(request))
-    return await asyncio.to_thread(render, request, "_open_count.html", {"count": summary.total})
+    return await asyncio.to_thread(render, request, "_open_count.html",
+                                   {"count": summary.total, "error": summary.error})

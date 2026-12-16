@@ -215,13 +215,13 @@ def test_hero_without_events_and_without_policy(client, policy):
 
 
 def test_hero_says_when_everything_is_covered(client, policy):
-    add(client, event())
+    add(client, event(), event(ip="192.0.2.8"))
     rule = '    - host: "app.example.com"\n'
     policy.write_text(policy.read_text().replace(rule, rule + "      exceptions: [all]\n", 1)
                       + "\nexceptions:\n  - name: all\n    action: accept\n    hostName:\n      - ^app\\.example\\.com$\n")
     t = text(client.get("/dashboard").text)
     assert "Nothing waits for your decision" in t
-    assert "Exceptions in the policy now cover 1 of those not let through." in t
+    assert "Exceptions in the policy cover all of them." in t
 
 
 def drop_scan_limit(monkeypatch, n=1):
@@ -269,3 +269,20 @@ def test_learning_without_the_tuning_service_is_not_no_data(client, policy):
     assert 'title="Tuning service unreachable"' in html and "No data yet" not in html
     policy.write_text("policies: [unclosed\n")
     assert "No data yet" not in client.get("/dashboard").text
+
+
+def test_every_site_only_detects_needs_a_detecting_mode(client, policy):
+    add(client, event())
+    assert "because every site only detects" in text(client.get("/dashboard").text)
+    policy.write_text(policy.read_text().replace("mode: detect-learn", "mode: inactive", 1))
+    t = text(client.get("/dashboard").text)
+    assert "Nothing was blocked." in t and "only detects" not in t
+
+
+def test_hero_counts_covered_requests_among_all_flagged_ones(client, policy):
+    """One is covered now; one let through earlier is not covered any more. Both were flagged."""
+    cover(policy)
+    add(client, event(ip="192.0.2.50"), event(ip="192.0.2.50", minutes_ago=6),
+        event(site="b.example.com", rule="Any", override="Accept"))
+    t = text(client.get("/dashboard").text)
+    assert "1 flagged request needs your decision" in t and "Exceptions in the policy cover the other 2." in t

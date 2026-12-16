@@ -20,6 +20,7 @@
 {% if done %}<div class="note ok" role="status">{% if done_host %}<code>{{ done_host }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% if policy_error %}<div class="note error" role="alert">{{ policy_error }}</div>{% endif %}
+{% if events_error %}<div class="note warn">The events could not be read, so they are not counted here: {{ events_error }}</div>{% endif %}
 {% if unsettled %}<div class="note warn">A change of <code>{{ unsettled }}</code> was not finished and is being undone, but nginx
   has not confirmed yet that it loaded the previous configuration, so it may run something else than the list below
   says. The UI keeps trying and makes no other change until then. Check that the reload watcher runs in the nginx
@@ -42,13 +43,14 @@
   {% for s in rows %}
   {% set r = s.entry %}
   {% set label = 'All other sites' if s.rule == default and not s.kind else s.name %}
+  {% set scope = label if s.rule == default or s.rule in s.names or not s.kind else 'every site of the rule ' ~ s.rule %}
   <tr class="host"{% if s.kind != 'file' %} data-host="{{ s.name }}"{% else %} data-manual="{{ r.filename }}"{% endif %}>
     <td class="wide">
       {% if s.kind == 'file' %}
-      <span class="cell-title">{% for n in r.server_names %}{% if n == '_' %}Any other name{% else %}{{ n }}{% endif %}{% if not loop.last %}, {% endif %}{% else %}No name{% endfor %}</span>
+      <span class="cell-title">{% for n in s.names if r.server_names %}{% if n == '_' %}Any other name{% else %}{{ n }}{% endif %}{% if not loop.last %}, {% endif %}{% else %}No name{% endfor %}</span>
       {% if r.filename in ui_files %}<span class="tag">this UI</span>{% endif %}{% if r.is_default_server %} <span class="tag">default server</span>{% endif %}{% if r.is_symlink %} <span class="tag">symlink</span>{% elif not r.writable %} <span class="tag">read-only</span>{% endif %}
       <div class="under">{% for u in r.upstreams %}<code>{{ u }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</div>
-      <div class="under">file <code>{{ r.filename }}</code></div>
+      <div class="under">file <code>{{ r.filename }}</code>{% set others = r.server_names|reject('in', s.names)|list %}{% if others %}, which also serves {{ others|join(', ') }}{% endif %}</div>
       {% else %}
       <span class="cell-title">{{ label }}</span>{% if s.kind and s.name == ui_host %} <span class="tag">this UI</span>{% endif %}
       {% if s.kind %}<div class="under"><code>{{ r.upstream }}</code></div>
@@ -58,11 +60,11 @@
     </td>
     <td data-l="Protection">
       {% if s.own_rule or (s.rule == default and not s.kind) %}
-      <form method="post" action="/hosts/mode" class="mode-form" data-label="{{ label }}">
+      <form method="post" action="/hosts/mode" class="mode-form" data-label="{{ scope }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ s.rule }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
-        <select name="mode" aria-label="Mode for {{ label }}" data-current="{{ s.mode }}">
+        <select name="mode" aria-label="Mode for {{ scope }}" data-current="{{ s.mode }}">
           {% if s.mode not in modes %}<option value="{{ s.mode }}" selected>{{ s.mode or 'not set' }}</option>{% endif %}
           {% for value, text in modes.items() %}<option value="{{ value }}"{% if value == s.mode %} selected{% endif %}>{{ text }}</option>{% endfor %}
         </select>
@@ -90,7 +92,7 @@
     <td data-l="Events">
       {% set n = s.open.values()|sum %}
       {% if n %}<a href="{{ s.url(open='1') }}"><strong>{{ n }} open</strong></a>{% elif open_unknown %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none open</span>{% endif %}
-      <div class="under">{% if s.events %}<a href="{{ s.url(view='list') }}" title="Single events">{{ s.events }} in 24 h{% if s.blocked %} ({{ s.blocked }} blocked){% endif %}</a>{% else %}0 in 24 h{% endif %}</div>
+      <div class="under">{% if s.events %}<a href="{{ s.url(view='list') }}" title="Single events">{{ s.events }} in 24 h{% if s.blocked %} ({{ s.blocked }} blocked){% endif %}</a>{% elif not events_error %}0 in 24 h{% endif %}</div>
     </td>
     {% if enabled %}
     <td class="wide">

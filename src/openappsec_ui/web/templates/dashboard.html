@@ -24,7 +24,7 @@
     {% elif traffic_counts %}{{ compact(requests) }} {{ plural(requests, 'request', 'requests') }} in the last {{ range_label }}. {% else %}Nothing to report for the last {{ range_label }}. {% endif %}
     {%- if totals.events and not totals.blocked %}{% if only_detects %}Nothing was blocked, because every site only detects. {% else %}Nothing was blocked. {% endif %}{% endif %}
     {%- if waiting.unchecked %}{{ compact(waiting.unchecked) }} older {{ plural(waiting.unchecked, 'group was', 'groups were') }} not checked against the exceptions and {{ plural(waiting.unchecked, 'counts', 'count') }} as open.
-    {%- elif not waiting.error and waiting.events < undecided %}Exceptions in the policy now cover {{ compact(undecided - waiting.events) }} of those not let through. {% endif -%}
+    {%- elif not waiting.error and waiting.events < totals.events %}Exceptions in the policy cover {% if waiting.events %}the other {{ compact(totals.events - waiting.events) }}{% else %}{{ 'it' if totals.events == 1 else 'all of them' }}{% endif %}.{% endif -%}
   </p>
   {% if totals.events %}
   <div class="strip" aria-hidden="true">{% for key, label, css in verdicts %}{% if totals[key] %}<span class="{{ css }}" style="flex: {{ totals[key] }}"></span>{% endif %}{% endfor %}</div>
@@ -106,7 +106,7 @@
       {% if traffic_counts %}<td class="num" data-l="Requests">{{ compact(s.requests) }}</td>{% endif %}
       <td class="num" data-l="Flagged">{% if s.events %}<a href="{{ s.url }}">{{ s.events }}</a>{% else %}0{% endif %}</td>
       <td class="num" data-l="Blocked">{{ s.blocked }}</td>
-      <td class="num" data-l="Waiting">{% if s.open %}<a href="{{ s.open_url }}"><strong>{{ s.open }} open</strong></a>{% elif waiting.error or waiting.unchecked %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td class="num" data-l="Waiting">{% if s.open %}<a href="{{ s.open_url }}"><strong>{{ s.open }} open</strong></a>{% elif waiting.partial %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none</span>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>

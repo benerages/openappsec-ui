@@ -64,6 +64,7 @@ document.addEventListener("click", function (event) {
     return;
   }
   event.preventDefault();
+  pane.inert = true; // until the chosen group is there: the form in it still belongs to the one before
   window.htmx.ajax("GET", link.dataset.pane, { target: pane, swap: "innerHTML show:none" });
   document.querySelectorAll("a[data-pane]").forEach(function (other) {
     var chosen = other === link;
@@ -76,8 +77,13 @@ document.addEventListener("click", function (event) {
   });
 });
 document.addEventListener("htmx:afterSwap", function (event) {
-  if (event.target.id === "pane") {
-    event.target.scrollTop = 0;
+  var pane = event.target;
+  if (pane.id === "pane") {
+    var chosen = document.querySelector('a[data-pane][aria-current="true"]');
+    if (!chosen || chosen.dataset.pane === event.detail.pathInfo.requestPath) {
+      pane.inert = false;
+    }
+    pane.scrollTop = 0;
   }
 });
 // If the group cannot be loaded into the pane, open its page: that one says why.

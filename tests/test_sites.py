@@ -118,7 +118,8 @@ def test_menu_number_is_counted_once_per_state(client, policy, monkeypatch):
 
 
 def test_menu_number_without_the_policy(client):
-    assert count(client) == ""
+    """Not known is not the same as nothing to do."""
+    assert count(client) == "?" and "could not be read" in client.get("/_status/open-count").text
 
 
 # --- frame ------------------------------------------------------------------------------------
@@ -177,11 +178,15 @@ def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatc
     assert len(calls) == 2  # a complete one stays
 
 
-@pytest.mark.parametrize("name", ["_", r"~^(a|b)\.example\.com$"])
+@pytest.mark.parametrize("name", ["_", r"~^(a|b)\.example\.com$", ".example.com"])
 def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
     from openappsec_ui.web.routes_sites import Site
 
     site = Site(name=name, names=[name], kind="file", rule="Any", events=5)
+    assert site.url(view="list") == "/events?view=list&host=Any"
+    site.seen = {"b.example.com", "a.example.com"}
+    assert site.url(view="list") == "/events?view=list&site=a.example.com&site=b.example.com"
+    site.seen = {f"{'x' * 60}{i}.example.com" for i in range(100)}  # too long for an address
     assert site.url(view="list") == "/events?view=list&host=Any"
 
 
@@ -193,3 +198,75 @@ def test_none_open_is_only_said_when_everything_was_checked(sclient, monkeypatch
     sclient.app.state.open_cache.clear()
     monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
     assert "none open" not in sclient.get("/sites").text
+
+
+@pytest.fixture
+def mixed(sclient):
+    """One file for three names: two with a rule each, one that the default rule decides for."""
+    files = sclient.app.state.settings.proxy_extra_conf_dir
+    with open(f"{files}/app.conf", "w") as fh:
+        fh.write(VHOST.format(names="www.example.com app.example.com shop.example.com"))
+    return sclient
+
+
+def rows_of(html, filename):
+    found = re.findall(rf'<tr class="host" data-manual="{re.escape(filename)}">(.*?)</tr>', html, re.S)
+    return {re.sub(r"<[^>]+>", "", re.search(r'cell-title">(.*?)</span>', r, re.S).group(1)).strip(): r for r in found}
+
+
+def test_a_file_whose_names_have_different_rules_is_a_row_per_rule(mixed):
+    html = mixed.get("/sites").text
+    rows = rows_of(html, "app.conf")
+    assert set(rows) == {"www.example.com", "app.example.com", "shop.example.com"}
+    assert "<select" not in rows["www.example.com"] and "default rule" in rows["www.example.com"]
+    for name in ("app.example.com", "shop.example.com"):
+        assert f'name="host" value="{name}"' in rows[name] and f'data-label="{name}"' in rows[name]
+    assert "also serves" in rows["app.example.com"] and "shop.example.com" in rows["app.example.com"]
+    assert 'data-host="shop.example.com"' not in html  # nginx does serve it
+
+
+def test_events_of_a_file_with_several_names_are_linked_by_name(mixed):
+    add(mixed, ev(path="/a"), ev(path="/b", host="shop.example.com", http_host="shop.example.com"),
+        ev(path="/c", host="Any", http_host="www.example.com"), ev(path="/x", host="Any", http_host="git.example.org"))
+    rows = rows_of(mixed.get("/sites").text, "app.conf")
+    for name, row_html in rows.items():
+        assert "1 open" in row_html and f"open=1&amp;site={name}" in row_html, name
+
+
+def test_a_mode_for_a_wildcard_rule_is_confirmed_by_its_name(sclient, policy):
+    policy.write_text(policy.read_text().replace('"shop.example.com"', '"*.example.org"'))
+    git = re.search(r'data-manual="git.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
+    assert 'data-label="every site of the rule *.example.org"' in git
+
+
+def test_the_wildcard_row_lists_exactly_its_events(sclient):
+    add(sclient, ev(path="/c", host="Any", http_host="x.example.net"), ev(path="/d", host="Any", http_host="y.example.net"),
+        ev(path="/e", host="Any", http_host="192.0.2.1"))
+    wild = re.search(r'data-manual="wild.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
+    link = re.search(r'href="(/events\?open=1[^"]+)"', wild).group(1).replace("&amp;", "&")
+    html = sclient.get(link).text
+    assert html.count('<div class="grp') == 2 and "/e</code>" not in html
+    assert html.count('type="hidden" name="site"') == 2  # kept by the filter form
+
+
+def test_the_page_works_without_the_events(sclient, monkeypatch):
+    import sqlite3
+
+    def broken(*_args, **_kw):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    for name in ("dashboard_events", "query_groups", "events_stamp"):
+        monkeypatch.setattr(sclient.app.state.store, name, broken)
+    r = sclient.get("/sites?done=added&host=app.example.com")
+    assert r.status_code == 200 and "Added; nginx tested" in r.text and "The events could not be read" in r.text
+    assert 'data-manual="git.conf"' in r.text and "none open" not in r.text and "0 in 24 h" not in r.text
+
+
+def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatch):
+    from openappsec_ui.web import routes_events
+
+    monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
+    add(sclient, ev(path="/a", host="Any", http_host="git.example.org"),
+        ev(path="/a", host="Any", http_host="x.example.net", minutes_ago=9))
+    html = sclient.get("/sites").text
+    assert "1 open" in row(html, 'data-manual="git.conf"') and "none open" not in html

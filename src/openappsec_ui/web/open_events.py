@@ -24,8 +24,14 @@ class OpenSummary:
     total: int = 0  # with the older groups that were not checked
     events: int = 0  # of the checked groups
     unchecked: int = 0  # older groups that were not checked; part of the total
+    variants_capped: bool = False  # some groups had too many events to look at each; they count as open
     sites: dict[tuple[str, str], int] = field(default_factory=dict)  # (site, rule) -> groups
     error: str = ""  # why the policy could not be read; nothing is counted then
+
+    @property
+    def partial(self) -> bool:
+        """Whether a site that is not in `sites` may still have open groups."""
+        return bool(self.error or self.unchecked or self.variants_capped)
 
 
 def default_since(request: Request) -> datetime:
@@ -53,7 +59,7 @@ async def open_summary(request: Request, since: datetime) -> OpenSummary:
             for place in places:
                 sites[place] = sites.get(place, 0) + 1
         summary = OpenSummary(scan.open, len(scan.open) + scan.unchecked, sum(g.count for g in scan.open),
-                              scan.unchecked, sites)
+                              scan.unchecked, scan.variants_capped, sites)
         state.open_cache.pop(since, None)
         while len(state.open_cache) >= CACHED:
             state.open_cache.pop(next(iter(state.open_cache)))

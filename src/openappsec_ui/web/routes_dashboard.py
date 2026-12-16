@@ -232,6 +232,9 @@ async def dashboard(request: Request) -> Response:
     def events_url(*params: tuple[str, str]) -> str:
         return "/events?" + urlencode([*params, *period])
 
+    open_groups: dict[str, int] = {}
+    for (site, _rule), groups in waiting.sites.items():
+        open_groups[site] = open_groups.get(site, 0) + groups
     sites = []
     for name in set(ev.sites) | set(by_site):
         counts = ev.sites.get(name, {})
@@ -243,7 +246,7 @@ async def dashboard(request: Request) -> Response:
             "default_rule": rule == DEFAULT_HOST and rule in modes,
             "requests": by_site.get(name, (0, 0, 0))[0], "events": counts.get("events", 0),
             "blocked": counts.get("blocked", 0), "by_exception": counts.get("by_exception", 0),
-            "open": sum(groups for (site, _rule), groups in waiting.sites.items() if site == name),
+            "open": open_groups.get(name, 0),
             "url": events_url(("view", "list"), ("site", name)), "open_url": events_url(("open", "1"), ("site", name)),
         })
     sites.sort(key=lambda s: (-s["requests"], -s["events"], s["name"]))
@@ -279,7 +282,7 @@ async def dashboard(request: Request) -> Response:
         "flagged_url": events_url(("view", "list")),
         "range_label": RANGES[range_key][0],
         "verdicts": VERDICTS,
-        "only_detects": bool(modes) and not any(m.startswith("prevent") for m in modes.values()),
+        "only_detects": bool(modes) and all(m in ("detect", "detect-learn") for m in modes.values()),
         "top_ips": [{"ip": ip, "count": c, "pct": round(100 * c / top_ip_max, 1), "banned": bans.get(ip),
                      "url": events_url(("view", "list"), ("ip", ip))} for ip, c in ev.top_ips],
         "sites": sites,
