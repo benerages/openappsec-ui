@@ -194,14 +194,14 @@ To stay on one release, set it in full, such as `NGINX_BRANCH=1.30.9`.
 Going back works as above. The same way leads to mainline: set `NGINX_BRANCH=1.31`. Change the default in `compose.yaml` only if you keep your own copy of this repository; `.env` takes precedence.
 
 <a id="own-dockerfile"></a>
-**If you keep the Dockerfile somewhere else**, for example in a repository of your own for your stacks, either copy `http3-host.patch` along with it, or let the build fetch it. For that, replace the line `COPY http3-host.patch /src/`. An older copy of the Dockerfile does not have the patch yet: add both lines between the step that fetches the sources of the modules and the one that builds the attachment.
+**If you keep the Dockerfile somewhere else**, for example in a repository of your own for your stacks, either copy `http3-host.patch` along with the current one, or let the build fetch it: in the current Dockerfile, replace the line `COPY http3-host.patch /src/` with the `ADD` line below and keep the `RUN` line after it. An older copy of the Dockerfile does not have the patch yet: add both lines between the step that fetches the sources of the modules and the one that builds the attachment.
 
 ```dockerfile
 ADD --checksum=sha256:4ab538b2fd8272ffc26586f527e63d818240a4960b98cb427e9d03e248834c29 https://raw.githubusercontent.com/benerages/openappsec-ui/v0.14.0/deploy/nginx-image/http3-host.patch /src/
 RUN git -C /src/attachment apply /src/http3-host.patch
 ```
 
-The checksum makes sure that you get exactly this patch. Every later build applies it again, also for new NGINX versions. If your stack is deployed from a repository, make the change there; one on the server alone is gone with the next deployment.
+The build stops if the checksum does not match. `ADD --checksum` needs Docker 25 or later; with Docker 23 or 24, put `# syntax=docker/dockerfile:1` in the very first line of the Dockerfile. Then follow steps 1 to 4 above to build and start the image. Every later build applies the patch again, also for new NGINX versions. If your stack is deployed from a repository, make the change there; one on the server alone is gone with the next deployment.
 
 **If the attachment does not build for a new version**, open-appsec has probably adapted its source already. It has no releases, so the Dockerfile names one commit of [openappsec/attachment](https://github.com/openappsec/attachment), tested with `APPSEC_VERSION` 1.1.38, and one of ngx_brotli. Take a newer one from the repository's `main` branch and set it as `ATTACHMENT_REF` (or `NGX_BROTLI_REF`) in the Dockerfile. Until a build passes, stay on the version you have. If the build stops at `git apply`, the patch no longer fits; if open-appsec has fixed the same thing by then, take the two lines for it out of the Dockerfile.
 
@@ -439,7 +439,7 @@ If your server blocks look different (own `listen` snippets, security headers), 
 <a id="http3"></a>
 **HTTP/3** uses UDP instead of TCP, which helps on poor connections. Browsers open a site over HTTP/2 first, read in the `Alt-Svc` header that it offers HTTP/3, and change over by themselves. To set it up:
 
-1. Use the NGINX image from [deploy/nginx-image](deploy/nginx-image/Dockerfile) as of version 0.14 of this repository ([how to build it](#the-nginx-image), [with a Dockerfile of your own](#own-dockerfile)). open-appsec's attachment does not see the host name over HTTP/3. Attacks are still blocked, but exceptions with a host name do not apply, also those with the action Drop. The image has a fix for that, see [docs/agent-behavior.md](docs/agent-behavior.md#http3).
+1. Use the NGINX image from [deploy/nginx-image](deploy/nginx-image/Dockerfile) as of version 0.14 of this repository ([how to build it](#the-nginx-image), [if you keep the Dockerfile somewhere else](#own-dockerfile)). open-appsec's attachment does not see the host name over HTTP/3. Attacks are still blocked, but exceptions with a host name do not apply, also those with the action Drop. The image has a fix for that, see [docs/agent-behavior.md](docs/agent-behavior.md#http3).
 2. Let UDP port 443 through, in the firewall and from Docker to nginx (`"443:443/udp"` under `ports`; not needed with host networking).
 3. Add a server block for unknown names that also opens the UDP port, or the two `quic` lines to the one you have. `reuseport` must be there exactly once per address; without it, connections fail if nginx has more than one worker process.
 
