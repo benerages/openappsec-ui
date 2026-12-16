@@ -1340,10 +1340,10 @@ def test_the_services_own_names_of_the_headers_do_not_come_from_the_client(guard
     assert not any(line.endswith('"";') and "Remote-" in line for line in location(render(host(sign_in="authelia"), guarded)))
 
 
-def test_an_adopted_host_keeps_no_options_of_the_form():
+def test_redirect_and_websockets_of_an_adopted_host_are_not_the_forms():
     h = host(redirect_http=True, websockets=True, noindex=True)
     h.adopt_from(host(adopted=True))
-    assert h.adopted and not (h.redirect_http or h.websockets or h.noindex)
+    assert h.adopted and h.noindex and not (h.redirect_http or h.websockets)
 
 
 def test_further_locations_get_the_headers_about_the_user_too(guarded):

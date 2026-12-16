@@ -10,7 +10,6 @@ import os
 import re
 import secrets
 import stat
-import textwrap
 from collections.abc import Sequence
 
 from .access_changes import include_matches, site_texts, snippet_files
@@ -33,11 +32,12 @@ from .proxy_hosts import (
     blocked,
     certificates,
     file_version,
-    normalize_custom_config,
+    lifted,
     parse_host_file,
     render,
     validate,
 )
+from .site_text import normalize_custom_config, without
 
 
 class NotAdoptable(ValueError):
@@ -49,26 +49,6 @@ def same_directives(old: str, new: str) -> bool:
     def shape(statements: Sequence[Statement]) -> list:
         return sorted(([s.words, s.body is not None, shape(s.children)] for s in statements), key=repr)
     return shape(parse(old)) == shape(parse(new))
-
-
-def _without(text: str, start: int, end: int, removed: Sequence[Statement]) -> str:
-    """text[start:end] without these statements, and without the lines that leaves empty."""
-    gap = "\x00"
-    parts, at = [], start
-    for s in sorted(removed, key=lambda s: s.start):
-        parts += [text[at:s.start], gap]
-        at = s.end
-    parts.append(text[at:end])
-    lines = []
-    for line in "".join(parts).split("\n"):
-        indent = len(line) - len(line.lstrip())
-        rest = line[indent:]
-        kept = line[:indent] + (rest.replace(gap, "").lstrip() if rest.startswith(gap) else rest.replace(gap, ""))
-        if kept.strip() or gap not in line:
-            lines.append(kept.rstrip() if gap in line else line)
-    # at most one empty line in a row, where directives were taken out
-    tidy = [line for i, line in enumerate(lines) if line.strip() or (i and lines[i - 1].strip())]
-    return normalize_custom_config(textwrap.dedent("\n".join(tidy)))
 
 
 def _listener(value: str, options: Sequence[str]) -> str:
@@ -221,12 +201,13 @@ def adopt(text: str, settings: Settings, certs: Sequence[Certificate] | None = N
     limits = limits if len(limits) == 1 else []
 
     outside = [normalize_custom_config(text[:server.start]), normalize_custom_config(text[server.end:])]
-    inside = _without(text, *server.body, [name, cert, key, location])
+    inside = without(text, *server.body, [name, cert, key, location])
     h = ProxyHost(
         host=host, upstream=upstream.values[1], cert=cert_name, access=access, redirect_http=False,
         websockets=False, max_body=limits[0].values[1] if limits else "", adopted=True,
-        custom_location=_without(text, *location.body, [upstream, *lists, *limits]),
+        custom_location=without(text, *location.body, [upstream, *lists, *limits]),
         custom_server="\n".join(part for part in (outside[0], inside, outside[1]) if part))
+    h = lifted(h, settings)
     errors = validate(h, settings)
     if errors:
         raise NotAdoptable(" ".join(errors))

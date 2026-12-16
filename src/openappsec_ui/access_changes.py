@@ -25,9 +25,9 @@ from .proxy_hosts import (
     covers_host_config,
     file_version,
 )
+from .site_text import MAX_SNIPPET
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
-MAX_SNIPPET = 1024 * 1024  # bytes; no configuration is larger
 
 
 class LockoutRisk(ValueError):

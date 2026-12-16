@@ -25,6 +25,7 @@ from ..proxy_hosts import (
     client_cas,
     covers,
     covers_host_config,
+    lifted,
     nginx_name_matches,
     normalize_manual_config,
     reload_nginx,
@@ -33,6 +34,7 @@ from ..proxy_hosts import (
     template_custom_support,
     validate,
     validate_manual_config,
+    written,
 )
 from .common import in_thread, render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files
@@ -115,7 +117,10 @@ async def _form(request: Request, h: ProxyHost, editing: bool, errors: list[str]
     """version: the file the edit is based on. picked: the user chose the certificate, do not suggest one."""
     ctx = await in_thread(_context, request)
     if h.adopted:
-        ctx.update(supports_custom_location=True, supports_custom_server=True)
+        ctx.update(supports_custom_location=True, supports_custom_server=True,
+                   written={key: f"{found.values[-2 if found.values[-1] == 'always' else -1]}"
+                                 f"{f' (in {found.file})' if found.file else ''}"
+                            for key, found in (await in_thread(written, h, request.app.state.settings)).items()})
     if not h.cert and h.host:
         h.cert = suggested_cert(ctx["certs"], h.host)
     return await render_async(request, "proxy_host_form.html", {
@@ -155,7 +160,8 @@ async def edit_form(request: Request, host: str = "") -> Response:
     entry = await in_thread(files.entry, host) if files is not None else None
     if entry is None:
         raise HTTPException(404, NO_HOST)
-    return await _form(request, entry[0], editing=True, version=entry[1])
+    h = await in_thread(lifted, entry[0], request.app.state.settings)
+    return await _form(request, h, editing=True, version=entry[1])
 
 
 async def _save(request: Request, h: ProxyHost, editing: bool, picked: bool, test: bool, version: str = "",

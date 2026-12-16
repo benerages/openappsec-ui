@@ -1,0 +1,232 @@
+"""The options of the form for a site that was moved there from a file."""
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from openappsec_ui.adopt import adopt, same_directives
+from openappsec_ui.config import Settings
+from openappsec_ui.nginx_syntax import parse
+from openappsec_ui.proxy_hosts import lifted, parse_host_file, render, validate, written
+
+CERTS = Path(__file__).parent / "fixtures" / "certs"
+LIVE = "/etc/nginx/certs/live/wild"
+SNIPPETS = {
+    "listen.conf": "listen 443 ssl;\nlisten 443 quic;\nhttp2 on;\nadd_header Alt-Svc 'h3=\":443\"; ma=86400' always;\n",
+    "security.conf": "# headers of every site\nadd_header Strict-Transport-Security \"max-age=31536000\" always;\n"
+                     "add_header X-Frame-Options \"SAMEORIGIN\" always;\nadd_header X-Content-Type-Options \"nosniff\" always; # end",
+    "proxy.conf": "proxy_http_version 1.1;\nproxy_set_header Host $host$port_suffix;\nproxy_set_header X-Forwarded-Host $host$port_suffix;\n"
+                  "proxy_set_header Upgrade $http_upgrade;\n",
+    "lan.conf": "allow 192.0.2.0/24;\ndeny all;\n",
+}
+SITE = f"""server {{
+    include /etc/nginx/snippets/listen.conf;
+    server_name git.example.com;
+    ssl_certificate     {LIVE}/fullchain.pem;
+    ssl_certificate_key {LIVE}/privkey.pem;
+    access_log /var/log/nginx/git.example.com.access.log combined;
+    include /etc/nginx/snippets/security.conf;
+
+    location / {{
+        include /etc/nginx/snippets/lan.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://127.0.0.1:3003;
+        proxy_request_buffering off; # large pushes
+    }}
+}}
+"""
+
+
+@pytest.fixture
+def settings(tmp_path):
+    for name, text in SNIPPETS.items():
+        (tmp_path / name).write_text(text)
+    return Settings(base_url="https://ui.example.com", data_dir=str(tmp_path), proxy_access_dir=str(tmp_path),
+                    proxy_access_path="/etc/nginx/snippets", proxy_cert_dir=str(CERTS), proxy_cert_path="/etc/nginx/certs/live",
+                    proxy_sign_in="A=authelia http://authelia:9091; G=oauth2-proxy http://o2p:4180",
+                    proxy_client_ca="Staff=/etc/nginx/ca/staff.pem")
+
+
+def moved(settings, text=SITE, **options):
+    return replace(adopt(text, settings), **options)
+
+
+def block(text, *path):
+    """The directives of a block, with those of the files it includes in their place."""
+    statements = parse(text)
+    for words in (["server"], *path):
+        statements = next(s for s in statements if s.words == list(words)).children
+
+    def lines(found):
+        for s in found:
+            name = s.values[-1].removeprefix("/etc/nginx/snippets/")
+            if s.values[0] == "include" and name in SNIPPETS:
+                yield from lines(parse(SNIPPETS[name]))
+            elif s.body is None:
+                yield " ".join(s.words)
+    return list(lines(statements))
+
+
+ROOT = ["location", "/"]
+
+
+def test_a_move_shows_buffering_as_a_switch_and_changes_nothing(settings):
+    h = moved(settings)
+    assert not h.request_buffering and h.response_buffering and "proxy_request_buffering" not in h.custom_location
+    text = render(h, settings)
+    assert same_directives(SITE, text) and parse_host_file(text) == h
+    assert "# large pushes" in text
+    # a site moved by an older version is shown the same way
+    old = replace(h, request_buffering=True, custom_location=h.custom_location + "\nproxy_request_buffering off;")
+    assert same_directives(render(old, settings), render(lifted(old, settings), settings))
+    assert not lifted(old, settings).request_buffering
+    on = replace(old, custom_location="proxy_request_buffering on;")
+    assert lifted(on, settings) == on
+
+
+def test_the_form_knows_what_the_file_says(settings):
+    said = {k: (f.values[2], f.file) for k, f in written(moved(settings), settings).items()}
+    security, proxy = "/etc/nginx/snippets/security.conf", "/etc/nginx/snippets/proxy.conf"
+    assert said == {"hsts": ("max-age=31536000", security), "frame": ("SAMEORIGIN", security), "upstream_host": ("$host$port_suffix", proxy)}
+    # nginx takes the headers of the location if it has any
+    own = moved(settings, SITE.replace("proxy_pass", "add_header X-Own 1;\n proxy_pass"))
+    assert set(written(own, settings)) == {"upstream_host"}
+
+
+def test_an_option_takes_the_place_of_the_line_in_an_included_file(settings):
+    h = moved(settings, hsts="on")
+    assert validate(h, settings) == []
+    text = render(h, settings)
+    lines = block(text)
+    assert [line for line in lines if "Strict-Transport" in line and "add_header" in line] == \
+        ['add_header Strict-Transport-Security "max-age=63072000" always']
+    # everything else is still there, once
+    assert 'add_header X-Frame-Options "SAMEORIGIN" always' in lines and 'add_header X-Content-Type-Options "nosniff" always' in lines
+    assert "security.conf;" not in text and "# copied from /etc/nginx/snippets/security.conf" in text
+    assert "include /etc/nginx/snippets/listen.conf;" in text and "include /etc/nginx/snippets/proxy.conf;" in text
+    again = parse_host_file(text)
+    assert again.hsts == "on" and block(render(again, settings)) == lines
+    assert block(render(replace(again, hsts="preload"), settings)).count(
+        'add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always') == 1
+
+
+def test_an_option_can_be_turned_off(settings):
+    h = moved(settings, hsts="off", frame="off")
+    assert validate(h, settings) == []
+    text = render(h, settings)
+    assert "Strict-Transport" not in " ".join(block(text)) and "X-Frame" not in " ".join(block(text))
+    assert 'add_header X-Content-Type-Options "nosniff" always' in block(text)
+    saved = parse_host_file(text)
+    assert (saved.hsts, saved.frame) == ("", "")
+    assert validate(replace(h, adopted=False), settings)  # only where a file can say something
+
+
+def test_a_header_in_the_location_too(settings):
+    site = SITE.replace("proxy_pass", "add_header X-Own 1;\n        add_header x-frame-options DENY;\n        proxy_pass")
+    lines = block(render(moved(settings, site, frame="SAMEORIGIN"), settings), ROOT)
+    assert 'add_header X-Frame-Options "SAMEORIGIN" always' in lines and "add_header x-frame-options DENY" not in lines
+    assert "add_header X-Own 1" in lines
+    # with this, nginx does hand them down, and they would be sent twice
+    merged = render(moved(settings, site.replace("access_log", "add_header_inherit merge;\n access_log"), noindex=True), settings)
+    assert "X-Robots" not in " ".join(block(merged, ROOT)) and "add_header X-Robots-Tag" in " ".join(block(merged))
+
+
+def test_the_host_name_for_the_upstream(settings):
+    def to_app(text):
+        return [line.split(" ", 1)[1] for line in block(text, ROOT) if line.startswith("proxy_set_header")]
+    h = moved(settings, upstream_host=True, upstream="https://backend.example.net")
+    text = render(h, settings)
+    assert sorted(to_app(text)) == ["Host $proxy_host", "Upgrade $http_upgrade", "X-Forwarded-Host $host$port_suffix"]
+    assert "proxy_ssl_server_name on" in block(text, ROOT) and "include /etc/nginx/snippets/lan.conf;" in text
+    # lines in the server block: nginx drops them for a location with one of its own
+    site = SITE.replace("        include /etc/nginx/snippets/proxy.conf;\n", "").replace(
+        "    access_log", "    include /etc/nginx/snippets/proxy.conf;\n    access_log")
+    assert to_app(render(moved(settings, site), settings)) == []
+    text = render(moved(settings, site, upstream_host=True), settings)
+    assert sorted(to_app(text)) == ["Host $proxy_host", "Upgrade $http_upgrade", "X-Forwarded-Host $host$port_suffix"]
+    assert "include /etc/nginx/snippets/proxy.conf;" in text
+
+
+@pytest.mark.parametrize("own_lines", [True, False])
+def test_sign_in(settings, own_lines):
+    site = SITE if own_lines else SITE.replace("        include /etc/nginx/snippets/proxy.conf;\n", "")
+    site = site.replace("    access_log", "    proxy_set_header Remote-User $remote_user;\n    access_log")
+    if own_lines:
+        site = site.replace("        proxy_pass", "        proxy_set_header remote-user x;\n        proxy_pass")
+    h = moved(settings, site, sign_in="a")
+    assert validate(h, settings) == []
+    text = render(h, settings)
+    server, root = block(text), block(text, ROOT)
+    assert "auth_request /.openappsec-ui/auth" in server and "error_page 401 = @openappsec_ui_sign_in" in server
+    # the name of the user comes from the service only, wherever nginx takes the lines from
+    for lines in ([server, root] if own_lines else [server]):
+        assert [line for line in lines if "remote-user" in line.lower()] == ["proxy_set_header Remote-User $openappsec_ui_user0"]
+    assert own_lines or not any(line.startswith("proxy_set_header") for line in root)
+    assert parse_host_file(text).sign_in == "a"
+
+
+def test_pages_of_the_service_have_the_access_rule(settings):
+    text = render(moved(settings, sign_in="g"), settings)
+    assert "deny all" in block(text, ["location", "^~", "/oauth2/"])
+
+
+def test_client_certificate(settings):
+    h = moved(settings, client_ca="staff")
+    assert validate(h, settings) == []
+    text = render(h, settings)
+    assert "ssl_verify_client on" in block(text)
+    assert "proxy_set_header X-SSL-Client-Verify $ssl_client_verify" in block(text, ROOT)
+
+
+@pytest.mark.parametrize("old, new, options, reason", [
+    ("access_log", "auth_request /mine;\n access_log", {"sign_in": "a"}, "auth_request"),
+    ("proxy_pass", "auth_request off;\n proxy_pass", {"sign_in": "a"}, "auth_request"),
+    ("proxy_pass", "auth_basic x;\n proxy_pass", {"sign_in": "g"}, "auth_basic"),
+    ("access_log", "ssl_verify_client off;\n access_log", {"client_ca": "staff"}, "ssl_verify_client"),
+    ("access_log", "listen 80;\n access_log", {"client_ca": "staff"}, "without TLS"),
+    ("include /etc/nginx/snippets/listen.conf;", "", {"client_ca": "staff"}, "without TLS")])
+def test_what_would_undo_a_protection_is_refused(settings, old, new, options, reason):
+    site = SITE.replace(old, new, 1)
+    assert validate(moved(settings, site), settings) == []
+    assert reason in " ".join(validate(moved(settings, site, **options), settings))
+
+
+def test_the_same_in_an_included_file(settings, tmp_path):
+    (tmp_path / "proxy.conf").write_text("include snippets/more.conf;\n")
+    (tmp_path / "more.conf").write_text("auth_request off;\n")
+    assert "auth_request" in " ".join(validate(moved(settings, sign_in="a"), settings))
+
+
+def test_files_the_ui_cannot_read(settings):
+    """It must not guess what a file says that nginx reads."""
+    for include in ("/etc/letsencrypt/options.conf", "/etc/nginx/snippets/s*.conf", "other.conf", "/etc/nginx/snippets/none.conf"):
+        site = SITE.replace("access_log", f"include {include};\n    access_log")
+        h = moved(settings, site)
+        assert same_directives(site, render(h, settings))
+        for options in ({"hsts": "on"}, {"sign_in": "a"}, {"client_ca": "staff"}):
+            with pytest.raises(ValueError, match="cannot read"):
+                render(replace(h, **options), settings)
+
+
+def test_access_rules_are_not_copied(settings, tmp_path):
+    (tmp_path / "security.conf").write_text(SNIPPETS["security.conf"])
+    h = moved(settings, hsts="on")
+    (tmp_path / "security.conf").write_text(SNIPPETS["security.conf"] + "\ninclude /etc/nginx/snippets/lan.conf;\n")
+    with pytest.raises(ValueError, match="access rules"):
+        render(h, settings)
+
+
+def test_files_in_files_and_several_on_one_line(settings, tmp_path):
+    (tmp_path / "outer.conf").write_text("gzip off;\ninclude snippets/security.conf;\n")
+    site = SITE.replace("include /etc/nginx/snippets/security.conf;",
+                        "etag off; include /etc/nginx/snippets/outer.conf; gunzip on; # here")
+    text = render(moved(settings, site, hsts="on"), settings)
+    lines = block(text)
+    assert {"etag off", "gzip off", "gunzip on", 'add_header X-Content-Type-Options "nosniff" always'} <= set(lines)
+    assert "max-age=31536000" not in text.split("\n", 3)[-1] and "# here" in text
+
+
+def test_an_include_for_a_site_of_the_form_counts_as_well(settings, tmp_path):
+    (tmp_path / "own.conf").write_text("add_header X-Own 1;\n")
+    h = replace(moved(settings), adopted=False, custom_server="", noindex=True, custom_location="include /etc/nginx/snippets/own.conf;")
+    assert "X-Robots-Tag" in " ".join(block(render(h, settings), ROOT))

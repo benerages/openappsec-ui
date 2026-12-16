@@ -155,6 +155,7 @@ input[type="number"], input[type="date"], input:not([type]), select, textarea {
   border-radius: var(--radius);
 }
 input[readonly] { background: var(--sunk); }
+select:disabled { color: var(--muted); background: var(--sunk); border-style: dashed; opacity: 1; cursor: not-allowed; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input.mono, textarea.mono, textarea.conf-editor { font-family: var(--mono); font-size: 0.94rem; }
 input[type="checkbox"], input[type="radio"] { width: 1.2rem; height: 1.2rem; margin: 0; flex: none; accent-color: var(--accent); }
