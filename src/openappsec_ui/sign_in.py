@@ -130,6 +130,8 @@ def directives(s: SignIn, host: str, access: str) -> Directives:
     for number, (name, answer) in enumerate(service.headers):
         remember.append(f"auth_request_set $openappsec_ui_user{number} {_variable(answer)};")
         user.append(f"proxy_set_header {name} $openappsec_ui_user{number};")
+        if answer != name:  # an application may know the service's own name of it too
+            user.append(f'proxy_set_header {answer} "";')
     if service.location:
         remember.append(f"auth_request_set $openappsec_ui_sign_in {_variable(service.location)};")
         go = [*_block('if ($openappsec_ui_sign_in = "")', ["return 401;"]), "return 302 $openappsec_ui_sign_in;"]

@@ -1316,6 +1316,36 @@ def test_the_sign_in_is_reachable_if_the_access_list_or_it_is_enough(guarded):
     assert "deny all;" in block(text, "location ^~ /oauth2/")
 
 
+def test_only_the_locations_own_directives_count(guarded):
+    """A line in a block inside does not replace what the location inherits."""
+    page = "error_page 401 = @openappsec_ui_sign_in;"
+    inner = "error_page 502 /502.html;\nlocation /api/ {\n    error_page 401 /401.json;\n}"
+    assert page in location(render(host(sign_in="google", custom_location=inner), guarded))
+    inner = 'if ($arg_x = "}") {\n    add_header X-Own 1;\n}'
+    assert "add_header Set-Cookie $openappsec_ui_cookie;" not in location(
+        render(host(sign_in="google", custom_location=inner), guarded))
+
+    def open_to_all(**custom):
+        text = render(host(sign_in="google", access="private", **custom), guarded)
+        return "deny all;" not in block(text, "location ^~ /oauth2/")
+    hook = "location /hook/ {\n    satisfy any;\n    auth_request off;\n    proxy_pass http://a;\n}"
+    assert not open_to_all(custom_server=hook) and not open_to_all(custom_location=hook)
+    assert open_to_all(custom_server="satisfy any;")
+    assert not open_to_all(custom_server="satisfy any;", custom_location="satisfy all;")
+
+
+def test_the_services_own_names_of_the_headers_do_not_come_from_the_client(guarded):
+    lines = location(render(host(sign_in="google"), guarded))
+    assert 'proxy_set_header X-Auth-Request-User "";' in lines and 'proxy_set_header X-Auth-Request-Groups "";' in lines
+    assert not any(line.endswith('"";') and "Remote-" in line for line in location(render(host(sign_in="authelia"), guarded)))
+
+
+def test_an_adopted_host_keeps_no_options_of_the_form():
+    h = host(redirect_http=True, websockets=True, noindex=True)
+    h.adopt_from(host(adopted=True))
+    assert h.adopted and not (h.redirect_http or h.websockets or h.noindex)
+
+
 def test_further_locations_get_the_headers_about_the_user_too(guarded):
     text = render(host(sign_in="authelia", client_ca="staff", custom_server="location /api/ { proxy_pass http://a; }"), guarded)
     in_server = [" ".join(line.split()) for line in text.splitlines() if re.match(r" {4}\S", line)]

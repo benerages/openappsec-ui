@@ -211,6 +211,7 @@ class ProxyHost:
         """For an edit: a host taken over from a file stays one, and then has none of the switches."""
         self.adopted = existing.adopted
         if self.adopted:
+            self.redirect_http = self.websockets = False
             for name in _SWITCHES:
                 setattr(self, name, _MARKER_OMIT_DEFAULT[name])
 
@@ -348,8 +349,9 @@ def template_custom_support(settings: Settings) -> tuple[bool, bool]:
     return (True, True) if found is None else ("custom_location" in found, "custom_server" in found)
 
 
-def _has_directive(text: str, *words: str) -> bool:
-    return any(found[:len(words)] == list(words) for found in _directives(text))
+def _own(text: str, name: str) -> list[list[str]]:
+    """The directives of that name in custom directives, not those in blocks inside."""
+    return [words for words in _directives(text, nested=False) if words[0] == name]
 
 
 def _access_lines(h: ProxyHost, settings: Settings) -> str:
@@ -381,15 +383,16 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
         if service is None:
             raise ValueError(f"PROXY_SIGN_IN does not offer {h.sign_in!r}")
         # people who are not on the list must reach the sign-in if one of the two is enough
-        either = any(_has_directive(text, "satisfy", "any") for text in (h.custom_location, h.custom_server))
+        satisfy = _own(h.custom_location, "satisfy") or _own(h.custom_server, "satisfy")
+        either = ["satisfy", "any"] in satisfy
         d = sign_in_directives(service, h.host, "" if either else _access_lines(h, settings))
         server += [*d.ask, *d.remember, *d.blocks]
         add += d.headers
         about += d.about_user
         # see below; an error page of one's own for 401 stays the only one
-        if _has_directive(h.custom_location, "auth_request_set"):
+        if _own(h.custom_location, "auth_request_set"):
             location += d.remember
-        pages = [words[1:-1] for words in _directives(h.custom_location) if words[0] == "error_page"]
+        pages = [words[1:-1] for words in _own(h.custom_location, "error_page")]
         if pages and not any("401" in codes for codes in pages):
             location.append(d.error_page)
     # Who it is: here for location /, which has proxy_set_header lines of its own, and in the server
@@ -397,9 +400,9 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
     server += about
     location += about
     # nginx inherits neither directive into a location that has one of its own
-    if _has_directive(h.custom_location, "add_header"):
+    if _own(h.custom_location, "add_header"):
         location += add
-    if _has_directive(h.custom_location, "proxy_hide_header"):
+    if _own(h.custom_location, "proxy_hide_header"):
         location += hide
     if not h.request_buffering:
         location.append("proxy_request_buffering off;")
@@ -560,13 +563,15 @@ def server_names(text: str) -> list[str]:
     return list(dict.fromkeys(n for n in names if _PLAIN_NAME.fullmatch(n)))
 
 
-def _directives(text: str) -> list[list[str]]:
-    """Simple directives (keyword + arguments) in an nginx config, comments stripped."""
-    result, current = [], []
+def _directives(text: str, nested: bool = True) -> list[list[str]]:
+    """Simple directives (keyword + arguments) in an nginx config, comments stripped; without
+    `nested` only those outside of its blocks."""
+    result, current, depth = [], [], 0
     for m in _TOKEN.finditer(text):
         if m["mark"]:
-            if m["mark"] == ";" and current:
+            if m["mark"] == ";" and current and (nested or depth == 0):
                 result.append(current)
+            depth += (m["mark"] == "{") - (m["mark"] == "}")
             current = []
         elif m.lastgroup:
             current.append(m[m.lastgroup])

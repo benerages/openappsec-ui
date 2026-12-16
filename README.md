@@ -411,11 +411,11 @@ If your server blocks look different (own `listen` snippets, HTTP/3, security he
 | `authelia` | `Remote-User`, `-Groups`, `-Name`, `-Email` | `authelia_url` in the session's cookie settings; the portal is a site of its own, without sign-in |
 | `tinyauth` | the same, and `Remote-Sub` | its app URL as a site of its own, without sign-in |
 | `authentik` | `X-authentik-username`, `-groups`, `-entitlements`, `-email`, `-name`, `-uid` | a proxy provider in forward auth mode for a single application, with the site's URL |
-| `oauth2-proxy` | `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username` | `--reverse-proxy=true` and `--set-xauthrequest=true`; for large tokens a Redis session store |
+| `oauth2-proxy` | `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username` (`X-Auth-Request-*` from the client is removed) | `--reverse-proxy=true` and `--set-xauthrequest=true`; for large tokens a Redis session store |
 
 - The address is the one nginx reaches. Like an upstream, its name must resolve when nginx starts.
 - The sign-in holds for the whole site, also for `location` blocks added under Advanced, unless one says `auth_request off;`. If the service does not answer, nobody gets in.
-- Access counts as well: a client must be on the access list *and* signed in. With `satisfy any;` in the custom directives for `location /`, one of the two is enough there, for example no sign-in from your own network. The service's pages are then open to everybody, so that others can sign in.
+- Access counts as well: a client must be on the access list *and* signed in. With `satisfy any;` in the custom directives for `location /`, one of the two is enough there, for example no sign-in from your own network. The service's pages are then open to everybody, so that others can sign in; `satisfy any;` in a `location` block of your own does not open them.
 - The headers with the user's name replace what the client sends, in `location /` and in your own `location` blocks without `proxy_set_header`. A block that has such a line gets none of them from the server block (nginx works that way), and a client could then send `Remote-User` itself. Copy the lines from the preview into such a block. Nobody should be able to reach the application directly.
 - The same goes for `add_header`, `proxy_hide_header`, `error_page` and `auth_request_set`: one line of its own in a `location` block, and nginx takes none of that kind from the server block. For the custom directives in `location /` the UI repeats them, for your own blocks it does not.
 - After the sign-in with authentik or oauth2-proxy, the part of the address after the first `&` is lost: nginx cannot encode it for them.
