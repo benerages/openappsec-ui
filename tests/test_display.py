@@ -49,5 +49,5 @@ def test_learning_levels():
 
 
 def test_readable_host_of_a_block():
-    assert readable(r"(?i)^app\.example\.com\.?(:[0-9]+)?$") == "app.example.com"
-    assert readable(r"(?i)^(a|b)\.?(:[0-9]+)?$") == r"(?i)^(a|b)\.?(:[0-9]+)?$"
+    assert readable(r"(?i)^app\.example\.com\.?(:[0-9]*)?$") == "app.example.com"
+    assert readable(r"(?i)^(a|b)\.?(:[0-9]*)?$") == r"(?i)^(a|b)\.?(:[0-9]*)?$"

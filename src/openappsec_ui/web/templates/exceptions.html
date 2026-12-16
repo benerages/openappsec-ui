@@ -32,7 +32,7 @@
     {% for key, values in x.other.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
     {% if e.name in broad %}<p class="warn-text" title="An Allow exception with a parameter or value condition lets the whole request through, also an attack in another parameter. Edit it and choose Skip inspection to leave only that parameter uninspected.">This lets the whole request through, also an attack in another parameter.</p>
     {% elif x.effect %}<p class="small-text">{{ x.effect[0]|upper }}{{ x.effect[1:] }}.</p>{% endif %}
-    {% if x.avoidable %}<p class="warn-text">{{ x.avoidable }}</p>{% endif %}
+    {% if avoidable[e.name] %}<p class="warn-text">{{ avoidable[e.name] }}</p>{% endif %}
     <details><summary>Name and patterns</summary>
       <p><code>{{ e.name }}</code>, {{ labels.get(e.action, e.action) }}, attached to {% for h in e.hosts %}{{ 'the default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no rule{% endfor %}</p>
       {% for key, values in e.conditions.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}

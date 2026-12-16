@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 
 from openappsec_ui.events import Event
+from openappsec_ui.policy import PolicyException
 from openappsec_ui.exception_builder import (
     FIELDS,
     REGEX_KEYS,
@@ -490,20 +491,24 @@ def test_suggestions_for_very_deep_paths_are_quick(ev):
     assert values == ["^" + deep + ".*$", "^/a/.*$"]
 
 
-@pytest.mark.parametrize("pattern", [r"^app\.example\.com$", "app.example.com", r"^app\.example\.com:8443$"])
+@pytest.mark.parametrize("pattern", [
+    r"^app\.example\.com$", "app.example.com", r"^app\.example\.com:8443$", r"(?i)^app\.example\.com$",
+    "app.example.com.", r"^app\.example\.com\.$", r"^app\.example\.com\.:443$", "app.example.com:443"])
 def test_a_block_matches_every_way_to_write_the_host_name(pattern):
     """Tested with the agent: nginx serves all of these as app.example.com, and the rule matches."""
     from openappsec_ui.exception_builder import any_spelling
 
     found = re.compile(any_spelling(pattern))
     assert any_spelling(any_spelling(pattern)) == any_spelling(pattern)
-    for host in ("app.example.com", "app.example.com:443", "APP.Example.com", "app.example.com.", "app.example.com.:443"):
+    for host in ("app.example.com", "app.example.com:443", "APP.Example.com", "app.example.com.", "app.example.com.:443",
+                 "app.example.com:", "app.example.com.:"):
         assert found.fullmatch(host), host
     for host in ("xapp.example.com", "app.example.com.evil.example", "appXexample.com", "app.example.com:443x"):
         assert not found.fullmatch(host), host
 
 
-@pytest.mark.parametrize("pattern", [r"^.*\.example\.com$", r"^(a|b)\.example\.com$", "", "^$"])
+@pytest.mark.parametrize("pattern", [r"^.*\.example\.com$", r"^(a|b)\.example\.com$", "", "^$",
+                                     r"^app.example\.com$", "^app.example.com$"])  # a wildcard, not a dot
 def test_own_host_patterns_stay_as_entered(pattern):
     from openappsec_ui.exception_builder import any_spelling
 
@@ -516,7 +521,38 @@ def test_only_a_block_gets_the_wider_host_condition(ev):
     now = datetime(2026, 12, 14, 9, 30, 0)
     fields = {"hostName", "url"}
     block = build_exception(ev, fields, "drop", "c", now)
-    assert block.conditions["hostName"] == [r"(?i)^app\.example\.com\.?(:[0-9]+)?$"] and not avoidable(block)
+    assert block.conditions["hostName"] == [r"(?i)^app\.example\.com\.?(:[0-9]*)?$"] and not avoidable(block)
     allow = build_exception(ev, fields, "accept", "c", now)
     assert allow.conditions["hostName"] == [r"^app\.example\.com$"] and not avoidable(allow)
     assert avoidable(replace(block, conditions=allow.conditions))
+
+
+@pytest.mark.parametrize("pattern,expected", [
+    (r"^app\.example\.com$", True), (r"(?i)^app\.example\.com$", True), (r"(?i)^app\.example\.com\.?$", True),
+    (r"(?i)^app\.example\.com(:[0-9]+)?$", True), (r"(?i)^.*\.example\.com$", True),
+    (r"(?i)^app\.example\.com\.?(:[0-9]+)?$", True),  # "app.example.com:" is the site too
+    (r"(?i)^app\.example\.com\.?(:[0-9]*)?$|other\.example\.com", True), (r"(?i)^app\.example\.com\.*$", True),
+    (r"(?i)^app\.example\.com\.?(:[0-9]*)?$", False), (r"(?i)^(app|api)\.example\.com\.?(?::\d*)?$", False),
+    (r"(?i)^[|)(]app\.?(:[0-9]*)?$", False), (r"(?i)^app\.example\.com.*$", False), (".*", False), ("^.*$", False)])
+def test_which_blocks_can_be_avoided(pattern, expected):
+    from openappsec_ui.exception_builder import avoidable
+
+    assert avoidable(PolicyException("x", "drop", "", {"hostName": [pattern]}, ["Any"])) is expected
+    assert not avoidable(PolicyException("x", "accept", "", {"hostName": [pattern]}, ["Any"]))
+
+
+def test_a_block_that_becomes_an_allow_gets_the_exact_name_back():
+    from openappsec_ui.exception_builder import for_action
+
+    wide, exact = r"(?i)^app\.example\.com\.?(:[0-9]*)?$", r"^app\.example\.com$"
+    own = r"(?i)^(a|b)\.?(:[0-9]*)?$"
+    assert for_action("accept", {"hostName": [wide, own]}, before="drop") == {"hostName": [exact, own]}
+    assert for_action("accept", {"hostName": [wide]}, before="accept") == {"hostName": [wide]}  # somebody's own
+    assert for_action("drop", {"hostName": [exact]}, before="accept") == {"hostName": [wide]}
+
+
+def test_an_event_without_a_host_name_is_not_covered_by_a_host_condition(ev):
+    event = replace(ev, http_host="")
+    for pattern in (r"^app\.example\.com$", ".*"):
+        exc = PolicyException("x", "accept", "", {"hostName": [pattern]}, [event.host])
+        assert not matches(event, exc)

@@ -82,33 +82,66 @@ def default_condition_text(e: Event, key: str) -> str:
     return "^" + regex_literal(value) + "$" if key in REGEX_KEYS else value
 
 
-# nginx and the agent's rules take App.Example.com, app.example.com:443 and app.example.com. for
-# the same site, but hostName is compared with the header as the client wrote it. An exception
-# that lets something through may miss those; a block must not.
-_HOST_NAME = re.compile(r"\^?((?:[A-Za-z0-9_-]+\\?\.)*[A-Za-z0-9_-]+)(?::[0-9]+)?\$?")
+# nginx and the agent's rules take App.Example.com, app.example.com:443, app.example.com: and
+# app.example.com. for the same site, but hostName is compared with the header as the client wrote
+# it. An exception that lets something through may miss those; a block must not.
+_LABEL = r"[A-Za-z0-9_-]+"
+_HOST_NAME = (  # one host name as a person writes it, and as a pattern; an unescaped dot in one is a wildcard
+    re.compile(rf"(?:\(\?i\))?((?:{_LABEL}\.)*{_LABEL})\.?(?::[0-9]+)?"),
+    re.compile(rf"(?:\(\?i\))?\^?((?:{_LABEL}\\\.)*{_LABEL})(?:\\\.)?(?::[0-9]+)?\$?"),
+)
 ANY_CASE = "(?i)"
-ANY_SPELLING_END = r"\.?(:[0-9]+)?$"
+ANY_SPELLING_END = r"\.?(:[0-9]*)?$"
+_COVERS_THE_END = re.compile(r".*(?:\\\.\?\((?:\?:)?:(?:\[0-9\]|\\d)\*\)\?|(?<!\\)\.\*)\$?", re.DOTALL)
+_ANY_HOST = frozenset({".*", "^.*$", "^.*", ".*$", ".+", "^.+$", "^.+", ".+$"})
 
 
 def any_spelling(pattern: str) -> str:
     """For a pattern that is one host name: the pattern for every way to write that name in a
     request. Another pattern stays as it is."""
-    plain = _HOST_NAME.fullmatch(pattern)
-    if plain is None:
-        return pattern
-    return ANY_CASE + "^" + regex_literal(plain.group(1).replace("\\", "")) + ANY_SPELLING_END
+    for form in _HOST_NAME:
+        if plain := form.fullmatch(pattern):
+            return ANY_CASE + "^" + regex_literal(plain.group(1).replace("\\", "")) + ANY_SPELLING_END
+    return pattern
 
 
-def for_action(action: str, conditions: dict[str, list[str]]) -> dict[str, list[str]]:
-    """The conditions as they are saved: a block names its hosts in every spelling."""
-    if action != "drop" or "hostName" not in conditions:
+def one_spelling(pattern: str) -> str:
+    """The way back, for a pattern any_spelling has written."""
+    if pattern.startswith(ANY_CASE + "^") and pattern.endswith(ANY_SPELLING_END):
+        exact = pattern[len(ANY_CASE):-len(ANY_SPELLING_END)] + "$"
+        if any_spelling(exact) == pattern:
+            return exact
+    return pattern
+
+
+def for_action(action: str, conditions: dict[str, list[str]], before: str = "") -> dict[str, list[str]]:
+    """The conditions as they are saved: a block names its hosts in every spelling. An exception
+    that was a block (`before`) and now lets something through gets the exact names back."""
+    if "hostName" not in conditions or (action != "drop" and before != "drop"):
         return conditions
-    return {**conditions, "hostName": [any_spelling(p) for p in conditions["hostName"]]}
+    change = any_spelling if action == "drop" else one_spelling
+    return {**conditions, "hostName": [change(p) for p in conditions["hostName"]]}
+
+
+def _has_alternatives(pattern: str) -> bool:
+    """Whether the pattern has a "|" outside of groups."""
+    depth = 0
+    for part in re.findall(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|.", pattern, re.DOTALL):
+        depth += (part == "(") - (part == ")")
+        if part == "|" and depth == 0:
+            return True
+    return False
+
+
+def _names_every_spelling(pattern: str) -> bool:
+    return pattern in _ANY_HOST or (pattern.startswith(ANY_CASE) and not _has_alternatives(pattern)
+                                    and _COVERS_THE_END.fullmatch(pattern) is not None)
 
 
 def avoidable(exc: PolicyException) -> bool:
-    """Whether a client may get around this block by writing the host name differently."""
-    return exc.action == "drop" and any(not p.startswith(ANY_CASE) for p in exc.conditions.get("hostName", []))
+    """Whether a client may get around this block by writing the host name differently, as far as
+    the form of the patterns tells."""
+    return exc.action == "drop" and not all(map(_names_every_spelling, exc.conditions.get("hostName", [])))
 
 
 def build_exception(
@@ -300,12 +333,13 @@ def matches(e: Event, exc: PolicyException, budget: MatchBudget | None = None) -
         return False
     budget = budget or MatchBudget()
     getters = {key: getter for key, _label, getter in FIELDS}
-    getters["hostName"] = lambda ev: ev.http_host or ev.host
     for key, patterns in exc.conditions.items():
         getter = getters.get(key)
         if getter is None:
             return False
         value = getter(e)
+        if key == "hostName" and not value:
+            return False  # the agent got no host name (HTTP/3): no pattern matches
         if not any(_value_matches(key, p, value, budget) for p in patterns):
             return False
     return True

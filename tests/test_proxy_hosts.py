@@ -1108,3 +1108,14 @@ def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
 
     # Leading/trailing blank line trimming handles many blank lines in linear time
     assert normalize_custom_config("\n" * 10000 + "proxy_buffering off;" + "\n" * 10000) == "proxy_buffering off;"
+
+
+def test_a_request_with_two_different_host_names_is_refused(settings):
+    """nginx goes by the name in the request line, open-appsec by the Host header."""
+    text = render(host(), settings)
+    assert 'set $openappsec_ui_names "$host $http_host";' in text
+    pattern = re.search(r'if \(\$openappsec_ui_names !~\* "(.+)"\) \{\n        return 400;', text).group(1)
+    for header in ("app.example.com", "APP.example.com", "app.example.com:443", "app.example.com.", "app.example.com:"):
+        assert re.search(pattern, f"app.example.com {header}", re.I), header
+    for header in ("other.example.com", "app.example.com.evil.example", "", "app.example.com app.example.com"):
+        assert not re.search(pattern, f"app.example.com {header}", re.I), header

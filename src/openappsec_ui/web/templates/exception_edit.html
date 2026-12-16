@@ -10,6 +10,7 @@ Name and attachment stay as they are.</p>
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if extra %}<div class="note warn">This exception also uses {{ extra|join(', ') }}, which the UI cannot edit. Change it in the policy file.</div>{% endif %}
 {% if broad %}<div class="note warn">This exception lets the whole request through as soon as the parameter or value matches, also an attack in another parameter. To leave only that parameter uninspected, choose “Skip inspection”.</div>{% endif %}
+{% if avoidable %}<div class="note warn">{{ avoidable }}</div>{% endif %}
 {% if multiline %}<div class="note warn">A value of {{ multiline|join(', ') }} spans several lines, which the UI cannot edit. Change it in the policy file.</div>{% endif %}
 
 <form method="post" action="/exceptions/edit" id="exception-form">

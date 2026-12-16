@@ -1290,7 +1290,7 @@ def test_a_saved_block_with_an_exact_host_name_is_reported_and_fixed_by_saving(c
     assert "avoid this block" in csrf_post(client, "/exceptions/edit/preview", own).text
     r = csrf_post(client, "/exceptions/edit", edit_data(policy, "old", action="drop", cond_hostName=r"^app\.example\.com$",
                                                         cond_url="^/x$", cond_paramName=""))
-    assert r.status_code == 303 and r"(?i)^app\.example\.com\.?(:[0-9]+)?$" in policy.read_text()
+    assert r.status_code == 303 and r"(?i)^app\.example\.com\.?(:[0-9]*)?$" in policy.read_text()
     html = client.get("/exceptions").text
     assert html.count("avoid this block") == 1 and "Open it and save it" not in html
 
@@ -1301,3 +1301,42 @@ def test_preview_warns_for_a_block_with_an_own_host_pattern(client, policy):
     assert "avoid this block" not in csrf_post(client, "/exceptions/preview", data).text
     data["cond_hostName"] = r"^(app|api)\.example\.com$"
     assert "avoid this block" in csrf_post(client, "/exceptions/preview", data).text
+
+
+def test_the_note_about_a_block_says_save_only_if_saving_works(client, policy):
+    item = "  - name: {0}\n    action: drop\n    hostName: ['^app\\.example\\.com$']\n{1}"
+    cases = {"unknown": "    protectionName: ['x']\n", "lines": "    paramValue: [\"a\\nb\"]\n", "regex": "    url: ['^/(']\n"}
+    _with_exceptions(policy, {"app.example.com": list(cases)}, "".join(item.format(*c) for c in cases.items()))
+    html = client.get("/exceptions").text
+    assert html.count("avoid this block") == 3 and "Open it and save it" not in html
+
+
+def test_the_note_does_not_advise_what_would_block_this_ui(client, policy):
+    ui = "  - name: ui\n    action: drop\n    hostName: ['^APPSEC\\.example\\.com$']\n    url: ['^/x$']\n"
+    policy.write_text(policy.read_text().replace("  default:\n", "  default:\n    exceptions: [ui]\n", 1))
+    _with_exceptions(policy, {}, ui)  # in every spelling it would block this UI
+    html = client.get("/exceptions").text
+    assert "avoid this block" in html and "Open it and save it" not in html
+
+
+def test_the_edit_page_says_that_a_block_can_be_avoided(client, policy):
+    item = "  - name: {0}\n    action: drop\n    hostName: ['{1}']\n    url: ['^/x$']\n"
+    _with_exceptions(policy, {"app.example.com": ["old", "own"]}, item.format("old", r"^app\.example\.com$"),
+                     item.format("own", r"^(app|api)\.example\.com$"))
+    assert "Save it to fix that." in client.get("/exceptions/edit?name=old").text
+    html = client.get("/exceptions/edit?name=own").text
+    assert "avoid this block" in html and "Save it to fix that." not in html
+    same = edit_data(policy, "own", action="drop", comment="", cond_hostName=r"^(app|api)\.example\.com$",
+                     cond_url="^/x$", cond_paramName="")
+    html = csrf_post(client, "/exceptions/edit/preview", same).text
+    assert "Nothing to change" in html and "avoid this block" in html
+
+
+def test_a_block_turned_into_an_allow_does_not_stay_wide(client, policy):
+    wide = r"(?i)^app\.example\.com\.?(:[0-9]*)?$"
+    _with_exceptions(policy, {"app.example.com": ["b"]},
+                     f"  - name: b\n    action: drop\n    hostName: ['{wide}']\n    url: ['^/x$']\n")
+    r = csrf_post(client, "/exceptions/edit", edit_data(policy, "b", action="accept", cond_hostName=wide, cond_url="^/x$",
+                                                        cond_paramName=""))
+    assert r.status_code == 303
+    assert r"^app\.example\.com$" in policy.read_text() and "(?i)" not in policy.read_text()
