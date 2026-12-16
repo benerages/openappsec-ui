@@ -1352,3 +1352,46 @@ def test_further_locations_get_the_headers_about_the_user_too(guarded):
     for line in ("proxy_set_header Remote-User $openappsec_ui_user0;",
                  "proxy_set_header X-SSL-Client-Verify $ssl_client_verify;"):
         assert line in in_server and line in location(text)
+
+
+def test_http3(settings):
+    h = host(http3="on")
+    assert "PROXY_HTTP3" in " ".join(validate(h, settings))
+    ready = replace(settings, proxy_http3=True)
+    assert validate(h, ready) == [] and validate(host(http3="off"), ready) and validate(host(http3="x"), ready)
+    text = render(h, ready)
+    assert "listen 443 quic;" in text and "listen [::]:443 quic;" in text and "Alt-Svc" in text and "$http3" in text
+    assert parse_host_file(text).http3 == "on"
+    off = render(host(), ready)
+    assert "quic" not in off and "Alt-Svc" not in off and "http3" not in off
+    # browsers hear of it on the pages of a site with headers of its own as well
+    assert any("Alt-Svc" in line for line in location(render(host(http3="on", custom_location="add_header X-Own 1;"), ready)))
+
+
+def test_http3_with_a_template_that_would_refuse_it(settings, tmp_path):
+    path = tmp_path / "site.j2"
+    ready = replace(settings, proxy_http3=True, proxy_template=str(path))
+    check = 'set $n "$host $http_host"; if ($n !~* x) { return 400; }'
+    path.write_text("server { listen 443 ssl; {{ server_options }} " + check + " }")
+    assert "quic" not in render(host(), ready)
+    with pytest.raises(ValueError, match="http_host"):
+        render(host(http3="on"), ready)
+    path.write_text("server { listen 443 ssl; {{ server_options }} {% if not http3 %}" + check + "{% endif %} }")
+    assert "listen 443 quic;" in render(host(http3="on"), ready)
+    path.write_text("server { listen 443 ssl; }")
+    assert "server_options" in " ".join(validate(host(http3="on"), ready))
+
+
+@pytest.mark.parametrize("http3, names, served", [
+    ("", "app.example.com app.example.com", True), ("", "app.example.com APP.example.com.:443", True),
+    ("", "app.example.com other.example.net", False), ("", "other.example.net other.example.net", False),
+    ("", "app.example.com ", False), ("", "appxexample.com appxexample.com", False),
+    ("on", "h3 app.example.com ", True), ("on", "h3 app.example.com app.example.com:443", True),
+    ("on", " app.example.com app.example.com", True), ("on", " app.example.com ", False),
+    ("on", "h3 other.example.net ", False), ("on", " app.example.com other.example.net", False),
+    ("on", "h3 app.example.com other.example.net", False)])
+def test_the_site_answers_to_its_own_name_only(settings, http3, names, served):
+    """Also if nginx sends it requests for unknown names, because no server block is the default."""
+    text = render(host(http3=http3), replace(settings, proxy_http3=True))
+    pattern = re.search(r'!~\* "([^"]+)"', text)[1]
+    assert bool(re.search(pattern, names, re.IGNORECASE)) == served

@@ -102,8 +102,9 @@ pattern,
 - the other way round, an attack on a site can use an exception of the default rule (`Any`) that is
   meant for another host name.
 
-Over HTTP/2, nginx itself refuses a request whose `:authority` and `host` differ. For HTTP/1.1 this
-closes it, in every server block for HTTPS; clients that keep to the standard never send two names:
+Over HTTP/2 and HTTP/3, nginx itself refuses a request whose `:authority` and `host` differ. For
+HTTP/1.1 this closes it, in every server block for HTTPS; clients that keep to the standard never send
+two names:
 
 ```nginx
 set $names "$host $http_host";
@@ -112,23 +113,43 @@ if ($names !~* "^([^ ]+) \1\.?(:[0-9]*)?$") {
 }
 ```
 
-The built-in template of the site form has it, so new sites do, and older ones after you save them
-again. Sites moved to the form keep their own directives, and your own `PROXY_TEMPLATE` is used as it
-is: add the lines there yourself. Do not use it for a site with HTTP/3, where `$http_host` is empty.
+For a site with HTTP/3, where `$http_host` can be empty, use this instead:
+
+```nginx
+set $names "$http3 $host $http_host";
+if ($names !~* "^(h3 [^ ]+ |(h3)? ([^ ]+) \3\.?(:[0-9]*)?)$") {
+    return 400;
+}
+```
+
+There is a second way to a wrong name. If no server block is marked `default_server`, nginx sends
+requests for names it does not know to the first one it loads. The agent does not know the name either
+and applies the default rule: measured with a site in `prevent-learn` mode and a default rule that only
+detects, an attack with `Host: unknown.example.net` got through to the site. A server block of its own
+for unknown names closes this for all sites, see `deploy/nginx/nginx.conf`.
+
+The built-in template of the site form closes both: a site answers only to its own name. New sites have
+this, and older ones after you save them again. Sites moved to the form keep their own directives, and
+your own `PROXY_TEMPLATE` is used as it is: add the lines there yourself.
 
 ## HTTP/3
 
 Tested with nginx 1.30.9 and the attachment at commit `4c88f638`: attacks over HTTP/3 are detected
-and blocked like those over HTTP/1.1 and HTTP/2, and the right rule decides. But the agent gets no
-host name: a browser sends only `:authority`, nginx makes a `Host` header of it for HTTP/2 but not
+and blocked like those over HTTP/1.1 and HTTP/2, and the right rule decides. But without a change to
+the attachment the agent gets no host name: a browser sends only `:authority`, nginx makes a `Host` header of it for HTTP/2 but not
 for HTTP/3, and the attachment reads that header. So over HTTP/3
 
 - events have an empty `httpHostName`; the UI shows the rule instead,
 - an exception with a `hostName` condition does not apply, and a `drop` exception with one is avoided.
 
-Without the `hostName` condition both work. Until the attachment is fixed, do not turn on HTTP/3 for
-a site that depends on such an exception, or attach the exception to the site's own rule and leave
-the condition out.
+The image built from `deploy/nginx-image` has the change (`http3-host.patch`): the attachment adds the
+missing header, and then exceptions with and without `hostName`, `accept` and `drop`, work the same over
+all three versions. With another image, do not turn on HTTP/3 for a site that depends on such an
+exception, or attach the exception to the site's own rule and leave the condition out.
+
+A reload of nginx can break connections over HTTP/3: in the test, uploads that were running stopped and
+never finished, while those over HTTP/2 went on. The UI reloads nginx with every change of a site or
+access list.
 
 ## Conclusions for the UI
 

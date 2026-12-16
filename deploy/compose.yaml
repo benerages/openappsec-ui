@@ -69,6 +69,7 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      # - "443:443/udp" # for HTTP/3, see the README
     networks: [default, ui]
 
   appsec-smartsync:

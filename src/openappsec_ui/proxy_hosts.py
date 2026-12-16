@@ -30,7 +30,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from . import access_lists
 from .config import Settings
-from .nginx_syntax import _TOKEN, ParseError, Statement
+from .nginx_syntax import _TOKEN, ParseError, Statement, parse
 from .nginx_version import VERSION_FILE
 from .sign_in import SERVICES, SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
 from .site_text import Found, SiteText, normalize_custom_config, without
@@ -93,9 +93,17 @@ server {
     ssl_certificate     {{ cert_path }}/fullchain.pem;
     ssl_certificate_key {{ cert_path }}/privkey.pem;
 
-    # open-appsec goes by the Host header, nginx by the name in the request line if there is one
+    # open-appsec goes by the Host header: it must name this site, and no other than the request line.
+    # nginx also sends requests for unknown names here if no server block is the default_server.
+{% set name = host | replace('.', '\\\\.') %}
+{% if http3 %}
+    # Over HTTP/3 there may be no such header.
+    set $openappsec_ui_names "$http3 $host $http_host";
+    if ($openappsec_ui_names !~* "^(h3 {{ name }} |(h3)? {{ name }} {{ name }}\\.?(:[0-9]*)?)$") {
+{% else %}
     set $openappsec_ui_names "$host $http_host";
-    if ($openappsec_ui_names !~* "^([^ ]+) \\1\\.?(:[0-9]*)?$") {
+    if ($openappsec_ui_names !~* "^{{ name }} {{ name }}\\.?(:[0-9]*)?$") {
+{% endif %}
         return 400;
     }
 
@@ -194,6 +202,7 @@ class ProxyHost:
     sign_in: str = ""  # key of a SignIn
     client_ca: str = ""  # key of a ClientCA: ask browsers for a certificate from it
     client_cert_optional: bool = False  # let requests without one through, and tell the application
+    http3: str = ""  # "on": also listen for QUIC, and tell browsers
     adopted: bool = False  # taken over from an existing file, see adopt.py
     rev: str = field(default="", compare=False)  # new with every save, so no two saved files are the same
 
@@ -357,7 +366,43 @@ def _sets(directive: str, names: Collection[str]) -> Callable[[Statement], bool]
 def _header_names(h: ProxyHost) -> set[str]:
     """The response headers the form decides about."""
     return {name.lower() for name, chosen in (
-        ("Strict-Transport-Security", h.hsts), ("X-Robots-Tag", h.noindex), ("X-Frame-Options", h.frame)) if chosen}
+        ("Strict-Transport-Security", h.hsts), ("X-Robots-Tag", h.noindex), ("X-Frame-Options", h.frame),
+        ("Alt-Svc", h.http3)) if chosen}
+
+
+def _has_quic(s: Statement) -> bool:
+    return s.values[0] == "listen" and "quic" in s.values[2:]
+
+
+def _tls_addresses(h: ProxyHost, server: SiteText) -> list[str]:
+    """Where the site listens for HTTPS, as in its listen directives."""
+    if not h.adopted:
+        return ["443", "[::]:443"]
+    return list(dict.fromkeys(f.values[1] for f in server.named("listen")
+                              if "ssl" in f.values[2:] and not f.values[1].startswith("unix:")))
+
+
+def _http3_directives(h: ProxyHost, server: SiteText) -> tuple[list[str], str]:
+    """The listen directives for HTTP/3, next to those for HTTPS, and the header that tells browsers."""
+    addresses = _tls_addresses(h, server)
+    if not addresses:
+        raise ValueError("HTTP/3: the site has no listen directive with ssl to go by")
+    port = re.search(r"(?:^|:)([0-9]+)$", addresses[0])
+    return ([f"listen {address} quic;" for address in addresses],
+            f"""add_header Alt-Svc 'h3=":{port[1] if port else 80}"; ma=86400' always;""")
+
+
+def _refuses_http3(text: str, settings: Settings) -> bool:
+    """Whether a server block compares the Host header, which HTTP/3 requests need not have, without
+    making a difference for them."""
+    for s in parse(text):
+        if s.values[0] == "server" and s.body is not None:
+            block = text[slice(*s.body)]
+            checks = [f.values for f in SiteText(block, settings).named("set")]
+            checks += [inner.values for inner in s.children if inner.values[0] == "if"]
+            if any("$http_host" in " ".join(words) and "$http3" not in " ".join(words) for words in checks):
+                return True
+    return False
 
 
 def _about(h: ProxyHost, settings: Settings) -> list[str]:
@@ -392,6 +437,8 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
     twice, and send others twice."""
     if not h.adopted:
         return h
+    if h.http3 == "on" and any(_has_quic(f.statement) for f in SiteText(h.custom_server, settings).found):
+        h = replace(h, http3="")  # it has that already
     names, about = _header_names(h), {line.split()[1].lower() for line in _about(h, settings)}
     single = {d for d, on in (("proxy_request_buffering", not h.request_buffering),
                               ("proxy_buffering", not h.response_buffering),
@@ -407,8 +454,18 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
                          "PROXY_ACCESS_DIR")
     header, to_app = _sets("add_header", names), about | ({"host"} if h.upstream_host else set())
     passed, passed_here = _sets("proxy_set_header", about), _sets("proxy_set_header", to_app)
-    h = replace(h, hsts="" if h.hsts == OFF else h.hsts, frame="" if h.frame == OFF else h.frame,
-                custom_server=h.custom_server if only_location else server.take_out(lambda s: header(s) or passed(s)),
+    no_quic = h.http3 == OFF
+    if no_quic:
+        listens = server.named("listen")
+        quic = [f for f in listens if _has_quic(f.statement)]
+        if any({"reuseport", "default_server"} & set(f.values) for f in quic):
+            raise ValueError("HTTP/3: the listen directive of this site has reuseport or default_server, which counts for every "
+                             "site with HTTP/3. Move it to a server block of its own first")
+        if len(quic) == len(listens):
+            raise ValueError("HTTP/3: without it, this site would not listen for HTTPS at all")
+    h = replace(h, hsts="" if h.hsts == OFF else h.hsts, frame="" if h.frame == OFF else h.frame, http3="" if no_quic else h.http3,
+                custom_server=h.custom_server if only_location else server.take_out(
+                    lambda s: header(s) or passed(s) or (no_quic and _has_quic(s))),
                 custom_location=location.take_out(lambda s: header(s) or passed_here(s) or s.values[0] in single))
     if max(len(text.encode()) for text in (h.custom_server, h.custom_location)) > MAX_CUSTOM_LEN:
         raise ValueError(f"with the lines of the included files, the custom configuration is longer than {MAX_CUSTOM_LEN} bytes")
@@ -453,6 +510,9 @@ def written(h: ProxyHost, settings: Settings) -> dict[str, Found]:
         found = next((f for f in found_in if wanted(f.statement) and len(f.values) > (2 if header else 1)), None)
         if found:
             result[key] = found
+    quic = next((f for f in server.found if _has_quic(f.statement)), None)
+    if quic:
+        result["http3"] = quic
     return result
 
 
@@ -499,6 +559,11 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
     add = [f'add_header {name} "{value}" always;' for name, value in headers]
     hide = [f"proxy_hide_header {name};" for name, _value in headers]  # the application may send it too
     server, location, about = [], [], _about(h, settings)
+    if h.http3 == "on":
+        listens, offer = _http3_directives(h, in_server)
+        server += listens
+        add.append(offer)
+        hide.append("proxy_hide_header Alt-Svc;")
     if h.client_ca:
         ca = next((c for c in client_cas(settings) if c.key == h.client_ca), None)
         if ca is None:
@@ -570,6 +635,10 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     off = (OFF,) if h.adopted else ()
     if h.hsts not in (*HSTS, *off) or h.frame not in (*FRAME, *off):
         return [*errors, "HSTS and framing: pick one of the listed choices."]
+    if h.http3 not in ("", "on", *off):
+        return [*errors, "HTTP/3: pick one of the listed choices."]
+    if h.http3 == "on" and not settings.proxy_http3:
+        errors.append("HTTP/3: it is not set up (PROXY_HTTP3). Turn it off for this site, or set it up as the README says.")
     service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
     if (h.sign_in and service is None) or (h.client_ca and h.client_ca not in {c.key for c in client_cas(settings)}):
         return [*errors, "Sign-in and client certificate: pick one of the listed choices."]
@@ -609,7 +678,8 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
 # left out of the marker while they have their default, so older versions read the file too
 _MARKER_OMIT_DEFAULT = {"rev": "", "custom_location": "", "custom_server": "", "adopted": False, "hsts": "",
                         "noindex": False, "frame": "", "request_buffering": True, "response_buffering": True,
-                        "upstream_host": False, "sign_in": "", "client_ca": "", "client_cert_optional": False}
+                        "upstream_host": False, "sign_in": "", "client_ca": "", "client_cert_optional": False,
+                        "http3": ""}
 
 
 def _encode_marker(payload: str) -> str:
@@ -632,6 +702,7 @@ def render(h: ProxyHost, settings: Settings) -> str:
         "redirect_http": h.redirect_http,
         "websockets": h.websockets,
         "max_body": h.max_body,
+        "http3": h.http3 == "on",
         "custom_location": h.custom_location,
         "custom_server": h.custom_server,
         **switch_directives(h, settings),
@@ -648,6 +719,9 @@ def render(h: ProxyHost, settings: Settings) -> str:
         body = env.from_string(source).render(**context)
     except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
         raise ValueError(f"the proxy host template could not be rendered: {exc}") from exc
+    if h.http3 == "on" and _refuses_http3(body, settings):
+        raise ValueError("HTTP/3: the site compares $http_host, which is empty there, so nobody could open it that way. Use the "
+                         "check for HTTP/3 in docs/agent-behavior.md instead")
     payload = json.dumps({k: v for k, v in asdict(h).items() if _MARKER_OMIT_DEFAULT.get(k) != v}, sort_keys=True)
     return f"{_encode_marker(payload)}\n{NOTE}\n{body.rstrip()}\n"
 
@@ -671,13 +745,13 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
         return None
     types_ok = all(isinstance(getattr(h, f), str) for f in (
         "host", "upstream", "cert", "access", "max_body", "custom_location", "custom_server", "rev", "hsts", "frame",
-        "sign_in", "client_ca"
+        "sign_in", "client_ca", "http3"
     )) and all(
         isinstance(getattr(h, f), bool) for f in ("redirect_http", "websockets", "adopted", "noindex",
                                                     "request_buffering", "response_buffering", "upstream_host",
                                                     "client_cert_optional")
     )
-    if not types_ok or h.hsts not in HSTS or h.frame not in FRAME or (name is not None and h.host != name):
+    if not types_ok or h.hsts not in HSTS or h.frame not in FRAME or h.http3 not in ("", "on") or (name is not None and h.host != name):
         return None
     return h
 

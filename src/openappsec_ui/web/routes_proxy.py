@@ -51,13 +51,14 @@ def host_form(host: str = Form(""), upstream: str = Form(""), cert: str = Form("
               custom_location: str = Form(""), custom_server: str = Form(""),
               hsts: str = Form(""), frame: str = Form(""), noindex: str = Form(""), upstream_host: str = Form(""),
               no_request_buffering: str = Form(""), no_response_buffering: str = Form(""),
-              sign_in: str = Form(""), client_ca: str = Form(""), client_cert_optional: str = Form("")) -> ProxyHost:
+              sign_in: str = Form(""), client_ca: str = Form(""), client_cert_optional: str = Form(""),
+              http3: str = Form("")) -> ProxyHost:
     return ProxyHost.from_form(host, upstream, cert, access, redirect_http == "1", websockets == "1",
                                max_body, custom_location, custom_server, hsts=hsts, frame=frame,
                                noindex=noindex == "1", upstream_host=upstream_host == "1",
                                request_buffering=no_request_buffering != "1",
                                response_buffering=no_response_buffering != "1", sign_in=sign_in, client_ca=client_ca,
-                               client_cert_optional=client_cert_optional == "1")
+                               client_cert_optional=client_cert_optional == "1", http3=http3)
 
 
 def _access_of(key: str, settings: Settings) -> AccessList | None:
@@ -106,9 +107,17 @@ def _context(request: Request) -> dict:
         "accesses": access_choices(settings),
         "sign_ins": sign_ins(settings),
         "client_cas": client_cas(settings),
+        "http3_ready": settings.proxy_http3,
         "supports_custom_location": supports_loc,
         "supports_custom_server": supports_srv,
     }
+
+
+def _said(directive: list[str]) -> str:
+    """What a directive of the file says about its option."""
+    if directive[0] == "listen":
+        return "On"
+    return directive[2 if directive[0] in ("add_header", "proxy_set_header") else 1]
 
 
 async def _form(request: Request, h: ProxyHost, editing: bool, errors: list[str] | None = None,
@@ -118,8 +127,7 @@ async def _form(request: Request, h: ProxyHost, editing: bool, errors: list[str]
     ctx = await in_thread(_context, request)
     if h.adopted:
         ctx.update(supports_custom_location=True, supports_custom_server=True,
-                   written={key: f"{found.values[2 if found.values[0] in ('add_header', 'proxy_set_header') else 1]}"
-                                 f"{f' (in {found.file})' if found.file else ''}"
+                   written={key: _said(found.values) + (f" (in {found.file})" if found.file else "")
                             for key, found in (await in_thread(written, h, request.app.state.settings)).items()})
     if not h.cert and h.host:
         h.cert = suggested_cert(ctx["certs"], h.host)

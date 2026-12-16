@@ -149,7 +149,7 @@ From 0.4 on the UI always asks for a login and keeps its own users. An installat
 
 ### The nginx image
 
-open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but the NGINX in it lags behind the official releases and their fixes. Its module, the attachment, works only with the exact NGINX version it was built for. So [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) takes the official NGINX image (Alpine) and builds the attachment and [Brotli](https://github.com/google/ngx_brotli) for that version. `docker compose up` does this by itself. The first build takes several minutes and needs internet access; later starts use the finished image.
+open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but the NGINX in it lags behind the official releases and their fixes. Its module, the attachment, works only with the exact NGINX version it was built for. So [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) takes the official NGINX image (Alpine) and builds the attachment and [Brotli](https://github.com/google/ngx_brotli) for that version. It also applies a small patch to the attachment, `http3-host.patch`, which [HTTP/3](#http3) needs. `docker compose up` does this by itself. The first build takes several minutes and needs internet access; later starts use the finished image.
 
 `NGINX_BRANCH` in `.env` sets the branch, such as `1.30`; a build takes its newest release. Do not export it in your shell as well: that value would take precedence over `.env` in all steps below (`unset NGINX_BRANCH` removes it; `docker compose config --images` shows which image Compose uses). The build checks that the source is signed by an NGINX developer, and at the end that NGINX loads all three modules. If one of the two fails, there is no new image and the running container stays as it is. Nothing is updated by itself: `docker compose up` keeps the image it has until you build a new one.
 
@@ -193,7 +193,7 @@ To stay on one release, set it in full, such as `NGINX_BRANCH=1.30.9`.
 
 Going back works as above. The same way leads to mainline: set `NGINX_BRANCH=1.31`. Change the default in `compose.yaml` only if you keep your own copy of this repository; `.env` takes precedence.
 
-**If the attachment does not build for a new version**, open-appsec has probably adapted its source already. It has no releases, so the Dockerfile names one commit of [openappsec/attachment](https://github.com/openappsec/attachment), tested with `APPSEC_VERSION` 1.1.38, and one of ngx_brotli. Take a newer one from the repository's `main` branch and set it as `ATTACHMENT_REF` (or `NGX_BROTLI_REF`) in the Dockerfile. Until a build passes, stay on the version you have.
+**If the attachment does not build for a new version**, open-appsec has probably adapted its source already. It has no releases, so the Dockerfile names one commit of [openappsec/attachment](https://github.com/openappsec/attachment), tested with `APPSEC_VERSION` 1.1.38, and one of ngx_brotli. Take a newer one from the repository's `main` branch and set it as `ATTACHMENT_REF` (or `NGX_BROTLI_REF`) in the Dockerfile. Until a build passes, stay on the version you have. If the build stops at `git apply`, the patch no longer fits; if open-appsec has fixed the same thing by then, take the two lines for it out of the Dockerfile.
 
 **From the example of 0.11.0**, which had `NGINX_VERSION` with a full version: take `nginx-image/` and the `appsec-nginx` service from the new `compose.yaml`, replace `NGINX_VERSION` in `.env` with `NGINX_BRANCH=1.30` and follow steps 1 to 4. Take over the `logging` limits of `appsec-shared-storage` and `appsec-tuning-svc` as well: both write a lot, and without a limit their logs can grow by hundreds of megabytes a day.
 
@@ -388,10 +388,11 @@ docker compose exec openappsec-ui sh -c 'n=0; for f in /certs/live/*/privkey*.pe
 
 The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the overview counts the site), the access rule, the usual proxy headers and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
 
-If your server blocks look different (own `listen` snippets, HTTP/3, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets`, `max_body`, `custom_location`, `custom_server`, and for the options below `server_options` (directives for the HTTPS `server` block), `location_options` (for `location /`) and `host_header` (the value for `proxy_set_header Host`). If a host uses an option and your template lacks the variable it needs, the form says so and does not save. Keep `proxy_set_header` lines in `location /`, and `add_header`, `proxy_hide_header`, `error_page` and `auth_request_set` in the `server` block: nginx drops those of the `server` block for a `location` that has one of its own, which could turn off an option. The standard fields are checked against strict patterns (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are inspected by open-appsec's default rule; add a rule for them to the policy if they need their own mode.
+If your server blocks look different (own `listen` snippets, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets`, `max_body`, `custom_location`, `custom_server`, `http3` (true or false), and for the options below `server_options` (directives for the HTTPS `server` block), `location_options` (for `location /`) and `host_header` (the value for `proxy_set_header Host`). If a host uses an option and your template lacks the variable it needs, the form says so and does not save. Keep `proxy_set_header` lines in `location /`, and `add_header`, `proxy_hide_header`, `error_page` and `auth_request_set` in the `server` block: nginx drops those of the `server` block for a `location` that has one of its own, which could turn off an option. The standard fields are checked against strict patterns (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are inspected by open-appsec's default rule; add a rule for them to the policy if they need their own mode.
 
 **Options for a site:** in the form, for new sites and for those [moved there from a file](#moved-sites).
 
+- *HTTP/3*: see [below](#http3).
 - *HTTPS only (HSTS)*: for this site for two years, or with all subdomains and for the browsers' preload list. Browsers remember it, so turning it off here does not take it back.
 - *Show inside other pages* (`X-Frame-Options`) and *Ask search engines not to list this site* (`X-Robots-Tag`). The UI's header replaces one the application sends.
 - *Send the host name of the upstream*: for an application that answers only to its own name; it gets the site's name in `X-Forwarded-Host`.
@@ -424,6 +425,32 @@ If your server blocks look different (own `listen` snippets, HTTP/3, security he
 - Authelia, tinyauth and oauth2-proxy were tested with the real services, authentik only with a stand-in.
 
 **Client certificates:** `PROXY_CLIENT_CA: "Staff=/etc/nginx/ca/staff.pem"` names one or more certificate authorities (the path as nginx sees it). A site can then ask for a certificate from one of them; without one, nginx answers 400. The application gets the result in `X-SSL-Client-Verify` (`SUCCESS` or `NONE`) and `X-SSL-Client-S-DN`. The form refuses to ask for one if the same server block also listens without TLS, because nothing is checked there. With *Also let requests without a client certificate through*, it has to check the first of them itself. What is said above about the user's headers in your own `location` blocks, and about direct access to the application, goes for these two as well. Use nginx 1.26.3, 1.27.4 or later for this: older ones could accept a certificate on a second site that was checked for the first ([CVE-2025-23419](https://nginx.org/en/security_advisories.html)).
+
+<a id="http3"></a>
+**HTTP/3** uses UDP instead of TCP, which helps on poor connections. Browsers open a site over HTTP/2 first, read in the `Alt-Svc` header that it offers HTTP/3, and change over by themselves. To set it up:
+
+1. Use the NGINX image from [deploy/nginx-image](deploy/nginx-image/Dockerfile) as of version 0.14 of this repository ([how to build it](#the-nginx-image)). open-appsec's attachment does not see the host name over HTTP/3. Attacks are still blocked, but exceptions with a host name do not apply, also those with the action Drop. The image has a fix for that, see [docs/agent-behavior.md](docs/agent-behavior.md#http3).
+2. Let UDP port 443 through, in the firewall and from Docker to nginx (`"443:443/udp"` under `ports`; not needed with host networking).
+3. Add a server block for unknown names that also opens the UDP port, or the two `quic` lines to the one you have. `reuseport` must be there exactly once per address; without it, some connections fail if nginx has more than one worker process.
+
+   ```nginx
+   server {
+       listen 443 ssl default_server;
+       listen [::]:443 ssl default_server;
+       listen 443 quic reuseport default_server;
+       listen [::]:443 quic reuseport default_server;
+       ssl_reject_handshake on;
+       return 400;
+   }
+   ```
+
+4. Set `PROXY_HTTP3: "1"` for the UI and recreate its container. The form then offers HTTP/3 for every site.
+
+Notes:
+- The UI cannot check steps 1 to 3. nginx's test shows only some mistakes, such as a second `reuseport`.
+- A reload of nginx can stop uploads that run over HTTP/3, and the UI reloads nginx with every change of a site or access list. Over HTTP/2 they go on. Leave HTTP/3 off for sites with large uploads from a browser.
+- For a moved site, the UI adds a `quic` listener next to each of its `listen` directives with `ssl`. If the site compares `$http_host`, it has to allow for HTTP/3, where that can be empty; otherwise the form refuses and says so.
+- Turned off again, browsers that remember the offer (one day) try HTTP/3 once more and then go on over HTTP/2.
 
 The UI serializes its changes within its process; run it with one worker (as the image does).
 
@@ -509,6 +536,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |
 | `PROXY_ACCESS` | empty | Access choices as `Label=/path/to/snippet.conf; ...`. Empty: private networks only, or public. |
 | `PROXY_SIGN_IN` | empty | Sign-in services as `Label=kind http://address:port; ...`, kind one of `authelia`, `authentik`, `oauth2-proxy`, `tinyauth`. |
+| `PROXY_HTTP3` | empty | `1` offers HTTP/3 in the form, once nginx is [set up](#http3) for it. |
 | `PROXY_CLIENT_CA` | empty | Authorities for client certificates as `Label=/path/to/ca.pem; ...`, as nginx sees the files. |
 | `PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
 | `NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `PROXY_CONF_DIR` is set; `0` turns it off. |

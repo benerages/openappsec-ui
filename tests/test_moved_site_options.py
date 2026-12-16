@@ -44,7 +44,7 @@ def settings(tmp_path):
     return Settings(base_url="https://ui.example.com", data_dir=str(tmp_path), proxy_access_dir=str(tmp_path),
                     proxy_access_path="/etc/nginx/snippets", proxy_cert_dir=str(CERTS), proxy_cert_path="/etc/nginx/certs/live",
                     proxy_sign_in="A=authelia http://authelia:9091; G=oauth2-proxy http://o2p:4180",
-                    proxy_client_ca="Staff=/etc/nginx/ca/staff.pem")
+                    proxy_client_ca="Staff=/etc/nginx/ca/staff.pem", proxy_http3=True)
 
 
 def moved(settings, text=SITE, **options):
@@ -86,11 +86,12 @@ def test_a_move_shows_buffering_as_a_switch_and_changes_nothing(settings):
 
 def test_the_form_knows_what_the_file_says(settings):
     said = {k: (f.values[2], f.file) for k, f in written(moved(settings), settings).items()}
+    assert said.pop("http3") == ("quic", "/etc/nginx/snippets/listen.conf")
     security, proxy = "/etc/nginx/snippets/security.conf", "/etc/nginx/snippets/proxy.conf"
     assert said == {"hsts": ("max-age=31536000", security), "frame": ("SAMEORIGIN", security), "upstream_host": ("$host$port_suffix", proxy)}
     # nginx takes the headers of the location if it has any
     own = moved(settings, SITE.replace("proxy_pass", "add_header X-Own 1;\n proxy_pass"))
-    assert set(written(own, settings)) == {"upstream_host"}
+    assert set(written(own, settings)) == {"upstream_host", "http3"}
 
 
 def test_an_option_takes_the_place_of_the_line_in_an_included_file(settings):
@@ -316,3 +317,52 @@ def test_a_broken_file_of_the_server_block_does_not_matter_for_buffering(setting
     h = moved(settings, SITE.replace("access_log", "include /etc/nginx/snippets/broken.conf;\n    access_log"))
     (tmp_path / "broken.conf").write_text("add_header X-Broken 1\n")
     assert "proxy_request_buffering off" in block(render(h, settings), ROOT)
+
+
+TCP_SITE = SITE.replace("include /etc/nginx/snippets/listen.conf;", "listen 443 ssl;\n    listen [::]:443 ssl ipv6only=on;\n    listen 80;\n    http2 on;")
+
+
+def test_http3_next_to_the_listeners_of_the_site(settings):
+    h = moved(settings, TCP_SITE, http3="on")
+    assert validate(h, settings) == []
+    text = render(h, settings)
+    lines = block(text)
+    assert [line for line in lines if line.endswith("quic")] == ["listen 443 quic", "listen [::]:443 quic"]
+    assert "add_header Alt-Svc 'h3=\":443\"; ma=86400' always" in lines and "listen 80" in lines
+    saved = parse_host_file(text)
+    assert saved.http3 == "on" and block(render(saved, settings)) == lines
+    off = block(render(replace(saved, http3=""), settings))
+    assert not any("quic" in line or "Alt-Svc" in line for line in off)
+    other = moved(settings, TCP_SITE.replace("443", "8443"), http3="on")
+    assert "h3=\":8443\"" in render(other, settings)
+
+
+def test_http3_of_the_file_can_stay_or_be_turned_off(settings):
+    h = moved(settings)
+    assert same_directives(render(replace(h, http3="on"), settings), SITE)  # it has that already
+    text = render(replace(h, http3="off"), settings)
+    lines = block(text)
+    assert "listen 443 ssl" in lines and "http2 on" in lines
+    assert not any("quic" in line or "Alt-Svc" in line for line in lines)
+    assert parse_host_file(text).http3 == "" and "http3" not in written(parse_host_file(text), settings)
+
+
+@pytest.mark.parametrize("old, new, choice, reason", [
+    ("include /etc/nginx/snippets/listen.conf;", "listen 443 ssl; listen 443 quic reuseport;", "off", "reuseport"),
+    ("include /etc/nginx/snippets/listen.conf;", "listen 443 quic;", "off", "not listen"),
+    ("include /etc/nginx/snippets/listen.conf;", "listen unix:/run/a.sock ssl;", "on", "no listen"),
+    ("access_log", 'set $n "$host $http_host"; if ($n !~ x) { return 400; } access_log', "on", "http_host"),
+    ("access_log", 'if ($http_host != git.example.com) { return 400; } access_log', "on", "http_host")])
+def test_where_http3_would_not_work(settings, old, new, choice, reason):
+    site = (SITE if "listen.conf" in old else TCP_SITE).replace(old, new, 1)
+    with pytest.raises(ValueError, match=reason):
+        render(moved(settings, site, http3=choice), settings)
+
+
+def test_a_check_of_the_names_that_knows_http3(settings, tmp_path):
+    (tmp_path / "names.conf").write_text('set $n "$http3 $host $http_host";\nif ($n !~ x) { return 400; }\n')
+    site = TCP_SITE.replace("access_log", "include /etc/nginx/snippets/names.conf;\n    access_log")
+    assert "listen 443 quic;" in render(moved(settings, site, http3="on"), settings)
+    (tmp_path / "names.conf").write_text('set $n "$host $http_host";\nif ($n !~ x) { return 400; }\n')
+    with pytest.raises(ValueError, match="http_host"):
+        render(moved(settings, site, http3="on"), settings)
