@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -71,7 +71,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
     settings = request.app.state.settings
     tz = ZoneInfo(settings.tz)
     today = datetime.now(tz).date()
-    day_from = _day(q.get("from", ""), today - timedelta(days=DEFAULT_DAYS))
+    default_from = today - timedelta(days=DEFAULT_DAYS)
+    day_from = _day(q.get("from", ""), default_from)
     day_to = _day(q.get("to", ""), today)
     since = datetime.combine(day_from, time.min, tz).astimezone(UTC)
     until = datetime.combine(day_to, time.max, tz).astimezone(UTC)
@@ -120,6 +121,14 @@ async def events_page(request: Request, page: int = 1) -> Response:
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
 
+    # older events are one click away: from the day of the oldest one that matches the filters
+    pages = max(1, -(-total // per_page))
+    older_from = None
+    if page >= pages:
+        oldest = parse_agent_time(await in_thread(store.oldest_event, replace(event_filter, since=None)) or "")
+        if oldest is not None and oldest < since:
+            older_from = oldest.astimezone(tz).date().isoformat()
+
     gaps = []
     for start, end in await in_thread(store.gaps, since):
         start_dt = parse_agent_time(start)
@@ -142,6 +151,14 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
     def page_url(n: int) -> str:
         return url([*view_param, *base, *narrowed, ("page", str(n))])
+
+    def days_url(start: str | None) -> str:
+        """The same filters from another day on; None: the days the list starts with."""
+        days = [("from", start), ("to", filters["to"])] if start else []
+        others = [(k, v) for k, v in base if k not in ("from", "to")]
+        # the older single events follow on the page that was the last one
+        place = [("page", str(page))] if start and view == "list" and page > 1 else []
+        return url([*view_param, *days, *others, *narrowed, *place])
 
     site = [("site", exact["site"])] if exact["site"] is not None else []
 
@@ -219,7 +236,12 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "clear_url": url([*view_param, *base]),
         "total": total,
         "page": page,
-        "pages": max(1, -(-total // PER_PAGE)),
+        "pages": pages,
+        "older_url": days_url(older_from) if older_from else "",
+        "recent_url": "" if (day_from, day_to) == (default_from, today) else days_url(None),
+        "days": DEFAULT_DAYS,
+        "day_from": day_from,
+        "day_to": day_to,
         "prev_url": page_url(page - 1) if page > 1 else "",
         "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
         "filters": filters,

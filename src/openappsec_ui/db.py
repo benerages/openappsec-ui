@@ -237,6 +237,11 @@ class Store:
         )
         return [self._row(r) for r in rows], total
 
+    def oldest_event(self, f: EventFilter) -> str | None:
+        """The time of the oldest matching event."""
+        clause, params = _where(f)
+        return self._q(f"SELECT min(event_time) FROM events {clause}", params)[0][0]
+
     def query_groups(self, f: EventFilter, page: int = 1, per_page: int = 50,
                      order: str = "host", offset: int | None = None,
                      exclude: list[tuple[str, str, str, str]] | None = None) -> tuple[list[EventGroup], int]:

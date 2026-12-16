@@ -87,10 +87,11 @@
   <a href="{{ clear_url }}">Remove these filters</a>
 </p>{% endif %}
 
+{% macro period() %} {% if recent_url %}From {{ day_from.strftime('%d.%m.%Y') }} to {{ day_to.strftime('%d.%m.%Y') }}. <a href="{{ recent_url }}">Back to the last {{ days }} days</a>{% else %}From the last {{ days }} days.{% endif %}{% endmacro %}
 {% if view == 'list' %}
-<p class="muted">{{ total }} event{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}</p>
+<p class="muted">{{ total }} event{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.{{ period() }}</p>
 {% else %}
-<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. <a href="{{ list_url }}">Single events</a></p>
+<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. {{ period() }} <a href="{{ list_url }}">Single events</a></p>
 {% endif %}
 
 {% if groups %}
@@ -156,4 +157,5 @@
   {% if next_url %}<a href="{{ next_url }}">Older</a>{% endif %}
 </nav>
 {% endif %}
+{% if older_url %}<p class="older"><a class="button quiet" href="{{ older_url }}">Show older events</a></p>{% endif %}
 {% endblock %}

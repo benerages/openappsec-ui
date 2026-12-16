@@ -21,7 +21,7 @@
 ## What it does
 
 - **Overview:** what waits for your decision, what was blocked, detected or let through by an exception, requests per hour (from the nginx access logs), the addresses with the most flagged requests and a table per site, for the last 24 hours, 7 days or 30 days.
-- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet.
+- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet. The list starts with the last 7 days; one click adds the older ones.
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Events an exception already matches are marked.
 - **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones.

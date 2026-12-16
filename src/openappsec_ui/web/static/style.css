@@ -175,6 +175,7 @@ details.advanced > summary, details.more > summary { font-weight: 600; }
 .advanced-body > * { margin: 0; }
 .filters { margin-bottom: 1rem; }
 .filters summary { display: inline-flex; align-items: center; min-height: 2.4rem; font-weight: 600; color: var(--accent); }
+.older { margin: 1.1rem 0 0; }
 .pager { margin-top: 1.1rem; gap: 1rem; }
 
 /* ---------- tables; below 48rem each row becomes a block, data-l names the cell ---------- */
