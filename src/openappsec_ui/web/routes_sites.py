@@ -17,7 +17,7 @@ from ..adopt import adopt
 from ..config import Settings
 from ..csrf import verify_csrf
 from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError
-from ..proxy_hosts import ManualConfig, access_choices, certificates, covers_host_config, nginx_name_matches
+from ..proxy_hosts import ManualConfig, access_choices, certificates, covers_host_config, nginx_name_matches, sign_ins
 from .common import in_thread, policy_file, render, render_async, ui_host
 from .display import learning
 from .nginx_changes import proxy_files, required_files
@@ -173,6 +173,7 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
         "extra_dir": settings.proxy_extra_conf_dir, "unsettled": unsettled,
         "invalid_pending": await in_thread(files.has_invalid_pending),
         "labels": {a.key: a.label for a in await in_thread(access_choices, settings)},
+        "sign_in_labels": {s.key: s.label for s in sign_ins(settings)},
         "nginx": await in_thread(request.app.state.nginx_updates.status, request.app.state.store),
     }
 

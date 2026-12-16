@@ -31,6 +31,7 @@ from jinja2.sandbox import SandboxedEnvironment
 from . import access_lists
 from .config import Settings
 from .nginx_version import VERSION_FILE
+from .sign_in import SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
 
 log = logging.getLogger(__name__)
 
@@ -192,6 +193,9 @@ class ProxyHost:
     request_buffering: bool = True
     response_buffering: bool = True
     upstream_host: bool = False  # send the upstream's name as Host, not the site's
+    sign_in: str = ""  # key of a SignIn
+    client_ca: str = ""  # key of a ClientCA: ask browsers for a certificate from it
+    client_cert_optional: bool = False  # let requests without one through, and tell the application
     adopted: bool = False  # taken over from an existing file, see adopt.py
     rev: str = field(default="", compare=False)  # new with every save, so no two saved files are the same
 
@@ -271,20 +275,36 @@ def covers(names: list[str], host: str) -> bool:
     return False
 
 
-def _slug(label: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "access"
+@dataclass
+class ClientCA:
+    """An authority whose client certificates a site can ask for."""
+    key: str
+    label: str
+    path: str  # as nginx sees it
+
+
+def client_cas(settings: Settings) -> list[ClientCA]:
+    """PROXY_CLIENT_CA: "Label=/path/ca.pem; ..."."""
+    found: dict[str, ClientCA] = {}
+    for item, label, path in labelled(settings.proxy_client_ca):
+        key = slug(label)
+        if not key or key in found or not SNIPPET_RE.fullmatch(path):
+            log.warning("PROXY_CLIENT_CA: ignored %r (Label=/absolute/path.pem, unique labels)", item)
+            continue
+        found[key] = ClientCA(key, label, path)
+    return list(found.values())
+
+
+def sign_ins(settings: Settings) -> list[SignIn]:
+    return sign_in_choices(settings.proxy_sign_in)
 
 
 def access_choices(settings: Settings) -> list[Access]:
     """PROXY_ACCESS ("Label=/path/snippet.conf; ...") or the built-in private networks, then the other
     access lists in PROXY_ACCESS_DIR; Public last."""
     choices: list[Access] = []
-    for item in settings.proxy_access.split(";"):
-        if not item.strip():
-            continue
-        label, _sep, path = item.partition("=")
-        label, path = label.strip(), path.strip()
-        key = _slug(label)
+    for item, label, path in labelled(settings.proxy_access):
+        key = slug(label) or "access"
         if not label or not SNIPPET_RE.fullmatch(path) or key == "public" or key in {c.key for c in choices}:
             log.warning("PROXY_ACCESS: ignored %r (Label=/absolute/path.conf, unique labels, not 'Public')", item)
             continue
@@ -325,9 +345,14 @@ def _has_directive(text: str, name: str) -> bool:
     return any(words[0] == name for words in _directives(text))
 
 
-def switch_directives(h: ProxyHost) -> dict[str, str]:
+def _access_lines(h: ProxyHost, settings: Settings) -> str:
+    return next((a.lines for a in access_choices(settings) if a.key == h.access), "")
+
+
+def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
     """What the switches of the form add: directives for the server block, for location /, and the
-    Host header for the upstream."""
+    Host header for the upstream. A ValueError for a choice that is not offered (any more): a site
+    must not lose its sign-in because a setting is gone."""
     if h.adopted:  # such a file keeps its directives as they were written
         return {"server_options": "", "location_options": "", "host_header": "$host"}
     headers = [(name, value) for name, value in (
@@ -335,7 +360,21 @@ def switch_directives(h: ProxyHost) -> dict[str, str]:
         ("X-Frame-Options", h.frame)) if value]
     add = [f'add_header {name} "{value}" always;' for name, value in headers]
     hide = [f"proxy_hide_header {name};" for name, _value in headers]  # the application may send it too
-    location = []
+    server, location = [], []
+    if h.client_ca:
+        ca = next((c for c in client_cas(settings) if c.key == h.client_ca), None)
+        if ca is None:
+            raise ValueError(f"PROXY_CLIENT_CA does not offer {h.client_ca!r}")
+        server += [f"ssl_client_certificate {ca.path};",
+                   f"ssl_verify_client {'optional' if h.client_cert_optional else 'on'};"]
+        location += ["proxy_set_header X-SSL-Client-Verify $ssl_client_verify;",
+                     "proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;"]
+    if h.sign_in:
+        service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
+        if service is None:
+            raise ValueError(f"PROXY_SIGN_IN does not offer {h.sign_in!r}")
+        in_server, in_location, cookies = sign_in_directives(service, h.host, _access_lines(h, settings))
+        server, location, add = server + in_server, location + in_location, add + cookies
     # nginx inherits neither directive into a location that has one of its own
     if _has_directive(h.custom_location, "add_header"):
         location += add
@@ -349,7 +388,7 @@ def switch_directives(h: ProxyHost) -> dict[str, str]:
         location.append("proxy_set_header X-Forwarded-Host  $host;")
         if h.upstream.startswith("https://"):
             location.append("proxy_ssl_server_name on;")
-    return {"server_options": "\n".join(add + hide), "location_options": "\n".join(location),
+    return {"server_options": "\n".join(add + hide + server), "location_options": "\n".join(location),
             "host_header": "$proxy_host" if h.upstream_host else "$host"}
 
 
@@ -369,12 +408,17 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         errors.append("Maximum body size: a number with an optional k, m or g, for example 20m.")
     if h.hsts not in HSTS or h.frame not in FRAME:
         return [*errors, "HSTS and framing: pick one of the listed choices."]
+    service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
+    if (h.sign_in and service is None) or (h.client_ca and h.client_ca not in {c.key for c in client_cas(settings)}):
+        return [*errors, "Sign-in and client certificate: pick one of the listed choices."]
+    if service is not None and h.upstream.rstrip("/").lower() == service.address.lower():
+        errors.append(f"This site is {service.label} itself. Behind its own sign-in, nobody could sign in any more.")
     if h.hsts == "preload" and not h.redirect_http:
         errors.append("HSTS with preload needs the redirect from HTTP to HTTPS: browsers' lists accept a site only with it.")
     known = None if h.adopted else template_variables(settings)
     if known is not None:
-        plain = switch_directives(ProxyHost(h.host, h.upstream, h.cert, h.access))
-        missing = [k for k, v in switch_directives(h).items() if v != plain[k] and k not in known]
+        plain = switch_directives(ProxyHost(h.host, h.upstream, h.cert, h.access), settings)
+        missing = [k for k, v in switch_directives(h, settings).items() if v != plain[k] and k not in known]
         if missing:
             errors.append(f"Your PROXY_TEMPLATE does not include {', '.join(f'{{{{ {k} }}}}' for k in missing)}, which "
                           "the chosen options need; add it to the template or leave them off.")
@@ -399,7 +443,7 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
 # left out of the marker while they have their default, so older versions read the file too
 _MARKER_OMIT_DEFAULT = {"rev": "", "custom_location": "", "custom_server": "", "adopted": False, "hsts": "",
                         "noindex": False, "frame": "", "request_buffering": True, "response_buffering": True,
-                        "upstream_host": False}
+                        "upstream_host": False, "sign_in": "", "client_ca": "", "client_cert_optional": False}
 
 
 def _encode_marker(payload: str) -> str:
@@ -411,20 +455,19 @@ def _encode_marker(payload: str) -> str:
 
 def render(h: ProxyHost, settings: Settings) -> str:
     """The file for a host: the marker line(s) with its settings, a note, the server blocks."""
-    access = next((a for a in access_choices(settings) if a.key == h.access), None)
     context = {
         "host": h.host,
         "upstream": h.upstream,
         "cert_path": f"{settings.proxy_cert_path or settings.proxy_cert_dir}/{h.cert}",
         "log_dir": settings.proxy_log_dir,
-        "access": access.lines if access else "",
+        "access": _access_lines(h, settings),
         "access_key": h.access,
         "redirect_http": h.redirect_http,
         "websockets": h.websockets,
         "max_body": h.max_body,
         "custom_location": h.custom_location,
         "custom_server": h.custom_server,
-        **switch_directives(h),
+        **switch_directives(h, settings),
     }
     env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     try:
@@ -460,10 +503,12 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
     except (ValueError, TypeError, AttributeError):
         return None
     types_ok = all(isinstance(getattr(h, f), str) for f in (
-        "host", "upstream", "cert", "access", "max_body", "custom_location", "custom_server", "rev", "hsts", "frame"
+        "host", "upstream", "cert", "access", "max_body", "custom_location", "custom_server", "rev", "hsts", "frame",
+        "sign_in", "client_ca"
     )) and all(
         isinstance(getattr(h, f), bool) for f in ("redirect_http", "websockets", "adopted", "noindex",
-                                                    "request_buffering", "response_buffering", "upstream_host")
+                                                    "request_buffering", "response_buffering", "upstream_host",
+                                                    "client_cert_optional")
     )
     if not types_ok or h.hsts not in HSTS or h.frame not in FRAME or (name is not None and h.host != name):
         return None

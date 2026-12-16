@@ -42,6 +42,8 @@ class Settings:
     proxy_cert_path: str = ""
     proxy_log_dir: str = "/var/log/nginx"
     proxy_access: str = ""
+    proxy_sign_in: str = ""
+    proxy_client_ca: str = ""
     proxy_template: str = ""
     nginx_update_check: bool = True
     tz: str = "Europe/Zurich"
@@ -94,6 +96,8 @@ class Settings:
             proxy_cert_path=_dir(get("PROXY_CERT_PATH", "")),
             proxy_log_dir=_dir(get("PROXY_LOG_DIR", defaults.proxy_log_dir)),
             proxy_access=get("PROXY_ACCESS", ""),
+            proxy_sign_in=get("PROXY_SIGN_IN", ""),
+            proxy_client_ca=get("PROXY_CLIENT_CA", ""),
             proxy_template=get("PROXY_TEMPLATE", ""),
             nginx_update_check=get("NGINX_UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
             tz=get("TZ", defaults.tz),

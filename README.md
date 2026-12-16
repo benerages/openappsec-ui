@@ -388,7 +388,39 @@ docker compose exec openappsec-ui sh -c 'n=0; for f in /certs/live/*/privkey*.pe
 
 The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the overview counts the site), the access rule, the usual proxy headers and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
 
-If your server blocks look different (own `listen` snippets, HTTP/3, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets`, `max_body`, `custom_location` and `custom_server`. The standard fields are checked against strict patterns (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are inspected by open-appsec's default rule; add a rule for them to the policy if they need their own mode.
+If your server blocks look different (own `listen` snippets, HTTP/3, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets`, `max_body`, `custom_location`, `custom_server`, and for the options below `server_options` (directives for the HTTPS `server` block), `location_options` (for `location /`) and `host_header` (the value for `proxy_set_header Host`). If a host uses an option and your template lacks the variable it needs, the form says so and does not save. The standard fields are checked against strict patterns (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are inspected by open-appsec's default rule; add a rule for them to the policy if they need their own mode.
+
+**Options for a site:** they apply to sites written with the form, not to those moved from a file.
+
+- *HTTPS only (HSTS)*: for this site for two years, or with all subdomains and for the browsers' preload list. Browsers remember it, so turning it off here does not take it back.
+- *Show inside other pages* (`X-Frame-Options`) and *Ask search engines not to list this site* (`X-Robots-Tag`). The UI's header replaces one the application sends.
+- *Send the host name of the upstream*: for an application that answers only to its own name; it gets the site's name in `X-Forwarded-Host`.
+- *No request buffering*, *no response buffering*: for large uploads and live output. open-appsec still inspects request bodies.
+- *Sign-in* and *Client certificate*: see below. They are offered when you have set them up.
+
+**Sign-in:** nginx can ask a service about every request (`auth_request`) and send people who are not signed in to its page. Tell the UI which services you run:
+
+```yaml
+  openappsec-ui:
+    environment:
+      PROXY_SIGN_IN: "Authelia=authelia http://authelia:9091; Google=oauth2-proxy http://oauth2-proxy:4180"
+```
+
+| Kind | Headers for the application | Needed on the service's side |
+|---|---|---|
+| `authelia` | `Remote-User`, `-Groups`, `-Name`, `-Email` | `authelia_url` in the session's cookie settings; the portal is a site of its own, without sign-in |
+| `tinyauth` | the same, and `Remote-Sub` | its app URL as a site of its own, without sign-in |
+| `authentik` | `X-authentik-username`, `-groups`, `-entitlements`, `-email`, `-name`, `-uid` | a proxy provider in forward auth mode for a single application, with the site's URL |
+| `oauth2-proxy` | `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username` | `--reverse-proxy=true` and `--set-xauthrequest=true`; for large tokens a Redis session store |
+
+- The address is the one nginx reaches. Like an upstream, its name must resolve when nginx starts.
+- The sign-in holds for the whole site, also for `location` blocks added under Advanced, unless one says `auth_request off;`. If the service does not answer, nobody gets in.
+- Access counts as well: a client must be on the access list *and* signed in. With `satisfy any;` in the custom directives for `location /`, one of the two is enough there, for example no sign-in from your own network.
+- The headers with the user's name are set in `location /` and replace what the client sends. Your own `location` blocks have to set them themselves if the application relies on them, and nobody else should reach the application directly.
+- open-appsec inspects requests before and after the sign-in, and those to the service's pages.
+- Authelia, tinyauth and oauth2-proxy were tested with the real services, authentik only with a stand-in.
+
+**Client certificates:** `PROXY_CLIENT_CA: "Staff=/etc/nginx/ca/staff.pem"` names one or more certificate authorities (the path as nginx sees it). A site can then ask for a certificate from one of them; without one, nginx answers 400. The application gets the result in `X-SSL-Client-Verify` (`SUCCESS` or `NONE`) and `X-SSL-Client-S-DN`. With *Also let requests without a client certificate through*, it has to check the first of them itself.
 
 The UI serializes its changes within its process; run it with one worker (as the image does).
 
@@ -464,6 +496,8 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `PROXY_CERT_PATH` | `PROXY_CERT_DIR` | The same directory as nginx sees it, used in `ssl_certificate`. |
 | `PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |
 | `PROXY_ACCESS` | empty | Access choices as `Label=/path/to/snippet.conf; ...`. Empty: private networks only, or public. |
+| `PROXY_SIGN_IN` | empty | Sign-in services as `Label=kind http://address:port; ...`, kind one of `authelia`, `authentik`, `oauth2-proxy`, `tinyauth`. |
+| `PROXY_CLIENT_CA` | empty | Authorities for client certificates as `Label=/path/to/ca.pem; ...`, as nginx sees the files. |
 | `PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
 | `NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `PROXY_CONF_DIR` is set; `0` turns it off. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |

@@ -83,7 +83,7 @@
     <td data-l="Access">
       {% if s.kind == 'form' %}{{ labels.get(r.access, r.access) }}
       <div class="under">certificate {{ r.cert }}</div>
-      {% set options = ['HTTP → HTTPS' if r.redirect_http, 'websockets' if r.websockets, ('max. body ' ~ r.max_body) if r.max_body, 'moved from a file' if r.adopted, 'custom location' if r.custom_location and not r.adopted, 'custom server (own access rules)' if r.custom_server and not r.adopted]|select|join(', ') %}
+      {% set options = [('sign-in with ' ~ sign_in_labels.get(r.sign_in, r.sign_in)) if r.sign_in, ('client certificate' ~ (' (optional)' if r.client_cert_optional else '')) if r.client_ca, 'HTTP → HTTPS' if r.redirect_http, 'websockets' if r.websockets, ('max. body ' ~ r.max_body) if r.max_body, 'moved from a file' if r.adopted, 'custom location' if r.custom_location and not r.adopted, 'custom server (own access rules)' if r.custom_server and not r.adopted]|select|join(', ') %}
       {% if options %}<div class="under">{{ options }}</div>{% endif %}
       {% elif s.kind %}{{ r.access or '–' }}
       {% if r.cert %}<div class="under">certificate {{ r.cert }}</div>{% endif %}
