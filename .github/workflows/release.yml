@@ -3,6 +3,11 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:  # for a release whose run failed for a reason outside of the repository
+    inputs:
+      tag:
+        description: Existing tag to build, for example v0.13.0 (also becomes "latest")
+        required: true
 
 permissions:
   contents: read
@@ -13,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -22,7 +29,15 @@ jobs:
           pytest
       - name: Version from tag
         id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG"; exit 1; }
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      # The runner comes with a Docker Hub login. When that is refused, every pull fails; the images
+      # needed here are public.
+      - name: Pull from Docker Hub without the runner's login
+        run: docker logout
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
