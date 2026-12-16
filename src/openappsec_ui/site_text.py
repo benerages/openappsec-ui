@@ -8,7 +8,7 @@ import posixpath
 import stat
 import textwrap
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .config import Settings
 from .nginx_syntax import ParseError, Statement, parse
@@ -68,6 +68,26 @@ def _included(argument: str, settings: Settings) -> str | None:
         return None if "\0" in text else normalize_custom_config(text)
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def expanded(statements: Sequence[Statement], settings: Settings, seen: tuple[str, ...] = ()) -> list[Statement]:
+    """These directives, also those in blocks inside, with the lines of included files in their place as
+    far as the UI can read them. Their places in the text are not meaningful."""
+    result = []
+    for s in statements:
+        if s.body is not None:
+            result.append(replace(s, children=expanded(s.children, settings, seen)))
+            continue
+        if s.values[0] == "include" and len(s.values) == 2 and s.values[1] not in seen:
+            inner = _included(s.values[1], settings)
+            try:
+                if inner is not None:
+                    result += expanded(parse(inner), settings, (*seen, s.values[1]))
+                    continue
+            except ParseError:
+                pass
+        result.append(s)
+    return result
 
 
 @dataclass

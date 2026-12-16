@@ -90,6 +90,7 @@ def test_a_changed_field_changes_only_its_directive(files):
     ("server_name git.example.com;", "server_name git.example.com www.example.com;", "server_name"),
     ("server_name git.example.com;", "server_name *.example.com;", "full host name"),
     ("server_name git.example.com;", "listen 80 default_server; server_name git.example.com;", "default server"),
+    ("server_name git.example.com;", "listen 80 default; server_name git.example.com;", "default server"),
     (f"{LIVE}/fullchain.pem", "/elsewhere/fullchain.pem", "certificate"),
     (f"{LIVE}/privkey.pem", "/elsewhere/privkey.pem", "certificate"),
     ("location / {", "location /x {", "location /"),

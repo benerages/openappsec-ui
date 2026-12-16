@@ -56,6 +56,11 @@ RUN set -eux; \
     sed -i 's#^wget .*#cp "/src/nginx-${NGINX_VERSION}.tar.gz" .#' "$script"; \
     grep -q '^cp "/src/nginx-' "$script"
 
+# HTTP/3: nginx gives modules no Host header there, so open-appsec would not know the host name. See
+# docs/agent-behavior.md, "HTTP/3". The build stops if the patch no longer fits.
+COPY http3-host.patch /src/
+RUN git -C /src/attachment apply /src/http3-host.patch
+
 # From here on nothing comes from the network, whatever the scripts try.
 # open-appsec attachment: the module and its libraries
 RUN --network=none set -eux; \

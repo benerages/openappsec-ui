@@ -89,6 +89,23 @@
     <legend>Browser</legend>
     <div class="form-stack">
     {% if not h.adopted %}<label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>{% endif %}
+    {% if http3_ready or written.http3 or h.http3 %}
+    <label>HTTP/3
+      <select name="http3">
+        {% if written.http3 %}<option value="">As written: {{ written.http3 }}</option>{% endif %}
+        <option value="{{ 'off' if written.http3 }}"{% if h.http3 == 'off' %} selected{% endif %}>Off</option>
+        {% if not written.http3 %}<option value="on"{% if h.http3 == 'on' %} selected{% endif %}>On{{ ' (PROXY_HTTP3 is not set any more)' if not http3_ready }}</option>{% endif %}
+      </select>
+    </label>
+    <p class="muted">Browsers open the first page as before and then change to HTTP/3 by themselves, if UDP port 443 reaches this server.
+      A change of any site here reloads nginx, and that can stop uploads that run over HTTP/3.</p>
+    {% else %}
+    <label>HTTP/3
+      <select disabled><option>Not set up yet</option></select>
+    </label>
+    <p class="muted">Faster on poor connections. It needs UDP port 443 and an nginx image that tells open-appsec the host name over HTTP/3.
+      <a href="https://github.com/benerages/openappsec-ui#http3" rel="noreferrer">How to set it up</a></p>
+    {% endif %}
     <label>HTTPS only (HSTS)
       <select name="hsts">
         {% if written.hsts %}<option value="">As written: {{ written.hsts }}</option>{% endif %}
