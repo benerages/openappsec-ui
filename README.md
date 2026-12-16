@@ -68,6 +68,8 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
 | Stop logging only (`suppressLog`) | no longer logs it; whether it is blocked does not change. |
 | Drop (`drop`) | always blocks it, harmless requests too. |
 
+A Host condition is compared with the `Host` header, which the client writes. For a Drop exception the UI covers every spelling of the name. To be sure that the header names the site NGINX serves, your server blocks should refuse requests with two different names. New sites from the form do; a site written by an earlier version does after you save it again. For sites you moved to the form, your own `PROXY_TEMPLATE` and hand-written files, add the lines in [docs/agent-behavior.md](docs/agent-behavior.md#the-host-name-as-the-client-writes-it).
+
 Several values in one field match if any of them matches; all filled-in fields must match.
 
 ## Requirements

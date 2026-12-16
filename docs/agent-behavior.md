@@ -76,6 +76,60 @@ harmless `id=1` and the attack in `q`, and `C` without an attack (`q=hello`).
 - Without its own source identifier settings, `sourceIdentifier` is the client address, the
   same as `sourceIp`.
 
+## The host name as the client writes it
+
+A site in `prevent-learn` mode with its own rule, requests to nginx with different `Host` headers:
+
+| `Host` | Attack (no exception) | `drop` with `^app\.example\.com$` | `drop` with `(?i)^app\.example\.com\.?(:[0-9]*)?$` |
+|---|---|---|---|
+| `app.example.com` | 403 | 403 | 403 |
+| `app.example.com:443` | 403 | **200** | 403 |
+| `APP.example.com` | 403 | **200** | 403 |
+| `app.example.com.` | 403 | **200** | 403 |
+| `app.example.com:` (no number) | 403 | **200** | 403 |
+
+The agent finds the rule in all cases, so attacks are blocked whatever the spelling. `hostName`,
+however, is compared with the header as the client sent it. For an exception that lets something
+through this is harmless (it does not apply, and the request is inspected), but a `drop` exception
+can be avoided that way.
+
+A request can also name two hosts: `GET https://app.example.com/ HTTP/1.1` with `Host: other.example.net`.
+nginx goes by the request line (as the standard says) and serves `app.example.com`; the agent compares
+`hostName` with the header. Attacks are still detected, and the right rule decides. But whatever the
+pattern,
+
+- a `drop` exception with a `hostName` condition does not apply,
+- the other way round, an attack on a site can use an exception of the default rule (`Any`) that is
+  meant for another host name.
+
+Over HTTP/2, nginx itself refuses a request whose `:authority` and `host` differ. For HTTP/1.1 this
+closes it, in every server block for HTTPS; clients that keep to the standard never send two names:
+
+```nginx
+set $names "$host $http_host";
+if ($names !~* "^([^ ]+) \1\.?(:[0-9]*)?$") {
+    return 400;
+}
+```
+
+The built-in template of the site form has it, so new sites do, and older ones after you save them
+again. Sites moved to the form keep their own directives, and your own `PROXY_TEMPLATE` is used as it
+is: add the lines there yourself. Do not use it for a site with HTTP/3, where `$http_host` is empty.
+
+## HTTP/3
+
+Tested with nginx 1.30.9 and the attachment at commit `4c88f638`: attacks over HTTP/3 are detected
+and blocked like those over HTTP/1.1 and HTTP/2, and the right rule decides. But the agent gets no
+host name: a browser sends only `:authority`, nginx makes a `Host` header of it for HTTP/2 but not
+for HTTP/3, and the attachment reads that header. So over HTTP/3
+
+- events have an empty `httpHostName`; the UI shows the rule instead,
+- an exception with a `hostName` condition does not apply, and a `drop` exception with one is avoided.
+
+Without the `hostName` condition both work. Until the attachment is fixed, do not turn on HTTP/3 for
+a site that depends on such an exception, or attach the exception to the site's own rule and leave
+the condition out.
+
 ## Conclusions for the UI
 
 - `hostName`, `url`, `paramName` and `paramValue` are matched as a regular
@@ -84,6 +138,8 @@ harmless `id=1` and the attack in `q`, and `C` without an attack (`q=hello`).
   a value with regex metacharacters (such as `.` in a path) matches only
   itself. It escapes only regex metacharacters (`\.^$|?*+()[]{}`) and leaves
   other characters as they are.
+- For a `drop` exception the UI turns a plain host name into a pattern for every way to write it,
+  `(?i)^app\.example\.com\.?(:[0-9]*)?$`, and the list marks saved ones that can be avoided.
 - `sourceIp` takes a single address or a CIDR range; the UI writes the address
   as it is.
 - `protectionName` is not applied to web application (WAAP) events; in the

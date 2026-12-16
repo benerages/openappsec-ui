@@ -90,6 +90,12 @@ server {
     ssl_certificate     {{ cert_path }}/fullchain.pem;
     ssl_certificate_key {{ cert_path }}/privkey.pem;
 
+    # open-appsec goes by the Host header, nginx by the name in the request line if there is one
+    set $openappsec_ui_names "$host $http_host";
+    if ($openappsec_ui_names !~* "^([^ ]+) \\1\\.?(:[0-9]*)?$") {
+        return 400;
+    }
+
     access_log {{ log_dir }}/{{ host }}.access.log combined;
 
     location / {

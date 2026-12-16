@@ -19,11 +19,13 @@ from ..exception_builder import (
     ConditionSuggestion,
     MatchBudget,
     allows_whole_request,
+    avoidable,
     blocks_ui,
     build_exception,
     covering,
     default_action,
     default_condition_text,
+    for_action,
     matches,
     suggest_param_patterns,
     suggest_url_patterns,
@@ -81,6 +83,20 @@ def describe(exc: PolicyException) -> dict[str, str]:
 
 def _quoted(values: list[str]) -> list[dict[str, str]]:
     return [{"text": readable(v), "pattern": v} for v in values]
+
+
+def _avoidable_note(request: Request, exc: PolicyException, saving: str = "Open it and save it to fix that.",
+                    action: str | None = None, texts: dict[str, str] | None = None) -> str:
+    """A warning for a block that can be avoided. `saving` only if saving the form as it is shown, with
+    `action` and `texts` if they differ from the exception, works and fixes it."""
+    if not avoidable(exc):
+        return ""
+    try:
+        action = exc.action if action is None else action
+        fixed = _check_edit(request, exc, action, _entered(_texts(exc) if texts is None else texts))
+    except ValueError:
+        return f"{AVOIDABLE} {AVOIDABLE_PATTERN}"
+    return f"{AVOIDABLE} {AVOIDABLE_PATTERN if avoidable(replace(exc, action=action, conditions=fixed)) else saving}"
 
 
 def sentence(exc: PolicyException) -> dict:
@@ -156,6 +172,10 @@ EVERY_HOST = ("This exception applies to every host, also to hosts with their ow
               "Keep a single-host Host condition to limit it to this host.")
 BROAD_HOST = ("This exception is attached to the default rule and its Host condition can match "
               "more than this host alone.")
+AVOIDABLE = ("A request that writes the host name another way, in capitals, with a port or with a dot at the end, "
+             "may avoid this block.")
+AVOIDABLE_PATTERN = ("Start each Host pattern with (?i) and end it with \\.?(:[0-9]*)?$, or leave out the Host condition if "
+                     "the exception is attached to the site's own rule.")
 NO_EVENT_MATCH = ("These conditions do not match this event. Host, URL, parameter and value regexes "
                   "are matched against the whole value (for example ^/path/.*$).")
 
@@ -300,8 +320,10 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
             warnings.append(EVERY_HOST)
         else:
             expected_host = default_condition_text(ev, "hostName")
-            if not expected_host or exc.conditions["hostName"] != [expected_host]:
+            if not expected_host or exc.conditions["hostName"] != for_action(action, {"hostName": [expected_host]})["hostName"]:
                 warnings.append(BROAD_HOST)
+    if avoidable(exc):
+        warnings.append(f"{AVOIDABLE} {AVOIDABLE_PATTERN}")
     budget = MatchBudget()
     if not matches(ev, exc, budget) and not budget.incomplete:
         warnings.append(NO_EVENT_MATCH)
@@ -351,6 +373,7 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
     return render(request, "exceptions.html", {
         "exceptions": [(e, sentence(e)) for e in items], "sha256": snapshot.sha256, "host": host if host in hosts else "", "hosts": hosts,
         "labels": ACTION_LABELS, "message": message, "updated": updated,
+        "avoidable": {e.name: note for e in items if (note := _avoidable_note(request, e))},
         "broad": {e.name for e in items if allows_whole_request(e)},
     }, status_code=status_code)
 
@@ -396,6 +419,11 @@ def _entered(values: dict[str, str]) -> dict[str, list[str]]:
     return {key: _split_form_lines(values.get(key, "")) for key in EDIT_KEYS}
 
 
+def _texts(exc: PolicyException) -> dict[str, str]:
+    """The conditions as the form shows them."""
+    return {key: "\n".join(exc.conditions.get(key, [])) for key in EDIT_KEYS}
+
+
 def _multiline(exc: PolicyException) -> list[str]:
     """Condition keys with a value that one line per value in the form cannot keep as it is."""
     return [key for key, values in exc.conditions.items()
@@ -406,13 +434,14 @@ def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: s
                comment: str | None = None, texts: dict[str, str] | None = None, message: str = "",
                status_code: int = 200) -> Response:
     if texts is None:
-        texts = {key: "\n".join(exc.conditions.get(key, [])) for key in EDIT_KEYS}
+        texts = _texts(exc)
     extra = [k for k in exc.conditions if k not in EDIT_KEYS]
     actions = list(OFFERED_ACTIONS) + ([exc.action] if exc.action not in OFFERED_ACTIONS else [])
     return render(request, "exception_edit.html", {
         "exc": exc, "sha256": sha256, "action": exc.action if action is None else action,
         "comment": exc.comment if comment is None else comment, "actions": actions,
         "choices": EDIT_ACTION_CHOICES, "broad": allows_whole_request(exc),
+        "avoidable": _avoidable_note(request, exc, "Save it to fix that.", action, texts),
         "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
         "extra": extra, "multiline": _multiline(exc), "message": message,
     }, status_code=status_code)
@@ -430,7 +459,7 @@ def _check_edit(request: Request, exc: PolicyException, action: str,
     if multiline:
         raise ValueError(f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
                          "change it in the policy file")
-    cleaned = validate_conditions(conditions)
+    cleaned = for_action(action, validate_conditions(conditions), before=exc.action)
     check_ui_reachable(request, replace(exc, action=action, conditions=cleaned))
     return cleaned
 
@@ -455,9 +484,10 @@ def edit_preview(request: Request, name: str = Form(...), action: str = Form("")
         diff = policy_file(request).preview_update(name, action, comment.strip(), conditions)
     except (ValueError, PolicyInvalid) as err:
         return render(request, "_exception_preview.html", {"error": str(err)})
-    if not diff:
-        return render(request, "_exception_preview.html", {"error": "", "diff": "", "unchanged": True})
-    return render(request, "_exception_preview.html", {"diff": diff, "error": ""})
+    weak = avoidable(replace(exc, action=action, conditions=conditions))
+    return render(request, "_exception_preview.html", {
+        "diff": diff, "error": "", "unchanged": not diff,
+        "warnings": [f"{AVOIDABLE} {AVOIDABLE_PATTERN}"] if weak else []})
 
 
 @router.post("/exceptions/edit")

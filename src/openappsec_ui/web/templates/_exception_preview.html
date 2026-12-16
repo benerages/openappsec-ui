@@ -1,11 +1,11 @@
 {% if error %}
 <div class="note error" role="alert">{{ error }}</div>
-{% elif unchanged %}
-<div class="note" role="status">Nothing to change.</div>
 {% else %}
 {% if warning %}<div class="note warn" role="status">{{ warning }}</div>{% endif %}
 {% for w in warnings or [] %}<div class="note warn" role="status">{{ w }}</div>{% endfor %}
+{% if unchanged %}<div class="note" role="status">Nothing to change.</div>{% else %}
 <h2>Change to local_policy.yaml</h2>
 <pre class="raw diff">{% for line in diff.splitlines() %}<span class="{{ 'add' if line.startswith('+') and not line.startswith('+++') else ('del' if line.startswith('-') and not line.startswith('---') else '') }}">{{ line }}</span>
 {% endfor %}</pre>
+{% endif %}
 {% endif %}

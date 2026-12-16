@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from ..exception_builder import one_spelling
+
 ELLIPSIS = "…"
 
 
@@ -60,7 +62,7 @@ _META = re.compile(r"[\\.^$|?*+()\[\]{}]")
 def readable(pattern: str) -> str:
     """A condition as a person would write it: an anchored pattern that stands for one text only
     is shown as that text, anything else stays as it is."""
-    text = pattern
+    text = one_spelling(pattern)  # the host name of a block
     if text.startswith("^") and text.endswith("$") and not text.endswith("\\$"):
         text = text[1:-1]
     plain = re.sub(r"\\([^A-Za-z0-9])", "", text)  # without the escaped characters
