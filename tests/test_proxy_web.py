@@ -502,3 +502,21 @@ def test_custom_template_without_advanced_vars_warns_and_refuses(make_client, co
     assert "PROXY_TEMPLATE" in html and "custom_location" in html and "custom_server" in html
     r = csrf_post(c, "/nginx", form(custom_location="proxy_buffering off;"))
     assert r.status_code == 400 and "PROXY_TEMPLATE" in r.text and not (conf / "app.example.com.conf").exists()
+
+
+def test_switches_are_saved_and_shown_again(pclient):
+    data = form(hsts="on", frame="DENY", noindex="1", upstream_host="1", no_request_buffering="1",
+                no_response_buffering="1")
+    assert csrf_post(pclient, "/nginx", data).status_code == 303
+    html = pclient.get("/nginx/edit?host=app.example.com").text
+    for field in ("noindex", "upstream_host", "no_request_buffering", "no_response_buffering"):
+        assert f'name="{field}" value="1" checked' in html, field
+    assert 'value="on" selected' in html and 'value="DENY" selected' in html
+    preview = csrf_post(pclient, "/nginx/preview", data).text
+    assert "Strict-Transport-Security" in preview and "proxy_request_buffering off;" in preview
+
+
+def test_switches_are_off_for_a_new_site(pclient):
+    html = pclient.get("/nginx/new").text
+    for field in ("noindex", "upstream_host", "no_request_buffering", "no_response_buffering"):
+        assert f'name="{field}" value="1">' in html, field

@@ -44,9 +44,14 @@ NO_FILE = "No nginx configuration file of that name was found."
 
 def host_form(host: str = Form(""), upstream: str = Form(""), cert: str = Form(""), access: str = Form(""),
               redirect_http: str = Form(""), websockets: str = Form(""), max_body: str = Form(""),
-              custom_location: str = Form(""), custom_server: str = Form("")) -> ProxyHost:
+              custom_location: str = Form(""), custom_server: str = Form(""),
+              hsts: str = Form(""), frame: str = Form(""), noindex: str = Form(""), upstream_host: str = Form(""),
+              no_request_buffering: str = Form(""), no_response_buffering: str = Form("")) -> ProxyHost:
     return ProxyHost.from_form(host, upstream, cert, access, redirect_http == "1", websockets == "1",
-                               max_body, custom_location, custom_server)
+                               max_body, custom_location, custom_server, hsts=hsts, frame=frame,
+                               noindex=noindex == "1", upstream_host=upstream_host == "1",
+                               request_buffering=no_request_buffering != "1",
+                               response_buffering=no_response_buffering != "1")
 
 
 def _access_of(key: str, settings: Settings) -> AccessList | None:

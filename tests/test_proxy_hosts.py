@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -1119,3 +1120,81 @@ def test_a_request_with_two_different_host_names_is_refused(settings):
         assert re.search(pattern, f"app.example.com {header}", re.I), header
     for header in ("other.example.com", "app.example.com.evil.example", "", "app.example.com app.example.com"):
         assert not re.search(pattern, f"app.example.com {header}", re.I), header
+
+
+# --- switches for headers, buffering and the upstream's host name --------------------------------
+def words(text):
+    return [" ".join(line.split()) for line in text.splitlines()]
+
+
+def location(text):
+    """The lines of the HTTPS server's `location /`."""
+    https = text[text.rindex("server {"):]
+    return words(https[https.index("    location / {"):https.index("\n    }", https.index("    location / {"))])
+
+
+def test_no_switch_changes_nothing(settings):
+    """A host saved by an older version is written the same way again."""
+    text = render(host(), settings)
+    assert "add_header" not in text and "buffering" not in text and "proxy_hide_header" not in text
+    assert not {"hsts", "noindex", "frame", "upstream_host"} & set(json.loads(text.split("\n")[0][len(MARKER):]))
+
+
+def test_header_switches(settings):
+    h = host(hsts="on", noindex=True, frame="SAMEORIGIN")
+    text = render(h, settings)
+    lines = words(text)
+    for name, value in (("Strict-Transport-Security", "max-age=63072000"), ("X-Robots-Tag", "noindex, nofollow"),
+                        ("X-Frame-Options", "SAMEORIGIN")):
+        assert f'add_header {name} "{value}" always;' in lines
+        assert f"proxy_hide_header {name};" in lines  # not twice when the application sends it too
+    assert "add_header" not in " ".join(location(text))
+    assert "add_header" not in text[:text.rindex("server {")]  # nothing for plain HTTP
+    assert parse_host_file(text) == h
+    preload = words(render(host(hsts="preload"), settings))
+    assert 'add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;' in preload
+
+
+def test_headers_survive_own_headers_in_the_location(settings):
+    """nginx drops the server's add_header lines for a location that has one itself."""
+    text = render(host(noindex=True, custom_location='add_header X-Own "1";'), settings)
+    assert 'add_header X-Robots-Tag "noindex, nofollow" always;' in location(text)
+    text = render(host(noindex=True, custom_location="proxy_hide_header X-Powered-By;"), settings)
+    assert "proxy_hide_header X-Robots-Tag;" in location(text) and "add_header" not in " ".join(location(text))
+    text = render(host(noindex=True, custom_location="# add_header X-Own 1;"), settings)
+    assert "add_header X-Robots-Tag" not in " ".join(location(text))
+
+
+def test_buffering_and_upstream_host(settings):
+    lines = location(render(host(request_buffering=False, response_buffering=False, upstream_host=True,
+                                 upstream="https://backend.example.net"), settings))
+    assert {"proxy_request_buffering off;", "proxy_buffering off;", "proxy_set_header Host $proxy_host;",
+            "proxy_set_header X-Forwarded-Host $host;", "proxy_ssl_server_name on;"} <= set(lines)
+    assert "proxy_set_header Host $host;" not in lines
+    assert "proxy_ssl_server_name on;" not in location(render(host(upstream_host=True), settings))
+
+
+def test_switch_values_are_checked(settings):
+    assert validate(host(hsts="yes; x"), settings) and validate(host(frame='DENY"; x'), settings)
+    assert validate(host(hsts="preload", redirect_http=False), settings)  # the preload list asks for the redirect
+    assert validate(host(hsts="on", redirect_http=False), settings) == []
+    assert validate(host(hsts="preload", frame="DENY", noindex=True), settings) == []
+
+
+def test_a_template_without_the_switches_is_not_ignored(settings, tmp_path):
+    template = tmp_path / "t.j2"
+    template.write_text("server { server_name {{ host }}; location / { proxy_pass {{ upstream }}; } }")
+    old = replace(settings, proxy_template=str(template))
+    assert validate(host(), old) == []
+    assert "server_options" in " ".join(validate(host(noindex=True), old))
+    assert "location_options" in " ".join(validate(host(response_buffering=False), old))
+    assert "host_header" in " ".join(validate(host(upstream_host=True), old))
+    template.write_text("server { {{ server_options }} location / { {{ location_options }} "
+                        "proxy_set_header Host {{ host_header }}; proxy_pass {{ upstream }}; } }")
+    assert validate(host(noindex=True, response_buffering=False, upstream_host=True), old) == []
+
+
+def test_marker_with_a_wrong_type_is_not_a_host_of_the_ui(settings):
+    text = render(host(noindex=True), settings)
+    for wrong in ('"noindex": "x"', '"noindex": true, "hsts": []', '"noindex": true, "frame": "ALLOWALL"'):
+        assert parse_host_file(text.replace('"noindex": true', wrong)) is None

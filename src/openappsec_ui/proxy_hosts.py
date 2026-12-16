@@ -97,13 +97,17 @@ server {
     }
 
     access_log {{ log_dir }}/{{ host }}.access.log combined;
+{% if server_options %}
+
+    {{ server_options | indent(4) }}
+{% endif %}
 
     location / {
 {% if access %}
         {{ access | indent(8) }}
 {% endif %}
         proxy_http_version 1.1;
-        proxy_set_header Host              $host;
+        proxy_set_header Host              {{ host_header }};
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -113,6 +117,9 @@ server {
 {% endif %}
 {% if max_body %}
         client_max_body_size {{ max_body }};
+{% endif %}
+{% if location_options %}
+        {{ location_options | indent(8) }}
 {% endif %}
 {% if custom_location %}
         {{ custom_location | indent(8) }}
@@ -179,16 +186,26 @@ class ProxyHost:
     max_body: str = ""
     custom_location: str = ""
     custom_server: str = ""
+    hsts: str = ""  # a key of HSTS
+    noindex: bool = False
+    frame: str = ""  # X-Frame-Options, "" to leave it to the application
+    request_buffering: bool = True
+    response_buffering: bool = True
+    upstream_host: bool = False  # send the upstream's name as Host, not the site's
     adopted: bool = False  # taken over from an existing file, see adopt.py
     rev: str = field(default="", compare=False)  # new with every save, so no two saved files are the same
 
     @classmethod
     def from_form(cls, host: str, upstream: str, cert: str, access: str, redirect_http: bool = True,
                   websockets: bool = True, max_body: str = "",
-                  custom_location: str = "", custom_server: str = "") -> ProxyHost:
+                  custom_location: str = "", custom_server: str = "", **switches: str | bool) -> ProxyHost:
         return cls(host.strip().lower().rstrip("."), upstream.strip(), cert.strip(), access.strip(),
                    redirect_http, websockets, max_body.strip(),
-                   normalize_custom_config(custom_location), normalize_custom_config(custom_server))
+                   normalize_custom_config(custom_location), normalize_custom_config(custom_server), **switches)
+
+
+HSTS = {"": "", "on": "max-age=63072000", "preload": "max-age=63072000; includeSubDomains; preload"}
+FRAME = ("", "SAMEORIGIN", "DENY")
 
 
 @dataclass
@@ -284,18 +301,56 @@ def access_choices(settings: Settings) -> list[Access]:
     return choices
 
 
-def template_custom_support(settings: Settings) -> tuple[bool, bool]:
-    """Whether the active proxy host template references custom_location and custom_server."""
+def template_variables(settings: Settings) -> set[str] | None:
+    """The variables PROXY_TEMPLATE uses; None for the built-in template, which uses them all, and
+    for one that cannot be read."""
     if not settings.proxy_template:
-        return True, True
+        return None
     try:
         with open(settings.proxy_template, encoding="utf-8") as fh:
             source = fh.read()
         env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
-        vars_ = jinja_meta.find_undeclared_variables(env.parse(source))
+        return jinja_meta.find_undeclared_variables(env.parse(source))
     except Exception:  # noqa: BLE001 - let render() report unreadable/broken templates
-        return True, True
-    return "custom_location" in vars_, "custom_server" in vars_
+        return None
+
+
+def template_custom_support(settings: Settings) -> tuple[bool, bool]:
+    """Whether the active proxy host template references custom_location and custom_server."""
+    found = template_variables(settings)
+    return (True, True) if found is None else ("custom_location" in found, "custom_server" in found)
+
+
+def _has_directive(text: str, name: str) -> bool:
+    return any(words[0] == name for words in _directives(text))
+
+
+def switch_directives(h: ProxyHost) -> dict[str, str]:
+    """What the switches of the form add: directives for the server block, for location /, and the
+    Host header for the upstream."""
+    if h.adopted:  # such a file keeps its directives as they were written
+        return {"server_options": "", "location_options": "", "host_header": "$host"}
+    headers = [(name, value) for name, value in (
+        ("Strict-Transport-Security", HSTS[h.hsts]), ("X-Robots-Tag", "noindex, nofollow" if h.noindex else ""),
+        ("X-Frame-Options", h.frame)) if value]
+    add = [f'add_header {name} "{value}" always;' for name, value in headers]
+    hide = [f"proxy_hide_header {name};" for name, _value in headers]  # the application may send it too
+    location = []
+    # nginx inherits neither directive into a location that has one of its own
+    if _has_directive(h.custom_location, "add_header"):
+        location += add
+    if _has_directive(h.custom_location, "proxy_hide_header"):
+        location += hide
+    if not h.request_buffering:
+        location.append("proxy_request_buffering off;")
+    if not h.response_buffering:
+        location.append("proxy_buffering off;")
+    if h.upstream_host:
+        location.append("proxy_set_header X-Forwarded-Host  $host;")
+        if h.upstream.startswith("https://"):
+            location.append("proxy_ssl_server_name on;")
+    return {"server_options": "\n".join(add + hide), "location_options": "\n".join(location),
+            "host_header": "$proxy_host" if h.upstream_host else "$host"}
 
 
 def validate(h: ProxyHost, settings: Settings) -> list[str]:
@@ -312,6 +367,17 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         errors.append("Access: pick one of the listed choices.")
     if h.max_body and not BODY_RE.fullmatch(h.max_body):
         errors.append("Maximum body size: a number with an optional k, m or g, for example 20m.")
+    if h.hsts not in HSTS or h.frame not in FRAME:
+        return [*errors, "HSTS and framing: pick one of the listed choices."]
+    if h.hsts == "preload" and not h.redirect_http:
+        errors.append("HSTS with preload needs the redirect from HTTP to HTTPS: browsers' lists accept a site only with it.")
+    known = None if h.adopted else template_variables(settings)
+    if known is not None:
+        plain = switch_directives(ProxyHost(h.host, h.upstream, h.cert, h.access))
+        missing = [k for k, v in switch_directives(h).items() if v != plain[k] and k not in known]
+        if missing:
+            errors.append(f"Your PROXY_TEMPLATE does not include {', '.join(f'{{{{ {k} }}}}' for k in missing)}, which "
+                          "the chosen options need; add it to the template or leave them off.")
     if h.custom_location or h.custom_server:
         supports_loc, supports_srv = (True, True) if h.adopted else template_custom_support(settings)
         for var_name, value, label, supported in (
@@ -330,7 +396,10 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     return errors
 
 
-_MARKER_OMIT_EMPTY = {"rev", "custom_location", "custom_server", "adopted"}
+# left out of the marker while they have their default, so older versions read the file too
+_MARKER_OMIT_DEFAULT = {"rev": "", "custom_location": "", "custom_server": "", "adopted": False, "hsts": "",
+                        "noindex": False, "frame": "", "request_buffering": True, "response_buffering": True,
+                        "upstream_host": False}
 
 
 def _encode_marker(payload: str) -> str:
@@ -355,6 +424,7 @@ def render(h: ProxyHost, settings: Settings) -> str:
         "max_body": h.max_body,
         "custom_location": h.custom_location,
         "custom_server": h.custom_server,
+        **switch_directives(h),
     }
     env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     try:
@@ -368,7 +438,7 @@ def render(h: ProxyHost, settings: Settings) -> str:
         body = env.from_string(source).render(**context)
     except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
         raise ValueError(f"the proxy host template could not be rendered: {exc}") from exc
-    payload = json.dumps({k: v for k, v in asdict(h).items() if k not in _MARKER_OMIT_EMPTY or v}, sort_keys=True)
+    payload = json.dumps({k: v for k, v in asdict(h).items() if _MARKER_OMIT_DEFAULT.get(k) != v}, sort_keys=True)
     return f"{_encode_marker(payload)}\n{NOTE}\n{body.rstrip()}\n"
 
 
@@ -390,10 +460,12 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
     except (ValueError, TypeError, AttributeError):
         return None
     types_ok = all(isinstance(getattr(h, f), str) for f in (
-        "host", "upstream", "cert", "access", "max_body", "custom_location", "custom_server", "rev"
+        "host", "upstream", "cert", "access", "max_body", "custom_location", "custom_server", "rev", "hsts", "frame"
     )) and all(
-        isinstance(getattr(h, f), bool) for f in ("redirect_http", "websockets", "adopted"))
-    if not types_ok or (name is not None and h.host != name):
+        isinstance(getattr(h, f), bool) for f in ("redirect_http", "websockets", "adopted", "noindex",
+                                                    "request_buffering", "response_buffering", "upstream_host")
+    )
+    if not types_ok or h.hsts not in HSTS or h.frame not in FRAME or (name is not None and h.host != name):
         return None
     return h
 
