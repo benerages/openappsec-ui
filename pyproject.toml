@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openappsec-ui"
-version = "0.12.1"
+version = "0.13.0"
 description = "Unofficial web UI for locally managed open-appsec"
 readme = "README.md"
 license = "MIT"
