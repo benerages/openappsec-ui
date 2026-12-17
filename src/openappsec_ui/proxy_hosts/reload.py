@@ -25,6 +25,10 @@ RESULT_FILE = ".reload-result"
 CANDIDATE_FILE = ".reload-candidate"  # with .1, .2, ...: new contents for the watcher to test
 
 
+# A change asked for by a page waits for the watcher up to four times (settle, test, reload, settle).
+# All of it must end within the time the proxy in front of the UI waits for an answer (nginx: 60 s by
+# default; deploy/ sets proxy_read_timeout higher), or the user would see a gateway error and not know
+# what became of the change. What is left over when the time is up is done by the settle loop.
 CHANGE_SECONDS = 50.0
 MIN_SECONDS_TO_APPLY = 10.0  # a change is not written with less time than this left to confirm it
 _change_deadline: ContextVar[float | None] = ContextVar("nginx_change_deadline", default=None)

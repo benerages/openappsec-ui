@@ -136,6 +136,3 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
                     "add it to the template or leave this field empty."
                 )
     return errors
-
-
-# left out of the marker while they have their default, so older versions read the file too

@@ -428,12 +428,6 @@ class ProxyHostFiles:
         )
 
 
-# A change asked for by a page waits for the watcher up to four times (settle, test, reload, settle).
-# All of it must end within the time the proxy in front of the UI waits for an answer (nginx: 60 s by
-# default; deploy/ sets proxy_read_timeout higher), or the user would see a gateway error and not know
-# what became of the change. What is left over when the time is up is done by the settle loop.
-
-
 def sync_dir(path: str) -> None:
     """Make a rename in the file's directory survive a crash of the host. Some file systems cannot
     sync a directory; the file itself is synced already."""

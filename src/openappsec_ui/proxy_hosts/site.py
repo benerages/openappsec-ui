@@ -524,7 +524,7 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
 
 
 _MARKER_CHUNK = 3000  # stay well below nginx's 4096-byte comment token buffer
-
+# left out of the marker while they have their default, so older versions read the file too
 _MARKER_OMIT_DEFAULT = {
     "rev": "",
     "custom_location": "",
