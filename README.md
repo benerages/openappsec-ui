@@ -534,7 +534,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `DOCKER_HOST` | `tcp://socket-proxy:2375` | Docker socket proxy. |
 | `TUNING_URL` | `http://appsec-tuning-svc` | Tuning service. |
 | `TUNING_TENANT` | empty | Sent as `X-Tenant-Id` when set. |
-| `DATA_DIR` | `/data` | Database, policy backups, session key and the built-in users (`htpasswd`). |
+| `DATA_DIR` | `/data` | Database, its daily copies (`backups`), policy backups, session key and the built-in users (`htpasswd`). |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |
 | `BACKUP_KEEP_DAYS` | `3` | How many daily copies of the database and the built-in users are kept in `DATA_DIR/backups`, see [Backups](#backups). `0` turns them off. |
