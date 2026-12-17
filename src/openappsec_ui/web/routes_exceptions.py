@@ -38,7 +38,7 @@ from ..exception_builder import (
     validate_conditions,
 )
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
-from .common import policy_file, render
+from .common import policy_file, render, ui_host
 from .display import readable
 from .routes_hosts import CONFLICT, mark_written, write_error
 
@@ -173,10 +173,6 @@ def stored_event(request: Request, event_id: int) -> Event:
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
     return event
-
-
-def ui_host(request: Request) -> str:
-    return urlsplit(request.app.state.settings.base_url).hostname or ""
 
 
 def check_ui_reachable(request: Request, exc: PolicyException) -> None:

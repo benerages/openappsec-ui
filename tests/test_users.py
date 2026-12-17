@@ -259,3 +259,12 @@ def test_failed_directory_sync_after_replace_counts_as_saved(user_file, monkeypa
     UserFile(str(user_file)).set_password("alice", "new-password-2?")  # in effect: no error
     assert check(entries(user_file)["alice"], "new-password-2?")
     assert "could not be synced" in caplog.text
+
+
+def test_last_user_who_can_sign_in_cannot_be_removed_next_to_other_entries(tmp_path):
+    path = tmp_path / "htpasswd"
+    path.write_text(f"alice:{hash_password('first-pass-1!')}\nold:{{SHA}}W6ph5Mm5Pz8GgiULbPgzG37mj9g=\n")
+    with pytest.raises(UserError, match="last user"):
+        UserFile(str(path)).remove("alice")
+    UserFile(str(path)).remove("old")  # an entry that signs nobody in may go
+    assert list(entries(path)) == ["alice"]

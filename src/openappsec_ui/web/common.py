@@ -6,6 +6,7 @@ import asyncio
 import functools
 import hashlib
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,9 +16,9 @@ from zoneinfo import ZoneInfo
 
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
-
 from starlette.responses import Response
 
+from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..csrf import csrf_token, set_csrf_cookie
 from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
 from ..timefmt import fmt_agent_time, parse_agent_time
@@ -146,6 +147,28 @@ def policy_exceptions(request: Request) -> tuple[list[PolicyException] | None, s
         return policy_file(request).read().exceptions, ""
     except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
         return None, str(exc)
+
+
+def set_session_cookie(response: Response, token: str) -> None:
+    """The session cookie, with the same attributes wherever it is set."""
+    response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, secure=True,
+                        samesite="strict", path="/")
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+
+
+def serialized(lock: Callable[[], AbstractContextManager[Any]]) -> Callable[[Callable[..., T]], Callable[..., T]]:
+    """Run a (sync) route under the lock that `lock()` returns: read, check and write form one step
+    although the routes run in a thread pool. The lock is looked up on each call."""
+    def decorate(route: Callable[..., T]) -> Callable[..., T]:
+        @functools.wraps(route)
+        def wrapper(*args: Any, **kwargs: Any) -> T:
+            with lock():
+                return route(*args, **kwargs)
+        return wrapper
+    return decorate
 
 
 def ui_host(request: Request) -> str:
