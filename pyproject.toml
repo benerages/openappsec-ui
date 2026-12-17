@@ -33,7 +33,8 @@ openappsec_ui = ["web/templates/*.html", "web/static/*", "web/static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not bench'"
+markers = ["bench: time budgets with realistic amounts of data; run with -m bench -s"]
 
 [tool.ruff]
 target-version = "py313"
