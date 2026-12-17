@@ -1440,3 +1440,11 @@ def test_a_server_name_python_cannot_check_counts_as_serving_the_ui(settings, tm
     with pytest.raises(ValueError, match="serves this UI"):
         asyncio.run(apply_manual_change(files, FakeReloader(), "rx.conf", None, ui_host="ui.example.com"))
     assert (extra / "rx.conf").exists()
+
+
+def test_x_forwarded_for_holds_only_the_address_nginx_sees(settings):
+    """This nginx is the first one on the way from the internet: a value the client sends in
+    X-Forwarded-For must not reach the application."""
+    text = render(host(), settings)
+    assert "proxy_set_header X-Forwarded-For   $remote_addr;" in text
+    assert "$proxy_add_x_forwarded_for" not in text

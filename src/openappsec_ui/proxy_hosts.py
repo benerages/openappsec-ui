@@ -120,7 +120,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host              {{ host_header }};
         proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For   $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
 {% if websockets %}
         proxy_set_header Upgrade           $http_upgrade;
