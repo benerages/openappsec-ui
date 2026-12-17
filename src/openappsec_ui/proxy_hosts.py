@@ -1471,6 +1471,7 @@ class ProxyHostFiles:
 # default; deploy/ sets proxy_read_timeout higher), or the user would see a gateway error and not know
 # what became of the change. What is left over when the time is up is done by the settle loop.
 CHANGE_SECONDS = 50.0
+MIN_SECONDS_TO_APPLY = 10.0  # a change is not written with less time than this left to confirm it
 _change_deadline: ContextVar[float | None] = ContextVar("nginx_change_deadline", default=None)
 
 
@@ -1508,6 +1509,9 @@ class Reloader:
         request, result = os.path.join(self.dir, file), os.path.join(self.dir, RESULT_FILE)
         waited, left = 0.0, _time_left()
         limit = self.timeout if left is None else min(self.timeout, left)
+        # When the page's time runs out first, a reload request stays: the watcher then still loads
+        # the files as they are, which after an undo are the ones from before the change.
+        keep = file == REQUEST_FILE and limit < self.timeout
         while waited < limit:
             await asyncio.sleep(self.interval)
             waited += self.interval
@@ -1517,8 +1521,9 @@ class Reloader:
                 got, _sep, status = head.partition(" ")
                 if got == token:
                     return status.strip(), output.strip()
-        with contextlib.suppress(FileNotFoundError):
-            os.remove(request)
+        if not keep:
+            with contextlib.suppress(FileNotFoundError):
+                await _in_thread(os.remove, request)
         return None
 
     def _silent(self) -> str:
@@ -1562,7 +1567,7 @@ class Reloader:
         finally:
             for path in candidates:
                 with contextlib.suppress(FileNotFoundError):
-                    os.remove(path)
+                    await _in_thread(os.remove, path)
         if answer is None:
             return None, self._silent()
         return answer[0] == "checked", answer[1]
@@ -1650,6 +1655,10 @@ async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Se
             raise ProxyHostChanged(f"{change.filename} was changed by someone else during the test")
     if guard is not None:
         await _in_thread(guard)
+    left = _time_left()
+    if left is not None and left < MIN_SECONDS_TO_APPLY:
+        return False, ("openappsec-ui: the test took most of the time a page waits, so nothing was written. "
+                       "Try again.")
     files.applying = True
     try:
         await _in_thread(files.begin, label, changes)

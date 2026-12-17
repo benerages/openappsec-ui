@@ -1536,3 +1536,35 @@ def test_all_waits_of_a_change_end_within_the_time_a_page_has(settings):
     assert first_ok is None and second_ok is None and clock.monotonic() - started < 5
     assert "within the 50 seconds a page waits" in second and "undone in the background" in second
 
+
+
+def test_a_reload_request_stays_when_the_page_runs_out_of_time(settings):
+    """The watcher then still loads the files as they are; only a watcher that does not answer within
+    its own time gets its request taken back."""
+    from openappsec_ui.proxy_hosts import REQUEST_FILE, Reloader, time_limit
+
+    request = Path(settings.proxy_conf_dir, REQUEST_FILE)
+    reloader = Reloader(settings.proxy_conf_dir, timeout=0.2, interval=0.05)
+
+    async def out_of_page_time():
+        with time_limit(0.1):
+            return await reloader.reload()
+
+    assert asyncio.run(out_of_page_time())[0] is None and request.exists()
+    request.unlink()
+    assert asyncio.run(reloader.reload())[0] is None and not request.exists()
+
+
+def test_nothing_is_written_with_too_little_time_left_to_confirm(settings):
+    from openappsec_ui.proxy_hosts import MIN_SECONDS_TO_APPLY, time_limit
+
+    files = ProxyHostFiles(settings)
+    reloader = FakeReloader()
+
+    async def late():
+        with time_limit(MIN_SECONDS_TO_APPLY - 1):
+            return await apply_change(files, reloader, "app.example.com", render(host(), settings), new=True)
+
+    ok, output = asyncio.run(late())
+    assert not ok and "nothing was written" in output and reloader.calls == 0
+    assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
