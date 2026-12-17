@@ -897,27 +897,39 @@ def covers_host_config(text: str, host: str) -> bool:
 
 CUSTOM_ACCESS = "Own rules"  # access rules the UI does not show as one of its choices
 _ACCESS_DIRECTIVES = ("allow", "deny", "satisfy", "auth_basic", "auth_request", "auth_jwt")
+_PASS_DIRECTIVES = ("proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass")
 
 
 def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str], proxies: bool) -> str:
     """Who may reach a hand-written site, only as far as its structure says so for sure: the label of
-    one of the access choices (exactly one include of it, in location / or for the whole server block,
-    and no other access rules), "Public" (no access rules at all, and no included file the UI cannot
-    read, while it passes requests on), CUSTOM_ACCESS for anything else, "" for a file that passes
-    nothing on and has no rules."""
+    one of the access choices (exactly one include of it, for the whole server block or in location /
+    when that is the block's only location, in the only server block that passes requests on, and no
+    other access rules), "Public" (no access rules at all,
+    and no included file the UI cannot read, while it passes requests on), CUSTOM_ACCESS for anything
+    else, "" for a file that passes nothing on and has no rules."""
     try:
         top = parse(text)
     except ParseError:
         return CUSTOM_ACCESS
-    lists: list[tuple[str, bool]] = []  # (label, where it counts for all of location /)
+    lists: list[tuple[str, bool]] = []  # (label, whether it counts for every request of its server block)
     other_rules = unreadable = False
+    proxying_servers = 0
+
+    def passes_on(statements: Sequence[Statement]) -> bool:
+        return any(st.values[0] in _PASS_DIRECTIVES or (st.body is not None and passes_on(st.children))
+                   for st in statements)
 
     def walk(statements: Sequence[Statement], for_root: bool, seen: tuple[str, ...]) -> None:
-        nonlocal other_rules, unreadable
+        nonlocal other_rules, unreadable, proxying_servers
+        locations = sum(1 for st in statements if st.body is not None and st.values[0] == "location")
         for st in statements:
             word = st.values[0]
             if st.body is not None:
-                root = word in ("server", "http") or (word == "location" and st.values[1:] == ["/"])
+                if word == "server" and passes_on(st.children):
+                    proxying_servers += 1
+                # location / covers every request only while no other location takes some of them
+                root = word in ("server", "http") or (word == "location" and st.values[1:] == ["/"]
+                                                      and locations == 1)
                 walk(st.children, for_root and root, seen)
             elif word == "include" and len(st.values) == 2:
                 label = snippet_labels.get(f"include {st.values[1]};")
@@ -932,15 +944,18 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
                 except ParseError:
                     pass
                 unreadable = True
+            # "auth_basic off;" lifts only a rule that counts as one already
             elif word in _ACCESS_DIRECTIVES and st.values[1:] != ["off"]:
                 other_rules = True
 
     walk(top, True, ())
+    # An included file the UI cannot read (listen.conf, ssl.conf ...) does not undo a list: allow and deny
+    # of a location replace those of the server block, and satisfy or auth_* there count as rules.
     if other_rules or len(lists) > 1:
         return CUSTOM_ACCESS
     if lists:
         label, for_root = lists[0]
-        return label if for_root else CUSTOM_ACCESS
+        return label if for_root and proxying_servers <= 1 else CUSTOM_ACCESS
     if not proxies:
         return ""
     return CUSTOM_ACCESS if unreadable else "Public"

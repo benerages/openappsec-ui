@@ -1477,6 +1477,11 @@ def test_without_that_function_certificates_have_no_names(settings, monkeypatch)
     ("include /etc/nginx/snippets/lan-only.conf;\nsatisfy any;", "", "Own rules"),
     ("include /etc/nginx/snippets/lan-only.conf;", "include /etc/nginx/snippets/admin.conf;", "Own rules"),
     ("include /etc/nginx/other/unknown.conf;", "", "Own rules"),  # the UI cannot read it
+    # another location takes some requests, and the list in location / does not count for them
+    ("include /etc/nginx/snippets/lan-only.conf;", "location /api/ { proxy_pass http://127.0.0.1:3003; }",
+     "Own rules"),
+    ("", "include /etc/nginx/snippets/lan-only.conf;\n    location /api/ { proxy_pass http://127.0.0.1:1; }",
+     "LAN only"),  # for the whole server block, so for every location
 ])
 def test_manual_access_is_only_what_the_structure_says_for_sure(settings, location, server, expected):
     from openappsec_ui.proxy_hosts import parse_manual_config
@@ -1484,6 +1489,18 @@ def test_manual_access_is_only_what_the_structure_says_for_sure(settings, locati
     text = (f"server {{\n    server_name a.example.com;\n    {server}\n    location / {{\n        {location}\n"
             "        proxy_pass http://127.0.0.1:3003;\n    }\n}\n")
     assert parse_manual_config(text, "a.conf", True, s).access == expected
+
+
+def test_a_list_in_one_of_two_server_blocks_that_pass_requests_on_is_not_the_access(settings):
+    from openappsec_ui.proxy_hosts import parse_manual_config
+    s = replace(settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf")
+    block = ("server {{\n    server_name {};\n    location / {{\n        {}\n"
+             "        proxy_pass http://127.0.0.1:3003;\n    }}\n}}\n")
+    two = block.format("a.example.com", "include /etc/nginx/snippets/lan-only.conf;") + block.format("b.example.com", "")
+    assert parse_manual_config(two, "a.conf", True, s).access == "Own rules"
+    redirect = "server {\n    listen 80;\n    server_name a.example.com;\n    return 301 https://$host$request_uri;\n}\n"
+    one = block.format("a.example.com", "include /etc/nginx/snippets/lan-only.conf;") + redirect
+    assert parse_manual_config(one, "a.conf", True, s).access == "LAN only"
 
 
 def test_manual_access_reads_files_of_the_access_directory(settings, tmp_path):
