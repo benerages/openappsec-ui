@@ -29,16 +29,16 @@ EMPTY_ROWS = 2
 
 
 def admin_entries(app: FastAPI) -> list[tuple[str, str]]:
-    """The admin list in force, each network with its label."""
-    allowed, override = effective_allow(app.state.settings, app.state.store)
-    labels = {} if override else dict(app.state.store.admin_list())
-    entries = []
-    for network in allowed:
-        try:
-            entries.append((normalize_network(network), labels.get(network, "")))
-        except ValueError:
-            continue
+    """The stored admin list, each network with its label: what the nginx access lists follow.
+    Never ADMIN_ALLOW_OVERRIDE: that switch gives back access to this UI and must not open the
+    sites that are protected with these lists."""
+    effective_allow(app.state.settings, app.state.store)  # seeds the stored list on first start
+    entries = [(normalize_network(network), label) for network, label in app.state.store.admin_list()]
     return list(dict(entries).items())
+
+
+def override_active(app: FastAPI) -> bool:
+    return bool(app.state.settings.admin_allow_override)
 
 
 async def sync_followers(app: FastAPI) -> None:
@@ -74,6 +74,7 @@ async def _list(request: Request, status_code: int = 200, **extra) -> Response:
     items = await in_thread(list_items, required_files(request), ui_host(request))
     return await render_async(request, "access_lists.html", {
         "enabled": True, "items": items, "failed": request.app.state.follow_failed,
+        "override": override_active(request.app),
         "behind": {a.name for a, _t in await in_thread(
             lambda: behind(request.app.state.settings.proxy_access_dir, admin_entries(request.app)))},
         "directory": request.app.state.settings.proxy_access_path, **extra,

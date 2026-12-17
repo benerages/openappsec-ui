@@ -1,4 +1,5 @@
 from conftest import BASE_URL, csrf_post
+from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
 
 
 def _list(client):
@@ -8,10 +9,11 @@ def _list(client):
 def test_csrf_cookie_flags(client):
     r = client.get("/settings")
     cookie = r.headers["set-cookie"]
-    assert cookie.startswith("csrf=")
+    assert cookie.startswith("__Host-csrf=")
+    assert "domain" not in cookie.lower()
     for flag in ("HttpOnly", "Secure", "SameSite=strict"):
         assert flag.lower() in cookie.lower()
-    token = client.cookies.get("csrf")
+    token = client.cookies.get(CSRF_COOKIE)
     assert len(token) >= 43
     assert f'<meta name="csrf" content="{token}">' in r.text
 
@@ -53,7 +55,7 @@ def test_post_wrong_csrf_rejected(client):
 def test_csrf_header_accepted(client):
     client.get("/settings")
     r = client.post("/settings/admin", data={"network": "198.51.100.0/24", "label": "x"},
-                    headers={"Origin": BASE_URL, "X-CSRF-Token": client.cookies.get("csrf")},
+                    headers={"Origin": BASE_URL, "X-CSRF-Token": client.cookies.get(CSRF_COOKIE)},
                     follow_redirects=False)
     assert r.status_code == 303
 
@@ -68,7 +70,7 @@ def test_post_wrong_origin_rejected(client):
 
 def test_referer_fallback(client):
     client.get("/settings")
-    data = {"network": "198.51.100.0/24", "label": "x", "csrf": client.cookies.get("csrf")}
+    data = {"network": "198.51.100.0/24", "label": "x", "csrf": client.cookies.get(CSRF_COOKIE)}
     r = client.post("/settings/admin", data=data, headers={"Referer": BASE_URL + "/settings"},
                     follow_redirects=False)
     assert r.status_code == 303
@@ -148,7 +150,7 @@ def test_concurrent_adds_keep_both_entries(client, monkeypatch):
         return items
 
     client.get("/settings")
-    token = client.cookies.get("csrf")
+    token = client.cookies.get(CSRF_COOKIE)
     monkeypatch.setattr(store, "admin_list", slow_list)
 
     def add(network):
@@ -162,3 +164,17 @@ def test_concurrent_adds_keep_both_entries(client, monkeypatch):
         t.join()
     networks = [n for n, _label in original()]
     assert "198.51.100.1" in networks and "198.51.100.2" in networks
+
+
+def test_refused_new_address_keeps_the_input(client):
+    r = csrf_post(client, "/settings/admin", {"network": "not-an-address", "label": "Office laptop"})
+    assert r.status_code == 400
+    assert 'value="not-an-address"' in r.text and 'value="Office laptop"' in r.text
+
+
+def test_refused_change_keeps_the_input_and_the_edit_open(client):
+    r = csrf_post(client, "/settings/admin/update",
+                  {"network": "192.0.2.0/24", "new_network": "198.51.100.0/24", "label": "elsewhere"})
+    assert r.status_code == 400  # would lock the client out
+    assert "<details open>" in r.text
+    assert 'value="198.51.100.0/24"' in r.text and 'value="elsewhere"' in r.text

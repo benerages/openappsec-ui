@@ -14,6 +14,8 @@
   <code>PROXY_ACCESS_DIR</code>, and <code>PROXY_ACCESS_PATH</code> if nginx sees it somewhere else than
   <code>/etc/nginx/snippets</code>. The README describes the setup.</div>
 {% else %}
+{% if override %}<div class="note warn" role="status">ADMIN_ALLOW_OVERRIDE is active. Lists that follow the admin list
+  keep following the stored list on the Settings page, not the addresses of the override.</div>{% endif %}
 {% if done %}<div class="note ok" role="status">{% if done_name %}<code>{{ done_name }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% for name, output in failed.items() %}

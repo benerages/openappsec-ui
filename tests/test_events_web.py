@@ -176,7 +176,7 @@ def test_detail_missing_fields(client):
 
 def test_detail_404(client):
     assert client.get("/events/999").status_code == 404
-    assert client.get("/events/abc").status_code in (404, 422)
+    assert client.get("/events/abc").status_code in (400, 404)
 
 
 def test_events_page_shows_saved_notice(client):

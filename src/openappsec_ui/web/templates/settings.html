@@ -13,8 +13,9 @@
   The UI updates the lists after a change here and tries again every minute; the <a href="/nginx/access">Access lists page</a> says why if it fails.</div>{% endif %}
 
 {% if override %}
-<div class="note warn">ADMIN_ALLOW_OVERRIDE is active. These addresses apply until the variable is removed;
-the stored list below is read-only.</div>
+<div class="note warn">ADMIN_ALLOW_OVERRIDE is active. These addresses apply to this interface until the variable is
+removed; the stored list below is read-only. nginx access lists that follow the admin list keep following the
+stored list, never these addresses.</div>
 <div class="list">
   {% for network in override_list %}<div class="entry"><code>{{ network }}</code></div>{% endfor %}
 </div>
@@ -33,13 +34,14 @@ the stored list below is read-only.</div>
       <input type="hidden" name="network" value="{{ network }}">
       <button type="submit" class="danger quiet small">Remove</button>
     </form>
-    <details>
+    {% set editing = form.edit == network %}
+    <details{% if editing %} open{% endif %}>
       <summary>Edit</summary>
       <form class="row" method="post" action="/settings/admin/update">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="network" value="{{ network }}">
-        <label>Address or network <input name="new_network" value="{{ network }}" class="mono" size="30" required></label>
-        <label>Label <input name="label" value="{{ label }}" size="24"></label>
+        <label>Address or network <input name="new_network" value="{{ form.new_network if editing else network }}" class="mono" size="30" required></label>
+        <label>Label <input name="label" value="{{ form.label if editing else label }}" size="24"></label>
         <button type="submit">Save</button>
       </form>
     </details>
@@ -53,8 +55,8 @@ the stored list below is read-only.</div>
 <h2>Add an address</h2>
 <form class="row" method="post" action="/settings/admin">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Address or network <input name="network" class="mono" placeholder="192.0.2.10 or 2001:db8::/48" size="30" required></label>
-  <label>Label <input name="label" placeholder="Office laptop" size="24"></label>
+  <label>Address or network <input name="network" value="{{ form.network }}" class="mono" placeholder="192.0.2.10 or 2001:db8::/48" size="30" required></label>
+  <label>Label <input name="label" value="{{ form.add_label }}" placeholder="Office laptop" size="24"></label>
   <button type="submit">Add address</button>
 </form>
 {% endif %}

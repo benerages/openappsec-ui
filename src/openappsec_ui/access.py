@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 from collections.abc import Mapping, Sequence
 from urllib.parse import quote
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, RedirectResponse, Response
+from starlette.responses import RedirectResponse, Response
 
 from .auth import SESSION_COOKIE
-
 from .config import Settings
 from .db import Store
 
@@ -31,13 +31,9 @@ def _parse_ip(value: str) -> IPAddress:
 
 
 def _networks(entries: Sequence[str]) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
-    nets = []
-    for entry in entries:
-        try:
-            nets.append(ipaddress.ip_network(entry.strip(), strict=False))
-        except ValueError:
-            continue
-    return nets
+    """The networks of a list that was checked before: at start (Settings.from_env) or when it was
+    stored (normalize_network). An entry that is not valid raises ValueError."""
+    return [ipaddress.ip_network(entry.strip(), strict=False) for entry in entries]
 
 
 def client_ip(peer: str, headers: Mapping[str, str], trusted: Sequence[str]) -> IPAddress:
@@ -77,17 +73,37 @@ def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
     """
     if store.get_state("admin_seeded") is None:
         if not store.admin_list() and settings.admin_allow:
-            seeded = []
-            for entry in settings.admin_allow:
-                try:
-                    seeded.append((normalize_network(entry), SEED_LABEL))
-                except ValueError:
-                    continue
-            store.replace_admin_list(seeded)
+            # checked by Settings.from_env: an invalid entry stops the start instead of being left out
+            store.replace_admin_list([(normalize_network(entry), SEED_LABEL) for entry in settings.admin_allow])
         store.set_state("admin_seeded", "1")
     if settings.admin_allow_override:
         return list(settings.admin_allow_override), True
     return [network for network, _label in store.admin_list()], False
+
+
+def _admitted(request: Request) -> tuple[IPAddress | None, bool, str | None]:
+    """(client address, whether it is on the allow list, the signed-in user). Reads the database
+    and the user file, so it runs in a worker thread."""
+    app = request.app
+    settings: Settings = app.state.settings
+    peer = request.client.host if request.client else ""
+    try:
+        ip = client_ip(peer, request.headers, settings.trusted_proxies)
+    except ValueError:
+        return None, False, None
+    allowed, _override = effective_allow(settings, app.state.store)
+    if not is_allowed(ip, allowed):
+        return ip, False, None
+    if request.url.path == LOGIN_PATH:
+        return ip, True, None
+    return ip, True, app.state.auth.verify(request.cookies.get(SESSION_COOKIE, ""))
+
+
+def login_url(request: Request, target: str = "") -> str:
+    """The login page, coming back to `target` (default: this page)."""
+    if not target:
+        target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    return f"{LOGIN_PATH}?next={quote(target, safe='')}"
 
 
 class AccessMiddleware(BaseHTTPMiddleware):
@@ -98,28 +114,33 @@ class AccessMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         if path in OPEN_PATHS or path.startswith(OPEN_PREFIXES):
             return await call_next(request)
-        app = request.app
-        settings: Settings = app.state.settings
-        peer = request.client.host if request.client else ""
-        try:
-            ip = client_ip(peer, request.headers, settings.trusted_proxies)
-        except ValueError:
-            ip = None
-        allowed, _override = effective_allow(settings, app.state.store)
-        if ip is None or not is_allowed(ip, allowed):
-            return app.state.templates.TemplateResponse(
+        # the checks read the database and the user file: never on the event loop, which a long
+        # database statement in another thread would otherwise stop for every request
+        ip, allowed, user = await asyncio.to_thread(_admitted, request)
+        if not allowed:
+            peer = request.client.host if request.client else ""
+            return request.app.state.templates.TemplateResponse(
                 request, "forbidden.html", {"ip": str(ip) if ip else peer or "unknown"}, status_code=403
             )
         request.state.client_ip = ip
         request.state.user = ""
         if path != LOGIN_PATH:
-            auth = app.state.auth
-            user = auth.verify(request.cookies.get(SESSION_COOKIE, ""))
             if user is None:
                 # a part of a page gets no redirect: htmx would put the whole login page into it
                 if request.method in ("GET", "HEAD") and "hx-request" not in request.headers:
-                    target = path + (f"?{request.url.query}" if request.url.query else "")
-                    return RedirectResponse(f"{LOGIN_PATH}?next={quote(target, safe='')}", status_code=303)
-                return PlainTextResponse("Sign in first.", status_code=401)
+                    return RedirectResponse(login_url(request), status_code=303)
+                return session_expired(request)
             request.state.user = user
         return await call_next(request)
+
+
+def session_expired(request: Request) -> Response:
+    """401 for a request without a valid session: a short text for a part of a page (htmx shows
+    it, see app.js), else a page with the way to sign in again."""
+    if "hx-request" in request.headers:
+        return Response("Your session has ended. Sign in again.", status_code=401, media_type="text/plain")
+    referer = request.headers.get("referer", "")
+    base = request.app.state.settings.base_url
+    target = referer[len(base):] if referer.startswith(base + "/") else ""
+    return request.app.state.templates.TemplateResponse(
+        request, "session_expired.html", {"login": login_url(request, target or "/")}, status_code=401)

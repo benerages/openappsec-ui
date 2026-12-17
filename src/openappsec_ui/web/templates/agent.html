@@ -17,7 +17,7 @@
 </dl>
 
 <div class="head">
-  <h2 id="log" style="margin: 0">Log</h2>
+  <h2 id="log" class="flush">Log</h2>
   <nav class="seg push" aria-label="Kind of line">
     <a href="/agent"{% if not kind %} aria-current="page"{% endif %}>All</a>
     {% for key, label in short_kinds.items() %}<a href="/agent?kind={{ key }}"{% if key == kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}

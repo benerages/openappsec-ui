@@ -28,7 +28,8 @@
     {%- elif not waiting.error and waiting.events < totals.events %}Exceptions in the policy cover {% if waiting.events %}the other {{ compact(totals.events - waiting.events) }}{% else %}{{ 'it' if totals.events == 1 else 'all of them' }}{% endif %}.{% endif -%}
   </p>
   {% if totals.events %}
-  <div class="strip" aria-hidden="true">{% for key, label, css in verdicts %}{% if totals[key] %}<span class="{{ css }}" style="flex: {{ totals[key] }}"></span>{% endif %}{% endfor %}</div>
+  {%- set strip = namespace(x=0.0, total=0) %}{% for key, label, css in verdicts %}{% set strip.total = strip.total + totals[key] %}{% endfor %}
+  <svg class="strip" aria-hidden="true" focusable="false">{% for key, label, css in verdicts %}{% if totals[key] %}{% set width = [100 * totals[key] / strip.total, 0.6]|max %}<rect class="{{ css }}" x="{{ '%.2f'|format(strip.x) }}%" width="{{ '%.2f'|format(width) }}%" height="100%"></rect>{% set strip.x = strip.x + width %}{% endif %}{% endfor %}</svg>
   <ul class="verdicts">{% for key, label, css in verdicts %}<li><strong>{{ compact(totals[key]) }}</strong> <span class="v {{ css }}">{{ label }}</span></li>{% endfor %}</ul>
   {% endif %}
 </section>
@@ -58,7 +59,7 @@
         <div class="hbars">
         {% for r in top_ips %}
           <a href="{{ r.url }}"><code>{{ r.ip }}</code></a>{% if r.banned %}<span class="ban">banned</span>{% else %}<span></span>{% endif %}
-          <span class="track"><span class="fill" style="width: {{ r.pct }}%"></span></span><span class="n">{{ r.count }}</span>
+          <svg class="track" aria-hidden="true" focusable="false"><rect class="fill" width="{{ [r.pct, 0.5]|max }}%" height="100%"></rect></svg><span class="n">{{ r.count }}</span>
         {% endfor %}
         </div>
         {% if banned_of or bans_unknown %}<p class="muted small-text">CrowdSec: {% if banned_of %}{{ banned }} of the top {{ banned_of }} banned{% if bans_unknown %}, {{ bans_unknown }} unknown{% endif %}{% else %}ban state unknown{% endif %}.</p>{% endif %}

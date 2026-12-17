@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-from functools import wraps
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
@@ -14,7 +13,7 @@ from ..access import effective_allow, is_allowed, normalize_network
 from ..access_lists import read_lists
 from ..csrf import verify_csrf
 from ..policy import PolicyConflict, PolicyInvalid, PolicyWriteError
-from .common import policy_file, render
+from .common import policy_file, render, serialized
 from .routes_access import admin_entries, sync_followers
 from .routes_hosts import CONFLICT, mark_written, write_error
 
@@ -23,19 +22,13 @@ router = APIRouter()
 # Read, check and save of the admin list form one step; the routes run in a thread pool.
 _ADMIN_LOCK = threading.Lock()
 
-
-def _serialized(route):
-    @wraps(route)
-    def wrapper(*args, **kwargs):
-        with _ADMIN_LOCK:
-            return route(*args, **kwargs)
-    return wrapper
-
 LOCKOUT = "This would lock you out: your address {ip} would no longer be allowed."
 OVERRIDE = "ADMIN_ALLOW_OVERRIDE is active; the stored list cannot be changed here."
 
 
-def _page(request: Request, message: str = "", status_code: int = 200) -> Response:
+def _page(request: Request, message: str = "", status_code: int = 200, **form: str) -> Response:
+    """The page; `form` gives back what a refused change entered: network and add_label for a new
+    entry, edit (the entry being edited), new_network and label for a change."""
     store = request.app.state.store
     allowed, override = effective_allow(request.app.state.settings, store)
     return render(request, "settings.html", {
@@ -43,18 +36,19 @@ def _page(request: Request, message: str = "", status_code: int = 200) -> Respon
         "override": override,
         "override_list": allowed if override else [],
         "message": message,
+        "form": {"network": "", "add_label": "", "edit": "", "new_network": "", "label": "", **form},
         "followers": [a.name for a, _t in read_lists(request.app.state.settings.proxy_access_dir) if a.follows_admins],
         "behind": [a.name for a, _t in behind(request.app.state.settings.proxy_access_dir, admin_entries(request.app))],
     }, status_code=status_code)
 
 
-def _save(request: Request, items: list[tuple[str, str]]) -> Response:
+def _save(request: Request, items: list[tuple[str, str]], **form: str) -> Response:
     """Store `items` unless the current client would lose access."""
     if effective_allow(request.app.state.settings, request.app.state.store)[1]:
         return _page(request, OVERRIDE, 409)
     ip = request.state.client_ip
     if not is_allowed(ip, [network for network, _label in items]):
-        return _page(request, LOCKOUT.format(ip=ip), 400)
+        return _page(request, LOCKOUT.format(ip=ip), 400, **form)
     request.app.state.store.replace_admin_list(items)
     # after the answer: nginx access lists that follow this list (see routes_access.py)
     return RedirectResponse("/settings", status_code=303, background=BackgroundTask(sync_followers, request.app))
@@ -73,23 +67,24 @@ def settings_page(request: Request) -> Response:
 
 
 @router.post("/settings/admin")
-@_serialized
+@serialized(lambda: _ADMIN_LOCK)
 def add_entry(request: Request, network: str = Form(""), label: str = Form(""),
               csrf: str | None = Form(None)) -> Response:
     items, refused = _checked(request, csrf)
     if refused:
         return refused
+    entered = {"network": network, "add_label": label}
     try:
         network = normalize_network(network)
     except ValueError:
-        return _page(request, f"Invalid address or network: {network}", 400)
+        return _page(request, f"Invalid address or network: {network}", 400, **entered)
     if any(n == network for n, _l in items):
-        return _page(request, f"{network} is already in the list.", 400)
-    return _save(request, [*items, (network, label.strip())])
+        return _page(request, f"{network} is already in the list.", 400, **entered)
+    return _save(request, [*items, (network, label.strip())], **entered)
 
 
 @router.post("/settings/admin/update")
-@_serialized
+@serialized(lambda: _ADMIN_LOCK)
 def update_entry(request: Request, network: str = Form(""), new_network: str = Form(""),
                  label: str = Form(""), csrf: str | None = Form(None)) -> Response:
     items, refused = _checked(request, csrf)
@@ -97,18 +92,19 @@ def update_entry(request: Request, network: str = Form(""), new_network: str = F
         return refused
     if not any(n == network for n, _l in items):
         return _page(request, f"{network} is not in the list.", 404)
+    entered = {"edit": network, "new_network": new_network, "label": label}
     try:
         new = normalize_network(new_network)
     except ValueError:
-        return _page(request, f"Invalid address or network: {new_network}", 400)
+        return _page(request, f"Invalid address or network: {new_network}", 400, **entered)
     if new != network and any(n == new for n, _l in items):
-        return _page(request, f"{new} is already in the list.", 400)
+        return _page(request, f"{new} is already in the list.", 400, **entered)
     updated = [(new, label.strip()) if n == network else (n, lab) for n, lab in items]
-    return _save(request, updated)
+    return _save(request, updated, **entered)
 
 
 @router.post("/settings/admin/delete")
-@_serialized
+@serialized(lambda: _ADMIN_LOCK)
 def delete_entry(request: Request, network: str = Form(""), csrf: str | None = Form(None)) -> Response:
     items, refused = _checked(request, csrf)
     if refused:
