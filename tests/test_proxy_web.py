@@ -587,3 +587,34 @@ def test_a_new_site_has_hsts_unless_turned_off(pclient, conf):
     assert 'Strict-Transport-Security "max-age=63072000" always;' in (conf / "app.example.com.conf").read_text()
     assert csrf_post(pclient, "/nginx", form(host="b.example.com", hsts="")).status_code == 303
     assert "Strict-Transport-Security" not in (conf / "b.example.com.conf").read_text()  # a deliberate choice
+
+
+def test_a_program_error_during_a_change_is_not_shown_as_a_refusal(pclient, monkeypatch, caplog):
+    """A ValueError from a bug or a broken file is an error of the UI, not a reason the user can act on."""
+    from openappsec_ui.web import routes_proxy
+
+    async def broken(*_args, **_kwargs):
+        raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    monkeypatch.setattr(routes_proxy, "apply_change", broken)
+    r = csrf_post(pclient, "/nginx", form())
+    assert r.status_code == 500 and "Not saved" not in r.text and "unexpected error" in r.text
+    assert "an nginx change failed" in caplog.text
+
+
+def test_a_refusal_during_a_change_is_shown_as_such(pclient, monkeypatch):
+    from openappsec_ui.errors import ChangeRefused
+    from openappsec_ui.web import routes_proxy
+
+    async def refused(*_args, **_kwargs):
+        raise ChangeRefused("app.example.com already exists")
+
+    monkeypatch.setattr(routes_proxy, "apply_change", refused)
+    r = csrf_post(pclient, "/nginx", form())
+    assert r.status_code == 400 and "Not saved: app.example.com already exists." in r.text
+
+
+def test_a_reload_with_warnings_shows_only_them(pclient):
+    pclient.app.state.reloader = FakeReloader(True, "nginx: [warn] the \"http2\" directive\nnginx: syntax is ok")
+    r = csrf_post(pclient, "/nginx/reload", {})
+    assert r.status_code == 200 and "[warn] the" in r.text and "syntax is ok" not in r.text

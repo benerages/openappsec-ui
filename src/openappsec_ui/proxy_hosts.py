@@ -30,6 +30,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from . import access_lists
 from .config import Settings
+from .errors import ChangeRefused
 from .nginx_syntax import _TOKEN, ParseError, Statement, marks_default, parse
 from .nginx_version import VERSION_FILE
 from .policy import name_matches
@@ -396,7 +397,7 @@ def _http3_directives(h: ProxyHost, server: SiteText) -> tuple[list[str], str]:
     """The listen directives for HTTP/3, next to those for HTTPS, and the header that tells browsers."""
     addresses = _tls_addresses(h, server)
     if not addresses:
-        raise ValueError("HTTP/3: the site has no listen directive with ssl to go by")
+        raise ChangeRefused("HTTP/3: the site has no listen directive with ssl to go by")
     ports = dict.fromkeys(m[1] if (m := re.search(r"(?:^|:)([0-9]+)$", address)) else "80" for address in addresses)
     offer = ", ".join(f'h3=":{port}"; ma=86400' for port in ports)
     return ([f"listen {address} quic;" for address in addresses],
@@ -487,7 +488,7 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
     only_location = not (names or h.upstream_host or h.sign_in or h.client_ca)
     unreadable = location.unreadable + ([] if only_location else server.unreadable)
     if unreadable:
-        raise ValueError(f"the UI cannot read {', '.join(dict.fromkeys(unreadable))}, which this site includes, so it "
+        raise ChangeRefused(f"the UI cannot read {', '.join(dict.fromkeys(unreadable))}, which this site includes, so it "
                          "cannot tell how the chosen options and that file work together. It reads single files in "
                          "PROXY_ACCESS_DIR")
     header, to_app = _sets("add_header", names), about | ({"host"} if h.upstream_host else set())
@@ -497,16 +498,16 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
         listens = server.named("listen")
         quic = [f for f in listens if _has_quic(f.statement)]
         if any("reuseport" in f.values or marks_default(f.values) for f in quic):
-            raise ValueError("HTTP/3: the listen directive of this site has reuseport or default_server, which counts for every "
+            raise ChangeRefused("HTTP/3: the listen directive of this site has reuseport or default_server, which counts for every "
                              "site with HTTP/3. Move it to a server block of its own first")
         if quic and not any("ssl" in f.values[2:] for f in listens):
-            raise ValueError("HTTP/3: without it, this site would not listen for HTTPS at all")
+            raise ChangeRefused("HTTP/3: without it, this site would not listen for HTTPS at all")
     h = replace(h, hsts="" if h.hsts == OFF else h.hsts, frame="" if h.frame == OFF else h.frame, http3="" if no_quic else h.http3,
                 custom_server=h.custom_server if only_location else server.take_out(
                     lambda s: header(s) or passed(s) or (no_quic and _has_quic(s))),
                 custom_location=location.take_out(lambda s: header(s) or passed_here(s) or s.values[0] in single))
     if max(len(text.encode()) for text in (h.custom_server, h.custom_location)) > MAX_CUSTOM_LEN:
-        raise ValueError(f"with the lines of the included files, the custom configuration is longer than {MAX_CUSTOM_LEN} bytes")
+        raise ChangeRefused(f"with the lines of the included files, the custom configuration is longer than {MAX_CUSTOM_LEN} bytes")
     return h
 
 
@@ -587,7 +588,7 @@ def _access_lines(h: ProxyHost, settings: Settings) -> str:
     not offered (any more), say an access list removed meanwhile, must not turn into a public site."""
     lines = next((a.lines for a in access_choices(settings) if a.key == h.access), None)
     if lines is None:
-        raise ValueError(f"the access choice {h.access!r} is not offered (any more); pick another one")
+        raise ChangeRefused(f"the access choice {h.access!r} is not offered (any more); pick another one")
     return lines
 
 
@@ -610,13 +611,13 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
     if h.client_ca:
         ca = next((c for c in client_cas(settings) if c.key == h.client_ca), None)
         if ca is None:
-            raise ValueError(f"PROXY_CLIENT_CA does not offer {h.client_ca!r}")
+            raise ChangeRefused(f"PROXY_CLIENT_CA does not offer {h.client_ca!r}")
         server += [f"ssl_client_certificate {ca.path};",
                    f"ssl_verify_client {'optional' if h.client_cert_optional else 'on'};"]
     if h.sign_in:
         service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
         if service is None:
-            raise ValueError(f"PROXY_SIGN_IN does not offer {h.sign_in!r}")
+            raise ChangeRefused(f"PROXY_SIGN_IN does not offer {h.sign_in!r}")
         # people who are not on the list must reach the sign-in if one of the two is enough
         satisfy = in_location.named("satisfy") or in_server.named("satisfy")
         either = any(f.values[-1].lower() == "any" for f in satisfy)
@@ -761,9 +762,9 @@ def render(h: ProxyHost, settings: Settings) -> str:
             source = BUILTIN_TEMPLATE
         body = env.from_string(source).render(**context)
     except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
-        raise ValueError(f"the proxy host template could not be rendered: {exc}") from exc
+        raise ChangeRefused(f"the proxy host template could not be rendered: {exc}") from exc
     if h.http3 == "on" and (reason := _against_http3(body, settings)):
-        raise ValueError(f"HTTP/3: {reason}")
+        raise ChangeRefused(f"HTTP/3: {reason}")
     payload = json.dumps({k: v for k, v in asdict(h).items() if _MARKER_OMIT_DEFAULT.get(k) != v}, sort_keys=True)
     return f"{_encode_marker(payload)}\n{NOTE}\n{body.rstrip()}\n"
 
@@ -1109,7 +1110,7 @@ async def _in_thread(fn, *args, **kwargs):
         raise
 
 
-class ProxyHostChanged(ValueError):
+class ProxyHostChanged(ChangeRefused):
     """The host to edit or delete is gone, or no longer what the request was based on."""
 
 
@@ -1156,14 +1157,14 @@ class ProxyHostFiles:
 
     def path(self, host: str) -> str:
         if not HOST_RE.fullmatch(host):
-            raise ValueError(f"not a host name: {host!r}")
+            raise ChangeRefused(f"not a host name: {host!r}")
         return os.path.join(self.dir, f"{host}.conf")
 
     def manual_path(self, filename: str) -> str:
         if not self.extra_dir:
-            raise ValueError("PROXY_EXTRA_CONF_DIR is not configured")
+            raise ChangeRefused("PROXY_EXTRA_CONF_DIR is not configured")
         if not MANUAL_NAME_RE.fullmatch(filename) or filename == MAP_FILE:
-            raise ValueError(f"not a valid configuration file name: {filename!r}")
+            raise ChangeRefused(f"not a valid configuration file name: {filename!r}")
         return os.path.join(self.extra_dir, filename)
 
     def entries(self) -> list[tuple[ProxyHost, str]]:
@@ -1268,7 +1269,7 @@ class ProxyHostFiles:
         """For a new host: no file of that name, or one the UI wrote."""
         text = self.read_raw(host)
         if text is not None and parse_host_file(text) is None:
-            raise ValueError(f"{host}.conf exists in the proxy host directory and was not written by openappsec-ui")
+            raise ChangeRefused(f"{host}.conf exists in the proxy host directory and was not written by openappsec-ui")
 
     def read_raw(self, host: str) -> str | None:
         try:
@@ -1645,7 +1646,7 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
         old = await _in_thread(files.read_raw, host)
         managed = old is not None and parse_host_file(old, host) is not None
         if new and old is not None:
-            raise ValueError(f"{host} already exists" if managed else
+            raise ChangeRefused(f"{host} already exists" if managed else
                              f"{host}.conf exists in the proxy host directory and was not written by openappsec-ui")
         if not new and not managed:
             raise ProxyHostChanged(f"{host} was removed or replaced in the meantime")
@@ -1681,11 +1682,11 @@ async def apply_manual_change(files: ProxyHostFiles, reloader, filename: str,
             raise PermissionError(f"{filename} is read-only")
         if text is None:
             if ui_host and covers_host_config(old, ui_host):
-                raise ValueError(f"{filename} serves this UI ({ui_host}) and cannot be removed from here")
+                raise ChangeRefused(f"{filename} serves this UI ({ui_host}) and cannot be removed from here")
             if has_default_server(old):
-                raise ValueError(f"{filename} defines a default_server block and cannot be removed from here")
+                raise ChangeRefused(f"{filename} defines a default_server block and cannot be removed from here")
         elif ui_host and covers_host_config(old, ui_host) and not covers_host_config(text, ui_host):
-            raise ValueError(
+            raise ChangeRefused(
                 f"{filename} serves this UI ({ui_host}), and the edited configuration no longer matches {ui_host}")
         mode = await _in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode) or 0o644)
         # Only check server names newly added by this edit so existing catch-all (_) or pre-existing
