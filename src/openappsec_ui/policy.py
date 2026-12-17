@@ -497,6 +497,8 @@ class PolicyFile:
                 rule["exceptions"] = _flow_seq([*refs, exc.name])
             elif isinstance(refs, list):
                 refs.append(exc.name)
+            elif refs is not None and "exceptions" in rule:  # a single name: it stays in force
+                _replace_value(rule, "exceptions", _flow_seq([str(refs), exc.name]))
             else:
                 _append_key(rule, "exceptions", _flow_seq([exc.name]))
 
