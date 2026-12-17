@@ -573,7 +573,12 @@ def _clashes(h: ProxyHost, settings: Settings) -> list[str]:
 
 
 def _access_lines(h: ProxyHost, settings: Settings) -> str:
-    return next((a.lines for a in access_choices(settings) if a.key == h.access), "")
+    """The access directives of the host's choice. Only the choice "public" has none: a choice that is
+    not offered (any more), say an access list removed meanwhile, must not turn into a public site."""
+    lines = next((a.lines for a in access_choices(settings) if a.key == h.access), None)
+    if lines is None:
+        raise ValueError(f"the access choice {h.access!r} is not offered (any more); pick another one")
+    return lines
 
 
 def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:

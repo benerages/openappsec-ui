@@ -1399,3 +1399,18 @@ def test_the_site_answers_to_its_own_name_only(settings, http3, names, served):
     text = render(host(http3=http3), replace(settings, proxy_http3=True))
     pattern = re.search(r'!~\* "([^"]+)"', text)[1]
     assert bool(re.search(pattern, names, re.IGNORECASE)) == served
+
+
+def test_an_access_choice_that_is_gone_is_never_rendered_as_public(settings, tmp_path):
+    """An access list removed between the check of the form and the rendering of the file: the
+    file must not come out without access rules."""
+    lists = tmp_path / "access"
+    lists.mkdir()
+    (lists / "lan-only.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")
+    s = replace(settings, proxy_access_dir=str(lists), proxy_access_path="/etc/nginx/access")
+    h = host(access="file:lan-only")
+    assert validate(h, s) == [] and "include /etc/nginx/access/lan-only.conf;" in render(h, s)
+    (lists / "lan-only.conf").unlink()
+    with pytest.raises(ValueError, match="not offered"):
+        render(h, s)
+    assert "allow" not in render(host(access="public"), s)
