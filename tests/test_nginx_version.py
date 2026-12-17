@@ -91,18 +91,22 @@ def test_the_page_says_that_a_newer_version_is_out(site):
     assert "is available" not in html and "No newer version." in html
 
 
-@pytest.mark.parametrize("answer", [httpx.ConnectError("no network"), httpx.Response(503), httpx.Response(200, text=""),
-                                    httpx.Response(200, text=PAGE + " " * MAX_PAGE)])
-def test_without_an_answer_the_page_works_and_the_last_one_stays(site, answer):
+@pytest.mark.parametrize(("answer", "reason"), [
+    (httpx.ConnectError("no network"), "ConnectError: no network"), (httpx.Response(503), "HTTP 503"),
+    (httpx.Response(200, text=""), "the page names no releases"),
+    (httpx.Response(200, text=PAGE + " " * MAX_PAGE), "the page is larger than expected")])
+def test_without_an_answer_the_page_works_and_the_last_one_stays(site, answer, reason, caplog):
     good, site.answer = site.answer, answer
     site.fetch()
-    assert "could not reach" in site.page()
+    assert f"could not check nginx.org for a newer version: {reason}." in site.page()
+    assert reason in caplog.text  # the cause is in the log
     assert not site.check.due(site.store)  # not again at once
     site.answer = good
     site.fetch()
+    assert "the latest check failed" not in site.page()
     site.answer = answer
     site.fetch()
-    assert "1.30.10 is available" in site.page() and "did not answer the latest check" in site.page()
+    assert "1.30.10 is available" in site.page() and f"the latest check failed: {reason}" in site.page()
 
 
 def test_when_to_ask_again(site):

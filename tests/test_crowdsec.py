@@ -59,3 +59,40 @@ def test_crowdsec_error_none_not_cached(settings):
 def test_crowdsec_bad_json_none(settings):
     c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<html>")))
     assert asyncio.run(c.is_banned("192.0.2.7")) is None
+
+
+def test_crowdsec_says_why_it_failed_and_logs_it_once(settings, caplog):
+    import logging
+
+    c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(lambda r: httpx.Response(403)))
+
+    async def go():
+        return [await c.is_banned("192.0.2.7"), await c.is_banned("192.0.2.8")]
+
+    with caplog.at_level(logging.WARNING, logger="openappsec_ui.crowdsec"):
+        assert asyncio.run(go()) == [None, None]
+    assert "CROWDSEC_BOUNCER_KEY" in c.last_error and "403" in c.last_error
+    assert len([r for r in caplog.records if r.name == "openappsec_ui.crowdsec"]) == 1
+
+
+def test_crowdsec_error_clears_after_an_answer(settings):
+    answers = [httpx.Response(502), httpx.Response(200, text="[]")]
+    c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(lambda r: answers.pop(0)))
+    assert asyncio.run(c.is_banned("192.0.2.7")) is None
+    assert c.last_error == "HTTP 502"
+    assert asyncio.run(c.is_banned("192.0.2.7")) is False
+    assert c.last_error == ""
+
+
+def test_crowdsec_cache_is_bounded(settings, monkeypatch):
+    from openappsec_ui import crowdsec
+
+    monkeypatch.setattr(crowdsec, "CACHE_SIZE", 3)
+    c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(lambda r: httpx.Response(200, text="[]")))
+
+    async def go():
+        for i in range(5):
+            await c.is_banned(f"192.0.2.{i}")
+
+    asyncio.run(go())
+    assert list(c._cache) == ["192.0.2.2", "192.0.2.3", "192.0.2.4"]

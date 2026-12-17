@@ -148,3 +148,22 @@ def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
 
     asyncio.run(main())
     assert calls == ["events", "traffic", "agent_log"]
+
+
+def test_logging_is_set_up_once_with_time_level_and_logger(monkeypatch):
+    import logging
+
+    from openappsec_ui.web.app import configure_logging
+
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", logging.WARNING)
+    configure_logging()
+    try:
+        assert root.level == logging.INFO and len(root.handlers) == 1
+        assert "%(levelname)s %(name)s" in root.handlers[0].formatter._fmt
+        assert logging.getLogger("httpx").level == logging.WARNING
+        configure_logging()
+        assert len(root.handlers) == 1
+    finally:
+        root.handlers[0].close()

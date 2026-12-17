@@ -223,10 +223,12 @@ async def _cond_texts(request: Request) -> dict[str, str | None]:
 
 def _suggestions(request: Request, event: Event) -> list[ConditionSuggestion]:
     store = request.app.state.store
-    paths = store.similar_paths(event.host, event.http_host, event.matched_parameter, event.incident_type)
+    paths = store.similar_paths(event.host, event.http_host, event.matched_parameter, event.incident_type,
+                                event_time=event.event_time)
     suggestions = suggest_url_patterns(event, paths)
     if event.matched_parameter and event.path:
-        params = store.similar_parameters(event.host, event.http_host, event.path, event.incident_type)
+        params = store.similar_parameters(event.host, event.http_host, event.path, event.incident_type,
+                                          event_time=event.event_time)
         suggestions.extend(suggest_param_patterns(event, params))
     return suggestions
 
@@ -313,7 +315,9 @@ def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
     params = [("event", str(event.id)), *([("n", str(n))] if n else []), ("back", back)]
     return {
         "event": event, "n": n, "back": back, "sha256": sha256, "existing": existing, "rows": rows,
-        "by_mistake": by_mistake, "incomplete": incomplete, "policy_error": policy_error, "patterns": len(_suggestions(request, event)),
+        "by_mistake": by_mistake, "incomplete": incomplete, "policy_error": policy_error,
+        # only whether to hint at the full form, which works the patterns out
+        "patterns": request.app.state.store.has_similar(event),
         "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
         "wildcard_rule": event.host if event.host in hosts and "*" in event.host else "",
         "full_url": "/exceptions/new?" + urlencode(params),

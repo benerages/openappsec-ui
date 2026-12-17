@@ -19,7 +19,7 @@ def page_version(client):
 
 
 def users(settings):
-    return UserFile(str(Path(settings.data_dir) / "htpasswd")).names()
+    return UserFile(str(Path(settings.data_dir) / "htpasswd")).snapshot()[0]
 
 
 def test_account_page_lists_users(client):
@@ -105,7 +105,7 @@ def test_add_and_remove_user(client, settings):
     r = post(client, "/account/users/remove", name="bob", version=page_version(client))
     assert r.status_code == 303 and r.headers["location"] == "/account?done=removed"
     assert users(settings) == [TEST_USER]
-    current = UserFile(str(Path(settings.data_dir) / "htpasswd")).version()
+    current = UserFile(str(Path(settings.data_dir) / "htpasswd")).snapshot()[1]
     r = post(client, "/account/users/remove", name=TEST_USER, version=current)
     assert r.status_code == 400 and "You cannot remove yourself." in r.text
 

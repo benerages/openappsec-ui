@@ -121,7 +121,7 @@ def test_rename(user_file):
     new_hash = entries(user_file)["carol"]
     assert new_hash != old_hash  # a fresh salt: sessions of the old name never come back
     assert check(new_hash, "alice-pass-1!")
-    assert users_.names() == ["carol", "bob"]
+    assert users_.snapshot()[0] == ["carol", "bob"]
     with pytest.raises(UserError):
         users_.rename("carol", "bob", "alice-pass-1!")
     with pytest.raises(UserError):
@@ -141,7 +141,7 @@ def test_add_and_remove(user_file):
     with pytest.raises(UserError):
         users_.add("a:b", "bob-password-1!")
     users_.remove("bob")
-    assert users_.names() == ["alice"]
+    assert users_.snapshot()[0] == ["alice"]
     with pytest.raises(UserError):
         users_.remove("alice")  # the last one
     with pytest.raises(UserError):
@@ -182,7 +182,7 @@ def test_write_failure_is_user_error(user_file):
 def test_names_lists_only_bcrypt_entries_and_keeps_others(user_file):
     user_file.write_text(user_file.read_text() + "ops:$apr1$abc$def\n")
     users_ = UserFile(str(user_file))
-    assert users_.names() == ["alice"]
+    assert users_.snapshot()[0] == ["alice"]
     users_.set_password("alice", "new-password-2?")
     assert entries(user_file)["ops"] == "$apr1$abc$def"
 
@@ -213,7 +213,7 @@ def test_duplicate_name_keeps_the_entry_the_login_uses(user_file):
     users_ = UserFile(str(user_file))
     users_.remove("bob")
     assert entries(user_file) == {"alice": alice}
-    assert users_.names() == ["alice"]
+    assert users_.snapshot()[0] == ["alice"]
 
 
 def test_snapshot_names_and_version_from_one_read(user_file, monkeypatch):

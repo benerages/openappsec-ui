@@ -145,6 +145,8 @@ This does not update NGINX: its image is built on your server, see [The nginx im
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
+The database has a schema version. On start the UI brings an older database up to date, step by step, and refuses to start with a database a newer version has written: to go back to an older version, restore a copy of the database from before the update (see [Backups](#backups)). Versions before 0.15 do not check the schema version and work with a database of 0.15.
+
 If the UI edits your nginx sites, update the script in the nginx container too: take `contrib/nginx-reload-watcher.sh` from the same release, replace the old one and restart the nginx container, before you work with the new UI. From 0.11 on the UI needs a script that can test a change; with an older one it refuses every nginx change and says so, and nothing else is affected.
 
 From 0.4 on the UI always asks for a login and keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file; to manage them on the Account page instead, see [Users and passwords](#users-and-passwords). An installation without `AUTH_FILE` had no login so far: after the update, read the first user from the log with `docker compose logs openappsec-ui | grep -A4 "first start"`.
@@ -533,9 +535,10 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `DOCKER_HOST` | `tcp://socket-proxy:2375` | Docker socket proxy. |
 | `TUNING_URL` | `http://appsec-tuning-svc` | Tuning service. |
 | `TUNING_TENANT` | empty | Sent as `X-Tenant-Id` when set. |
-| `DATA_DIR` | `/data` | Database, policy backups, session key and the built-in users (`htpasswd`). |
+| `DATA_DIR` | `/data` | Database, its daily copies (`backups`), policy backups, session key and the built-in users (`htpasswd`). |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |
+| `BACKUP_KEEP_DAYS` | `3` | How many daily copies of the database and the built-in users are kept in `DATA_DIR/backups`, see [Backups](#backups). `0` turns them off. |
 | `AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `DATA_DIR/htpasswd`. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
@@ -597,6 +600,29 @@ The copy is synced to disk and then renamed into place, as a regular file, so a 
 Going back to a version before 0.4: with `AUTH_FILE` set, nothing changes; keep it and its mount. Without it, note that those versions have no users of their own and no login at all: before you start the older image, set `AUTH_FILE: /data/htpasswd` for the service. It then uses the current users and passwords from the data volume, not an older copy, and the login stays on.
 
 The UI keeps its session key in `DATA_DIR/session.key`.
+
+### Backups
+
+Once a day the UI copies its database and, when it keeps its own users (no `AUTH_FILE`), `htpasswd` into `DATA_DIR/backups/<time in UTC>/`, and keeps the newest `BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. Policy changes are backed up separately, before each change, in `DATA_DIR/policy-backups`.
+
+The copies lie on the same volume as the data, so they do not help when the volume is lost. Copy `backups/` somewhere else as well, for example with your host's backup or snapshots of the volume.
+
+To restore a copy, stop the UI, put the files back and start it again. Take the newest copy from before the problem:
+
+```sh
+docker compose stop openappsec-ui &&
+  docker compose run --rm --no-deps --entrypoint sh openappsec-ui -c '
+    set -e
+    ls /data/backups
+    copy=/data/backups/2026-12-14T030000Z    # the one to restore
+    rm -f /data/openappsec-ui.db-wal /data/openappsec-ui.db-shm
+    cp "$copy/openappsec-ui.db" /data/openappsec-ui.db
+    if [ -f "$copy/htpasswd" ]; then cp "$copy/htpasswd" /data/htpasswd; fi
+    chmod 600 /data/openappsec-ui.db /data/htpasswd 2>/dev/null || true' &&
+  docker compose up -d --wait openappsec-ui
+```
+
+Then sign in and check the events, the admin list on the Settings page and the users on the Account page. Events and agent lines logged after the copy are read again from the agent's log as far as Docker still keeps it.
 
 ## Security
 

@@ -259,6 +259,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "severities": SEVERITIES,
         "gaps": gaps,
         "show_bans": crowdsec.configured and view == "list",
+        "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
         "bans": bans,
         "action_label": action_label,
     })

@@ -351,3 +351,29 @@ def test_new_exception_keeps_a_single_name_written_without_a_list(pf):
     hosts = {e.name: e.hosts for e in pf.read().exceptions}
     assert hosts == {"manual-1": ["shop.example.com"], "ui-test": ["shop.example.com"]}
     assert "    # --- internal" in Path(pf.path).read_text()
+
+
+def test_read_parses_the_file_again_only_when_it_changed(tmp_path, monkeypatch):
+    import shutil
+    from pathlib import Path
+
+    from openappsec_ui.policy import PolicyFile
+
+    path = tmp_path / "local_policy.yaml"
+    shutil.copy(Path(__file__).parent / "fixtures" / "local_policy.yaml", path)
+    pf = PolicyFile(str(path), str(tmp_path / "backups"))
+    parsed = []
+    original = PolicyFile.load_document
+
+    def counting(self, text=None):
+        parsed.append(1)
+        return original(self, text)
+
+    monkeypatch.setattr(PolicyFile, "load_document", counting)
+    first = pf.read()
+    second = PolicyFile(str(path), str(tmp_path / "backups")).read()
+    assert len(parsed) == 1 and first == second
+    first.exceptions.clear()  # each caller has its own copy
+    assert pf.read().exceptions == second.exceptions
+    path.write_text(path.read_text() + "\n# changed\n")
+    assert pf.read().sha256 != second.sha256 and len(parsed) == 2

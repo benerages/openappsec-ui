@@ -55,6 +55,8 @@ async def agent_page(request: Request, kind: str = "", page: int = 1) -> Respons
     store = request.app.state.store
     lines, total = await in_thread(store.query_agent_log, kind, page, PER_PAGE)
     status = await in_thread(_status, store)
+    days = request.app.state.settings.agent_log_retention_days
+    gaps = await in_thread(store.gaps, datetime.now(UTC) - timedelta(days=days))
 
     def page_url(n: int) -> str:
         params = {"kind": kind} if kind else {}
@@ -72,4 +74,5 @@ async def agent_page(request: Request, kind: str = "", page: int = 1) -> Respons
         "kinds": KINDS,
         "short_kinds": SHORT_KINDS,
         "status": status,
+        "gaps": gaps,
     })

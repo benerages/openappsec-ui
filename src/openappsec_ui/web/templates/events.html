@@ -73,6 +73,8 @@
 {% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and all groups are shown{% endif %}: {{ policy_unread }}</div>{% endif %}
 {% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
 
+{% if show_bans and crowdsec_error %}<div class="note warn">CrowdSec could not say whether some addresses are banned: {{ crowdsec_error }}</div>{% endif %}
+
 {% for start, end in gaps %}
 <div class="note warn">Gap in event collection {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>
 {% endfor %}

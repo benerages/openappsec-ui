@@ -288,6 +288,8 @@ def _flow_seq(values: list[str]) -> CommentedSeq:
     return seq
 
 
+_SNAPSHOTS: dict[str, PolicySnapshot] = {}  # the last snapshot read of each file, see PolicyFile.read
+_SNAPSHOTS_GUARD = threading.Lock()
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 
@@ -397,8 +399,17 @@ class PolicyFile:
         return PolicySnapshot(sha256=sha, rules=rules, exceptions=exceptions)
 
     def read(self) -> PolicySnapshot:
+        """What the policy says now. The file is read every time, but parsed again only when its
+        content changed: most pages read it, and it rarely changes. Each caller gets its own copy."""
         text = self._text()
-        return self._snapshot(self.load_document(text), _sha256(text))
+        sha = _sha256(text)
+        with _SNAPSHOTS_GUARD:
+            cached = _SNAPSHOTS.get(self.path)
+        if cached is None or cached.sha256 != sha:
+            cached = self._snapshot(self.load_document(text), sha)
+            with _SNAPSHOTS_GUARD:
+                _SNAPSHOTS[self.path] = cached
+        return copy.deepcopy(cached)
 
     # --- validation ----------------------------------------------------------------------
     def _validate(self, text: str) -> None:
