@@ -654,3 +654,24 @@ def test_health_check_and_snapshot(store, tmp_path):
     copy = Store(str(target))
     assert copy.query_events(EventFilter(since=None, until=None))[1] == 1
     copy.close()
+
+
+def test_similar_requests_are_looked_for_around_the_event(store):
+    from dataclasses import replace
+
+    base = replace(ev(t="2026-12-13T10:00:00.000"), path="/api/one", matched_parameter="id")
+    store.insert_event("t", "h1", base)
+    assert not store.has_similar(base)
+    store.insert_event("t", "h2", replace(base, path="/api/old", event_time="2026-10-01T10:00:00.000"))
+    assert not store.has_similar(base)  # more than 30 days before the event
+    assert [p for p, _n in store.similar_paths(base.host, base.http_host, "id", "", event_time=base.event_time)] \
+        == ["/api/one"]
+    store.insert_event("t", "h3", replace(base, path="/api/two", event_time="2026-12-01T10:00:00.000"))
+    assert store.has_similar(base)
+    other_param = replace(base, matched_parameter="name", path="/api/one", event_time="2026-12-12T10:00:00.000")
+    lone = replace(base, path="/api/lone", host="b.example.com", http_host="b.example.com")
+    store.insert_event("t", "h4", lone)
+    assert not store.has_similar(lone)
+    store.insert_event("t", "h5", replace(other_param, host="b.example.com", http_host="b.example.com",
+                                          path="/api/lone"))
+    assert store.has_similar(lone)  # another parameter on the same path

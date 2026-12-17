@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
 from .events import Event
-from .timefmt import normalize_ts, to_agent_ts
+from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
 log = logging.getLogger(__name__)
 
@@ -71,10 +71,12 @@ def _baseline(db: sqlite3.Connection) -> None:
 
 
 def _indexes_and_unique_admin_list(db: sqlite3.Connection) -> None:
-    """Version 2: indexes for the source address filter and the agent log's kind filter; an
-    address is in the admin list once (the first entry of a duplicate stays)."""
+    """Version 2: indexes for the source address filter, the agent log's kind filter and the
+    search for similar requests; an address is in the admin list once (the first entry of a
+    duplicate stays)."""
     db.execute("CREATE INDEX IF NOT EXISTS events_source ON events(source_ip, event_time)")
     db.execute("CREATE INDEX IF NOT EXISTS agent_log_kind ON agent_log(kind, log_time)")
+    db.execute("CREATE INDEX IF NOT EXISTS events_similar ON events(host, matched_parameter, path, event_time)")
     db.execute("DELETE FROM admin_allow WHERE pos NOT IN (SELECT min(pos) FROM admin_allow GROUP BY network)")
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS admin_allow_network ON admin_allow(network)")
 
@@ -213,6 +215,7 @@ def _top(counts: dict[str, int], n: int = 5) -> list[tuple[str, int]]:
 
 
 PURGE_BATCH = 5000
+SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
 
 
 class Store:
@@ -439,13 +442,19 @@ class Store:
         newest, count = self._q("SELECT coalesce(max(id), 0), count(*) FROM events")[0]
         return newest, count
 
+    @staticmethod
+    def _similar_since(event_time: str) -> str:
+        """SIMILAR_DAYS before the event, or before now for an event without a time."""
+        now = datetime.now(UTC)
+        return to_agent_ts(min(parse_agent_time(event_time) or now, now) - timedelta(days=SIMILAR_DAYS))
+
     def similar_paths(self, host: str, http_host: str, matched_parameter: str,
-                      incident_type: str, limit: int = 200) -> list[tuple[str, int]]:
-        """Distinct paths seen on the same rule/site with the same parameter (or, without one,
-        the same attack type), newest first, with their event counts."""
+                      incident_type: str, limit: int = 200, event_time: str = "") -> list[tuple[str, int]]:
+        """Distinct paths seen since SIMILAR_DAYS before the event (at event_time) on the same rule/site with the same parameter
+        (or, without one, the same attack type), newest first, with their event counts."""
         site = http_host or host
-        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path != ''"]
-        params: list[object] = [host, site]
+        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path != ''", "event_time >= ?"]
+        params: list[object] = [host, site, self._similar_since(event_time)]
         if matched_parameter:
             where.append("matched_parameter = ?")
             params.append(matched_parameter)
@@ -462,13 +471,15 @@ class Store:
         return [(r[0], r[1]) for r in rows]
 
     def similar_parameters(self, host: str, http_host: str, path: str,
-                           incident_type: str, limit: int = 10) -> list[tuple[str, int]]:
-        """Distinct matched parameters seen on the same rule/site and exact path, newest first."""
+                           incident_type: str, limit: int = 10, event_time: str = "") -> list[tuple[str, int]]:
+        """Distinct matched parameters seen since SIMILAR_DAYS before the event on the same rule/site
+        and exact path, newest first."""
         if not path:
             return []
         site = http_host or host
-        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path = ?", "matched_parameter != ''"]
-        params: list[object] = [host, site, path]
+        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path = ?", "matched_parameter != ''",
+                 "event_time >= ?"]
+        params: list[object] = [host, site, path, self._similar_since(event_time)]
         if incident_type:
             where.append("incident_type = ?")
             params.append(incident_type)
@@ -478,6 +489,25 @@ class Store:
             [*params, limit],
         )
         return [(r[0], r[1]) for r in rows]
+
+    def has_similar(self, e: Event) -> bool:
+        """Whether similar_paths or similar_parameters would find more than this event's own path or
+        parameter: a quick look for the hint in the event pane, which stops at the first one."""
+        site = e.http_host or e.host
+        common = "host = ? AND coalesce(nullif(http_host, ''), host) = ? AND event_time >= ?"
+        params: list[object] = [e.host, site, self._similar_since(e.event_time)]
+        checks = []
+        if e.path.startswith("/") and (e.matched_parameter or e.incident_type):
+            same = "matched_parameter = ?" if e.matched_parameter else "incident_type = ?"
+            checks.append((f"{same} AND path != ? AND path LIKE '/%'",
+                           [e.matched_parameter or e.incident_type, e.path]))
+        if e.matched_parameter and e.path:
+            params_check = "path = ? AND matched_parameter NOT IN ('', ?)"
+            if e.incident_type:
+                params_check += " AND incident_type = ?"
+            checks.append((params_check, [e.path, e.matched_parameter, *([e.incident_type] if e.incident_type else [])]))
+        return any(self._q(f"SELECT EXISTS (SELECT 1 FROM events WHERE {common} AND {check})", [*params, *more])[0][0]
+                   for check, more in checks)
 
     def last_docker_ts(self) -> str | None:
         rows = self._q("SELECT max(docker_ts) FROM events")

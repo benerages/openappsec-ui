@@ -1,3 +1,4 @@
+import pytest
 import json
 import re
 from html import unescape as html_unescape
@@ -423,3 +424,14 @@ def test_older_requests_without_a_finding_do_not_count_as_older_events(client):
     add(client, ev(path="/recent"), ev(path="/fine", minutes_ago=60 * 24 * 12, **HARMLESS))
     assert older_link(client.get("/events").text) is None
     assert older_link(client.get("/events?harmless=1").text)
+
+
+def test_event_pane_hints_at_patterns_without_working_them_out(client, policy, monkeypatch):
+    ids = add(client, ev(path="/api/one"))
+    pane = client.get(f"/events/{ids[0]}/pane").text
+    assert "A pattern may cover them together" not in pane
+    ids = add(client, ev(path="/api/two", ref_id="r-2"))
+    store = client.app.state.store
+    monkeypatch.setattr(store, "similar_paths", lambda *a, **k: pytest.fail("the pane works out no patterns"))
+    pane = client.get(f"/events/{ids[0]}/pane").text
+    assert "A pattern may cover them together" in pane
