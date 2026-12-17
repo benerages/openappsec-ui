@@ -604,7 +604,7 @@ The UI keeps its session key in `DATA_DIR/session.key`.
 - Every form uses a CSRF token and is accepted only from `BASE_URL`.
 - The UI only reads from Docker, through the socket proxy. It never gets the Docker socket itself.
 - Run the UI as exactly one process (one container, one uvicorn worker, as the image does). Nginx changes, the login limit and the background jobs live in that process; a second one would run them twice.
-- The image installs only the dependency versions and hashes in `requirements.lock`, on a base image pinned by digest.
+- The image installs only the dependency versions and hashes in `requirements.txt`, on a base image pinned by digest.
 - The tuning service has no authentication of its own. Keep it on an internal network.
 - Event data is escaped everywhere it is shown.
 
@@ -612,17 +612,17 @@ The UI keeps its session key in `DATA_DIR/session.key`.
 
 ```sh
 python3.13 -m venv .venv
-.venv/bin/pip install --require-hashes -r requirements-dev.lock
+.venv/bin/pip install --require-hashes -r requirements-dev.txt
 .venv/bin/pip install --no-deps -e .
 .venv/bin/ruff check src tests
 .venv/bin/pytest
 ```
 
-`requirements.lock` (image) and `requirements-dev.lock` (tests) pin every dependency with its hashes. After a change to the dependencies in `pyproject.toml`, compile both again with Python 3.13 and pip-tools:
+`requirements.txt` (image) and `requirements-dev.txt` (tests) pin every dependency with its hashes. After a change to the dependencies in `pyproject.toml`, compile both again with Python 3.13 and pip-tools:
 
 ```sh
-pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url -o requirements.lock pyproject.toml
-pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url --extra dev -o requirements-dev.lock pyproject.toml
+pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url -o requirements.txt pyproject.toml
+pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url --extra dev -o requirements-dev.txt pyproject.toml
 ```
 
 [dev/README.md](dev/README.md) describes a local stack with an agent, NGINX and a test backend to run the UI against.

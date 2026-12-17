@@ -9,8 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 # Only the versions and hashes in the lock file are installed, then the app itself without dependencies.
-COPY requirements.lock ./
-RUN pip install --no-compile --require-hashes -r requirements.lock
+COPY requirements.txt ./
+RUN pip install --no-compile --require-hashes -r requirements.txt
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN pip install --no-compile --no-deps . \
