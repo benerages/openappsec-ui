@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from conftest import ChecksPass, csrf_post, pending_from_0_10
-from openappsec_ui.proxy_hosts import REQUEST_FILE, file_version, parse_host_file
+from openappsec_ui.proxy_hosts import file_version, parse_host_file
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
 

@@ -144,7 +144,6 @@ def test_the_repeated_hour_at_the_end_of_summer_time_gets_its_own_bar():
 def test_attack_link_and_site_links_cover_the_dashboard_period(client, policy):
     add(client, event())
     html = html_unescape(client.get("/dashboard?range=30d").text)
-    since = (datetime.now(UTC) - timedelta(days=30)).date()
     m = re.search(r'<a href="(/events\?view=list[^"]*)">1 request</a>', html)
     assert m and "from=" in m.group(1)
     assert "whole days" in html

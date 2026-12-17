@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -23,7 +23,6 @@ from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
 from ..timefmt import fmt_agent_time, parse_agent_time
 from .display import attack_types, short_path
 
-T = TypeVar("T")
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
@@ -115,7 +114,7 @@ def render(request: Request, name: str, context: dict[str, Any] | None = None,
     return response
 
 
-async def in_thread(func: Callable[..., T], /, *args: Any) -> T:
+async def in_thread[T](func: Callable[..., T], /, *args: Any) -> T:
     """Run blocking file or database work in a worker thread (for async routes)."""
     return await asyncio.to_thread(func, *args)
 

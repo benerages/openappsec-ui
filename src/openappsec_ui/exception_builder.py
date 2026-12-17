@@ -603,13 +603,13 @@ def suggest_url_patterns(
         if len(segs := p.split("/")[1:]) == len(target_segs) and segs[0] == target_segs[0]
     ]
     if len(same_depth) >= 2:
-        diff_1 = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs)) <= 1]
+        diff_1 = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs, strict=True)) <= 1]
         cand = _build_segment_suggestion(e, target_segs, diff_1, all_paths)
         if cand is not None:
             candidates.append(cand)
         max_diff = max(1, len(target_segs) // 2)
         if max_diff > 1:
-            diff_multi = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs)) <= max_diff]
+            diff_multi = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs, strict=True)) <= max_diff]
             if len(diff_multi) > len(diff_1):
                 cand = _build_segment_suggestion(e, target_segs, diff_multi, all_paths)
                 if cand is not None:

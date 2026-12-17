@@ -5,7 +5,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from ruamel.yaml import YAML
+from ruamel.yaml import YAML, YAMLError
 
 from openappsec_ui.policy import MODES, PolicyConflict, PolicyException, PolicyFile, PolicyInvalid
 
@@ -21,8 +21,8 @@ def pf(tmp_path):
 
 
 def changed_lines(old: str, new: str) -> list[str]:
-    return [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
-            if l[:1] in "+-" and l[:3] not in ("+++", "---")]
+    return [line for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+            if line[:1] in "+-" and line[:3] not in ("+++", "---")]
 
 
 def exc(name="ui-test", action="accept", **conditions):
@@ -81,7 +81,7 @@ def test_add_and_remove_exception(pf):
     assert {r.host: r.exceptions for r in s.rules}["shop.example.com"] == ["ui-test"]
     new = Path(pf.path).read_text()
     # only additions, and the comment before the next rule stays in place
-    assert all(l.startswith("+") for l in changed_lines(old, new))
+    assert all(line.startswith("+") for line in changed_lines(old, new))
     lines = new.splitlines()
     i = lines.index("      exceptions: [ui-test]")
     assert lines[i - 1] == "      custom-response: appsec-default-web-user-response"
@@ -168,7 +168,7 @@ def test_sha256_matches_read_and_works_on_broken_yaml(pf):
     assert pf.sha256() == pf.read().sha256
     with open(pf.path, "a", encoding="utf-8") as fh:
         fh.write("broken: [unclosed\n")
-    with pytest.raises(Exception):
+    with pytest.raises(YAMLError):
         pf.read()
     assert len(pf.sha256()) == 64
 

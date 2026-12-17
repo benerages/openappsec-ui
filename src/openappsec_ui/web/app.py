@@ -72,7 +72,7 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
                 removed = await asyncio.to_thread(purge, days)
                 if removed:
                     log.info("purged %d old %s", removed, what)
-            except Exception:  # noqa: BLE001 - keep the loop alive
+            except Exception:  # keep the loop alive
                 log.exception("purging old %s failed", what)
         await asyncio.sleep(PURGE_INTERVAL_SECONDS)
 
@@ -91,7 +91,7 @@ async def _settle_loop(app: FastAPI) -> None:
                 if host is not None:
                     log.warning("undoing an unfinished change of %s: %s", host,
                                 "done" if ok else output)
-        except Exception:  # noqa: BLE001 - keep the loop alive
+        except Exception:  # keep the loop alive
             log.exception("undoing an unfinished nginx change failed")
         else:
             await routes_access.sync_followers(app)
@@ -104,7 +104,7 @@ async def _update_loop(check: UpdateCheck, store: Store) -> None:
         try:
             if await asyncio.to_thread(check.due, store):
                 await check.fetch(store)
-        except Exception:  # noqa: BLE001 - keep the loop alive
+        except Exception:  # keep the loop alive
             log.exception("checking for a newer nginx failed")
         await asyncio.sleep(UPDATE_INTERVAL_SECONDS)
 

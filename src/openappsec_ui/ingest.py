@@ -197,14 +197,14 @@ class LogFollower:
             await self._safe_status(f"disconnected: {exc.__class__.__name__}: {exc}")
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - the follower must never die silently
+        except Exception as exc:  # the follower must never die silently
             log.exception("log follower failed")
             await self._safe_status(f"disconnected: {exc.__class__.__name__}: {exc}")
 
     async def _safe_status(self, value: str) -> None:
         try:
             await self._status(value)
-        except Exception:  # noqa: BLE001 - e.g. the database itself is broken
+        except Exception:  # e.g. the database itself is broken
             log.exception("could not record the ingest status")
 
     async def _heartbeat(self) -> None:

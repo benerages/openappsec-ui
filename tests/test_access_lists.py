@@ -92,7 +92,7 @@ def test_lists_show_where_they_are_used(files):
     items = {i.access.name: i for i in list_items(files, "ui.example.com")}
     assert list(items) == ["lan", "spare"]  # proxy.conf is something else
     assert items["lan"].usage.files == ["ui"] and items["lan"].usage.by_ui
-    assert items["spare"].usage.files == [] 
+    assert items["spare"].usage.files == []
 
 
 @pytest.mark.parametrize("include, found", [("./snippets/lan.conf", True), ("/etc/nginx/snippets//lan.conf", True),

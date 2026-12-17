@@ -23,7 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 # httpx2 is the successor of httpx by the Pydantic team (https://github.com/pydantic/httpx2). Starlette's
 # TestClient uses it and warns without it. Only the tests need it; it is not part of the image.
-dev = ["pytest>=8", "httpx2>=2.18"]
+dev = ["pytest>=8", "httpx2>=2.18", "ruff>=0.15", "mypy>=1.15"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -34,3 +34,33 @@ openappsec_ui = ["web/templates/*.html", "web/static/*", "web/static/fonts/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "BLE", "SLF", "A", "N", "UP", "RUF100"]
+ignore = [
+    "E501",  # no formatter yet; long lines are reviewed by hand
+    "N818",  # exception names are part of the code's vocabulary (PolicyConflict, LockoutRisk, ...)
+]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI reads its parameters from these defaults
+extend-immutable-calls = ["fastapi.Form", "fastapi.Depends", "fastapi.Query", "fastapi.File", "fastapi.params.Form",
+                          "fastapi.params.Depends"]
+
+[tool.ruff.lint.flake8-builtins]
+ignorelist = ["id"]  # route and path parameter names
+
+[tool.ruff.lint.per-file-ignores]
+# Tests look at internals on purpose.
+"tests/**" = ["SLF001"]
+# These modules still reach into ProxyHostFiles internals (_read_regular, _is_writable, ...). Making those
+# public is a refactor of its own; until then the access is allowed here and nowhere else.
+"src/openappsec_ui/proxy_hosts.py" = ["SLF001"]
+"src/openappsec_ui/adopt.py" = ["SLF001"]
+"src/openappsec_ui/access_changes.py" = ["SLF001"]
+"src/openappsec_ui/web/routes_sites.py" = ["SLF001"]

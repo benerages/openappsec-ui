@@ -6,6 +6,7 @@ import copy
 import difflib
 import hashlib
 import io
+import itertools
 import logging
 import os
 import re
@@ -270,7 +271,7 @@ def _guess_indent(text: str) -> tuple[int, int, int]:
     mapping = sequence = offset = None
     lines = [line.rstrip("\r") for line in text.split("\n")]
     lines = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
-    for current, following in zip(lines, lines[1:]):
+    for current, following in itertools.pairwise(lines):
         match = _BLOCK_KEY_RE.match(current)
         if not match:
             continue

@@ -274,7 +274,7 @@ def certificates(settings: Settings) -> list[Certificate]:
         if not CERT_RE.fullmatch(name) or not os.path.isfile(chain):
             continue
         try:
-            decoded = ssl._ssl._test_decode_cert(chain)  # noqa: SLF001 - stdlib, no extra dependency
+            decoded = ssl._ssl._test_decode_cert(chain)  # stdlib, no extra dependency
             names = [value for kind, value in decoded.get("subjectAltName", ()) if kind == "DNS"]
         except (OSError, ssl.SSLError, ValueError):
             names = []
@@ -745,7 +745,7 @@ def render(h: ProxyHost, settings: Settings) -> str:
         else:
             source = BUILTIN_TEMPLATE
         body = env.from_string(source).render(**context)
-    except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
+    except Exception as exc:  # any error in a user template is reported, not a 500
         raise ValueError(f"the proxy host template could not be rendered: {exc}") from exc
     if h.http3 == "on" and (reason := _against_http3(body, settings)):
         raise ValueError(f"HTTP/3: {reason}")
