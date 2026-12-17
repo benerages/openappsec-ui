@@ -3,26 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
-import sqlite3
+import socket
 import struct
-from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
 
 from .config import Settings
 from .db import Store
-from .events import Event, PolicyLoaded, classify_line, parse_line
+from .events import Event, PolicyLoaded, read_line
 from .timefmt import normalize_ts, to_agent_ts
 
 log = logging.getLogger(__name__)
 
-HEARTBEAT_SECONDS = 30
+HEARTBEAT_SECONDS = 30  # how often the agent container is checked while its logs are followed
 MAX_BACKOFF_SECONDS = 60
 INSPECT_TIMEOUT = httpx.Timeout(10.0)
-STREAM_TIMEOUT = httpx.Timeout(10.0, read=None)  # the log stream may be idle for hours
+# The log stream may be idle for hours, so reading it has no time limit. A connection that died
+# without being closed is found by TCP keepalive and by the check every HEARTBEAT_SECONDS.
+STREAM_TIMEOUT = httpx.Timeout(10.0, read=None)
+KEEPALIVE = (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4))
 
 
 def _utcnow() -> datetime:
@@ -35,33 +39,43 @@ def docker_base_url(docker_host: str) -> str:
     return docker_host
 
 
+def keepalive_transport() -> httpx.AsyncHTTPTransport:
+    """A transport whose connections send TCP keepalives, where the platform offers them."""
+    options = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)]
+    options += [(socket.IPPROTO_TCP, getattr(socket, name), value) for name, value in KEEPALIVE
+                if hasattr(socket, name)]
+    return httpx.AsyncHTTPTransport(socket_options=options)
+
+
 class StreamDecoder:
-    """Incrementally decode Docker log streams into text lines."""
+    """Incrementally decode Docker log streams into text lines. Each chunk is copied once: frames
+    are read at an offset, and what is left is kept for the next chunk."""
 
     def __init__(self, tty: bool) -> None:
         self.tty = tty
-        self._raw = b""
-        self._text = b""
+        self._raw = bytearray()
+        self._text = bytearray()
 
     def feed(self, chunk: bytes) -> list[str]:
         if self.tty:
             self._text += chunk
         else:
             self._raw += chunk
-            while len(self._raw) >= 8:
-                (length,) = struct.unpack(">L", self._raw[4:8])
-                if len(self._raw) < 8 + length:
+            pos = 0
+            while len(self._raw) - pos >= 8:
+                (length,) = struct.unpack_from(">L", self._raw, pos + 4)
+                end = pos + 8 + length
+                if len(self._raw) < end:
                     break
-                self._text += self._raw[8 : 8 + length]
-                self._raw = self._raw[8 + length :]
-        *lines, self._text = self._text.split(b"\n")
+                self._text += self._raw[pos + 8 : end]
+                pos = end
+            del self._raw[:pos]
+        cut = self._text.rfind(b"\n")
+        if cut < 0:
+            return []
+        lines = bytes(self._text[:cut]).split(b"\n")
+        del self._text[: cut + 1]
         return [line.decode("utf-8", "replace").rstrip("\r") for line in lines]
-
-
-def decode_stream(chunks: Iterable[bytes], tty: bool) -> Iterator[str]:
-    decoder = StreamDecoder(tty)
-    for chunk in chunks:
-        yield from decoder.feed(chunk)
 
 
 def split_ts(line: str) -> tuple[str, str]:
@@ -103,39 +117,53 @@ class LogFollower:
         await self._db(self.store.set_state, "ingest_status", value)
 
     def _handle_lines(self, lines: list[str]) -> None:
+        """Store the lines and the read position in one transaction. If that fails, nothing of
+        them is stored and the position stays, so the next connection reads them again."""
         now = _utcnow()
-        backfilling = self.store.get_state("agent_log_backfilled") is None
+        get = self.store.get_state
+        backfilling = get("agent_log_backfilled") is None
         resume = self._resume_from() if backfilling else None  # before this batch moves it
         cutoff = to_agent_ts(now - timedelta(days=self.settings.retention_days))
         agent_cutoff = to_agent_ts(now - timedelta(days=self.settings.agent_log_retention_days))
         progress = ""
+        policy_loaded = get("policy_loaded_at") or ""
+        agent_lines: list[tuple[str, str, str, str, str, str, str]] = []
+        events: list[tuple[str, str, Event]] = []
         for line in lines:
             docker_ts, rest = split_ts(line)
             progress = max(progress, docker_ts)
             line_hash = hashlib.sha256(line.encode()).hexdigest()
             log_time = normalize_ts(docker_ts) or to_agent_ts(now)
+            (kind, name, severity), parsed = read_line(rest)
             if rest.strip() and log_time >= agent_cutoff:
-                try:
-                    self.store.insert_agent_line(docker_ts, line_hash, log_time, *classify_line(rest), rest)
-                except sqlite3.Error as exc:  # the agent log is secondary: never hold up events for it
-                    log.warning("could not store an agent log line: %s", exc)
-            parsed = parse_line(rest)
+                agent_lines.append((docker_ts, line_hash, log_time, kind, name, severity, rest))
             if isinstance(parsed, Event):
-                if parsed.event_time and parsed.event_time < cutoff:
+                # the retention compares times in the agent's format: take Docker's time if the agent's is unusable
+                parsed = replace(parsed, event_time=normalize_ts(parsed.event_time) or log_time)
+                if parsed.event_time < cutoff:
                     continue  # already past retention; replaying old logs must not bring it back
-                self.store.insert_event(docker_ts, line_hash, parsed)
+                events.append((docker_ts, line_hash, parsed))
             elif isinstance(parsed, PolicyLoaded):
                 # replaying older logs must not move the last policy load back in time
-                if parsed.event_time > (self.store.get_state("policy_loaded_at") or ""):
-                    self.store.set_state("policy_loaded_at", parsed.event_time)
+                policy_loaded = max(policy_loaded, parsed.event_time)
+        state: dict[str, str] = {}
+        if policy_loaded and policy_loaded != get("policy_loaded_at"):
+            state["policy_loaded_at"] = policy_loaded
         if progress and backfilling:
             # the replay of older lines has caught up once it reaches where reading had got to
             if resume is None or progress >= resume:
-                self.store.set_state("agent_log_backfilled", "1")
-            elif progress > (self.store.get_state("agent_backfill_ts") or ""):
-                self.store.set_state("agent_backfill_ts", progress)
-        if progress and progress > (self.store.get_state("last_docker_ts") or ""):
-            self.store.set_state("last_docker_ts", progress)
+                state["agent_log_backfilled"] = "1"
+            elif progress > (get("agent_backfill_ts") or ""):
+                state["agent_backfill_ts"] = progress
+        if progress and progress > (get("last_docker_ts") or ""):
+            state["last_docker_ts"] = progress
+        self.store.ingest(agent_lines, events, state)
+
+    def _take(self, decoder: StreamDecoder, chunk: bytes) -> None:
+        """Decode a chunk and store its complete lines; runs in a worker thread."""
+        lines = decoder.feed(chunk)
+        if lines:
+            self._handle_lines(lines)
 
     def _resume_from(self) -> str | None:
         """Docker timestamp to resume from; kept apart from the events, which retention deletes."""
@@ -161,11 +189,37 @@ class LogFollower:
             self.store.add_gap(last_seen, normalize_ts(info.get("Created", "")) or self._now())
         self.store.set_state("agent_container_id", container_id)
 
+    async def _read(self, response: httpx.Response, decoder: StreamDecoder) -> None:
+        async for chunk in response.aiter_bytes():
+            await self._db(self._take, decoder, chunk)
+
+    async def _watch(self, client: httpx.AsyncClient, container_id: str) -> str:
+        """Check the agent container every HEARTBEAT_SECONDS while its logs are read, and note that it
+        was seen. Returns why the stream should be given up: a connection that died without being
+        closed sends nothing, which looks the same as an agent with nothing to log."""
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            try:
+                response = await client.get(f"/containers/{self.settings.agent_container}/json",
+                                            timeout=INSPECT_TIMEOUT)
+                if response.status_code != 200:
+                    return f"container {self.settings.agent_container} not found (HTTP {response.status_code})"
+                current = response.json()["Id"]
+            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                return f"checking the agent failed: {exc.__class__.__name__}: {exc}"
+            if current != container_id:
+                return "the agent container was replaced"
+            try:
+                await self._db(self.store.set_state, "last_seen_at", self._now())
+            except Exception:  # noqa: BLE001 - a database error must not end the check
+                log.exception("could not record that the agent was seen")
+
     async def run_once(self) -> None:
         """Connect once and follow the logs until the stream ends or fails. Never raises."""
         try:
             async with httpx.AsyncClient(
-                base_url=docker_base_url(self.settings.docker_host), transport=self.transport, timeout=STREAM_TIMEOUT
+                base_url=docker_base_url(self.settings.docker_host), transport=self.transport or keepalive_transport(),
+                timeout=STREAM_TIMEOUT,
             ) as client:
                 inspect = await client.get(f"/containers/{self.settings.agent_container}/json",
                                            timeout=INSPECT_TIMEOUT)
@@ -186,11 +240,20 @@ class LogFollower:
                         return
                     await self._status("connected")
                     await self._db(self.store.set_state, "last_seen_at", self._now())
-                    decoder = StreamDecoder(tty)
-                    async for chunk in resp.aiter_bytes():
-                        lines = decoder.feed(chunk)
-                        if lines:
-                            await self._db(self._handle_lines, lines)
+                    reader = asyncio.create_task(self._read(resp, StreamDecoder(tty)))
+                    watch = asyncio.create_task(self._watch(client, container_id))
+                    try:
+                        await asyncio.wait((reader, watch), return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        for task in (reader, watch):
+                            task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError):
+                                await task
+                    if not reader.cancelled():
+                        reader.result()  # raises what ended the stream
+                    else:
+                        await self._status(f"disconnected: {watch.result()}")
+                        return
                 await self._status("disconnected: log stream ended")
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             log.warning("log follower: %s", exc)
@@ -207,22 +270,12 @@ class LogFollower:
         except Exception:  # noqa: BLE001 - e.g. the database itself is broken
             log.exception("could not record the ingest status")
 
-    async def _heartbeat(self) -> None:
-        while True:
-            await asyncio.sleep(HEARTBEAT_SECONDS)
-            if (await self._db(self.store.get_state, "ingest_status") or "") == "connected":
-                await self._db(self.store.set_state, "last_seen_at", self._now())
-
     async def run(self) -> None:
-        heartbeat = asyncio.create_task(self._heartbeat())
         backoff = 1
-        try:
-            while True:
-                started = asyncio.get_running_loop().time()
-                await self.run_once()
-                if asyncio.get_running_loop().time() - started > MAX_BACKOFF_SECONDS:
-                    backoff = 1
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
-        finally:
-            heartbeat.cancel()
+        while True:
+            started = asyncio.get_running_loop().time()
+            await self.run_once()
+            if asyncio.get_running_loop().time() - started > MAX_BACKOFF_SECONDS:
+                backoff = 1
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)

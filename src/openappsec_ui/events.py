@@ -49,12 +49,14 @@ def _s(value: Any) -> str:
     return "" if value is None else str(value)
 
 
-def parse_line(line: str) -> Event | PolicyLoaded | None:
-    """Return an Event, a PolicyLoaded marker or None. Never raises."""
+def _load(text: str) -> Any:
     try:
-        doc = json.loads(line)
+        return json.loads(text)
     except (ValueError, TypeError):
         return None
+
+
+def _event(doc: Any, line: str) -> Event | PolicyLoaded | None:
     if not isinstance(doc, dict) or doc.get("eventAudience") != "Security":
         return None
     name = doc.get("eventName")
@@ -87,16 +89,27 @@ def parse_line(line: str) -> Event | PolicyLoaded | None:
     )
 
 
-def classify_line(text: str) -> tuple[str, str, str]:
-    """(kind, event name, severity) of any agent log line: "security" for web request events,
-    "system" for other JSON events, "text" for everything else."""
-    try:
-        doc = json.loads(text)
-    except (ValueError, TypeError):
-        doc = None
+def _kind(doc: Any) -> tuple[str, str, str]:
     if not isinstance(doc, dict):
         return "text", "", ""
     name, severity = _s(doc.get("eventName")), _s(doc.get("eventSeverity"))
     if doc.get("eventAudience") == "Security" and name == WEB_REQUEST:
         return "security", name, severity
     return "system", name, severity
+
+
+def parse_line(line: str) -> Event | PolicyLoaded | None:
+    """Return an Event, a PolicyLoaded marker or None. Never raises."""
+    return _event(_load(line), line)
+
+
+def classify_line(text: str) -> tuple[str, str, str]:
+    """(kind, event name, severity) of any agent log line: "security" for web request events,
+    "system" for other JSON events, "text" for everything else."""
+    return _kind(_load(text))
+
+
+def read_line(text: str) -> tuple[tuple[str, str, str], Event | PolicyLoaded | None]:
+    """classify_line and parse_line of one line, reading its JSON once."""
+    doc = _load(text)
+    return _kind(doc), _event(doc, text)

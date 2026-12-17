@@ -16,6 +16,10 @@
   <dd>{{ status.last_24h }}</dd>
 </dl>
 
+{% for start, end in gaps %}
+<div class="note warn">Gap in reading the agent's log {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>
+{% endfor %}
+
 <div class="head">
   <h2 id="log" style="margin: 0">Log</h2>
   <nav class="seg push" aria-label="Kind of line">
@@ -24,7 +28,7 @@
   </nav>
 </div>
 <p class="muted">{{ total }} line{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.
-Every line the agent writes is kept for {{ request.app.state.settings.agent_log_retention_days }} days.</p>
+Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} days{% if gaps %}; the periods the UI could not read are listed above{% endif %}.</p>
 
 {% if lines %}
 <div class="list scroll">
