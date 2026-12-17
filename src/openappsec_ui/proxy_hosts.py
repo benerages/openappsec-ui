@@ -20,11 +20,11 @@ import re
 import secrets
 import ssl
 import stat
-import regex
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
 from functools import partial
 
+import regex
 from jinja2 import meta as jinja_meta
 from jinja2.sandbox import SandboxedEnvironment
 
@@ -32,7 +32,8 @@ from . import access_lists
 from .config import Settings
 from .nginx_syntax import _TOKEN, ParseError, Statement, marks_default, parse
 from .nginx_version import VERSION_FILE
-from .sign_in import SERVICES, SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
+from .sign_in import SERVICES, SignIn, labelled, sign_in_choices, slug
+from .sign_in import directives as sign_in_directives
 from .site_text import Found, SiteText, expanded, normalize_custom_config, without
 
 log = logging.getLogger(__name__)

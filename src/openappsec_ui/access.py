@@ -11,7 +11,6 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 
 from .auth import SESSION_COOKIE
-
 from .config import Settings
 from .db import Store
 

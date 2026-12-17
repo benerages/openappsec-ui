@@ -1,7 +1,7 @@
 import hashlib
+import re
 from datetime import UTC, datetime, timedelta
 from html import unescape as html_unescape
-import re
 
 import pytest
 

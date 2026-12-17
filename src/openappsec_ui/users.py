@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import re
 import secrets
 import string
 import tempfile
-import logging
 import threading
 from collections.abc import Callable
 

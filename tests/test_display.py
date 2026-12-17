@@ -1,6 +1,5 @@
 import pytest
 
-
 from openappsec_ui.web.display import attack_types, learning, readable, short_path
 
 

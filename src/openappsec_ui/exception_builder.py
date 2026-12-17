@@ -12,11 +12,11 @@ import functools
 import ipaddress
 import re
 import time
-
-import regex
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
+
+import regex
 
 from .events import Event
 from .policy import DEFAULT_HOST, PolicyException

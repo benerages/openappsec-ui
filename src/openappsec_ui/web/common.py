@@ -15,14 +15,12 @@ from zoneinfo import ZoneInfo
 
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
-
 from starlette.responses import Response
 
 from ..csrf import csrf_token, set_csrf_cookie
 from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
 from ..timefmt import fmt_agent_time, parse_agent_time
 from .display import attack_types, short_path
-
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
