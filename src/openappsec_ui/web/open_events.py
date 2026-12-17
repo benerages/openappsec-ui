@@ -53,7 +53,7 @@ async def open_summary(request: Request, since: datetime) -> OpenSummary:
         cached = state.open_cache.get(since)
         if cached and cached[0] == stamp and (cached[2] is None or monotonic() < cached[2]):
             return cached[1]
-        scan = await scan_groups(state.store, EventFilter(since=since, until=None), snapshot.exceptions)
+        scan = await scan_groups(state.store, EventFilter(since=since, until=None, flagged_only=True), snapshot.exceptions)
         sites: dict[tuple[str, str], int] = {}
         for places in scan.sites.values():
             for place in places:

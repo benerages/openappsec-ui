@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import wide_note %}
 {% macro texts(items, word='or') %}{% for i in items %}<code title="{{ i.pattern }}">{{ i.text }}</code>{% if not loop.last %}{{ ', ' if not loop.revindex == 2 else ' ' ~ word ~ ' ' }}{% endif %}{% endfor %}{% endmacro %}
 {% block title %}Exceptions{% endblock %}
 {% block content %}
@@ -16,6 +17,7 @@
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if updated %}<div class="note ok" role="status">Exception {{ updated }} updated. The agent loads it within about a minute.</div>{% endif %}
+{{ wide_note(wide) }}
 
 {% if exceptions %}
 <div class="list">
@@ -32,6 +34,7 @@
     {% for key, values in x.other.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
     {% if e.name in broad %}<p class="warn-text" title="An Allow exception with a parameter or value condition lets the whole request through, also an attack in another parameter. Edit it and choose Skip inspection to leave only that parameter uninspected.">This lets the whole request through, also an attack in another parameter.</p>
     {% elif x.effect %}<p class="small-text">{{ x.effect[0]|upper }}{{ x.effect[1:] }}.</p>{% endif %}
+    {% if overlooked[e.name] %}<p class="warn-text">{{ overlooked[e.name] }}</p>{% endif %}
     {% if avoidable[e.name] %}<p class="warn-text">{{ avoidable[e.name] }}</p>{% endif %}
     <details><summary>Name and patterns</summary>
       <p><code>{{ e.name }}</code>, {{ labels.get(e.action, e.action) }}, attached to {% for h in e.hosts %}{{ 'the default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no rule{% endfor %}</p>

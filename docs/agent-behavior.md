@@ -154,6 +154,54 @@ A reload of nginx can break connections over HTTP/3: in the test, uploads that w
 never finished, while those over HTTP/2 went on. The UI reloads nginx with every change of a site or
 access list.
 
+## Only two fields and two values
+
+With `accept`, `suppressLog` and `drop` the agent checks at most two keys of an exception, and at most
+two values of a key. It ignores the rest without a message, so a third key makes the exception apply
+to **more** requests than it says. `skip` checks everything.
+
+Tested with agent 1.1.38, an attack in the parameter `q` (for `drop` a harmless request) and these
+conditions, all of which match: `hostName`, `sourceIp`, `paramName: ^q$` and `url: ^/free$`.
+
+| Action | Keys | `/free` | `/other` | `/` |
+|---|---|---|---|---|
+| `accept` | `hostName`, `url` | 200 | 403 | 403 |
+| `accept` | `hostName`, `sourceIp`, `url` | 200 | **200** | **200** |
+| `accept` | `hostName`, `paramName`, `url` | 200 | **200** | **200** |
+| `skip` | `hostName`, `sourceIp`, `url` | 200 | 403 | 403 |
+| `skip` | `hostName`, `paramName`, `sourceIp`, `url` | 200 | 403 | 403 |
+| `drop` | `hostName`, `url` | 403 | 200 | 200 |
+| `drop` | `hostName`, `sourceIp`, `url` | 403 | **403** | **403** |
+| `suppressLog` | `hostName`, `url` | not logged | logged | logged |
+| `suppressLog` | `hostName`, `sourceIp`, `url` | not logged | **not logged** | **not logged** |
+
+The order in the file does not matter. The agent takes the keys in its own order: `countryCode`,
+`countryName`, `hostName`, `paramName`, `paramValue`, `protectionName`, `sourceIdentifier`, `sourceIp`,
+`url`. So the path is the first to be lost.
+
+Three values of one key, `url: [^/a$, ^/b$, ^/c$]`:
+
+| Action | `/a` | `/b` | `/c` | `/d` |
+|---|---|---|---|---|
+| `accept` | 200 | 200 | **403** | 403 |
+| `skip` | 200 | 200 | 200 | 403 |
+| `drop` (harmless request) | 403 | 403 | **200** | 200 |
+
+`sourceIp` and `paramName` behave the same. One value with alternatives, `^/a$|^/b$|^/c$` or
+`^(?:/a|/b|/c)$`, works with every action.
+
+The reason is in the agent's source: the policy is written with as many operands as there are keys or
+values (`appsec_practice_section.cc`), but the part that applies `accept`, `drop` and `suppressLog`
+reads `operand1` and `operand2` only (`WaapOverride.h`).
+
+## Requests without a finding
+
+When an exception matches a request, the agent logs it, also if it found nothing in it. In such an
+event the attack type, the parameter and the value are empty, `securityAction` is `Detect`, the
+severity `Info` and `waapOverride` is `Accept` (with `accept`) or `None` (with `skip`). An attack that
+`skip` lets through as a whole has the same empty fields, but `waapOverride: Ignore`. The UI leaves
+requests without a finding out of the lists and counts, with a link that shows them.
+
 ## Conclusions for the UI
 
 - `hostName`, `url`, `paramName` and `paramValue` are matched as a regular
@@ -168,7 +216,9 @@ access list.
   as it is.
 - `protectionName` is not applied to web application (WAAP) events; in the
   agent source it is used by the IPS signatures. The UI does not offer it.
-- Several keys in one exception must all match (AND).
+- Several keys in one exception must all match (AND), but `accept`, `suppressLog` and `drop` check
+  [only two of them](#only-two-fields-and-two-values). The UI refuses more than two with these
+  actions, marks saved exceptions that have more, and suggests `skip` then.
 - An exception on a host's rule applies only to that host. An exception on the
   default rule (`Any`) applies to every host, including hosts with their own
   rule. To limit it to one host, keep the `hostName` condition (the UI

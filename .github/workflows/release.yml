@@ -11,22 +11,34 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  image:
+  # The tests install packages that are not part of the image. This job can read the repository and
+  # nothing else; only the job below, which installs none of them, may publish.
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Test
-        run: |
-          pip install -e '.[dev]'
-          pytest
+      - run: pip install -e '.[dev]'
+      - run: pytest
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
       - name: Version from tag
         id: version
         env:

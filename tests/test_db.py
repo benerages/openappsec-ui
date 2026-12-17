@@ -488,3 +488,26 @@ def test_traffic_summary_reads_all_aggregates_under_one_lock(store):
     assert len(acquired) == 1
     assert summary == ((8, 2), {"2026-12-14T08": 3, "2026-12-14T09": 5},
                        {"a.example.com": (3, 1, 0), "b.example.com": (5, 0, 1)})
+
+
+def test_requests_without_a_finding_can_be_left_out(store):
+    """What the agent logs for a request that an exception matches although nothing was found in it."""
+    from dataclasses import replace
+
+    empty = replace(ev(incident="", sev="Info"), path="/fine")
+    store.insert_event("t1", "h1", replace(empty, override="Accept"))
+    store.insert_event("t2", "h2", replace(empty, override="None"))
+    store.insert_event("t3", "h3", replace(empty, path="/skipped-attack", override="Ignore"))  # the agent had found something
+    store.insert_event("t4", "h4", replace(empty, path="/dropped", override="Drop", action="Prevent", severity="Medium"))
+    store.insert_event("t5", "h5", replace(empty, path="/parameter", matched_parameter="q"))
+    store.insert_event("t6", "h6", replace(ev(), path="/attack"))
+    flagged = EventFilter(None, None, flagged_only=True)
+    rows, total = store.query_events(flagged)
+    assert total == 4 and "/fine" not in {r.path for r in rows}
+    assert not any(r.harmless for r in rows)
+    everything, total = store.query_events(EventFilter(None, None))
+    assert total == 6 and {r.path for r in everything if r.harmless} == {"/fine"}
+    assert store.count_harmless(flagged) == store.count_harmless(EventFilter(None, None)) == 2
+    assert store.count_harmless(EventFilter(None, None, path="/attack")) == 0
+    assert store.query_groups(flagged)[1] == 4
+    assert store.dashboard_events(datetime(2026, 12, 1, tzinfo=UTC)).totals["events"] == 4

@@ -81,7 +81,7 @@ def test_preview_shows_yaml(client, policy):
 def test_create_writes_policy_and_attaches_to_host(client, policy):
     eid = add_event(client)
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url", "paramName"],
-                                          "action": "accept", "comment": "FP search", "sha256": sha(policy)})
+                                          "action": "skip", "comment": "FP search", "sha256": sha(policy)})
     assert r.status_code == 303 and r.headers["location"].startswith("/events?saved=ui-")
     text = policy.read_text()
     name = re.search(r"- name: (ui-\d{8}-\d{6}-sql-injection)", text).group(1)
@@ -415,7 +415,7 @@ def test_edit_keeps_regex_whitespace(client, policy):
     assert '      - " admin "\n' in text and "comment: changed" in text
 
 
-def _save(client, eid, fields=("hostName", "url", "paramName")):
+def _save(client, eid, fields=("url", "paramName")):
     html = client.get(f"/exceptions/new?event={eid}").text
     sha256 = re.search(r'name="sha256" value="([0-9a-f]+)"', html).group(1)
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": list(fields), "action": "accept", "sha256": sha256})
@@ -1373,3 +1373,63 @@ def test_a_block_turned_into_an_allow_does_not_stay_wide(client, policy):
                                                         cond_paramName=""))
     assert r.status_code == 303
     assert r"^app\.example\.com$" in policy.read_text() and "(?i)" not in policy.read_text()
+
+
+# --- the agent reads only two fields and two values of a field, except for skip ----------------
+WIDE = ("  - name: wide\n    action: accept\n    hostName: ['^app\\.example\\.com$']\n    url: ['^/x$']\n"
+        "    sourceIp: [192.0.2.7]\n")
+MANY = "  - name: many\n    action: drop\n    url: ['^/a$', '^/b$', '^/c$']\n"
+
+
+def test_short_form_with_site_path_and_source_skips_the_inspection(client, policy):
+    eid = add_event(client, matched_parameter="", matched_sample="")
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url", "sourceIp"], "action": "auto",
+                                          "sha256": sha(policy)})
+    assert r.status_code == 303 and "    action: skip\n" in policy.read_text()
+
+
+def test_an_allow_with_three_fields_is_not_saved(client, policy):
+    eid = add_event(client)
+    before = policy.read_text()
+    data = {"event": eid, "fields": ["hostName", "url", "sourceIp"], "action": "accept", "sha256": sha(policy)}
+    r = csrf_post(client, "/exceptions", data)
+    assert r.status_code == 400 and "would ignore URL" in r.text and "Skip inspection" in r.text
+    assert "would ignore URL" in csrf_post(client, "/exceptions/preview", data).text
+    assert policy.read_text() == before
+
+
+def test_the_list_marks_exceptions_the_agent_reads_differently(client, policy):
+    _with_exceptions(policy, {"app.example.com": ["wide", "many"]}, WIDE, MANY)
+    html = client.get("/exceptions").text
+    assert "One exception applies to more requests than it says" in html
+    assert html.count("ignores URL") == 1 and html.count("ignores the rest") == 1
+    assert "applies to more requests than it says" in client.get("/exceptions/edit?name=wide").text
+    assert "ignores the rest" in client.get("/exceptions/edit?name=many").text
+    assert "One exception applies to more requests than it says" in client.get("/dashboard").text
+    r = csrf_post(client, "/exceptions/edit", {"name": "wide", "action": "skip", "comment": "", "sha256": sha(policy),
+                                               "cond_hostName": r"^app\.example\.com$", "cond_url": "^/x$",
+                                               "cond_sourceIp": "192.0.2.7"})
+    assert r.status_code == 303
+    assert "more requests than it says" not in client.get("/exceptions").text
+    assert "more requests than it says" not in client.get("/dashboard").text
+
+
+def test_an_exception_that_is_too_wide_cannot_be_saved_again_as_it_is(client, policy):
+    _with_exceptions(policy, {"app.example.com": ["wide"]}, WIDE)
+    data = {"name": "wide", "action": "accept", "comment": "new", "sha256": sha(policy),
+            "cond_hostName": r"^app\.example\.com$", "cond_url": "^/x$", "cond_sourceIp": "192.0.2.7"}
+    assert csrf_post(client, "/exceptions/edit", data).status_code == 400
+    data["cond_hostName"] = ""
+    assert csrf_post(client, "/exceptions/edit", data).status_code == 303
+
+
+def test_the_pane_names_the_exception_that_lets_more_through(client, policy):
+    _with_exceptions(policy, {"app.example.com": ["wide"]}, WIDE)
+    pane = client.get(f"/events/{add_event(client)}/pane").text
+    assert "also applies to this request" in pane and "/exceptions/edit?name=wide" in pane and "Covered by" not in pane
+    assert "also applies" not in client.get(f"/events/{add_event(client, path='/x')}/pane").text
+
+
+def test_an_exception_without_a_rule_is_not_reported_as_too_wide(client, policy):
+    _with_exceptions(policy, {}, WIDE)
+    assert "more requests than it says" not in client.get("/dashboard").text

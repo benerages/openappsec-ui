@@ -21,7 +21,7 @@
 ## What it does
 
 - **Overview:** what waits for your decision, what was blocked, detected or let through by an exception, requests per hour (from the nginx access logs), the addresses with the most flagged requests and a table per site, for the last 24 hours, 7 days or 30 days.
-- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet. The list starts with the last 7 days; one click adds the older ones.
+- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet. The list starts with the last 7 days; one click adds the older ones. Requests that an exception matched although nothing was found in them are left out; a link shows them.
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Events an exception already matches are marked.
 - **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones.
@@ -67,6 +67,8 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
 | Allow (`accept`) | lets the whole request through. With a parameter condition this also lets an attack in another parameter through, so the UI suggests Skip when you keep the event's parameter, and marks such Allow exceptions in the list. |
 | Stop logging only (`suppressLog`) | no longer logs it; whether it is blocked does not change. |
 | Drop (`drop`) | always blocks it, harmless requests too. |
+
+With Allow, Stop logging only and Drop the agent checks only two fields of an exception, and two values of a field, and ignores the rest: an Allow for a host, an address and a path lets every path through. The UI refuses such exceptions and marks the ones already in the policy; Skip inspection checks everything. Details are in [docs/agent-behavior.md](docs/agent-behavior.md#only-two-fields-and-two-values).
 
 A Host condition is compared with the `Host` header, which the client writes. For a Drop exception the UI covers every spelling of the name. To be sure that the header names the site NGINX serves, your server blocks should refuse requests with two different names. New sites from the form do; a site written by an earlier version does after you save it again. For sites you moved to the form, your own `PROXY_TEMPLATE` and hand-written files, add the lines in [docs/agent-behavior.md](docs/agent-behavior.md#the-host-name-as-the-client-writes-it).
 

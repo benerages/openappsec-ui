@@ -30,6 +30,14 @@ class Event:
     raw: str
     override: str = ""  # waapOverride: Accept or Ignore when an exception changed the verdict
 
+    @property
+    def harmless(self) -> bool:
+        """The agent found nothing in this request. It logs such requests when an exception matches
+        them. With Ignore it had found something, and an exception made it skip that. See
+        harmless_sql in db.py for the same in SQL."""
+        return (not (self.incident_type or self.matched_parameter or self.matched_sample)
+                and self.action == "Detect" and self.severity in ("", "Info") and self.override != "Ignore")
+
 
 @dataclass
 class PolicyLoaded:

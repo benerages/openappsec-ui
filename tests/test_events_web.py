@@ -364,3 +364,47 @@ def test_pane_cannot_be_used_while_another_group_loads(client):
     """Otherwise the form of the group before could be sent for the one just chosen."""
     js = client.get("/static/app.js").text
     assert "pane.inert = true" in js and "pane.inert = false" in js
+
+
+HARMLESS = dict(incident_type="", matched_parameter="", matched_sample="", matched_location="", severity="Info",
+                action="Detect", override="Accept")
+
+
+def test_requests_without_a_finding_are_not_listed(client, policy):
+    add(client, ev(path="/attack"), ev(path="/fine", **HARMLESS), ev(path="/fine2", **HARMLESS))
+    for address in ("/events", "/events?open=1", "/events?view=list"):
+        html = client.get(address).text
+        assert "/attack" in html and "/fine" not in html, address
+        assert "2 more requests" in html
+        link = html_unescape(re.search(r'<a href="([^"]+)">Show them too</a>', html)[1])
+        html = client.get(link).text
+        assert "/attack" in html and "/fine" in html and "Show them too" not in html
+        assert "harmless=1" in older_kept(html)
+        back = html_unescape(re.search(r'<a href="([^"]+)">Leave them out</a>', html)[1])
+        assert "/fine" not in client.get(back).text
+    assert "more request" not in client.get("/events?ip=203.0.113.200").text
+
+
+def older_kept(html):
+    """The address of the other view, which keeps the filters."""
+    return html_unescape(re.search(r'<a href="([^"]+)">(?:Single events|Grouped)</a>', html)[1])
+
+
+def test_requests_without_a_finding_do_not_count_as_open(client, policy):
+    add(client, ev(path="/attack"), *(ev(path=f"/fine{i}", **HARMLESS) for i in range(3)))
+    assert 'Open <span class="n">1</span>' in client.get("/events?open=1").text
+    overview = client.get("/dashboard?range=24h").text
+    assert "1 flagged request needs" in overview and "/fine" not in overview
+
+
+def test_the_pane_says_when_nothing_was_found(client, policy):
+    ids = add(client, ev(path="/fine", **HARMLESS), ev(path="/attack"))
+    by_path = {client.app.state.store.get_event(i).path: i for i in ids}
+    for address in (f"/events/{by_path['/fine']}/pane", f"/events/{by_path['/fine']}"):
+        html = client.get(address).text
+        assert "needs no exception" in html and "Attack type unknown" not in html
+        assert re.search(r"<details class=\"quick\"><summary>Create an exception anyway</summary>\s*<form", html)
+    html = client.get(f"/events/{by_path['/attack']}/pane").text
+    assert "needs no exception" not in html and "Create an exception anyway" not in html
+    assert "needs no exception" in client.get(f"/exceptions/new?event={by_path['/fine']}").text
+    assert "needs no exception" not in client.get(f"/exceptions/new?event={by_path['/attack']}").text

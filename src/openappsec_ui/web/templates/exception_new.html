@@ -2,11 +2,12 @@
 {% block title %}New exception{% endblock %}
 {% block content %}
 <a class="back" href="/events/{{ event.id }}?{% if n %}n={{ n }}&amp;{% endif %}back={{ back_q }}">{{ icon('back') }}Event</a>
-<h1>Exception for {{ event.incident_type or 'an event' }}</h1>
+<h1>Exception for {{ event.incident_type or ('a request without a finding' if event.harmless else 'an event') }}</h1>
 <p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}. Attached to
 {{ 'the default rule, so it applies to every host, also to hosts with their own rule; keep a single-host Host condition to limit it' if target == 'Any' else 'the rule for ' ~ target }}.</p>
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
+{% if event.harmless %}<div class="note warn" role="status">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well.</div>{% endif %}
 {% if existing %}<div class="note warn" role="status">This event already matches an exception in the saved policy:
 <ul>
 {% for x in existing %}<li><a href="/exceptions/edit?name={{ x.name|urlencode }}"><code>{{ x.name }}</code></a>: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.</li>{% endfor %}
@@ -45,6 +46,7 @@ Edit that exception instead of adding another, unless you need a different one. 
 
   <fieldset>
     <legend>All checked fields must match</legend>
+    <p class="muted">Two fields at most, with at most two values each, unless the effect is Skip inspection: the agent ignores the rest.</p>
     <p class="muted">Host, URL, parameter and value are regular expressions matched against the whole value;
     the UI fills them in escaped and anchored, for example <code>^/search\.php$</code>. Edit a field directly
     to match a pattern (for example <code>^/org/repo/_edit/.*$</code>). Source IP takes an address or a network.
