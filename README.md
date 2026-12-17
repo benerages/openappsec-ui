@@ -524,8 +524,8 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | Variable | Default | Meaning |
 |---|---|---|
 | `BASE_URL` | (required) | Public URL of the UI, e.g. `https://appsec.example.com`. Forms are only accepted from this origin. |
-| `ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Seeded into the settings on first start, then managed on the settings page. |
-| `ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list. Use it to regain access. |
+| `ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Seeded into the settings on first start, then managed on the settings page. An entry that is not an address or network stops the start, as in `ADMIN_ALLOW_OVERRIDE` and `TRUSTED_PROXIES`. |
+| `ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list for the UI. Use it to regain access. nginx access lists that follow the admin list keep following the stored list. |
 | `TRUSTED_PROXIES` | empty | Addresses or networks of reverse proxies whose `X-Real-IP` header is trusted. |
 | `POLICY_PATH` | `/ext/appsec/local_policy.yaml` | Policy file. |
 | `AGENT_CONTAINER` | `openappsec-agent` | Name of the agent container whose logs are read. |
