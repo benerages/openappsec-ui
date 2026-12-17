@@ -274,12 +274,21 @@ def certificates(settings: Settings) -> list[Certificate]:
         if not CERT_RE.fullmatch(name) or not os.path.isfile(chain):
             continue
         try:
-            decoded = ssl._ssl._test_decode_cert(chain)  # noqa: SLF001 - stdlib, no extra dependency
-            names = [value for kind, value in decoded.get("subjectAltName", ()) if kind == "DNS"]
+            names = _certificate_names(chain)
         except (OSError, ssl.SSLError, ValueError):
             names = []
         result.append(Certificate(name, names))
     return result
+
+
+def _certificate_names(path: str) -> list[str]:
+    """The DNS names a PEM certificate is for. Python has no public function for this; it decodes the
+    file with the one its own tests use (tests/test_proxy_hosts.py fails if a Python drops it).
+    Without it, certificates show no names and nothing is suggested, but the pages still work."""
+    decode = getattr(getattr(ssl, "_ssl", None), "_test_decode_cert", None)
+    if decode is None:
+        return []
+    return [value for kind, value in decode(path).get("subjectAltName", ()) if kind == "DNS"]
 
 
 def covers(names: list[str], host: str) -> bool:

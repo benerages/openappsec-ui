@@ -1448,3 +1448,17 @@ def test_x_forwarded_for_holds_only_the_address_nginx_sees(settings):
     text = render(host(), settings)
     assert "proxy_set_header X-Forwarded-For   $remote_addr;" in text
     assert "$proxy_add_x_forwarded_for" not in text
+
+
+def test_python_still_has_the_function_that_reads_certificate_names():
+    """certificates() uses a private function of Python's ssl module. If a new Python drops it, the
+    pages keep working without names; this test makes CI say so before a release."""
+    import ssl
+    assert callable(getattr(ssl._ssl, "_test_decode_cert", None)), \
+        "ssl._ssl._test_decode_cert is gone: certificates() no longer finds the names of certificates"
+
+
+def test_without_that_function_certificates_have_no_names(settings, monkeypatch):
+    import ssl
+    monkeypatch.delattr(ssl._ssl, "_test_decode_cert")
+    assert {c.name: c.names for c in certificates(settings)} == {"other": [], "wild": []}
