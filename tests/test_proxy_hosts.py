@@ -1221,11 +1221,12 @@ def test_manual_symlink_listed_as_read_only_and_write_refused(settings, tmp_path
     assert len(entries) == 1 and entries[0].is_symlink and not entries[0].writable
     assert files.manual_entry("link.example.com.conf") is None
     with pytest.raises(OSError, match="symlink"):
-        files._write(str(link), "server {}\n")
+        files.write(str(link), "server {}\n")
 
 
 def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
-    from openappsec_ui.proxy_hosts import MAX_CUSTOM_LEN, normalize_custom_config, template_custom_support
+    from openappsec_ui.proxy_hosts import MAX_CUSTOM_LEN, template_custom_support
+    from openappsec_ui.site_text import normalize_custom_config
 
     assert (
         normalize_custom_config("\r\n  \r\nproxy_buffering off;\r\n    # note\r\n\r\n")
@@ -1672,8 +1673,7 @@ def test_an_access_choice_that_is_gone_is_never_rendered_as_public(settings, tmp
 def test_a_server_name_python_cannot_check_counts_as_serving_the_ui(settings, tmp_path, monkeypatch):
     """nginx reads regular expressions with PCRE. One that Python cannot compile, or that takes too
     long, must not let a change through that could lock the UI out."""
-    from openappsec_ui import proxy_hosts
-    from openappsec_ui.proxy_hosts import apply_manual_change, covers_host_config
+    from openappsec_ui.proxy_hosts import apply_manual_change, covers_host_config, text
 
     bad = "server {\n    server_name ~^(?<x>ui\\.example\\.com$;\n}\n"  # does not compile
     assert covers_host_config(bad, "ui.example.com")
@@ -1682,7 +1682,7 @@ def test_a_server_name_python_cannot_check_counts_as_serving_the_ui(settings, tm
     def too_long(*_args, **_kwargs):
         raise TimeoutError("regex timed out")
 
-    monkeypatch.setattr(proxy_hosts.regex, "search", too_long)
+    monkeypatch.setattr(text.regex, "search", too_long)
     assert covers_host_config(slow, "ui.example.com")
     monkeypatch.undo()
 

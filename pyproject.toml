@@ -58,9 +58,3 @@ ignorelist = ["id"]  # route and path parameter names
 [tool.ruff.lint.per-file-ignores]
 # Tests look at internals on purpose.
 "tests/**" = ["SLF001"]
-# These modules still reach into ProxyHostFiles internals (_read_regular, _is_writable, ...). Making those
-# public is a refactor of its own; until then the access is allowed here and nowhere else.
-"src/openappsec_ui/proxy_hosts.py" = ["SLF001"]
-"src/openappsec_ui/adopt.py" = ["SLF001"]
-"src/openappsec_ui/access_changes.py" = ["SLF001"]
-"src/openappsec_ui/web/routes_sites.py" = ["SLF001"]

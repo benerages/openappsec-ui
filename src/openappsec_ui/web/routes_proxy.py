@@ -1,4 +1,4 @@
-"""Sites in nginx: server blocks written by the UI and existing files (see proxy_hosts.py)."""
+"""Sites in nginx: server blocks written by the UI and existing files (see the proxy_hosts package)."""
 
 from __future__ import annotations
 

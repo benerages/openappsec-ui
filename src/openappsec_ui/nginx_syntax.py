@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from .errors import ChangeRefused
 
 # nginx configuration as nginx splits it: comments, quoted words, the marks ; { } and other words
-_TOKEN = re.compile(
+TOKEN = re.compile(
     r"""#[^\n]*|"(?P<dq>(?:\\.|[^"\\])*)"|'(?P<sq>(?:\\.|[^'\\])*)'|(?P<mark>[;{}])"""
     r"""|(?P<word>(?:\\.|\$\{[^}]*\}|[^\s;{\\])+)""",
     re.DOTALL,
@@ -34,7 +34,7 @@ def parse(text: str) -> list[Statement]:
     top: list[Statement] = []
     stack: list[Statement] = []
     current: Statement | None = None
-    for m in _TOKEN.finditer(text):
+    for m in TOKEN.finditer(text):
         if m["mark"] is None:
             if m.lastgroup:
                 if current is None:

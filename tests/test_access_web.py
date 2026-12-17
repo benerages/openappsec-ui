@@ -289,7 +289,7 @@ def test_a_directory_that_cannot_be_listed_may_hold_a_lost_record(c, monkeypatch
     def refused(_path):
         raise PermissionError
 
-    monkeypatch.setattr("openappsec_ui.proxy_hosts.os.listdir", refused)
+    monkeypatch.setattr("openappsec_ui.proxy_hosts.files.os.listdir", refused)
     assert c.app.state.proxy_files.has_invalid_pending()
 
 

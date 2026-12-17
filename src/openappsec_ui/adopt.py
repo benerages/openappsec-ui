@@ -26,12 +26,11 @@ from .proxy_hosts import (
     ProxyHost,
     ProxyHostChanged,
     ProxyHostFiles,
-    _directives,
-    _in_thread,
     access_choices,
     apply_changes,
     blocked,
     certificates,
+    directives,
     file_version,
     lifted,
     parse_host_file,
@@ -39,6 +38,7 @@ from .proxy_hosts import (
     validate,
 )
 from .site_text import normalize_custom_config, without
+from .threads import in_thread
 
 
 class NotAdoptable(ChangeRefused):
@@ -121,7 +121,7 @@ def _restricting(settings: Settings) -> set[str]:
     that they include."""
     files = ProxyHostFiles(settings)
     texts = (
-        {f"{settings.proxy_access_path}/{name}": _directives(text) for name, text in snippet_files(files)}
+        {f"{settings.proxy_access_path}/{name}": directives(text) for name, text in snippet_files(files)}
         if files.access_dir
         else {}
     )
@@ -253,25 +253,25 @@ async def apply_adoption(
         if reason := await blocked(files, reloader, test_only):
             return False, reason
         path = files.manual_path(filename)
-        old = await _in_thread(files._read_regular, path)
-        if old is None or files._is_managed_in_extra(filename, old) or file_version(old) != expected:
+        old = await in_thread(files.read_regular, path)
+        if old is None or files.is_managed_in_extra(filename, old) or file_version(old) != expected:
             raise ProxyHostChanged(f"{filename} was changed since this page was opened")
-        if not await _in_thread(files._is_writable, files.extra_dir, path):
+        if not await in_thread(files.is_writable, files.extra_dir, path):
             raise PermissionError(f"{filename} is read-only")
-        mode = await _in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode))
+        mode = await in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode))
         if not mode & stat.S_IROTH:
             raise ChangeRefused(
                 f"not everyone may read {filename}, so it may hold secrets; the files of the form are "
                 "readable for everyone"
             )
-        h = await _in_thread(adopt, old, files.settings)
+        h = await in_thread(adopt, old, files.settings)
         h.rev = secrets.token_hex(8)
-        text = await _in_thread(render, h, files.settings)
+        text = await in_thread(render, h, files.settings)
         target = f"{h.host}.conf"
         if os.path.realpath(files.extra_dir) == os.path.realpath(files.dir) and target == filename:
             changes = [FileChange(files.dir, target, old, text)]
         else:
-            taken = await _in_thread(files.read_raw, h.host)
+            taken = await in_thread(files.read_raw, h.host)
             if taken is not None:
                 raise ChangeRefused(
                     f"{h.host} already exists"

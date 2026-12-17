@@ -50,7 +50,7 @@ def without(text: str, start: int, end: int, removed: Sequence[Statement]) -> st
     return normalize_custom_config(textwrap.dedent("\n".join(tidy)))
 
 
-def _included(argument: str, settings: Settings) -> str | None:
+def included_text(argument: str, settings: Settings) -> str | None:
     """The text of an included file, if it is a file in PROXY_ACCESS_DIR. None for any other, for a
     link and for a pattern: the UI does not know what nginx reads there."""
     directory, name = posixpath.split(posixpath.normpath(argument))
@@ -80,7 +80,7 @@ def expanded(statements: Sequence[Statement], settings: Settings, seen: tuple[st
             result.append(replace(s, children=expanded(s.children, settings, seen)))
             continue
         if s.values[0] == "include" and len(s.values) == 2 and s.values[1] not in seen:
-            inner = _included(s.values[1], settings)
+            inner = included_text(s.values[1], settings)
             try:
                 if inner is not None:
                     result += expanded(parse(inner), settings, (*seen, s.values[1]))
@@ -117,7 +117,7 @@ class SiteText:
             if s.values[0] != "include" or len(s.values) != 2:
                 yield Found(s, file)
                 continue
-            inner = None if s.values[1] in seen else _included(s.values[1], self.settings)
+            inner = None if s.values[1] in seen else included_text(s.values[1], self.settings)
             try:
                 found = None if inner is None else list(self._collect(inner, s.values[1], (*seen, s.values[1])))
             except ParseError:
@@ -138,7 +138,7 @@ class SiteText:
             for s in reversed(parse(text)):  # from the end, so that the places of the others stay right
                 if s.body is not None or s.values[0] != "include" or len(s.values) != 2:
                     continue
-                inner = _included(s.values[1], self.settings)
+                inner = included_text(s.values[1], self.settings)
                 if inner is None:
                     continue
                 found = SiteText(inner, self.settings).found

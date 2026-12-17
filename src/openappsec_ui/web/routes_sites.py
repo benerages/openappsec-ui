@@ -162,7 +162,7 @@ def _adoptable(files, settings: Settings, manual: list[ManualConfig]) -> set[str
     for item in manual:
         if not item.writable or not item.editable_encoding or item.is_default_server:
             continue
-        text = files._read_regular(os.path.join(files.extra_dir, item.filename))
+        text = files.read_regular(os.path.join(files.extra_dir, item.filename))
         try:
             if text is not None:
                 adopt(text, settings, certs, accesses)
