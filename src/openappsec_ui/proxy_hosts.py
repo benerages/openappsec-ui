@@ -34,7 +34,7 @@ from .nginx_syntax import _TOKEN, ParseError, Statement, marks_default, parse
 from .nginx_version import VERSION_FILE
 from .policy import name_matches
 from .sign_in import SERVICES, SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
-from .site_text import Found, SiteText, expanded, normalize_custom_config, without
+from .site_text import Found, SiteText, _included, expanded, normalize_custom_config, without
 
 log = logging.getLogger(__name__)
 
@@ -891,6 +891,57 @@ def covers_host_config(text: str, host: str) -> bool:
     return False
 
 
+CUSTOM_ACCESS = "Own rules"  # access rules the UI does not show as one of its choices
+_ACCESS_DIRECTIVES = ("allow", "deny", "satisfy", "auth_basic", "auth_request", "auth_jwt")
+
+
+def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str], proxies: bool) -> str:
+    """Who may reach a hand-written site, only as far as its structure says so for sure: the label of
+    one of the access choices (exactly one include of it, in location / or for the whole server block,
+    and no other access rules), "Public" (no access rules at all, and no included file the UI cannot
+    read, while it passes requests on), CUSTOM_ACCESS for anything else, "" for a file that passes
+    nothing on and has no rules."""
+    try:
+        top = parse(text)
+    except ParseError:
+        return CUSTOM_ACCESS
+    lists: list[tuple[str, bool]] = []  # (label, where it counts for all of location /)
+    other_rules = unreadable = False
+
+    def walk(statements: Sequence[Statement], for_root: bool, seen: tuple[str, ...]) -> None:
+        nonlocal other_rules, unreadable
+        for st in statements:
+            word = st.values[0]
+            if st.body is not None:
+                root = word in ("server", "http") or (word == "location" and st.values[1:] == ["/"])
+                walk(st.children, for_root and root, seen)
+            elif word == "include" and len(st.values) == 2:
+                label = snippet_labels.get(f"include {st.values[1]};")
+                if label is not None:
+                    lists.append((label, for_root))
+                    continue
+                inner = None if st.values[1] in seen else _included(st.values[1], settings)
+                try:
+                    if inner is not None:
+                        walk(parse(inner), for_root, (*seen, st.values[1]))
+                        continue
+                except ParseError:
+                    pass
+                unreadable = True
+            elif word in _ACCESS_DIRECTIVES and st.values[1:] != ["off"]:
+                other_rules = True
+
+    walk(top, True, ())
+    if other_rules or len(lists) > 1:
+        return CUSTOM_ACCESS
+    if lists:
+        label, for_root = lists[0]
+        return label if for_root else CUSTOM_ACCESS
+    if not proxies:
+        return ""
+    return CUSTOM_ACCESS if unreadable else "Public"
+
+
 def parse_manual_config(text: str, filename: str, writable: bool,
                         settings: Settings, *,
                         snippet_labels: dict[str, str] | None = None) -> ManualConfig:
@@ -904,8 +955,6 @@ def parse_manual_config(text: str, filename: str, writable: bool,
     upstreams: list[str] = []
     cert = ""
     max_body = ""
-    includes: list[str] = []
-    has_deny_all = False
     is_default = False
 
     for d in directives:
@@ -916,26 +965,12 @@ def parse_manual_config(text: str, filename: str, writable: bool,
             cert = _cert_label(d[1])
         elif kw == "client_max_body_size" and len(d) >= 2 and not max_body:
             max_body = d[1]
-        elif kw == "include" and len(d) >= 2:
-            includes.append(d[1])
-        elif kw == "deny" and len(d) >= 2 and d[1] == "all":
-            has_deny_all = True
         elif kw == "listen" and marks_default(d):
             is_default = True
 
-    access = ""
     if snippet_labels is None:
         snippet_labels = {a.lines: a.label for a in access_choices(settings) if a.lines.startswith("include ")}
-    for inc in includes:
-        label = snippet_labels.get(f"include {inc};")
-        if label:
-            access = label
-            break
-    if not access:
-        if has_deny_all:
-            access = "Restricted"
-        elif upstreams:
-            access = "Public"
+    access = manual_access(text, settings, snippet_labels, bool(upstreams))
 
     return ManualConfig(
         filename=filename,

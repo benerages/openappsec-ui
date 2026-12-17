@@ -1462,3 +1462,39 @@ def test_without_that_function_certificates_have_no_names(settings, monkeypatch)
     import ssl
     monkeypatch.delattr(ssl._ssl, "_test_decode_cert")
     assert {c.name: c.names for c in certificates(settings)} == {"other": [], "wild": []}
+
+
+@pytest.mark.parametrize("location, server, expected", [
+    ("include /etc/nginx/snippets/lan-only.conf;", "", "LAN only"),
+    ("", "include /etc/nginx/snippets/lan-only.conf;", "LAN only"),  # for the whole server block
+    ("", "", "Public"),
+    ("deny all;", "", "Own rules"),
+    ("", "location /admin { deny all; }", "Own rules"),  # / stays public: not "Restricted"
+    ("", "location /admin { include /etc/nginx/snippets/lan-only.conf; }", "Own rules"),
+    ("auth_basic \"x\";", "", "Own rules"),
+    ("auth_basic off;", "", "Public"),
+    ("allow 192.0.2.1;", "", "Own rules"),  # without deny all
+    ("include /etc/nginx/snippets/lan-only.conf;\nsatisfy any;", "", "Own rules"),
+    ("include /etc/nginx/snippets/lan-only.conf;", "include /etc/nginx/snippets/admin.conf;", "Own rules"),
+    ("include /etc/nginx/other/unknown.conf;", "", "Own rules"),  # the UI cannot read it
+])
+def test_manual_access_is_only_what_the_structure_says_for_sure(settings, location, server, expected):
+    from openappsec_ui.proxy_hosts import parse_manual_config
+    s = replace(settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin.conf")
+    text = (f"server {{\n    server_name a.example.com;\n    {server}\n    location / {{\n        {location}\n"
+            "        proxy_pass http://127.0.0.1:3003;\n    }\n}\n")
+    assert parse_manual_config(text, "a.conf", True, s).access == expected
+
+
+def test_manual_access_reads_files_of_the_access_directory(settings, tmp_path):
+    from openappsec_ui.proxy_hosts import parse_manual_config
+    snippets = tmp_path / "snippets"
+    snippets.mkdir()
+    (snippets / "listen.conf").write_text("listen 443 ssl;\n")
+    (snippets / "lan.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")  # an access list
+    (snippets / "login.conf").write_text('auth_basic "Sign in";\nauth_basic_user_file /etc/nginx/htpasswd;\n')
+    s = replace(settings, proxy_access_dir=str(snippets), proxy_access_path="/etc/nginx/snippets")
+    site = "server {{\n    include /etc/nginx/snippets/{};\n    location / {{ proxy_pass http://127.0.0.1:1; }}\n}}\n"
+    assert parse_manual_config(site.format("listen.conf"), "a.conf", True, s).access == "Public"
+    assert parse_manual_config(site.format("lan.conf"), "a.conf", True, s).access == "lan"
+    assert parse_manual_config(site.format("login.conf"), "a.conf", True, s).access == "Own rules"
