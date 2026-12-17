@@ -86,3 +86,17 @@ def test_agent_page_lists_the_gaps(client):
     assert html.count("Gap in reading the agent's log") == 1
     assert "the periods the UI could not read are listed above" in html
     assert "Every line the agent writes is kept" not in html
+
+
+def test_a_page_behind_the_last_shows_the_last(client):
+    line(client, 1, 10)
+    html = client.get("/agent?page=999").text
+    assert rows(html) == 1 and "Newer" not in html
+    assert client.get(f"/agent?page={10**30}").status_code in (200, 400)
+
+
+def test_empty_filter_is_not_reported_as_a_silent_agent(client):
+    client.app.state.store.set_state("ingest_status", "connected")
+    line(client, 1, 10)
+    html = client.get("/agent?kind=security").text
+    assert "No lines of this kind" in html and "once the log stream is connected" not in html

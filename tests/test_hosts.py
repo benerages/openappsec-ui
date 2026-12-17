@@ -265,3 +265,24 @@ def test_hosts_event_count_links_single_events(client, policy):
     client.app.state.store.insert_event("1", "h1", event("app.example.com", "Prevent"))
     app_row = row(client.get("/hosts").text, "app.example.com")
     assert 'href="/events?view=list&amp;host=app.example.com"' in app_row
+
+
+def test_backups_show_the_time_in_the_ui_time_zone(client, policy, settings):
+    from pathlib import Path
+
+    backups = Path(settings.data_dir) / "policy-backups"
+    backups.mkdir(parents=True, exist_ok=True)
+    (backups / "local_policy.yaml.20260705-120000").write_text(policy.read_text())
+    page = client.get("/settings/backups").text
+    assert "05.07.2026 14:00:00" in page and "UTC" not in page  # summer time in Europe/Zurich
+    assert "The last 30 copies are kept." in page
+
+
+def test_dashboard_axis_labels_are_numeric():
+    from datetime import UTC, datetime
+
+    from openappsec_ui.web.routes_dashboard import RANGES, buckets
+
+    now = datetime(2026, 3, 5, 12, 30, tzinfo=UTC)
+    labels = [label for key in RANGES for label in buckets(now, key, "Europe/Zurich").labels]
+    assert "5.3." in labels and not any("Mar" in label for label in labels)

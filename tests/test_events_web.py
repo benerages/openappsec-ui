@@ -187,12 +187,12 @@ def test_detail_missing_fields(client):
 
 def test_detail_404(client):
     assert client.get("/events/999").status_code == 404
-    assert client.get("/events/abc").status_code in (404, 422)
+    assert client.get("/events/abc").status_code in (400, 404)
 
 
 def test_events_page_shows_saved_notice(client):
     html = client.get("/events?saved=ui-x").text
-    assert "Exception ui-x saved. The agent loads it within about a minute." in html
+    assert "Exception ui-x saved. The agent usually loads it within 30 to 90 seconds" in html
 
 
 def test_event_links_carry_back(client):
@@ -312,7 +312,7 @@ def test_grouped_view_has_host_sections_with_totals(client):
 def test_host_section_links_single_events(client):
     add(client, ev(minutes_ago=2), ev(minutes_ago=1, host="shop.example.com", http_host="shop.example.com"))
     html = client.get("/events?type=sql").text
-    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this host</a>', html)]
+    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this rule</a>', html)]
     assert len(links) == 2
     shop = next(link for link in links if "host=shop.example.com" in link)
     assert "view=list" in shop and "type=sql" in shop and "path=" not in shop
@@ -445,3 +445,9 @@ def test_event_pane_hints_at_patterns_without_working_them_out(client, policy, m
     monkeypatch.setattr(store, "similar_paths", lambda *a, **k: pytest.fail("the pane works out no patterns"))
     pane = client.get(f"/events/{ids[0]}/pane").text
     assert "A pattern may cover them together" in pane
+
+
+def test_extreme_dates_and_pages_do_not_fail(client):
+    assert client.get("/events?from=0001-01-01&to=9999-12-31").status_code == 200
+    assert client.get("/events?view=list&page=999999999999").status_code == 200
+    assert client.get("/agent?page=999999999999").status_code == 200

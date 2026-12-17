@@ -40,6 +40,8 @@ from . import (
     routes_tuning,
 )
 from .common import STATIC_DIR, make_templates
+from .errors import install_error_pages
+from .security import SecurityHeadersMiddleware
 
 log = logging.getLogger(__name__)
 
@@ -147,6 +149,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         os.makedirs(settings.data_dir, exist_ok=True)
         store = Store(os.path.join(settings.data_dir, "openappsec-ui.db"))
         app.state.store = store
+        app.state.auth.sessions.attach(store)  # sign-outs are kept there
         tasks: list[asyncio.Task] = []
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
@@ -182,6 +185,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.users = None if settings.auth_file else UserFile(path)
     app.state.templates = make_templates(settings.tz)
     app.add_middleware(AccessMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)  # added last: wraps every answer, also the 403 page
+    install_error_pages(app)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.state.tuning = TuningClient(settings)
     app.state.crowdsec = CrowdSecClient(settings)

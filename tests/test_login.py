@@ -4,9 +4,11 @@ from urllib.parse import quote
 
 import bcrypt
 import pytest
+from fastapi.testclient import TestClient
 
 from conftest import BASE_URL
-from openappsec_ui.auth import AuthError
+from openappsec_ui.auth import SESSION_COOKIE, AuthError
+from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
 
 
 def write_htpasswd(path, user="admin", password="secret-pw"):
@@ -22,7 +24,7 @@ def auth_client(make_client, tmp_path):
 
 def login(client, password="secret-pw", user="admin", next_url="/", headers=None):
     client.get("/login")
-    data = {"username": user, "password": password, "next": next_url, "csrf": client.cookies.get("csrf")}
+    data = {"username": user, "password": password, "next": next_url, "csrf": client.cookies.get(CSRF_COOKIE)}
     return client.post("/login", data=data, headers=headers or {"Origin": BASE_URL}, follow_redirects=False)
 
 
@@ -109,12 +111,39 @@ def test_login_next_rejects_foreign(auth_client, target):
 def test_logout_clears_session(auth_client):
     login(auth_client)
     auth_client.get("/hosts")
-    r = auth_client.post("/logout", data={"csrf": auth_client.cookies.get("csrf")},
+    r = auth_client.post("/logout", data={"csrf": auth_client.cookies.get(CSRF_COOKIE)},
                          headers={"Origin": BASE_URL}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
-    auth_client.cookies.delete("session")  # the client honours the expired cookie like a browser
-    assert "session=" in r.headers["set-cookie"]
+    auth_client.cookies.delete(SESSION_COOKIE)  # the client honours the expired cookie like a browser
+    assert f"{SESSION_COOKIE}=" in r.headers["set-cookie"]
     assert auth_client.get("/hosts", follow_redirects=False).status_code == 303
+
+
+def test_logout_ends_the_session_on_the_server(auth_client):
+    login(auth_client)
+    copy = auth_client.cookies.get(SESSION_COOKIE)
+    auth_client.post("/logout", data={"csrf": auth_client.cookies.get(CSRF_COOKIE)},
+                     headers={"Origin": BASE_URL}, follow_redirects=False)
+    auth_client.cookies.set(SESSION_COOKIE, copy, domain="appsec.example.com")  # a copy taken before
+    assert auth_client.get("/hosts", follow_redirects=False).status_code == 303
+    assert login(auth_client).status_code == 303  # signing in again works
+    assert auth_client.get("/settings", follow_redirects=False).status_code == 200
+
+
+def test_session_cookie_has_the_host_prefix(auth_client):
+    r = login(auth_client)
+    cookie = r.headers["set-cookie"]
+    assert cookie.startswith("__Host-session=")
+    assert "secure" in cookie.lower() and "path=/" in cookie.lower() and "domain" not in cookie.lower()
+
+
+def test_wrong_passwords_lock_the_user_name_from_other_addresses_too(make_client, tmp_path):
+    path = str(write_htpasswd(tmp_path / "htpasswd"))
+    first = make_client(auth_file=path)
+    for _ in range(5):
+        assert login(first, password="wrong").status_code == 401
+    other = TestClient(first.app, base_url=BASE_URL, client=("192.0.2.77", 50000))
+    assert login(other).status_code == 429
 
 
 def test_allowlist_checked_before_login(make_client, tmp_path):
@@ -177,3 +206,7 @@ def test_parts_of_a_page_do_not_get_the_login_page(auth_client):
     """htmx would follow the redirect and put the whole login page into the part."""
     r = auth_client.get("/events/1/pane?n=1", headers={"HX-Request": "true"}, follow_redirects=False)
     assert r.status_code == 401 and "<html" not in r.text
+
+
+def test_login_page_says_the_ui_is_unofficial(auth_client):
+    assert "Unofficial UI for open-appsec, not affiliated with Check Point." in auth_client.get("/login").text

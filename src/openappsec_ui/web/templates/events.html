@@ -22,7 +22,7 @@
   {% endif %}
 </div>
 
-{% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. The agent loads it within about a minute.</div>{% endif %}
+{% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. {{ load_hint }}</div>{% endif %}
 
 <form class="filters" method="get" action="/events">
   {% if view == 'list' %}<input type="hidden" name="view" value="list">{% endif %}
@@ -34,7 +34,7 @@
   {% if filters.open %}<input type="hidden" name="open" value="{{ filters.open }}">{% endif %}
   {% if filters.harmless %}<input type="hidden" name="harmless" value="1">{% endif %}
   <div class="row">
-  <label>Site rule
+  <label>Rule
     <select name="host">
       <option value="">All</option>
       {% for h in hosts %}<option value="{{ h }}"{% if h == filters.host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}</option>{% endfor %}
@@ -106,7 +106,7 @@
 {% for s in sections %}
 <section class="host-section">
   <h2 class="host-head">{{ s.label }} <span class="muted">{{ s.group_count }} group{{ '' if s.group_count == 1 else 's' }}, {{ s.event_count }} event{{ '' if s.event_count == 1 else 's' }}</span>
-    <a href="{{ s.events_url }}">All events of this host</a></h2>
+    <a href="{{ s.events_url }}">All events of this rule</a></h2>
   <div class="list">
   {% for g in s.groups %}
   {% set names = covered.get(g.latest_id, []) %}

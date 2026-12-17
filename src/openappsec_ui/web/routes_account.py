@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
-from functools import wraps
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import PlainTextResponse, RedirectResponse, Response
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse, Response
 
-from ..auth import SESSION_COOKIE, SESSION_SECONDS
+from ..auth import SESSION_COOKIE
 from ..csrf import verify_csrf
 from ..users import UserError, UserFile, UsersChanged
-from .common import render
+from .common import render, serialized, set_session_cookie
 from .routes_auth import LOCKED
 
 router = APIRouter()
@@ -48,14 +46,6 @@ def _page(request: Request, message: str = "", status_code: int = 200, done: str
     }, status_code=status_code)
 
 
-def _serialized(route: Callable[..., Response]) -> Callable[..., Response]:
-    @wraps(route)
-    def wrapper(*args, **kwargs):
-        with _LOCK:
-            return route(*args, **kwargs)
-    return wrapper
-
-
 def _authorize(request: Request, csrf: str | None, current: str,
                as_user: str) -> tuple[UserFile | None, Response | None]:
     """The user file if the change may go ahead, else the page to answer with."""
@@ -66,16 +56,16 @@ def _authorize(request: Request, csrf: str | None, current: str,
     auth = request.app.state.auth
     # checked again under the lock: the account may have been replaced since the sign-in check
     if auth.verify(request.cookies.get(SESSION_COOKIE, "")) != request.state.user:
-        return None, PlainTextResponse(SIGN_IN_AGAIN, status_code=401)
+        raise HTTPException(401, SIGN_IN_AGAIN)
     if as_user != request.state.user:  # a form left open from before another sign-in
         return None, _page(request, OTHER_ACCOUNT, 409)
-    ip = str(request.state.client_ip)
-    if auth.limiter.locked(ip):
+    ip, user = str(request.state.client_ip), request.state.user
+    if not auth.limiter.begin(ip, user):
         return None, _page(request, LOCKED, 429)
-    if auth.check_password(request.state.user, current) is None:
-        auth.limiter.fail(ip)
+    if auth.check_password(user, current) is None:
+        auth.limiter.fail(ip, user)
         return None, _page(request, WRONG_CURRENT, 400)
-    auth.limiter.success(ip)
+    auth.limiter.success(ip, user)
     return users, None
 
 
@@ -87,8 +77,7 @@ def _done(request: Request, what: str, durable: bool, user: str | None = None,
         auth = request.app.state.auth
         fingerprint = auth.check_password(user, password)
         if fingerprint is not None:
-            response.set_cookie(SESSION_COOKIE, auth.issue(user, fingerprint), max_age=SESSION_SECONDS,
-                                httponly=True, secure=True, samesite="strict", path="/")
+            set_session_cookie(response, auth.issue(user, fingerprint))
     return response
 
 
@@ -98,7 +87,7 @@ def account_page(request: Request, done: str = "", unsynced: str = "") -> Respon
 
 
 @router.post("/account/password")
-@_serialized
+@serialized(lambda: _LOCK)
 def change_password(request: Request, current: str = Form(""), as_user: str = Form(""), new: str = Form(""), confirm: str = Form(""),
                     csrf: str | None = Form(None)) -> Response:
     users, refused = _authorize(request, csrf, current, as_user)
@@ -115,7 +104,7 @@ def change_password(request: Request, current: str = Form(""), as_user: str = Fo
 
 
 @router.post("/account/name")
-@_serialized
+@serialized(lambda: _LOCK)
 def change_name(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""),
                 csrf: str | None = Form(None)) -> Response:
     users, refused = _authorize(request, csrf, current, as_user)
@@ -130,7 +119,7 @@ def change_name(request: Request, current: str = Form(""), as_user: str = Form("
 
 
 @router.post("/account/users/add")
-@_serialized
+@serialized(lambda: _LOCK)
 def add_user(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""), new: str = Form(""),
              confirm: str = Form(""), csrf: str | None = Form(None)) -> Response:
     users, refused = _authorize(request, csrf, current, as_user)
@@ -146,7 +135,7 @@ def add_user(request: Request, current: str = Form(""), as_user: str = Form(""),
 
 
 @router.post("/account/users/remove")
-@_serialized
+@serialized(lambda: _LOCK)
 def remove_user(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""), version: str = Form(""),
                 csrf: str | None = Form(None)) -> Response:
     users, refused = _authorize(request, csrf, current, as_user)

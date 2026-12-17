@@ -312,7 +312,7 @@ def test_edit_saves_regex(client, policy):
     assert "      - ^/api/containers/[0-9a-f]+/logs/stream$\n" in text
     assert "paramName" not in text.split(f"name: {name}")[1]
     html = client.get(r.headers["location"]).text
-    assert f"Exception {name} updated. The agent loads it within about a minute." in html
+    assert f"Exception {name} updated. The agent usually loads it within 30 to 90 seconds" in html
 
 
 def test_edit_bad_regex_400_keeps_input(client, policy):
@@ -1461,3 +1461,11 @@ def test_drop_on_a_wildcard_rule_that_covers_the_ui_is_refused(client, policy):
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "drop", "sha256": sha(policy)})
     assert r.status_code == 400 and "would also block this UI" in r.text
     assert policy.read_text() == before
+
+
+def test_a_drop_exception_is_listed_as_drop():
+    from openappsec_ui.policy import PolicyException
+    from openappsec_ui.web.routes_exceptions import sentence
+
+    exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={"sourceIp": ["192.0.2.1"]})
+    assert sentence(exc)["verb"] == "Drop"

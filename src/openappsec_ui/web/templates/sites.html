@@ -143,7 +143,7 @@
 <details class="more">
   <summary>{{ 'About this list' if enabled else 'Add and edit nginx sites here' }}</summary>
   <div class="advanced-body">
-  <p>Modes with “learn” feed the tuning service. Changes are written to the policy file and picked up by the agent within about 30 seconds.</p>
+  <p>Modes with “learn” feed the tuning service. Changes are written to the policy file. {{ load_hint }}</p>
   {% if enabled %}
   <p>New sites log to <code>&lt;host&gt;.access.log</code>, so the overview counts their requests. Requests to them are inspected by the default rule until the policy file has a rule for them.</p>
   {% if not extra_dir %}<p>To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>PROXY_EXTRA_CONF_DIR</code>.</p>{% endif %}

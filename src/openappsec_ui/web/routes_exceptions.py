@@ -38,7 +38,7 @@ from ..exception_builder import (
     validate_conditions,
 )
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
-from .common import policy_file, render
+from .common import policy_file, render, ui_host
 from .display import readable
 from .routes_hosts import CONFLICT, mark_written, write_error
 
@@ -124,7 +124,7 @@ def sentence(exc: PolicyException) -> dict:
     cond = exc.conditions
     skips_parameter = exc.action == "skip" and any(key in PARAM_KEYS for key in cond)
     verb = {"skip": "Skip" if skips_parameter else "Skip inspection", "accept": "Allow",
-            "suppressLog": "Stop logging", "drop": "Block"}.get(exc.action, exc.action)
+            "suppressLog": "Stop logging only", "drop": "Drop"}.get(exc.action, exc.action)
     known = {key for key, _label, _getter in FIELDS}
     sites = _quoted(cond.get("hostName", []))
     limited = DEFAULT_HOST not in exc.hosts and [s["text"] for s in sites] != exc.hosts
@@ -173,10 +173,6 @@ def stored_event(request: Request, event_id: int) -> Event:
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
     return event
-
-
-def ui_host(request: Request) -> str:
-    return urlsplit(request.app.state.settings.base_url).hostname or ""
 
 
 def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[str] | None = None) -> None:

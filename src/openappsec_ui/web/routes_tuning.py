@@ -21,11 +21,15 @@ OVERVIEW_PARALLEL = 4  # suggestion requests at a time, so a long host list does
 DECISION_LABELS = {"benign": "Benign", "malicious": "Malicious", "dismiss": "Dismiss", "undecided": "Undecided"}
 
 
-async def _pick_host(request: Request, host: str) -> tuple[str, list[str], str]:
+async def _rule_problem(request: Request, host: str) -> str:
+    """Why `host` cannot be used for a suggestion: no other rule stands in for one that is not
+    in the policy, or for a policy that cannot be read."""
     hosts, policy_error = await in_thread(policy_hosts, request)
+    if policy_error:
+        return policy_error
     if host not in hosts:
-        host = next((h for h in hosts if h != "Any"), hosts[0])
-    return host, hosts, policy_error
+        return f"The rule {host or '(none)'} is not in the policy."
+    return ""
 
 
 async def _open_by_host(tuning, hosts: list[str]) -> tuple[dict[str, list[dict]], str]:
@@ -133,24 +137,29 @@ async def tuning_page(request: Request, host: str = "") -> Response:
 
 @router.get("/tuning/logs")
 async def tuning_logs(request: Request, host: str = "", id: str = "") -> Response:
-    host, _hosts, _err = await _pick_host(request, host)
-    rows, cut, error = [], False, ""
-    try:
-        logs = await request.app.state.tuning.logs(host, id)
-        rows, cut = logs.rows, logs.cut
-    except TuningUnavailable as exc:
-        error = f"Tuning service unreachable: {exc}"
+    rows, cut, status = [], False, 200
+    error = await _rule_problem(request, host)
+    if error:
+        status = 404
+    else:
+        try:
+            logs = await request.app.state.tuning.logs(host, id)
+            rows, cut = logs.rows, logs.cut
+        except TuningUnavailable as exc:
+            error, status = f"Tuning service unreachable: {exc}", 502
     columns = list(rows[0].keys()) if rows else []
     return await render_async(request, "tuning_logs.html", {
         "host": host, "id": id, "rows": rows, "columns": columns, "error": error, "cut": cut,
-    })
+    }, status_code=status)
 
 
 @router.post("/tuning/decide")
 async def decide(request: Request, host: str = Form(""), id: str = Form(""),
                  decision: str = Form(""), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    host, _hosts, _err = await _pick_host(request, host)
+    problem = await _rule_problem(request, host)
+    if problem:
+        return await _page(request, host, f"Not decided: {problem}", 404)
     tuning = request.app.state.tuning
 
     if decision not in DECISIONS:

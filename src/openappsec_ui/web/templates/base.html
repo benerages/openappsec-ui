@@ -4,6 +4,7 @@
 <head>
 {% include "_head.html" %}
 <meta name="csrf" content="{{ csrf }}">
+<meta name="htmx-config" content='{"allowEval": false, "allowScriptTags": false, "includeIndicatorStyles": false}'>
 <title>{% block title %}openappsec-ui{% endblock %} · openappsec-ui</title>
 <script src="{{ asset('htmx.min.js') }}" defer></script>
 <script src="{{ asset('app.js') }}" defer></script>

@@ -21,7 +21,7 @@
 {% endfor %}
 
 <div class="head">
-  <h2 id="log" style="margin: 0">Log</h2>
+  <h2 id="log" class="flush">Log</h2>
   <nav class="seg push" aria-label="Kind of line">
     <a href="/agent"{% if not kind %} aria-current="page"{% endif %}>All</a>
     {% for key, label in short_kinds.items() %}<a href="/agent?kind={{ key }}"{% if key == kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
@@ -52,6 +52,10 @@ Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} day
   </tbody>
 </table>
 </div>
+{% elif kind %}
+<p class="panel">No lines of this kind in the last {{ request.app.state.settings.agent_log_retention_days }} days. <a href="/agent">Show all lines</a></p>
+{% elif status.ingest == 'connected' %}
+<p class="panel">The log stream is connected; the agent has not written a line in the last {{ request.app.state.settings.agent_log_retention_days }} days.</p>
 {% else %}
 <p class="panel">No lines from the agent yet. They appear here once the log stream is connected.</p>
 {% endif %}

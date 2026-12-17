@@ -79,9 +79,9 @@ def buckets(now: datetime, range_key: str, tz: str) -> Buckets:
     if unit == "hour":
         labels = [s.strftime("%H:%M") for s in starts]
     elif unit == "6h":
-        labels = [s.strftime("%-d %b %H:00") for s in starts]
+        labels = [s.strftime("%-d.%-m. %H:00") for s in starts]  # numeric like the other dates
     else:
-        labels = [s.strftime("%-d %b") for s in starts]
+        labels = [s.strftime("%-d.%-m.") for s in starts]
     return Buckets(starts, labels, of_hour, first)
 
 

@@ -1,3 +1,4 @@
+from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
 import os
 import json
 import shutil
@@ -80,7 +81,7 @@ def csrf_post(client, url, data=None, **kwargs):
     """POST like a browser on BASE_URL: fetch a CSRF token first, send Origin."""
     client.get("/settings")
     data = dict(data or {})
-    data["csrf"] = client.cookies.get("csrf")
+    data["csrf"] = client.cookies.get(CSRF_COOKIE)
     headers = {"Origin": BASE_URL, **kwargs.pop("headers", {})}
     return client.post(url, data=data, headers=headers, follow_redirects=False, **kwargs)
 
