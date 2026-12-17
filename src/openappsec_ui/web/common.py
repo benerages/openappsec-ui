@@ -10,7 +10,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -23,8 +23,6 @@ from ..csrf import csrf_token, set_csrf_cookie
 from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
 from ..timefmt import fmt_agent_time, parse_agent_time
 from .display import attack_types, short_path
-
-T = TypeVar("T")
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
@@ -121,7 +119,7 @@ def render(request: Request, name: str, context: dict[str, Any] | None = None,
     return response
 
 
-async def in_thread(func: Callable[..., T], /, *args: Any) -> T:
+async def in_thread[T](func: Callable[..., T], /, *args: Any) -> T:
     """Run blocking file or database work in a worker thread (for async routes)."""
     return await asyncio.to_thread(func, *args)
 
@@ -164,10 +162,10 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
 
 
-def serialized(lock: Callable[[], AbstractContextManager[Any]]) -> Callable[[Callable[..., T]], Callable[..., T]]:
+def serialized(lock: Callable[[], AbstractContextManager[Any]]) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Run a (sync) route under the lock that `lock()` returns: read, check and write form one step
     although the routes run in a thread pool. The lock is looked up on each call."""
-    def decorate(route: Callable[..., T]) -> Callable[..., T]:
+    def decorate[T](route: Callable[..., T]) -> Callable[..., T]:
         @functools.wraps(route)
         def wrapper(*args: Any, **kwargs: Any) -> T:
             with lock():

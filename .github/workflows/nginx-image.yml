@@ -1,9 +1,11 @@
 name: NGINX image
 
-# deploy/nginx-image is built on each server; this shows that it builds and that nginx loads the modules
+# deploy/nginx-image is built on each server; this shows that it builds, that nginx loads the modules and
+# that the watcher script works with the image's busybox shell and tools
 on:
   pull_request:
-    paths: ["deploy/nginx-image/**", "deploy/nginx/**", ".github/workflows/nginx-image.yml"]
+    paths: ["deploy/nginx-image/**", "deploy/nginx/**", ".github/workflows/nginx-image.yml", "contrib/**",
+            "tests/test_watcher_check.py", "tests/test_proxy_hosts.py", "requirements-dev.txt"]
   workflow_dispatch:
     inputs:
       nginx_branch:
@@ -17,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         env:
           BRANCH: ${{ inputs.nginx_branch }}
@@ -30,3 +32,16 @@ jobs:
           docker run --rm -v "$PWD/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/deploy/nginx/conf.d:/etc/nginx/conf.d:ro" -v "$PWD/certs:/etc/nginx/certs:ro" \
             openappsec-nginx:test nginx -t
+      # The CI runner has dash and GNU tools; in nginx the watcher runs with busybox. Python comes from
+      # Alpine for the test only, the tests run as a user without root rights.
+      - name: Watcher tests in the image
+        run: |
+          docker run --rm -v "$PWD:/src:ro" openappsec-nginx:test sh -euc '
+            apk add -q python3
+            cp -r /src /w && cd /w
+            python3 -m venv /v
+            /v/bin/pip install -q --disable-pip-version-check --require-hashes -r requirements-dev.txt
+            /v/bin/pip install -q --disable-pip-version-check --no-deps -e .
+            adduser -D tester && chown -R tester /w
+            su tester -s /bin/sh -c "/v/bin/pytest -p no:cacheprovider tests/test_watcher_check.py tests/test_proxy_hosts.py"
+          '

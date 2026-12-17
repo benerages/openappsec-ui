@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADMIN_IP, BASE_URL, csrf_post
+from conftest import ADMIN_IP, BASE_URL
 from openappsec_ui.web.security import CONTENT_SECURITY_POLICY
 
 WEB = Path(__file__).parent.parent / "src" / "openappsec_ui" / "web"

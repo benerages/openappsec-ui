@@ -49,7 +49,7 @@ async def sync_followers(app: FastAPI) -> None:
     async with app.state.follow_lock:  # one after the other, so the last one sees the newest admin list
         try:
             failed = await follow_admins(files, app.state.reloader, lambda: admin_entries(app))
-        except Exception:  # noqa: BLE001 - a background job; it is tried again
+        except Exception:  # a background job; it is tried again
             log.exception("updating the access lists that follow the admin list failed")
             return
         if failed != app.state.follow_failed:

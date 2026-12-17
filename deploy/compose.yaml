@@ -143,7 +143,8 @@ services:
 
   # Read-only access to container logs; the UI never gets the Docker socket.
   socket-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    # it guards the Docker API, so it is pinned; Dependabot proposes updates
+    image: lscr.io/linuxserver/socket-proxy:3.4.9-r0-ls109
     restart: unless-stopped
     read_only: true
     tmpfs: [/run]
@@ -156,6 +157,8 @@ services:
   openappsec-ui:
     image: ghcr.io/benerages/openappsec-ui:${OPENAPPSEC_UI_VERSION:-latest}
     restart: unless-stopped
+    # a running nginx change may wait on the watcher; uvicorn stops waiting for requests after 20 s
+    stop_grace_period: 30s
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

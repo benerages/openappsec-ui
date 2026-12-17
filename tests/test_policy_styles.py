@@ -14,8 +14,8 @@ from openappsec_ui.policy import PolicyException, PolicyFile, PolicyWriteError
 
 
 def changed(old: str, new: str) -> list[str]:
-    return [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
-            if l[:1] in "+-" and l[:3] not in ("+++", "---")]
+    return [line for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+            if line[:1] in "+-" and line[:3] not in ("+++", "---")]
 
 
 def make(tmp_path, text: str, newline: str = "\n") -> PolicyFile:
@@ -76,7 +76,7 @@ def test_other_indent_styles_change_one_line(tmp_path, text):
     pf = make(tmp_path, text)
     pf.set_mode("shop.example.com", "prevent", pf.read().sha256)
     lines = text.splitlines()
-    mode_line = lines[next(i for i, l in enumerate(lines) if "shop.example.com" in l) + 1]
+    mode_line = lines[next(i for i, line in enumerate(lines) if "shop.example.com" in line) + 1]
     assert changed(text, Path(pf.path).read_text()) == ["-" + mode_line,
                                                         "+" + mode_line.replace("detect-learn", "prevent")]
 

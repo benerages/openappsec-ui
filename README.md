@@ -630,15 +630,26 @@ Then sign in and check the events, the admin list on the Settings page and the u
 - The UI asks for a user name and password on its own login page, which password managers can fill. Passwords are stored as bcrypt hashes; the first password is random and appears only in the container log. Sessions last 12 hours; changing a password ends that user's other sessions. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes. If the user file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
 - Every form uses a CSRF token and is accepted only from `BASE_URL`.
 - The UI only reads from Docker, through the socket proxy. It never gets the Docker socket itself.
+- Run the UI as exactly one process (one container, one uvicorn worker, as the image does). Nginx changes, the login limit and the background jobs live in that process; a second one would run them twice.
+- The image installs only the dependency versions and hashes in `requirements.txt`, on a base image pinned by digest.
 - The tuning service has no authentication of its own. Keep it on an internal network.
 - Event data is escaped everywhere it is shown.
 
 ## Development
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
+python3.13 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements-dev.txt
+.venv/bin/pip install --no-deps -e .
+.venv/bin/ruff check src tests
 .venv/bin/pytest
+```
+
+`requirements.txt` (image) and `requirements-dev.txt` (tests) pin every dependency with its hashes. After a change to the dependencies in `pyproject.toml`, compile both again with Python 3.13 and pip-tools:
+
+```sh
+pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url -o requirements.txt pyproject.toml
+pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url --extra dev -o requirements-dev.txt pyproject.toml
 ```
 
 [dev/README.md](dev/README.md) describes a local stack with an agent, NGINX and a test backend to run the UI against.

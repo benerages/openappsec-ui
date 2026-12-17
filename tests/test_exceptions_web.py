@@ -1,7 +1,7 @@
 import hashlib
+import re
 from datetime import UTC, datetime, timedelta
 from html import unescape as html_unescape
-import re
 
 import pytest
 
@@ -85,7 +85,7 @@ def test_create_writes_policy_and_attaches_to_host(client, policy):
     assert r.status_code == 303 and r.headers["location"].startswith("/events?saved=ui-")
     text = policy.read_text()
     name = re.search(r"- name: (ui-\d{8}-\d{6}-sql-injection)", text).group(1)
-    assert f'- host: "app.example.com"\n      mode: detect-learn' in text
+    assert '- host: "app.example.com"\n      mode: detect-learn' in text
     assert f"exceptions: [{name}]" in text
     assert "      - ^app\\.example\\.com$" in text
     assert "      - ^/search\\.php$" in text
@@ -481,8 +481,8 @@ def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch)
 
 def test_marker_and_warning_name_action_and_scope(client, policy):
     eid = add_event(client)
-    name = _save(client, eid)
-    text = policy.read_text().replace(f"    action: accept\n", "    action: suppressLog\n", 1)
+    _save(client, eid)
+    text = policy.read_text().replace("    action: accept\n", "    action: suppressLog\n", 1)
     policy.write_text(text)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "✓ Stop logging only" in html

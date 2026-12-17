@@ -1,5 +1,5 @@
-from datetime import UTC, datetime, timedelta
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -357,8 +357,8 @@ def test_purge_traffic(store):
 
 # --- dashboard aggregates ------------------------------------------------------------------------
 def dev(t, site="a.example.com", ip="192.0.2.7", sev="Critical", action="Detect", override="None", rule=None):
-    from dataclasses import replace
     import json
+    from dataclasses import replace
 
     raw = json.dumps({"eventData": {"waapOverride": override}})
     return replace(ev(host=rule or site, t=t, ip=ip, action=action, sev=sev), http_host=site, raw=raw,

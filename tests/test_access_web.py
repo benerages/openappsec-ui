@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from conftest import ChecksPass, csrf_post
-from openappsec_ui.access_lists import parse
 from openappsec_ui.access_changes import follow_admins
+from openappsec_ui.access_lists import parse
 from openappsec_ui.proxy_hosts import FileChange, file_version, parse_host_file
 from openappsec_ui.web.routes_access import sync_followers
 

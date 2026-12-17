@@ -6,18 +6,18 @@ from datetime import datetime
 import pytest
 
 from openappsec_ui.events import Event
-from openappsec_ui.policy import PolicyException
 from openappsec_ui.exception_builder import (
     FIELDS,
     REGEX_KEYS,
     allows_whole_request,
     build_exception,
-    default_action,
     covering,
+    default_action,
     matches,
     regex_literal,
     validate_conditions,
 )
+from openappsec_ui.policy import PolicyException
 
 NOW = datetime(2026, 12, 14, 9, 12, 0)
 

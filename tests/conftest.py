@@ -1,6 +1,5 @@
-from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
-import os
 import json
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -12,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from openappsec_ui.auth import SESSION_COOKIE
 from openappsec_ui.config import Settings
+from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
 from openappsec_ui.tuning import TuningClient
 from openappsec_ui.users import hash_password
 

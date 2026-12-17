@@ -56,7 +56,7 @@ async def error_page(request: Request, status: int, message: str, headers: dict[
                    "signed_in": bool(getattr(request.state, "user", ""))}
         try:
             response = await asyncio.to_thread(render, request, "error.html", context, status)
-        except Exception:  # noqa: BLE001 - the page needs the database; say it without
+        except Exception:
             log.exception("the error page could not be shown")
             response = HTMLResponse(f"<!DOCTYPE html><title>{title}</title><h1>{title}</h1>", status_code=status)
     if headers:

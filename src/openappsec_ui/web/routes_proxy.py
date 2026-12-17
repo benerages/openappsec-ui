@@ -27,7 +27,6 @@ from ..proxy_hosts import (
     covers,
     covers_host_config,
     lifted,
-    nginx_name_matches,
     normalize_manual_config,
     reload_nginx,
     render,

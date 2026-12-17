@@ -316,8 +316,8 @@ def test_learning_statistics_are_asked_a_few_at_a_time(client):
             return {}
 
     class Request:
-        class app:
-            class state:
+        class app:  # noqa: N801 - stands in for request.app
+            class state:  # noqa: N801
                 tuning = Slow()
 
     rules = [f"r{i}.example.com" for i in range(10)]

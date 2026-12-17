@@ -36,7 +36,8 @@ from .errors import ChangeRefused
 from .nginx_syntax import _TOKEN, ParseError, Statement, marks_default, parse
 from .nginx_version import VERSION_FILE
 from .policy import name_matches
-from .sign_in import SERVICES, SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
+from .sign_in import SERVICES, SignIn, labelled, sign_in_choices, slug
+from .sign_in import directives as sign_in_directives
 from .site_text import Found, SiteText, _included, expanded, normalize_custom_config, without
 
 log = logging.getLogger(__name__)
@@ -763,7 +764,7 @@ def render(h: ProxyHost, settings: Settings) -> str:
         else:
             source = BUILTIN_TEMPLATE
         body = env.from_string(source).render(**context)
-    except Exception as exc:  # noqa: BLE001 - any error in a user template is reported, not a 500
+    except Exception as exc:  # any error in a user template is reported, not a 500
         raise ChangeRefused(f"the proxy host template could not be rendered: {exc}") from exc
     if h.http3 == "on" and (reason := _against_http3(body, settings)):
         raise ChangeRefused(f"HTTP/3: {reason}")

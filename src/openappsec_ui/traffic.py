@@ -140,7 +140,7 @@ class AccessLogFollower:
         while True:
             try:
                 more = await asyncio.to_thread(self.poll_once)
-            except Exception as exc:  # noqa: BLE001 - keep the loop alive
+            except Exception as exc:  # keep the loop alive
                 log.exception("reading access logs failed")
                 self.status = f"reading access logs failed: {exc}"
                 more = False
