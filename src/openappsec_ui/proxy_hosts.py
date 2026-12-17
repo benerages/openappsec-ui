@@ -879,7 +879,9 @@ def has_default_server(text: str) -> bool:
 
 
 def covers_host_config(text: str, host: str) -> bool:
-    """Whether an nginx config's plain, wildcard, or regex server_name entries match `host`."""
+    """Whether an nginx config's plain, wildcard, or regex server_name entries match `host`. A regular
+    expression that Python cannot read or that takes too long counts as a match: nginx reads it with
+    PCRE, and this guards the UI against a change that would lock it out."""
     if not host:
         return False
     host = host.strip().lower().rstrip(".")
@@ -892,7 +894,7 @@ def covers_host_config(text: str, host: str) -> bool:
             if regex.search(pattern, host, flags=flags, timeout=0.05) is not None:
                 return True
         except (regex.error, TimeoutError):
-            continue
+            return True
     return False
 
 

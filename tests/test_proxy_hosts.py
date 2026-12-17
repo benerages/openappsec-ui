@@ -1414,3 +1414,29 @@ def test_an_access_choice_that_is_gone_is_never_rendered_as_public(settings, tmp
     with pytest.raises(ValueError, match="not offered"):
         render(h, s)
     assert "allow" not in render(host(access="public"), s)
+
+
+def test_a_server_name_python_cannot_check_counts_as_serving_the_ui(settings, tmp_path, monkeypatch):
+    """nginx reads regular expressions with PCRE. One that Python cannot compile, or that takes too
+    long, must not let a change through that could lock the UI out."""
+    from openappsec_ui import proxy_hosts
+    from openappsec_ui.proxy_hosts import apply_manual_change, covers_host_config
+
+    bad = "server {\n    server_name ~^(?<x>ui\\.example\\.com$;\n}\n"  # does not compile
+    assert covers_host_config(bad, "ui.example.com")
+    slow = "server {\n    server_name ~^(a+)+$;\n}\n"
+
+    def too_long(*_args, **_kwargs):
+        raise TimeoutError("regex timed out")
+
+    monkeypatch.setattr(proxy_hosts.regex, "search", too_long)
+    assert covers_host_config(slow, "ui.example.com")
+    monkeypatch.undo()
+
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    (extra / "rx.conf").write_text(bad)
+    files = ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(extra)))
+    with pytest.raises(ValueError, match="serves this UI"):
+        asyncio.run(apply_manual_change(files, FakeReloader(), "rx.conf", None, ui_host="ui.example.com"))
+    assert (extra / "rx.conf").exists()
