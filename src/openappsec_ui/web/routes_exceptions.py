@@ -55,7 +55,7 @@ SKIP_PARAMETER_EFFECT = "the matching parameter is not inspected; the rest of th
 # radio buttons on the create and edit forms
 ACTION_CHOICES = {
     "skip": "Skip inspection: the checked parameter is not inspected, the rest of the request still is. "
-            "Without a parameter, nothing in the request is inspected. Still logged.",
+    "Without a parameter, nothing in the request is inspected. Still logged.",
     "accept": "Allow: the whole request passes, even an attack in another parameter. Still logged.",
     "suppressLog": "Stop logging only: the request is no longer logged; whether it is blocked does not change",
     "drop": "Drop: matching requests are always blocked, also harmless ones",
@@ -63,7 +63,7 @@ ACTION_CHOICES = {
 EDIT_ACTION_CHOICES = {
     **ACTION_CHOICES,
     "skip": "Skip inspection: the parameter named in the exception is not inspected, the rest of the request "
-            "still is. Without a parameter, nothing in the request is inspected. Still logged.",
+    "still is. Without a parameter, nothing in the request is inspected. Still logged.",
 }
 NEED_FIELD = "Select at least one field."
 
@@ -85,8 +85,13 @@ def _quoted(values: list[str]) -> list[dict[str, str]]:
     return [{"text": readable(v), "pattern": v} for v in values]
 
 
-def _avoidable_note(request: Request, exc: PolicyException, saving: str = "Open it and save it to fix that.",
-                    action: str | None = None, texts: dict[str, str] | None = None) -> str:
+def _avoidable_note(
+    request: Request,
+    exc: PolicyException,
+    saving: str = "Open it and save it to fix that.",
+    action: str | None = None,
+    texts: dict[str, str] | None = None,
+) -> str:
     """A warning for a block that can be avoided. `saving` only if saving the form as it is shown, with
     `action` and `texts` if they differ from the exception, works and fixes it."""
     if not avoidable(exc):
@@ -105,11 +110,15 @@ def overlooked_note(exc: PolicyException, on_its_page: bool = False) -> str:
     edit = "" if on_its_page else " Edit it to fix that."
     instead = " Or choose Skip inspection, which checks everything." if exc.action == "accept" else ""
     if ignored := overlooked_fields(exc):
-        return (f"With the effect {label} the agent checks only two fields and ignores {field_names(ignored)}, so this "
-                f"applies to more requests than it says.{edit} Leave out a field.{instead}")
+        return (
+            f"With the effect {label} the agent checks only two fields and ignores {field_names(ignored)}, so this "
+            f"applies to more requests than it says.{edit} Leave out a field.{instead}"
+        )
     if lost := overlooked_values(exc):
-        return (f"With the effect {label} the agent reads only the first two values of {field_names(lost)} and ignores "
-                f"the rest.{edit} {fewer_values_hint(lost)}{instead}")
+        return (
+            f"With the effect {label} the agent reads only the first two values of {field_names(lost)} and ignores "
+            f"the rest.{edit} {fewer_values_hint(lost)}{instead}"
+        )
     return ""
 
 
@@ -123,15 +132,22 @@ def sentence(exc: PolicyException) -> dict:
     Conditions on an unknown key are listed under `other` with their name."""
     cond = exc.conditions
     skips_parameter = exc.action == "skip" and any(key in PARAM_KEYS for key in cond)
-    verb = {"skip": "Skip" if skips_parameter else "Skip inspection", "accept": "Allow",
-            "suppressLog": "Stop logging only", "drop": "Drop"}.get(exc.action, exc.action)
+    verb = {
+        "skip": "Skip" if skips_parameter else "Skip inspection",
+        "accept": "Allow",
+        "suppressLog": "Stop logging only",
+        "drop": "Drop",
+    }.get(exc.action, exc.action)
     known = {key for key, _label, _getter in FIELDS}
     sites = _quoted(cond.get("hostName", []))
     limited = DEFAULT_HOST not in exc.hosts and [s["text"] for s in sites] != exc.hosts
     return {
-        "verb": verb, "skips_parameter": skips_parameter,
-        "params": _quoted(cond.get("paramName", [])), "param_values": _quoted(cond.get("paramValue", [])),
-        "paths": _quoted(cond.get("url", [])), "sites": sites,
+        "verb": verb,
+        "skips_parameter": skips_parameter,
+        "params": _quoted(cond.get("paramName", [])),
+        "param_values": _quoted(cond.get("paramValue", [])),
+        "paths": _quoted(cond.get("url", [])),
+        "sites": sites,
         "rules": exc.hosts if sites and limited else [],  # when they say more than the sites
         "sources": _quoted(cond.get("sourceIp", [])),
         "other": {key: values for key, values in cond.items() if key not in known},
@@ -140,13 +156,14 @@ def sentence(exc: PolicyException) -> dict:
     }
 
 
-def covering_details(event: Event, exceptions: list[PolicyException],
-                     budget: MatchBudget | None = None) -> list[dict[str, str]]:
+def covering_details(
+    event: Event, exceptions: list[PolicyException], budget: MatchBudget | None = None
+) -> list[dict[str, str]]:
     by_name = {e.name: e for e in exceptions}
     return [describe(by_name[name]) for name in covering(event, exceptions, budget)]
 
-EDIT_CONFLICT = ("The policy was changed in the meantime. This is the exception as it is now; "
-                 "make your changes again.")
+
+EDIT_CONFLICT = "The policy was changed in the meantime. This is the exception as it is now; make your changes again."
 EVENTS = "/events"
 
 
@@ -182,20 +199,31 @@ def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[
     if rule_names is None and exc.action == "drop" and host:
         rule_names = [rule.host for rule in policy_file(request).read().rules]
     if blocks_ui(exc, host, rule_names):
-        raise ValueError(f"a Drop exception here would also block this UI ({host}). Attach it to a host's own "
-                         f"rule, or keep a Host condition that leaves {host} out.")
+        raise ValueError(
+            f"a Drop exception here would also block this UI ({host}). Attach it to a host's own "
+            f"rule, or keep a Host condition that leaves {host} out."
+        )
 
 
-EVERY_HOST = ("This exception applies to every host, also to hosts with their own rule. "
-              "Keep a single-host Host condition to limit it to this host.")
-BROAD_HOST = ("This exception is attached to the default rule and its Host condition can match "
-              "more than this host alone.")
-AVOIDABLE = ("A request that writes the host name another way, in capitals, with a port or with a dot at the end, "
-             "may avoid this block.")
-AVOIDABLE_PATTERN = ("Start each Host pattern with (?i) and end it with \\.?(:[0-9]*)?$, or leave out the Host condition if "
-                     "the exception is attached to the site's own rule.")
-NO_EVENT_MATCH = ("These conditions do not match this event. Host, URL, parameter and value regexes "
-                  "are matched against the whole value (for example ^/path/.*$).")
+EVERY_HOST = (
+    "This exception applies to every host, also to hosts with their own rule. "
+    "Keep a single-host Host condition to limit it to this host."
+)
+BROAD_HOST = (
+    "This exception is attached to the default rule and its Host condition can match more than this host alone."
+)
+AVOIDABLE = (
+    "A request that writes the host name another way, in capitals, with a port or with a dot at the end, "
+    "may avoid this block."
+)
+AVOIDABLE_PATTERN = (
+    "Start each Host pattern with (?i) and end it with \\.?(:[0-9]*)?$, or leave out the Host condition if "
+    "the exception is attached to the site's own rule."
+)
+NO_EVENT_MATCH = (
+    "These conditions do not match this event. Host, URL, parameter and value regexes "
+    "are matched against the whole value (for example ^/path/.*$)."
+)
 
 
 def _split_form_lines(text: str) -> list[str]:
@@ -219,19 +247,27 @@ async def _cond_texts(request: Request) -> dict[str, str | None]:
 
 def _suggestions(request: Request, event: Event) -> list[ConditionSuggestion]:
     store = request.app.state.store
-    paths = store.similar_paths(event.host, event.http_host, event.matched_parameter, event.incident_type,
-                                event_time=event.event_time)
+    paths = store.similar_paths(
+        event.host, event.http_host, event.matched_parameter, event.incident_type, event_time=event.event_time
+    )
     suggestions = suggest_url_patterns(event, paths)
     if event.matched_parameter and event.path:
-        params = store.similar_parameters(event.host, event.http_host, event.path, event.incident_type,
-                                          event_time=event.event_time)
+        params = store.similar_parameters(
+            event.host, event.http_host, event.path, event.incident_type, event_time=event.event_time
+        )
         suggestions.extend(suggest_param_patterns(event, params))
     return suggestions
 
 
-def _build(request: Request, event: Event, fields: list[str], action: str, comment: str,
-           expected_sha256: str | None = None,
-           texts: dict[str, str | None] | None = None) -> PolicyException:
+def _build(
+    request: Request,
+    event: Event,
+    fields: list[str],
+    action: str,
+    comment: str,
+    expected_sha256: str | None = None,
+    texts: dict[str, str | None] | None = None,
+) -> PolicyException:
     """The exception for the form input; raises ValueError for invalid input. With
     expected_sha256, raises PolicyConflict when the policy read here is another version, so
     that the checks made here hold for the version that is written."""
@@ -239,12 +275,18 @@ def _build(request: Request, event: Event, fields: list[str], action: str, comme
     snapshot = policy_file(request).read()
     if expected_sha256 is not None and snapshot.sha256 != expected_sha256:
         raise PolicyConflict("the policy changed since the form was loaded")
-    overrides = ({key: _split_form_lines(val) for key, val in texts.items() if val is not None}
-                 if texts is not None else None)
-    exc = build_exception(event, set(fields), action, comment,
-                          datetime.now(ZoneInfo(request.app.state.settings.tz)),
-                          taken={e.name for e in snapshot.exceptions},
-                          overrides=overrides)
+    overrides = (
+        {key: _split_form_lines(val) for key, val in texts.items() if val is not None} if texts is not None else None
+    )
+    exc = build_exception(
+        event,
+        set(fields),
+        action,
+        comment,
+        datetime.now(ZoneInfo(request.app.state.settings.tz)),
+        taken={e.name for e in snapshot.exceptions},
+        overrides=overrides,
+    )
     if not exc.conditions:
         raise ValueError(NEED_FIELD)
     hosts = [rule.host for rule in snapshot.rules]
@@ -254,9 +296,20 @@ def _build(request: Request, event: Event, fields: list[str], action: str, comme
     return exc
 
 
-def _form(request: Request, event: Event, *, fields: list[str] | None = None, action: str = "",
-          comment: str = "", back: str = "", n: int = 0, message: str = "", status_code: int = 200,
-          auto_action: bool | None = None, texts: dict[str, str | None] | None = None) -> Response:
+def _form(
+    request: Request,
+    event: Event,
+    *,
+    fields: list[str] | None = None,
+    action: str = "",
+    comment: str = "",
+    back: str = "",
+    n: int = 0,
+    message: str = "",
+    status_code: int = 200,
+    auto_action: bool | None = None,
+    texts: dict[str, str | None] | None = None,
+) -> Response:
     selected = set(PRESELECTED if fields is None else fields)
     action = action or default_action(event, selected)
     rows = []
@@ -266,10 +319,16 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
         entered = None if texts is None else texts.get(key)
         text = default_text if entered is None else entered
         has_value = bool(raw) or bool(text.strip())
-        rows.append({
-            "key": key, "label": label, "value": raw, "text": text,
-            "checked": key in selected and has_value, "disabled": not has_value,
-        })
+        rows.append(
+            {
+                "key": key,
+                "label": label,
+                "value": raw,
+                "text": text,
+                "checked": key in selected and has_value,
+                "disabled": not has_value,
+            }
+        )
     try:
         snapshot = policy_file(request).read()
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
@@ -281,12 +340,28 @@ def _form(request: Request, event: Event, *, fields: list[str] | None = None, ac
         message = message or f"Policy file could not be read: {exc}"
     target = event.host if event.host in hosts else DEFAULT_HOST
     suggestions = _suggestions(request, event)
-    return render(request, "exception_new.html", {
-        "event": event, "rows": rows, "action": action, "choices": ACTION_CHOICES, "comment": comment,
-        "sha256": sha256, "auto_action": fields is None if auto_action is None else auto_action,
-        "target": target, "message": message, "n": n, "existing": existing, "match_incomplete": match_incomplete,
-        "suggestions": suggestions, "back": safe_back(back), "back_q": back_param(safe_back(back)),
-    }, status_code=status_code)
+    return render(
+        request,
+        "exception_new.html",
+        {
+            "event": event,
+            "rows": rows,
+            "action": action,
+            "choices": ACTION_CHOICES,
+            "comment": comment,
+            "sha256": sha256,
+            "auto_action": fields is None if auto_action is None else auto_action,
+            "target": target,
+            "message": message,
+            "n": n,
+            "existing": existing,
+            "match_incomplete": match_incomplete,
+            "suggestions": suggestions,
+            "back": safe_back(back),
+            "back_q": back_param(safe_back(back)),
+        },
+        status_code=status_code,
+    )
 
 
 QUICK_FIELDS = (("hostName", "Site"), ("url", "Path"), ("paramName", "Parameter"), ("sourceIp", "Source"))
@@ -306,12 +381,22 @@ def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
         incomplete = budget.incomplete
     except Exception as exc:  # noqa: BLE001 - show the event and the reason
         sha256, hosts, existing, by_mistake, incomplete, policy_error = "", [], [], [], False, str(exc)
-    rows = [{"key": key, "label": label, "text": default_condition_text(event, key), "checked": key in PRESELECTED}
-            for key, label in QUICK_FIELDS if default_condition_text(event, key)]
+    rows = [
+        {"key": key, "label": label, "text": default_condition_text(event, key), "checked": key in PRESELECTED}
+        for key, label in QUICK_FIELDS
+        if default_condition_text(event, key)
+    ]
     params = [("event", str(event.id)), *([("n", str(n))] if n else []), ("back", back)]
     return {
-        "event": event, "n": n, "back": back, "sha256": sha256, "existing": existing, "rows": rows,
-        "by_mistake": by_mistake, "incomplete": incomplete, "policy_error": policy_error,
+        "event": event,
+        "n": n,
+        "back": back,
+        "sha256": sha256,
+        "existing": existing,
+        "rows": rows,
+        "by_mistake": by_mistake,
+        "incomplete": incomplete,
+        "policy_error": policy_error,
         # only whether to hint at the full form, which works the patterns out
         "patterns": request.app.state.store.has_similar(event),
         "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
@@ -327,10 +412,15 @@ def new_exception(request: Request, event: int, back: str = "", n: int = 0) -> R
 
 
 @router.post("/exceptions/preview")
-def preview(request: Request, event: int = Form(...), fields: list[str] = Form(default=[]),
-            action: str = Form("accept"), comment: str = Form(""),
-            texts: dict[str, str | None] = Depends(_cond_texts),
-            csrf: str | None = Form(None)) -> Response:
+def preview(
+    request: Request,
+    event: int = Form(...),
+    fields: list[str] = Form(default=[]),
+    action: str = Form("accept"),
+    comment: str = Form(""),
+    texts: dict[str, str | None] = Depends(_cond_texts),
+    csrf: str | None = Form(None),
+) -> Response:
     verify_csrf(request, csrf)
     ev = stored_event(request, event)
     try:
@@ -344,7 +434,10 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
             warnings.append(EVERY_HOST)
         else:
             expected_host = default_condition_text(ev, "hostName")
-            if not expected_host or exc.conditions["hostName"] != for_action(action, {"hostName": [expected_host]})["hostName"]:
+            if (
+                not expected_host
+                or exc.conditions["hostName"] != for_action(action, {"hostName": [expected_host]})["hostName"]
+            ):
                 warnings.append(BROAD_HOST)
     if avoidable(exc):
         warnings.append(f"{AVOIDABLE} {AVOIDABLE_PATTERN}")
@@ -355,17 +448,32 @@ def preview(request: Request, event: int = Form(...), fields: list[str] = Form(d
 
 
 @router.post("/exceptions")
-def create(request: Request, event: int = Form(...), fields: list[str] = Form(default=[]),
-           action: str = Form("accept"), comment: str = Form(""), sha256: str = Form(""),
-           back: str = Form(""), n: int = Form(0), auto: str = Form(""),
-           texts: dict[str, str | None] = Depends(_cond_texts),
-           csrf: str | None = Form(None)) -> Response:
+def create(
+    request: Request,
+    event: int = Form(...),
+    fields: list[str] = Form(default=[]),
+    action: str = Form("accept"),
+    comment: str = Form(""),
+    sha256: str = Form(""),
+    back: str = Form(""),
+    n: int = Form(0),
+    auto: str = Form(""),
+    texts: dict[str, str | None] = Depends(_cond_texts),
+    csrf: str | None = Form(None),
+) -> Response:
     verify_csrf(request, csrf)
     ev = stored_event(request, event)
     if action == AUTO:
         action = default_action(ev, fields)
-    kept = {"fields": fields, "action": action, "comment": comment, "back": back, "n": n,
-            "auto_action": auto == "1", "texts": texts}
+    kept = {
+        "fields": fields,
+        "action": action,
+        "comment": comment,
+        "back": back,
+        "n": n,
+        "auto_action": auto == "1",
+        "texts": texts,
+    }
     if not fields:
         return _form(request, ev, **kept, message=NEED_FIELD, status_code=400)
     try:
@@ -383,24 +491,46 @@ def create(request: Request, event: int = Form(...), fields: list[str] = Form(de
     return RedirectResponse(f"{target}{separator}{urlencode({'saved': exc.name})}", status_code=303)
 
 
-def _list(request: Request, host: str = "", message: str = "", status_code: int = 200,
-          updated: str = "") -> Response:
+def _list(request: Request, host: str = "", message: str = "", status_code: int = 200, updated: str = "") -> Response:
     try:
         snapshot = policy_file(request).read()
     except Exception as exc:  # noqa: BLE001
-        return render(request, "exceptions.html", {"exceptions": [], "sha256": "", "host": host, "hosts": [],
-                                                   "labels": ACTION_LABELS, "updated": "", "broad": set(), "wide": [],
-                                                   "message": message or f"Policy file could not be read: {exc}"},
-                      status_code=status_code)
+        return render(
+            request,
+            "exceptions.html",
+            {
+                "exceptions": [],
+                "sha256": "",
+                "host": host,
+                "hosts": [],
+                "labels": ACTION_LABELS,
+                "updated": "",
+                "broad": set(),
+                "wide": [],
+                "message": message or f"Policy file could not be read: {exc}",
+            },
+            status_code=status_code,
+        )
     hosts = [r.host for r in snapshot.rules]
     items = [e for e in snapshot.exceptions if not host or host in e.hosts]
-    return render(request, "exceptions.html", {
-        "exceptions": [(e, sentence(e)) for e in items], "sha256": snapshot.sha256, "host": host if host in hosts else "", "hosts": hosts,
-        "labels": ACTION_LABELS, "message": message, "updated": updated,
-        "avoidable": {e.name: note for e in items if (note := _avoidable_note(request, e))},
-        "broad": {e.name for e in items if allows_whole_request(e)},
-        "overlooked": {e.name: note for e in items if (note := overlooked_note(e))}, "wide": too_wide(items),
-    }, status_code=status_code)
+    return render(
+        request,
+        "exceptions.html",
+        {
+            "exceptions": [(e, sentence(e)) for e in items],
+            "sha256": snapshot.sha256,
+            "host": host if host in hosts else "",
+            "hosts": hosts,
+            "labels": ACTION_LABELS,
+            "message": message,
+            "updated": updated,
+            "avoidable": {e.name: note for e in items if (note := _avoidable_note(request, e))},
+            "broad": {e.name for e in items if allows_whole_request(e)},
+            "overlooked": {e.name: note for e in items if (note := overlooked_note(e))},
+            "wide": too_wide(items),
+        },
+        status_code=status_code,
+    )
 
 
 @router.get("/exceptions")
@@ -409,8 +539,9 @@ def list_exceptions(request: Request, host: str = "", updated: str = "") -> Resp
 
 
 @router.post("/exceptions/delete")
-def delete(request: Request, name: str = Form(""), sha256: str = Form(""), host: str = Form(""),
-           csrf: str | None = Form(None)) -> Response:
+def delete(
+    request: Request, name: str = Form(""), sha256: str = Form(""), host: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
     verify_csrf(request, csrf)
     host = host.strip()
     try:
@@ -424,7 +555,6 @@ def delete(request: Request, name: str = Form(""), sha256: str = Form(""), host:
     mark_written(request)
     target = f"/exceptions?{urlencode({'host': host})}" if host else "/exceptions"
     return RedirectResponse(target, status_code=303)
-
 
 
 # --- edit -----------------------------------------------------------------------------------
@@ -451,39 +581,62 @@ def _texts(exc: PolicyException) -> dict[str, str]:
 
 def _multiline(exc: PolicyException) -> list[str]:
     """Condition keys with a value that one line per value in the form cannot keep as it is."""
-    return [key for key, values in exc.conditions.items()
-            if any(v and _split_form_lines(v) != [v] for v in values)]
+    return [key for key, values in exc.conditions.items() if any(v and _split_form_lines(v) != [v] for v in values)]
 
 
-def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: str | None = None,
-               comment: str | None = None, texts: dict[str, str] | None = None, message: str = "",
-               status_code: int = 200) -> Response:
+def _edit_form(
+    request: Request,
+    exc: PolicyException,
+    sha256: str,
+    *,
+    action: str | None = None,
+    comment: str | None = None,
+    texts: dict[str, str] | None = None,
+    message: str = "",
+    status_code: int = 200,
+) -> Response:
     if texts is None:
         texts = _texts(exc)
     extra = [k for k in exc.conditions if k not in EDIT_KEYS]
     actions = list(OFFERED_ACTIONS) + ([exc.action] if exc.action not in OFFERED_ACTIONS else [])
-    return render(request, "exception_edit.html", {
-        "exc": exc, "sha256": sha256, "action": exc.action if action is None else action,
-        "comment": exc.comment if comment is None else comment, "actions": actions,
-        "choices": EDIT_ACTION_CHOICES, "broad": allows_whole_request(exc),
-        "avoidable": _avoidable_note(request, exc, "Save it to fix that.", action, texts),
-        "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
-        "extra": extra, "multiline": _multiline(exc), "message": message, "overlooked": overlooked_note(exc, on_its_page=True),
-    }, status_code=status_code)
+    return render(
+        request,
+        "exception_edit.html",
+        {
+            "exc": exc,
+            "sha256": sha256,
+            "action": exc.action if action is None else action,
+            "comment": exc.comment if comment is None else comment,
+            "actions": actions,
+            "choices": EDIT_ACTION_CHOICES,
+            "broad": allows_whole_request(exc),
+            "avoidable": _avoidable_note(request, exc, "Save it to fix that.", action, texts),
+            "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
+            "extra": extra,
+            "multiline": _multiline(exc),
+            "message": message,
+            "overlooked": overlooked_note(exc, on_its_page=True),
+        },
+        status_code=status_code,
+    )
 
 
-def _check_edit(request: Request, exc: PolicyException, action: str,
-                conditions: dict[str, list[str]]) -> dict[str, list[str]]:
+def _check_edit(
+    request: Request, exc: PolicyException, action: str, conditions: dict[str, list[str]]
+) -> dict[str, list[str]]:
     if action not in OFFERED_ACTIONS and action != exc.action:
         raise ValueError(f"action not offered: {action}")
     extra = [k for k in exc.conditions if k not in EDIT_KEYS]
     if extra:
-        raise ValueError(f"this exception uses conditions the UI cannot edit ({', '.join(extra)}); "
-                         "change it in the policy file")
+        raise ValueError(
+            f"this exception uses conditions the UI cannot edit ({', '.join(extra)}); change it in the policy file"
+        )
     multiline = _multiline(exc)
     if multiline:
-        raise ValueError(f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
-                         "change it in the policy file")
+        raise ValueError(
+            f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
+            "change it in the policy file"
+        )
     cleaned = for_action(action, validate_conditions(conditions, action), before=exc.action)
     check_ui_reachable(request, replace(exc, action=action, conditions=cleaned))
     return cleaned
@@ -496,35 +649,68 @@ def edit_exception(request: Request, name: str) -> Response:
 
 
 @router.post("/exceptions/edit/preview")
-def edit_preview(request: Request, name: str = Form(...), action: str = Form(""), comment: str = Form(""),
-                 cond_hostName: str = Form(""), cond_url: str = Form(""), cond_paramName: str = Form(""),  # noqa: N803
-                 cond_paramValue: str = Form(""), cond_sourceIp: str = Form(""),  # noqa: N803
-                 csrf: str | None = Form(None)) -> Response:
+def edit_preview(
+    request: Request,
+    name: str = Form(...),
+    action: str = Form(""),
+    comment: str = Form(""),
+    cond_hostName: str = Form(""),  # noqa: N803 - the form field names the policy key
+    cond_url: str = Form(""),
+    cond_paramName: str = Form(""),  # noqa: N803 - the form field names the policy key
+    cond_paramValue: str = Form(""),  # noqa: N803 - the form field names the policy key
+    cond_sourceIp: str = Form(""),  # noqa: N803 - the form field names the policy key
+    csrf: str | None = Form(None),
+) -> Response:
     verify_csrf(request, csrf)
     exc, _sha = _existing(request, name)
-    texts = {"hostName": cond_hostName, "url": cond_url, "paramName": cond_paramName,
-             "paramValue": cond_paramValue, "sourceIp": cond_sourceIp}
+    texts = {
+        "hostName": cond_hostName,
+        "url": cond_url,
+        "paramName": cond_paramName,
+        "paramValue": cond_paramValue,
+        "sourceIp": cond_sourceIp,
+    }
     try:
         conditions = _check_edit(request, exc, action, _entered(texts))
         diff = policy_file(request).preview_update(name, action, comment.strip(), conditions)
     except (ValueError, PolicyInvalid) as err:
         return render(request, "_exception_preview.html", {"error": str(err)})
     weak = avoidable(replace(exc, action=action, conditions=conditions))
-    return render(request, "_exception_preview.html", {
-        "diff": diff, "error": "", "unchanged": not diff,
-        "warnings": [f"{AVOIDABLE} {AVOIDABLE_PATTERN}"] if weak else []})
+    return render(
+        request,
+        "_exception_preview.html",
+        {
+            "diff": diff,
+            "error": "",
+            "unchanged": not diff,
+            "warnings": [f"{AVOIDABLE} {AVOIDABLE_PATTERN}"] if weak else [],
+        },
+    )
 
 
 @router.post("/exceptions/edit")
-def edit_save(request: Request, name: str = Form(...), action: str = Form(""), comment: str = Form(""),
-              sha256: str = Form(""),
-              cond_hostName: str = Form(""), cond_url: str = Form(""), cond_paramName: str = Form(""),  # noqa: N803
-              cond_paramValue: str = Form(""), cond_sourceIp: str = Form(""),  # noqa: N803
-              csrf: str | None = Form(None)) -> Response:
+def edit_save(
+    request: Request,
+    name: str = Form(...),
+    action: str = Form(""),
+    comment: str = Form(""),
+    sha256: str = Form(""),
+    cond_hostName: str = Form(""),  # noqa: N803 - the form field names the policy key
+    cond_url: str = Form(""),
+    cond_paramName: str = Form(""),  # noqa: N803 - the form field names the policy key
+    cond_paramValue: str = Form(""),  # noqa: N803 - the form field names the policy key
+    cond_sourceIp: str = Form(""),  # noqa: N803 - the form field names the policy key
+    csrf: str | None = Form(None),
+) -> Response:
     verify_csrf(request, csrf)
     exc, current_sha = _existing(request, name)
-    texts = {"hostName": cond_hostName, "url": cond_url, "paramName": cond_paramName,
-             "paramValue": cond_paramValue, "sourceIp": cond_sourceIp}
+    texts = {
+        "hostName": cond_hostName,
+        "url": cond_url,
+        "paramName": cond_paramName,
+        "paramValue": cond_paramValue,
+        "sourceIp": cond_sourceIp,
+    }
     kept = {"action": action, "comment": comment, "texts": texts}
     try:
         if current_sha != sha256:

@@ -10,10 +10,24 @@ from openappsec_ui.events import Event
 
 
 def ev():
-    return Event(ref_id="r", event_time="2026-12-13T10:00:00.000", host="a.example.com", http_host="", method="GET",
-                 path="/", query="", source_ip="192.0.2.7", incident_type="SQL Injection", severity="Critical",
-                 action="Detect", confidence="High", matched_location="", matched_parameter="", matched_sample="",
-                 raw="{}")
+    return Event(
+        ref_id="r",
+        event_time="2026-12-13T10:00:00.000",
+        host="a.example.com",
+        http_host="",
+        method="GET",
+        path="/",
+        query="",
+        source_ip="192.0.2.7",
+        incident_type="SQL Injection",
+        severity="Critical",
+        action="Detect",
+        confidence="High",
+        matched_location="",
+        matched_parameter="",
+        matched_sample="",
+        raw="{}",
+    )
 
 
 @pytest.fixture

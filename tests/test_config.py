@@ -46,8 +46,9 @@ def test_retention_one_day_allowed():
 
 
 def test_auth_file_and_agent_retention_from_env():
-    s = Settings.from_env({"BASE_URL": "https://a.example.com", "AUTH_FILE": "/auth/htpasswd",
-                           "AGENT_LOG_RETENTION_DAYS": "14"})
+    s = Settings.from_env(
+        {"BASE_URL": "https://a.example.com", "AUTH_FILE": "/auth/htpasswd", "AGENT_LOG_RETENTION_DAYS": "14"}
+    )
     assert s.auth_file == "/auth/htpasswd"
     assert s.agent_log_retention_days == 14
 

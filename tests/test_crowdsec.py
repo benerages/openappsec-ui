@@ -22,8 +22,7 @@ def test_crowdsec_banned_and_cache(settings):
     c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(handler))
 
     async def go():
-        return [await c.is_banned("198.51.100.9"), await c.is_banned("192.0.2.7"),
-                await c.is_banned("198.51.100.9")]
+        return [await c.is_banned("198.51.100.9"), await c.is_banned("192.0.2.7"), await c.is_banned("198.51.100.9")]
 
     assert asyncio.run(go()) == [True, False, True]
     assert len(calls) == 2
@@ -32,8 +31,9 @@ def test_crowdsec_banned_and_cache(settings):
 
 
 def test_crowdsec_captcha_is_not_ban(settings):
-    c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(
-        lambda r: httpx.Response(200, json=[{"type": "captcha"}])))
+    c = CrowdSecClient(
+        configured(settings), transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[{"type": "captcha"}]))
+    )
     assert asyncio.run(c.is_banned("192.0.2.7")) is False
 
 
@@ -57,7 +57,9 @@ def test_crowdsec_error_none_not_cached(settings):
 
 
 def test_crowdsec_bad_json_none(settings):
-    c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<html>")))
+    c = CrowdSecClient(
+        configured(settings), transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<html>"))
+    )
     assert asyncio.run(c.is_banned("192.0.2.7")) is None
 
 

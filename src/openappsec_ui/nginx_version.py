@@ -117,8 +117,10 @@ class UpdateCheck:
     async def _read(self, store) -> str:
         body = b""
         try:
-            async with (httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client,
-                        client.stream("GET", DOWNLOAD_PAGE, headers={"User-Agent": "openappsec-ui"}) as response):
+            async with (
+                httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client,
+                client.stream("GET", DOWNLOAD_PAGE, headers={"User-Agent": "openappsec-ui"}) as response,
+            ):
                 if response.status_code != 200:
                     return f"HTTP {response.status_code}"
                 async for chunk in response.aiter_bytes():
@@ -139,6 +141,12 @@ class UpdateCheck:
         if not name:
             return None
         checked, available = self._stored(store)
-        return {"running": dotted(current) if current else name, "name": name.replace("/", " ", 1), "comparable": current is not None,
-                "checked": checked, "failed": self.failed, "error": self.error,
-                "updates": updates(current, available) if current else []}
+        return {
+            "running": dotted(current) if current else name,
+            "name": name.replace("/", " ", 1),
+            "comparable": current is not None,
+            "checked": checked,
+            "failed": self.failed,
+            "error": self.error,
+            "updates": updates(current, available) if current else [],
+        }

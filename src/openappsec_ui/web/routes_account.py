@@ -32,22 +32,29 @@ DONE = {
 }
 
 
-def _page(request: Request, message: str = "", status_code: int = 200, done: str = "",
-          unsynced: bool = False) -> Response:
+def _page(
+    request: Request, message: str = "", status_code: int = 200, done: str = "", unsynced: bool = False
+) -> Response:
     users: UserFile | None = request.app.state.users
     names, version = users.snapshot() if users else ([], "")
-    return render(request, "account.html", {
-        "external": users is None,
-        "names": names,
-        "version": version,  # of the same read as the names offered for removal
-        "message": message,
-        "done": DONE.get(done, ""),
-        "unsynced": unsynced,
-    }, status_code=status_code)
+    return render(
+        request,
+        "account.html",
+        {
+            "external": users is None,
+            "names": names,
+            "version": version,  # of the same read as the names offered for removal
+            "message": message,
+            "done": DONE.get(done, ""),
+            "unsynced": unsynced,
+        },
+        status_code=status_code,
+    )
 
 
-def _authorize(request: Request, csrf: str | None, current: str,
-               as_user: str) -> tuple[UserFile | None, Response | None]:
+def _authorize(
+    request: Request, csrf: str | None, current: str, as_user: str
+) -> tuple[UserFile | None, Response | None]:
     """The user file if the change may go ahead, else the page to answer with."""
     verify_csrf(request, csrf)
     users: UserFile | None = request.app.state.users
@@ -69,8 +76,7 @@ def _authorize(request: Request, csrf: str | None, current: str,
     return users, None
 
 
-def _done(request: Request, what: str, durable: bool, user: str | None = None,
-          password: str | None = None) -> Response:
+def _done(request: Request, what: str, durable: bool, user: str | None = None, password: str | None = None) -> Response:
     """Redirect after a change; a new session cookie when your own password or name changed."""
     response = RedirectResponse(f"/account?done={what}" + ("" if durable else "&unsynced=1"), status_code=303)
     if user is not None and password is not None:
@@ -88,8 +94,14 @@ def account_page(request: Request, done: str = "", unsynced: str = "") -> Respon
 
 @router.post("/account/password")
 @serialized(lambda: _LOCK)
-def change_password(request: Request, current: str = Form(""), as_user: str = Form(""), new: str = Form(""), confirm: str = Form(""),
-                    csrf: str | None = Form(None)) -> Response:
+def change_password(
+    request: Request,
+    current: str = Form(""),
+    as_user: str = Form(""),
+    new: str = Form(""),
+    confirm: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
     users, refused = _authorize(request, csrf, current, as_user)
     if refused:
         return refused
@@ -105,8 +117,13 @@ def change_password(request: Request, current: str = Form(""), as_user: str = Fo
 
 @router.post("/account/name")
 @serialized(lambda: _LOCK)
-def change_name(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""),
-                csrf: str | None = Form(None)) -> Response:
+def change_name(
+    request: Request,
+    current: str = Form(""),
+    as_user: str = Form(""),
+    name: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
     users, refused = _authorize(request, csrf, current, as_user)
     if refused:
         return refused
@@ -120,8 +137,15 @@ def change_name(request: Request, current: str = Form(""), as_user: str = Form("
 
 @router.post("/account/users/add")
 @serialized(lambda: _LOCK)
-def add_user(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""), new: str = Form(""),
-             confirm: str = Form(""), csrf: str | None = Form(None)) -> Response:
+def add_user(
+    request: Request,
+    current: str = Form(""),
+    as_user: str = Form(""),
+    name: str = Form(""),
+    new: str = Form(""),
+    confirm: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
     users, refused = _authorize(request, csrf, current, as_user)
     if refused:
         return refused
@@ -136,8 +160,14 @@ def add_user(request: Request, current: str = Form(""), as_user: str = Form(""),
 
 @router.post("/account/users/remove")
 @serialized(lambda: _LOCK)
-def remove_user(request: Request, current: str = Form(""), as_user: str = Form(""), name: str = Form(""), version: str = Form(""),
-                csrf: str | None = Form(None)) -> Response:
+def remove_user(
+    request: Request,
+    current: str = Form(""),
+    as_user: str = Form(""),
+    name: str = Form(""),
+    version: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
     users, refused = _authorize(request, csrf, current, as_user)
     if refused:
         return refused

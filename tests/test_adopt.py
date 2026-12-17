@@ -60,17 +60,30 @@ def files(tmp_path):
     (tmp_path / "snippets" / "outer").write_text("gzip off;\ninclude snippets/mixed.conf;\n")
     (tmp_path / "snippets" / "proxy.conf").write_text("proxy_http_version 1.1;\n")
     (tmp_path / "conf.d" / "git.conf").write_text(SITE)
-    return ProxyHostFiles(Settings(
-        base_url="https://ui.example.com", data_dir=str(tmp_path), proxy_conf_dir=str(tmp_path / "own"),
-        proxy_extra_conf_dir=str(tmp_path / "conf.d"), proxy_access_dir=str(tmp_path / "snippets"),
-        proxy_cert_dir=str(CERTS), proxy_cert_path="/etc/nginx/certs/live"))
+    return ProxyHostFiles(
+        Settings(
+            base_url="https://ui.example.com",
+            data_dir=str(tmp_path),
+            proxy_conf_dir=str(tmp_path / "own"),
+            proxy_extra_conf_dir=str(tmp_path / "conf.d"),
+            proxy_access_dir=str(tmp_path / "snippets"),
+            proxy_cert_dir=str(CERTS),
+            proxy_cert_path="/etc/nginx/certs/live",
+        )
+    )
 
 
 @pytest.mark.parametrize("text", [SITE, SITE.replace("\n", "\r\n"), SITE.replace("    ", "\t")])
 def test_a_site_moves_into_the_form_without_a_difference(files, text):
     h = adopt(text, files.settings)
-    assert (h.host, h.upstream, h.cert, h.access, h.max_body, h.adopted) == \
-        ("git.example.com", "http://127.0.0.1:3003", "wild", "file:lan", "512m", True)
+    assert (h.host, h.upstream, h.cert, h.access, h.max_body, h.adopted) == (
+        "git.example.com",
+        "http://127.0.0.1:3003",
+        "wild",
+        "file:lan",
+        "512m",
+        True,
+    )
     new = render(h, files.settings)
     assert same_directives(text, new)
     assert parse_host_file(new, "git.example.com") == h
@@ -82,33 +95,37 @@ def test_a_changed_field_changes_only_its_directive(files):
     h = adopt(SITE, files.settings)
     h.upstream, h.access = "http://127.0.0.1:9", "public"
     expected = SITE.replace("http://127.0.0.1:3003", "http://127.0.0.1:9").replace(
-        "        include /etc/nginx/snippets/lan.conf;\n", "")
+        "        include /etc/nginx/snippets/lan.conf;\n", ""
+    )
     assert same_directives(expected, render(h, files.settings))
 
 
-@pytest.mark.parametrize("old, new, reason", [
-    ("server_name git.example.com;", "server_name git.example.com www.example.com;", "server_name"),
-    ("server_name git.example.com;", "server_name *.example.com;", "full host name"),
-    ("server_name git.example.com;", "listen 80 default_server; server_name git.example.com;", "default server"),
-    ("server_name git.example.com;", "listen 80 default; server_name git.example.com;", "default server"),
-    (f"{LIVE}/fullchain.pem", "/elsewhere/fullchain.pem", "certificate"),
-    (f"{LIVE}/privkey.pem", "/elsewhere/privkey.pem", "certificate"),
-    ("location / {", "location /x {", "location /"),
-    ("proxy_pass http://127.0.0.1:3003;", "proxy_pass http://$backend;", "upstream"),
-    ("proxy_pass http://127.0.0.1:3003;", "return 404;", "proxy_pass"),
-    ("include /etc/nginx/snippets/lan.conf;", "allow 192.0.2.1; deny all;", "access"),
-    ("include /etc/nginx/snippets/lan.conf;", "include snippets/lan.conf;", "access"),
-    ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/snippets/mixed.conf;", "access"),
-    ("include /etc/nginx/snippets/lan.conf;", "include snippets/mixed.conf;", "access"),
-    ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/./snippets/mixed.conf;", "access"),
-    ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/snippets/outer;", "access"),
-    ("include /etc/nginx/snippets/lan.conf;", "include /x.conf; include /etc/nginx/snippets/lan.conf;", "order"),
-    ("include /etc/nginx/snippets/listen.conf;", "include /etc/nginx/snippets/lan.conf;", "outside of location /"),
-    ("include /etc/nginx/snippets/listen.conf;", "deny 192.0.2.1;", "outside of location /"),
-    ("# git.example.com (internal)", "map $a $b { default 1; }", "one server block"),
-    ("    proxy_request_buffering off;", "    add_header X 'a\n  b';", "same directives"),
-    ("    proxy_request_buffering off;", "    }", "braces"),
-])
+@pytest.mark.parametrize(
+    "old, new, reason",
+    [
+        ("server_name git.example.com;", "server_name git.example.com www.example.com;", "server_name"),
+        ("server_name git.example.com;", "server_name *.example.com;", "full host name"),
+        ("server_name git.example.com;", "listen 80 default_server; server_name git.example.com;", "default server"),
+        ("server_name git.example.com;", "listen 80 default; server_name git.example.com;", "default server"),
+        (f"{LIVE}/fullchain.pem", "/elsewhere/fullchain.pem", "certificate"),
+        (f"{LIVE}/privkey.pem", "/elsewhere/privkey.pem", "certificate"),
+        ("location / {", "location /x {", "location /"),
+        ("proxy_pass http://127.0.0.1:3003;", "proxy_pass http://$backend;", "upstream"),
+        ("proxy_pass http://127.0.0.1:3003;", "return 404;", "proxy_pass"),
+        ("include /etc/nginx/snippets/lan.conf;", "allow 192.0.2.1; deny all;", "access"),
+        ("include /etc/nginx/snippets/lan.conf;", "include snippets/lan.conf;", "access"),
+        ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/snippets/mixed.conf;", "access"),
+        ("include /etc/nginx/snippets/lan.conf;", "include snippets/mixed.conf;", "access"),
+        ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/./snippets/mixed.conf;", "access"),
+        ("include /etc/nginx/snippets/lan.conf;", "include /etc/nginx/snippets/outer;", "access"),
+        ("include /etc/nginx/snippets/lan.conf;", "include /x.conf; include /etc/nginx/snippets/lan.conf;", "order"),
+        ("include /etc/nginx/snippets/listen.conf;", "include /etc/nginx/snippets/lan.conf;", "outside of location /"),
+        ("include /etc/nginx/snippets/listen.conf;", "deny 192.0.2.1;", "outside of location /"),
+        ("# git.example.com (internal)", "map $a $b { default 1; }", "one server block"),
+        ("    proxy_request_buffering off;", "    add_header X 'a\n  b';", "same directives"),
+        ("    proxy_request_buffering off;", "    }", "braces"),
+    ],
+)
 def test_what_the_form_cannot_hold_is_refused(files, old, new, reason):
     assert SITE.count(old) >= 1
     with pytest.raises(NotAdoptable, match=reason):
@@ -135,8 +152,10 @@ def test_the_move_is_one_change(files):
     old, new = Path(files.extra_dir, "git.conf"), Path(files.dir, "git.example.com.conf")
     reloader = FakeReloader()
     assert move(files, reloader, test_only=True)[0] and old.read_text() == SITE and not new.exists()
-    assert [(c.filename, c.new is None) for c in reloader.checked] == \
-        [("git.example.com.conf", False), ("git.conf", True)]
+    assert [(c.filename, c.new is None) for c in reloader.checked] == [
+        ("git.example.com.conf", False),
+        ("git.conf", True),
+    ]
     assert move(files, FakeReloader(False))[0] is False  # put back if nginx does not load it
     assert old.read_text() == SITE and not new.exists()
     files.finish()
@@ -151,6 +170,7 @@ def test_a_file_removed_right_before_its_turn_does_not_come_back(files):
     def put(change):
         real(change)
         old.unlink(missing_ok=True)  # by someone else, after the new file was written
+
     files.put = put
     with pytest.raises(ProxyHostChanged):
         move(files)
@@ -167,6 +187,7 @@ def test_the_same_when_the_move_is_cancelled(files):
             reached.set()
             go_on.wait(5)
         real(change)
+
     files.put = put
 
     async def main():
@@ -177,6 +198,7 @@ def test_the_same_when_the_move_is_cancelled(files):
         go_on.set()
         with pytest.raises(asyncio.CancelledError):
             await task
+
     asyncio.run(main())
     assert not old.exists() and not new.exists()
 
@@ -188,6 +210,7 @@ def test_permissions_changed_during_the_test_stop_the_move(files):
         async def check(self, files, changes, names=()):
             os.chmod(old, 0o600)
             return await super().check(files, changes, names)
+
     with pytest.raises(ProxyHostChanged, match="permissions"):
         move(files, Restricts())
     assert old.read_text() == SITE and not new.exists() and files.unsettled() is None

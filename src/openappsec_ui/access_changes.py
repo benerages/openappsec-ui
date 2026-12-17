@@ -111,17 +111,23 @@ def used_by_host(text: str, host: str, paths: Sequence[str]) -> bool:
 
     def concerns(s: Statement) -> bool:
         if s.values[0] == "server" and s.body is not None:
-            block = text[s.start:s.end]
+            block = text[s.start : s.end]
             named = any(c.values[0] == "server_name" for c in s.children)
             return (not named or covers_host_config(block, host)) and any(includes(block, path) for path in paths)
         if s.body is not None:
             return any(map(concerns, s.children))
-        return s.values[0] == "include" and any(includes(text[s.start:s.end], path) for path in paths)
+        return s.values[0] == "include" and any(includes(text[s.start : s.end], path) for path in paths)
+
     return any(map(concerns, top))
 
 
-def usage(files: ProxyHostFiles, name: str, ui_host: str, sites: Sequence[tuple[str, str]] | None = None,
-          snippets: Sequence[tuple[str, str]] | None = None) -> Usage:
+def usage(
+    files: ProxyHostFiles,
+    name: str,
+    ui_host: str,
+    sites: Sequence[tuple[str, str]] | None = None,
+    snippets: Sequence[tuple[str, str]] | None = None,
+) -> Usage:
     root = files.settings.proxy_access_path
     result = Usage()
     rest = {f: text for f, text in (snippet_files(files) if snippets is None else snippets) if f != f"{name}.conf"}
@@ -141,21 +147,35 @@ def usage(files: ProxyHostFiles, name: str, ui_host: str, sites: Sequence[tuple[
 
 def list_items(files: ProxyHostFiles, ui_host: str) -> list[ListItem]:
     sites, snippets = site_texts(files), snippet_files(files)
-    return [ListItem(access, file_version(text),
-                     files._is_writable(files.access_dir, os.path.join(files.access_dir, f"{access.name}.conf")),
-                     usage(files, access.name, ui_host, sites, snippets))
-            for access, text in access_lists.read_lists(files.access_dir)]
+    return [
+        ListItem(
+            access,
+            file_version(text),
+            files._is_writable(files.access_dir, os.path.join(files.access_dir, f"{access.name}.conf")),
+            usage(files, access.name, ui_host, sites, snippets),
+        )
+        for access, text in access_lists.read_lists(files.access_dir)
+    ]
 
 
 def list_item(files: ProxyHostFiles, name: str, ui_host: str) -> ListItem | None:
     return next((item for item in list_items(files, ui_host) if item.access.name == name), None)
 
 
-async def apply_access_change(files: ProxyHostFiles, reloader, name: str, access: AccessList | None, *,
-                              new: bool = False, expected: str | None = None, ui_host: str = "",
-                              client: IPAddress | None = None, confirmed: bool = False,
-                              test_only: bool = False,
-                              guard: Callable[[], None] | None = None) -> tuple[bool, str]:
+async def apply_access_change(
+    files: ProxyHostFiles,
+    reloader,
+    name: str,
+    access: AccessList | None,
+    *,
+    new: bool = False,
+    expected: str | None = None,
+    ui_host: str = "",
+    client: IPAddress | None = None,
+    confirmed: bool = False,
+    test_only: bool = False,
+    guard: Callable[[], None] | None = None,
+) -> tuple[bool, str]:
     """Create, change or (with access None) remove an access list, see apply_changes.
 
     With `client`, a change is refused if it would deny that address and the UI's own site uses the
@@ -187,26 +207,40 @@ async def apply_access_change(files: ProxyHostFiles, reloader, name: str, access
             raise ChangeRefused(f"{name} is still used by {', '.join(used.files)}")
         if access is not None and client is not None and not access_lists.allows(access, client):
             if used.by_ui:
-                raise ChangeRefused(f"this would lock you out: the site of this UI uses {name}, and your address "
-                                 f"{client} would no longer be allowed")
+                raise ChangeRefused(
+                    f"this would lock you out: the site of this UI uses {name}, and your address "
+                    f"{client} would no longer be allowed"
+                )
             if current is not None and access_lists.allows(current, client) and not confirmed:
-                raise LockoutRisk(f"Your address {client} would no longer be allowed by {name}. The UI does not "
-                                  "see that its own site uses this list, but it may be configured somewhere else. "
-                                  "Then this would lock you out.")
+                raise LockoutRisk(
+                    f"Your address {client} would no longer be allowed by {name}. The UI does not "
+                    "see that its own site uses this list, but it may be configured somewhere else. "
+                    "Then this would lock you out."
+                )
         text = access_lists.render(access) if access is not None else None
-        change = FileChange(files.access_dir, filename, old, text, mode,
-                            need="unused" if access is None else "loaded" if used.files else "any")
+        change = FileChange(
+            files.access_dir,
+            filename,
+            old,
+            text,
+            mode,
+            need="unused" if access is None else "loaded" if used.files else "any",
+        )
         return await apply_changes(files, reloader, name, [change], test_only=test_only, guard=guard)
 
 
 def behind(directory: str, admins: Sequence[tuple[str, str]]) -> list[tuple[AccessList, str]]:
     """The lists that follow the admin list and do not hold its addresses, each with its text."""
-    return [(access, text) for access, text in access_lists.read_lists(directory)
-            if access.follows_admins and access_lists.with_admins(access, admins) != access]
+    return [
+        (access, text)
+        for access, text in access_lists.read_lists(directory)
+        if access.follows_admins and access_lists.with_admins(access, admins) != access
+    ]
 
 
-async def follow_admins(files: ProxyHostFiles, reloader,
-                        admins_now: Callable[[], Sequence[tuple[str, str]]]) -> dict[str, str]:
+async def follow_admins(
+    files: ProxyHostFiles, reloader, admins_now: Callable[[], Sequence[tuple[str, str]]]
+) -> dict[str, str]:
     """Bring the lists that follow the admin list up to date; {name: what went wrong}. An empty admin
     list is not taken over, it would deny everyone. The admin list is asked for again after the test,
     so that an address removed from it meanwhile is not allowed after all."""
@@ -223,8 +257,9 @@ async def follow_admins(files: ProxyHostFiles, reloader,
             continue
         wanted = access_lists.with_admins(access, admins)
         try:
-            ok, output = await apply_access_change(files, reloader, access.name, wanted, expected=file_version(text),
-                                                   guard=still_wanted)
+            ok, output = await apply_access_change(
+                files, reloader, access.name, wanted, expected=file_version(text), guard=still_wanted
+            )
         except (OSError, ValueError) as exc:
             ok, output = False, str(exc)
         if not ok:

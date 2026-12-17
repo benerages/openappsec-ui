@@ -2,8 +2,10 @@ from datetime import UTC, datetime
 
 from openappsec_ui.traffic import parse_access_line, site_of
 
-LINE = ('203.0.113.9 - - [14/Dec/2026:09:12:07 +0100] "GET /index.html?a=1 HTTP/2.0" 200 512 '
-        '"https://ref.example/" "Mozilla/5.0 (X11)"')
+LINE = (
+    '203.0.113.9 - - [14/Dec/2026:09:12:07 +0100] "GET /index.html?a=1 HTTP/2.0" 200 512 '
+    '"https://ref.example/" "Mozilla/5.0 (X11)"'
+)
 
 
 def test_parse_combined_line():
@@ -26,8 +28,12 @@ def test_parse_request_with_quote_escapes():
 
 
 def test_parse_garbage():
-    for line in ("", "nonsense", '203.0.113.9 - - [bad date] "GET / HTTP/1.1" 200 1 "-" "-"',
-                 '203.0.113.9 - - [14/Dec/2026:09:12:07 +0100] "GET / HTTP/1.1" abc 1 "-" "-"'):
+    for line in (
+        "",
+        "nonsense",
+        '203.0.113.9 - - [bad date] "GET / HTTP/1.1" 200 1 "-" "-"',
+        '203.0.113.9 - - [14/Dec/2026:09:12:07 +0100] "GET / HTTP/1.1" abc 1 "-" "-"',
+    ):
         assert parse_access_line(line) is None
 
 
@@ -120,8 +126,7 @@ def test_truncated_or_replaced_file_starts_again(follower, logs):
 
 
 def test_lines_older_than_retention_and_garbage_are_skipped(follower, logs):
-    (logs / "a.example.com.access.log").write_text(
-        line(when="01/Jan/2026:00:00:00 +0000") + "garbage\n" + line())
+    (logs / "a.example.com.access.log").write_text(line(when="01/Jan/2026:00:00:00 +0000") + "garbage\n" + line())
     follower.poll_once()
     assert follower.store.traffic_summary(SINCE)[0][0] == 1
 

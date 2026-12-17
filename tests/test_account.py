@@ -62,11 +62,14 @@ def test_change_password_ends_other_sessions(make_client):
     assert r.status_code == 303 and r.headers["location"].startswith("/login")
 
 
-@pytest.mark.parametrize(("data", "text"), [
-    ({"new": "weak", "confirm": "weak"}, "at least 12 characters"),
-    ({"new": NEW_PASSWORD, "confirm": NEW_PASSWORD + "x"}, "The new passwords do not match."),
-    ({"new": NEW_PASSWORD, "confirm": NEW_PASSWORD, "current": "wrong"}, "Current password is wrong."),
-])
+@pytest.mark.parametrize(
+    ("data", "text"),
+    [
+        ({"new": "weak", "confirm": "weak"}, "at least 12 characters"),
+        ({"new": NEW_PASSWORD, "confirm": NEW_PASSWORD + "x"}, "The new passwords do not match."),
+        ({"new": NEW_PASSWORD, "confirm": NEW_PASSWORD, "current": "wrong"}, "Current password is wrong."),
+    ],
+)
 def test_change_password_refused(client, data, text):
     r = post(client, "/account/password", **data)
     assert r.status_code == 400 and text in r.text
@@ -75,8 +78,10 @@ def test_change_password_refused(client, data, text):
 
 def test_wrong_current_password_counts_as_failure(client):
     for _ in range(5):
-        assert post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD,
-                    current="wrong").status_code == 400
+        assert (
+            post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD, current="wrong").status_code
+            == 400
+        )
     r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
     assert r.status_code == 429
 
@@ -100,8 +105,7 @@ def test_add_and_remove_user(client, settings):
     assert r.status_code == 303 and r.headers["location"] == "/account?done=added"
     assert "User added." in client.get("/account?done=added").text
     assert users(settings) == [TEST_USER, "bob"]
-    assert post(client, "/account/users/add", name="bob", new=NEW_PASSWORD,
-                confirm=NEW_PASSWORD).status_code == 400
+    assert post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD).status_code == 400
     r = post(client, "/account/users/remove", name="bob", version=page_version(client))
     assert r.status_code == 303 and r.headers["location"] == "/account?done=removed"
     assert users(settings) == [TEST_USER]
@@ -128,9 +132,12 @@ def test_auth_file_blocks_changes(make_client, tmp_path):
 
 
 def test_account_post_requires_csrf(client):
-    r = client.post("/account/password", data={"current": TEST_PASSWORD, "new": NEW_PASSWORD,
-                                               "confirm": NEW_PASSWORD},
-                    headers={"Origin": BASE_URL}, follow_redirects=False)
+    r = client.post(
+        "/account/password",
+        data={"current": TEST_PASSWORD, "new": NEW_PASSWORD, "confirm": NEW_PASSWORD},
+        headers={"Origin": BASE_URL},
+        follow_redirects=False,
+    )
     assert r.status_code == 403
 
 
@@ -195,8 +202,10 @@ def test_change_refused_when_account_replaced_after_sign_in_check(client, settin
     class ReplaceOnEnter:
         """The account is replaced (same name, same password) between the middleware's check
         and the route's lock."""
+
         def __enter__(self):
             path.write_text(f"{TEST_USER}:{hash_password(TEST_PASSWORD)}\n")
+
         def __exit__(self, *exc):
             return False
 

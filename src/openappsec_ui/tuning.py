@@ -123,8 +123,9 @@ class TuningClient:
         at most MAX_LOG_BYTES."""
         body, cut, encoding = bytearray(), False, "utf-8"
         with _unavailable():
-            async with self._http().stream("GET", self._url(asset, "logs"), headers=self._headers(),
-                                           params={"id": tuning_id}) as response:
+            async with self._http().stream(
+                "GET", self._url(asset, "logs"), headers=self._headers(), params={"id": tuning_id}
+            ) as response:
                 if response.status_code == 404:
                     return TuningLogs([], False)
                 if not response.is_success:
@@ -136,7 +137,7 @@ class TuningClient:
                     if len(body) > MAX_LOG_BYTES:
                         cut = True
                         del body[MAX_LOG_BYTES:]
-                        del body[body.rfind(b"\n") + 1:]  # no half line
+                        del body[body.rfind(b"\n") + 1 :]  # no half line
                         break
         rows: list[dict[str, str]] = []
         try:

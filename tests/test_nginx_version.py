@@ -38,9 +38,15 @@ def test_newer_releases_of_the_same_kind():
     assert found((1, 30, 9), "<p>something else</p>") == []
 
 
-@pytest.mark.parametrize("text, name, version", [
-    ("nginx/1.30.9\n", "nginx/1.30.9", (1, 30, 9)), ("nginx/1.24.0 (Ubuntu)\n", "nginx/1.24.0 (Ubuntu)", None),
-    ("openresty/1.27.1.2\n", "openresty/1.27.1.2", None), ("", "", None)])
+@pytest.mark.parametrize(
+    "text, name, version",
+    [
+        ("nginx/1.30.9\n", "nginx/1.30.9", (1, 30, 9)),
+        ("nginx/1.24.0 (Ubuntu)\n", "nginx/1.24.0 (Ubuntu)", None),
+        ("openresty/1.27.1.2\n", "openresty/1.27.1.2", None),
+        ("", "", None),
+    ],
+)
 def test_the_running_version(tmp_path, text, name, version):
     assert running(str(tmp_path)) == ("", None)
     (tmp_path / VERSION_FILE).write_text(text)
@@ -56,6 +62,7 @@ def test_a_link_is_not_read(tmp_path):
 @pytest.fixture
 def site(make_client, tmp_path):
     """The app with the nginx tab; .answer is what the download page says."""
+
     class Site:
         answer = httpx.Response(200, text=PAGE)
         requests = []
@@ -80,6 +87,7 @@ def site(make_client, tmp_path):
 
         def page(self):
             return " ".join(unescape(self.client.get("/nginx").text).split())
+
     Site.requests = []
     return Site()
 
@@ -100,10 +108,15 @@ def test_the_page_says_that_a_newer_version_is_out(site):
     assert "is available" not in html and "No newer version." in html
 
 
-@pytest.mark.parametrize(("answer", "reason"), [
-    (httpx.ConnectError("no network"), "ConnectError: no network"), (httpx.Response(503), "HTTP 503"),
-    (httpx.Response(200, text=""), "the page names no releases"),
-    (httpx.Response(200, text=PAGE + " " * MAX_PAGE), "the page is larger than expected")])
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (httpx.ConnectError("no network"), "ConnectError: no network"),
+        (httpx.Response(503), "HTTP 503"),
+        (httpx.Response(200, text=""), "the page names no releases"),
+        (httpx.Response(200, text=PAGE + " " * MAX_PAGE), "the page is larger than expected"),
+    ],
+)
 def test_without_an_answer_the_page_works_and_the_last_one_stays(site, answer, reason, caplog):
     good, site.answer = site.answer, answer
     site.fetch()

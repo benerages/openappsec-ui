@@ -35,7 +35,7 @@ def without(text: str, start: int, end: int, removed: Sequence[Statement]) -> st
     gap = "\x00"
     parts, at = [], start
     for s in sorted(removed, key=lambda s: s.start):
-        parts += [text[at:s.start], gap]
+        parts += [text[at : s.start], gap]
         at = s.end
     parts.append(text[at:end])
     lines = []
@@ -145,8 +145,10 @@ class SiteText:
                 if not any(unwanted(f.statement) for f in found):
                     continue
                 if any(f.values[0] in ACCESS_RULES for f in found) or _has(ACCESS_RULES, parse(inner)):
-                    raise ChangeRefused(f"{s.values[1]} sets this option and also has access rules, so the UI does not "
-                                     "copy its lines into the site; take the directive out of that file")
+                    raise ChangeRefused(
+                        f"{s.values[1]} sets this option and also has access rules, so the UI does not "
+                        "copy its lines into the site; take the directive out of that file"
+                    )
                 text = _replaced(text, s, inner)
             if text == before:
                 break
@@ -162,10 +164,13 @@ def _has(names: Sequence[str], statements: Sequence[Statement]) -> bool:
 
 
 def _replaced(text: str, include: Statement, inner: str) -> str:
-    line = text[text.rfind("\n", 0, include.start) + 1:include.start]
-    indent = line[:len(line) - len(line.lstrip())]
-    rest = text[include.end:]
+    line = text[text.rfind("\n", 0, include.start) + 1 : include.start]
+    indent = line[: len(line) - len(line.lstrip())]
+    rest = text[include.end :]
     if rest.split("\n", 1)[0].strip():  # the last line of the file may be a comment
         rest = "\n" + indent + rest.lstrip(" \t")
-    return text[:include.start] + textwrap.indent(
-        f"# copied from {include.values[1]}\n{inner}", indent).removeprefix(indent) + rest
+    return (
+        text[: include.start]
+        + textwrap.indent(f"# copied from {include.values[1]}\n{inner}", indent).removeprefix(indent)
+        + rest
+    )

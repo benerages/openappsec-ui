@@ -43,7 +43,7 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "BLE", "SLF", "A", "N", "UP", "RUF100"]
 ignore = [
-    "E501",  # no formatter yet; long lines are reviewed by hand
+    "E501",  # ruff format wraps code; long strings and comments stay as they are
     "N818",  # exception names are part of the code's vocabulary (PolicyConflict, LockoutRisk, ...)
 ]
 

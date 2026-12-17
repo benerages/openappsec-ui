@@ -48,8 +48,17 @@ REGEX_KEYS: frozenset[str] = frozenset({"hostName", "url", "paramName", "paramVa
 # exception apply to more requests than it says. Skip reads everything. See docs/agent-behavior.md.
 LIMITED_ACTIONS = frozenset({"accept", "suppressLog", "drop"})
 AGENT_READS = 2
-AGENT_ORDER = ("countryCode", "countryName", "hostName", "paramName", "paramValue", "protectionName",
-               "sourceIdentifier", "sourceIp", "url")
+AGENT_ORDER = (
+    "countryCode",
+    "countryName",
+    "hostName",
+    "paramName",
+    "paramValue",
+    "protectionName",
+    "sourceIdentifier",
+    "sourceIp",
+    "url",
+)
 
 _META = set("\\.^$|?*+()[]{}")
 _LINE_ESCAPES = {
@@ -109,8 +118,10 @@ ANY_SPELLING_END = r"\.?(:[0-9]*)?$"
 _COVERS_THE_END = re.compile(r"(.*)(?:\\\.\?\((?:\?:)?:(?:\[0-9\]|\\d)\*\)\?|(?<!\\)\.\*)\$?", re.DOTALL)
 # what may stand before that: names, wildcards and groups of them. Anything else, such as a port or a
 # look-ahead, may ask for one spelling after all.
-_NAMES = re.compile(r"\^?(?:[A-Za-z0-9_.*+?{},|)-]|\\[.dw-]"
-                    r"|\[\^(?:\\.|[^\]\\])+\]|\[(?!\^)(?:\\[.dw-]|[^\]\\:])+\]|\((?:\?:|(?!\?)))*")
+_NAMES = re.compile(
+    r"\^?(?:[A-Za-z0-9_.*+?{},|)-]|\\[.dw-]"
+    r"|\[\^(?:\\.|[^\]\\])+\]|\[(?!\^)(?:\\[.dw-]|[^\]\\:])+\]|\((?:\?:|(?!\?)))*"
+)
 # a number right after a wildcard, which may stand for the colon
 _ENDS_IN_A_PORT = re.compile(r"(?<!\\)[.\]][*+?]?\(?(?:[0-9]|\\d|\[0-9\])+[*+?]?\)?$")
 _ANY_HOST = frozenset({".*", "^.*$", "^.*", ".*$", ".+", "^.+$", "^.+", ".+$"})
@@ -128,7 +139,7 @@ def any_spelling(pattern: str) -> str:
 def one_spelling(pattern: str) -> str:
     """The way back, for a pattern any_spelling has written."""
     if pattern.startswith(ANY_CASE + "^") and pattern.endswith(ANY_SPELLING_END):
-        exact = pattern[len(ANY_CASE):-len(ANY_SPELLING_END)] + "$"
+        exact = pattern[len(ANY_CASE) : -len(ANY_SPELLING_END)] + "$"
         if any_spelling(exact) == pattern:
             return exact
     return pattern
@@ -157,8 +168,12 @@ def _names_every_spelling(pattern: str) -> bool:
     if pattern in _ANY_HOST:
         return True
     form = _COVERS_THE_END.fullmatch(pattern.removeprefix(ANY_CASE)) if pattern.startswith(ANY_CASE) else None
-    return (form is not None and _NAMES.fullmatch(form[1]) is not None and not _ENDS_IN_A_PORT.search(form[1])
-            and not _has_alternatives(pattern))
+    return (
+        form is not None
+        and _NAMES.fullmatch(form[1]) is not None
+        and not _ENDS_IN_A_PORT.search(form[1])
+        and not _has_alternatives(pattern)
+    )
 
 
 def avoidable(exc: PolicyException) -> bool:
@@ -180,8 +195,11 @@ def overlooked_values(exc: PolicyException) -> dict[str, list[str]]:
     if exc.action not in LIMITED_ACTIONS:
         return {}
     ignored = overlooked_fields(exc)
-    return {key: values[AGENT_READS:] for key, values in exc.conditions.items()
-            if len(values) > AGENT_READS and key not in ignored}
+    return {
+        key: values[AGENT_READS:]
+        for key, values in exc.conditions.items()
+        if len(values) > AGENT_READS and key not in ignored
+    }
 
 
 def as_applied(exc: PolicyException) -> PolicyException:
@@ -189,8 +207,9 @@ def as_applied(exc: PolicyException) -> PolicyException:
     if exc.action not in LIMITED_ACTIONS:
         return exc
     ignored = overlooked_fields(exc)
-    return replace(exc, conditions={key: values[:AGENT_READS] for key, values in exc.conditions.items()
-                                    if key not in ignored})
+    return replace(
+        exc, conditions={key: values[:AGENT_READS] for key, values in exc.conditions.items() if key not in ignored}
+    )
 
 
 def field_names(keys: Iterable[str]) -> str:
@@ -216,14 +235,22 @@ def _check_agent_reads_all(action: str, conditions: dict[str, list[str]]) -> Non
         raise ValueError(
             f"With the effect {label} the agent checks only two fields and would ignore {field_names(ignored)}, so the "
             "exception would apply to more requests than it says. Leave out a field; Host is not needed if the "
-            f"exception is attached to the site's own rule.{instead}")
+            f"exception is attached to the site's own rule.{instead}"
+        )
     if lost := overlooked_values(exc):
-        raise ValueError(f"With the effect {label} the agent reads only the first two values of {field_names(lost)} "
-                         f"and would ignore the rest. {fewer_values_hint(lost)}{instead}")
+        raise ValueError(
+            f"With the effect {label} the agent reads only the first two values of {field_names(lost)} "
+            f"and would ignore the rest. {fewer_values_hint(lost)}{instead}"
+        )
 
 
 def build_exception(
-    e: Event, selected: set[str], action: str, comment: str, now: datetime, *,
+    e: Event,
+    selected: set[str],
+    action: str,
+    comment: str,
+    now: datetime,
+    *,
     taken: Collection[str] = (),
     overrides: Mapping[str, list[str]] | None = None,
 ) -> PolicyException:
@@ -458,14 +485,19 @@ def reaching(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudge
         matched = any(_value_matches(key, p, getters[key](e), check) for p in patterns)
         return not matched and not check.incomplete
 
-    return [exc.name for exc in exceptions
-            if (ignored := [key for key in overlooked_fields(exc) if key in getters])
-            and matches(e, as_applied(exc), budget) and any(misses(key, exc.conditions[key]) for key in ignored)]
+    return [
+        exc.name
+        for exc in exceptions
+        if (ignored := [key for key in overlooked_fields(exc) if key in getters])
+        and matches(e, as_applied(exc), budget)
+        and any(misses(key, exc.conditions[key]) for key in ignored)
+    ]
 
 
 @dataclass(frozen=True)
 class ConditionSuggestion:
     """A suggested generalized condition derived from similar stored events."""
+
     field: str
     value: str
     summary: str
@@ -603,7 +635,8 @@ def suggest_url_patterns(
 
     # 1. Fixed-depth segment wildcarding (e.g. /api/containers/<hex ID>/logs/stream)
     same_depth = [
-        (p, c, segs) for p, c in all_paths
+        (p, c, segs)
+        for p, c in all_paths
         if len(segs := p.split("/")[1:]) == len(target_segs) and segs[0] == target_segs[0]
     ]
     if len(same_depth) >= 2:
@@ -613,7 +646,11 @@ def suggest_url_patterns(
             candidates.append(cand)
         max_diff = max(1, len(target_segs) // 2)
         if max_diff > 1:
-            diff_multi = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs, strict=True)) <= max_diff]
+            diff_multi = [
+                item
+                for item in same_depth
+                if sum(a != b for a, b in zip(item[2], target_segs, strict=True)) <= max_diff
+            ]
             if len(diff_multi) > len(diff_1):
                 cand = _build_segment_suggestion(e, target_segs, diff_multi, all_paths)
                 if cand is not None:
@@ -633,8 +670,11 @@ def suggest_url_patterns(
     for prefix_len in sorted({n for p, n in shared.items() if n and p != e.path}, reverse=True):
         prefix_segs = target_segs[:prefix_len]
         # "." matches no line break
-        matched = [(p, c) for p, c in all_paths
-                   if shared[p] >= prefix_len and "\n" not in "/".join(p.split("/")[prefix_len + 1:])]
+        matched = [
+            (p, c)
+            for p, c in all_paths
+            if shared[p] >= prefix_len and "\n" not in "/".join(p.split("/")[prefix_len + 1 :])
+        ]
         if len(matched) < 2 or e.path not in dict(matched):
             continue
         pattern = "^/" + "/".join(regex_literal(s) for s in prefix_segs) + "/.*$"
@@ -649,19 +689,21 @@ def suggest_url_patterns(
         )
         if broad:
             explanation += f" Broad pattern: covers everything under {prefix_display}."
-        candidates.append((
-            ConditionSuggestion(
-                field="url",
-                value=pattern,
-                summary=f"Any path under {prefix_display}",
-                explanation=explanation,
-                matched_count=n_paths,
-                event_count=n_events,
-                examples=_examples(matched_paths, e.path),
-                broad=broad,
-            ),
-            frozenset(matched_paths),
-        ))
+        candidates.append(
+            (
+                ConditionSuggestion(
+                    field="url",
+                    value=pattern,
+                    summary=f"Any path under {prefix_display}",
+                    explanation=explanation,
+                    matched_count=n_paths,
+                    event_count=n_events,
+                    examples=_examples(matched_paths, e.path),
+                    broad=broad,
+                ),
+                frozenset(matched_paths),
+            )
+        )
 
     # Deduplicate: keep a broader candidate only if it covers paths not covered by narrower ones.
     kept: list[ConditionSuggestion] = []
@@ -704,16 +746,18 @@ def suggest_param_patterns(
     n_events = sum(merged.values())
     site = e.http_host or e.host or "this host"
     names = ", ".join(ordered)
-    return [ConditionSuggestion(
-        field="paramName",
-        value=value,
-        summary=f"All {len(ordered)} parameters seen on this path",
-        explanation=(
-            f"Matches any of these exact parameter names ({names}) on {e.path} — one regex per line. "
-            f"Covers {len(ordered)} parameters ({n_events} {'event' if n_events == 1 else 'events'}) on {site}."
-        ),
-        matched_count=len(ordered),
-        event_count=n_events,
-        examples=tuple(ordered),
-        broad=False,
-    )]
+    return [
+        ConditionSuggestion(
+            field="paramName",
+            value=value,
+            summary=f"All {len(ordered)} parameters seen on this path",
+            explanation=(
+                f"Matches any of these exact parameter names ({names}) on {e.path} — one regex per line. "
+                f"Covers {len(ordered)} parameters ({n_events} {'event' if n_events == 1 else 'events'}) on {site}."
+            ),
+            matched_count=len(ordered),
+            event_count=n_events,
+            examples=tuple(ordered),
+            broad=False,
+        )
+    ]

@@ -20,21 +20,34 @@ def test_short_path_cuts_one_huge_segment(path):
     assert len(out) <= 31 and out.endswith("…") and path.startswith(out[:-1])
 
 
-@pytest.mark.parametrize("text, expected", [
-    ("SQL Injection", ["SQL Injection"]),
-    ("A, B", ["A", "B"]),
-    ("A,B,", ["A", "B"]),
-    ("", []),
-    (" , ", []),
-])
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("SQL Injection", ["SQL Injection"]),
+        ("A, B", ["A", "B"]),
+        ("A,B,", ["A", "B"]),
+        ("", []),
+        (" , ", []),
+    ],
+)
 def test_attack_types_splits_and_drops_empty(text, expected):
     assert attack_types(text) == expected
 
 
-@pytest.mark.parametrize("pattern, text", [
-    (r"^/search\.php$", "/search.php"), ("^id$", "id"), ("id", "id"), ("^$", "^$"),
-    (r"^/org/[^/]+/_edit$", r"^/org/[^/]+/_edit$"), (r"^\d+$", r"^\d+$"), (r"^cost\$", r"^cost\$"),
-    (r"^a\\b$", r"a\b"), ("^/a", "^/a")])
+@pytest.mark.parametrize(
+    "pattern, text",
+    [
+        (r"^/search\.php$", "/search.php"),
+        ("^id$", "id"),
+        ("id", "id"),
+        ("^$", "^$"),
+        (r"^/org/[^/]+/_edit$", r"^/org/[^/]+/_edit$"),
+        (r"^\d+$", r"^\d+$"),
+        (r"^cost\$", r"^cost\$"),
+        (r"^a\\b$", r"a\b"),
+        ("^/a", "^/a"),
+    ],
+)
 def test_readable_patterns(pattern, text):
     assert readable(pattern) == text
 
@@ -42,7 +55,12 @@ def test_readable_patterns(pattern, text):
 def test_learning_levels():
     assert learning(None) is None
     assert learning({"readinessDisplayName": "High School", "recommendationDisplayName": "Keep learning"}) == {
-        "level": 3, "name": "High School", "tip": "", "advice": "Keep learning", "advice_tip": ""}
+        "level": 3,
+        "name": "High School",
+        "tip": "",
+        "advice": "Keep learning",
+        "advice_tip": "",
+    }
     assert learning({"readiness": "Something new"})["level"] == 0
 
 

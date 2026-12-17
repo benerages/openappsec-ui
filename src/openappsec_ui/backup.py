@@ -56,8 +56,7 @@ def _sync(path: str) -> None:
         os.close(fd)
 
 
-def make_backup(store: Store, users_file: str | None, directory: str, keep: int,
-                now: datetime | None = None) -> str:
+def make_backup(store: Store, users_file: str | None, directory: str, keep: int, now: datetime | None = None) -> str:
     """Write a copy and remove all but the newest `keep`; returns the new copy's path."""
     os.makedirs(directory, mode=0o700, exist_ok=True)
     name = (now or datetime.now(UTC)).strftime(_FORMAT)

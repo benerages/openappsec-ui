@@ -17,8 +17,7 @@ CONFLICT = "The policy was changed in the meantime. Reload the page."
 
 
 def write_error(exc: PolicyWriteError) -> str:
-    return (f"Could not write the policy: {exc}. Check that UID 10001 can create files in the "
-            "policy directory.")
+    return f"Could not write the policy: {exc}. Check that UID 10001 can create files in the policy directory."
 
 
 def mark_written(request: Request) -> None:

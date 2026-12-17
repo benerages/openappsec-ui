@@ -99,18 +99,32 @@ async def events_page(request: Request, page: int = 1) -> Response:
     segment = {"1": "open", "0": "covered"}.get(filters.get("open", ""), "all") if view != "list" else "all"
     only_open = segment == "open"
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
-    exact = {"path": q.get("path"), "param": q.get("param"), "itype": q.get("itype"), "asset": q.get("asset"),
-             "site": q.getlist("site")[:SITES_MAX] or None}  # several for a server block with several names
+    exact = {
+        "path": q.get("path"),
+        "param": q.get("param"),
+        "itype": q.get("itype"),
+        "asset": q.get("asset"),
+        "site": q.getlist("site")[:SITES_MAX] or None,
+    }  # several for a server block with several names
     if filters["host"]:
         exact["asset"] = None  # a host picked in the filter form wins over "events without a rule"
     store = request.app.state.store
     page = min(max(page, 1), MAX_PAGE)
     event_filter = EventFilter(
-        since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
-        severity=filters["severity"], action=ACTIONS.get(filters["action"], ""),
-        path=exact["path"], param=exact["param"], incident_exact=exact["itype"], host_exact=exact["asset"],
+        since=since,
+        until=until,
+        host=filters["host"],
+        source_ip=filters["ip"],
+        incident=filters["type"],
+        severity=filters["severity"],
+        action=ACTIONS.get(filters["action"], ""),
+        path=exact["path"],
+        param=exact["param"],
+        incident_exact=exact["itype"],
+        host_exact=exact["asset"],
         flagged_only="harmless" not in filters,
-        sites=tuple(exact["site"]) if exact["site"] else None)
+        sites=tuple(exact["site"]) if exact["site"] else None,
+    )
     per_page = PER_PAGE
     events, groups = [], []
     exceptions, policy_unread = await in_thread(policy_exceptions, request)
@@ -183,8 +197,17 @@ async def events_page(request: Request, page: int = 1) -> Response:
         others = [(k, v) for k, v in base if k != "host"]
         # an empty host filter means "any host", so a group without one is matched exactly
         host = ("host", g.host) if g.host else ("asset", "")
-        return url([("view", "list"), *others, host, ("path", g.path),
-                    ("param", g.matched_parameter), ("itype", g.incident_type), *site])
+        return url(
+            [
+                ("view", "list"),
+                *others,
+                host,
+                ("path", g.path),
+                ("param", g.matched_parameter),
+                ("itype", g.incident_type),
+                *site,
+            ]
+        )
 
     sections = []
     if groups:
@@ -193,9 +216,16 @@ async def events_page(request: Request, page: int = 1) -> Response:
         for g in groups:
             if not sections or sections[-1]["host"] != g.host:
                 group_count, event_count = totals.get(g.host, (0, 0))
-                sections.append({
-                    "host": g.host, "groups": [], "group_count": group_count, "event_count": event_count,
-                    "label": host_label(g.host), "events_url": host_events_url(g.host)})
+                sections.append(
+                    {
+                        "host": g.host,
+                        "groups": [],
+                        "group_count": group_count,
+                        "event_count": event_count,
+                        "label": host_label(g.host),
+                        "events_url": host_events_url(g.host),
+                    }
+                )
             sections[-1]["groups"].append(g)
 
     hosts, _err = await in_thread(policy_hosts, request)
@@ -209,65 +239,81 @@ async def events_page(request: Request, page: int = 1) -> Response:
         else:
             checked = events
         # policy patterns run against logged request data: keep that work off the event loop
-        covered, match_incomplete = (({}, False) if exceptions is None
-                                     else await in_thread(_covered, checked, exceptions))
+        covered, match_incomplete = (
+            ({}, False) if exceptions is None else await in_thread(_covered, checked, exceptions)
+        )
     back = safe_back(f"/events?{request.url.query}")
     pane = None  # the first group, shown next to the list
     if groups:
         newest = await in_thread(store.get_event, groups[0].latest_id)
         if newest is not None:
             pane = await in_thread(quick_form, request, newest, groups[0].count, back)
-    return await render_async(request, "events.html", {
-        "back_q": back_param(back),
-        "saved": q.get("saved", ""),
-        "events": events,
-        "groups": groups,
-        "sections": sections,
-        "covered": covered,
-        "match_incomplete": match_incomplete,
-        "segment": segment,
-        "segments": [(key, label, url([*[(k, v) for k, v in base if k != "open"],
-                                       *([("open", value)] if value else []), *narrowed]),
-                      counts[key] if counts else total if key == segment else None)
-                     for key, label, value in SEGMENTS],
-        "only_open": only_open,
-        "open_not_applied": segment != "all" and exceptions is None,
-        "scan_capped": scan_capped,
-        "variants_capped": variants_capped,
-        "variant_limit": VARIANT_LIMIT,
-        "open_scan_limit": OPEN_SCAN_LIMIT,
-        "policy_unread": policy_unread,
-        "view": view,
-        "exact": exact,
-        "group_url": group_url,
-        "pane": pane,
-        "advanced": any(filters[k] for k in ("type", "severity", "action")),
-        "grouped_url": url([*base, *narrowed]),
-        "list_url": url([("view", "list"), *base, *narrowed]),
-        "clear_url": url([*view_param, *base]),
-        "total": total,
-        "harmless": harmless,
-        # the list with them is the one of all groups: an exception matches them, so they are not open
-        "harmless_url": url([*view_param, *[(k, v) for k, v in base if k not in ("harmless", "open")],
-                             *([("harmless", "1")] if harmless else []), *narrowed]),
-        "page": page,
-        "pages": pages,
-        "older_url": days_url(older_from) if older_from else "",
-        "recent_url": "" if (day_from, day_to) == (default_from, today) else days_url(None),
-        "days": DEFAULT_DAYS,
-        "day_from": day_from,
-        "day_to": day_to,
-        "prev_url": page_url(page - 1) if page > 1 else "",
-        "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
-        "filters": filters,
-        "hosts": hosts,
-        "severities": SEVERITIES,
-        "gaps": gaps,
-        "show_bans": crowdsec.configured and view == "list",
-        "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
-        "bans": bans,
-        "action_label": action_label,
-    })
+    return await render_async(
+        request,
+        "events.html",
+        {
+            "back_q": back_param(back),
+            "saved": q.get("saved", ""),
+            "events": events,
+            "groups": groups,
+            "sections": sections,
+            "covered": covered,
+            "match_incomplete": match_incomplete,
+            "segment": segment,
+            "segments": [
+                (
+                    key,
+                    label,
+                    url([*[(k, v) for k, v in base if k != "open"], *([("open", value)] if value else []), *narrowed]),
+                    counts[key] if counts else total if key == segment else None,
+                )
+                for key, label, value in SEGMENTS
+            ],
+            "only_open": only_open,
+            "open_not_applied": segment != "all" and exceptions is None,
+            "scan_capped": scan_capped,
+            "variants_capped": variants_capped,
+            "variant_limit": VARIANT_LIMIT,
+            "open_scan_limit": OPEN_SCAN_LIMIT,
+            "policy_unread": policy_unread,
+            "view": view,
+            "exact": exact,
+            "group_url": group_url,
+            "pane": pane,
+            "advanced": any(filters[k] for k in ("type", "severity", "action")),
+            "grouped_url": url([*base, *narrowed]),
+            "list_url": url([("view", "list"), *base, *narrowed]),
+            "clear_url": url([*view_param, *base]),
+            "total": total,
+            "harmless": harmless,
+            # the list with them is the one of all groups: an exception matches them, so they are not open
+            "harmless_url": url(
+                [
+                    *view_param,
+                    *[(k, v) for k, v in base if k not in ("harmless", "open")],
+                    *([("harmless", "1")] if harmless else []),
+                    *narrowed,
+                ]
+            ),
+            "page": page,
+            "pages": pages,
+            "older_url": days_url(older_from) if older_from else "",
+            "recent_url": "" if (day_from, day_to) == (default_from, today) else days_url(None),
+            "days": DEFAULT_DAYS,
+            "day_from": day_from,
+            "day_to": day_to,
+            "prev_url": page_url(page - 1) if page > 1 else "",
+            "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
+            "filters": filters,
+            "hosts": hosts,
+            "severities": SEVERITIES,
+            "gaps": gaps,
+            "show_bans": crowdsec.configured and view == "list",
+            "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
+            "bans": bans,
+            "action_label": action_label,
+        },
+    )
 
 
 def host_label(host: str) -> str:
@@ -280,6 +326,7 @@ def host_label(host: str) -> str:
 class Scan:
     """The newest OPEN_SCAN_LIMIT groups, split by whether the policy's exceptions cover them. A
     group is covered only when every one of its variants was checked and matches an exception."""
+
     open: list[EventGroup]  # newest first
     hidden: list[EventGroup]
     unchecked: int  # older groups that were not looked at
@@ -307,8 +354,16 @@ async def scan_groups(store, event_filter: EventFilter, exceptions: list[PolicyE
             sites[g.latest_id] = {(e.http_host or e.host, e.host) for e in events} or {(g.http_host or g.host, g.host)}
         else:
             hidden.append(g)
-    return Scan(open_groups, hidden, total - len(scanned), keys, covered, incomplete,
-                any(count > len(ids) for ids, count in members.values()), sites)
+    return Scan(
+        open_groups,
+        hidden,
+        total - len(scanned),
+        keys,
+        covered,
+        incomplete,
+        any(count > len(ids) for ids, count in members.values()),
+        sites,
+    )
 
 
 async def _open_groups(store, event_filter, exceptions, page: int, per_page: int):
@@ -330,8 +385,9 @@ async def _open_groups(store, event_filter, exceptions, page: int, per_page: int
     if end > len(checked_open) and scan.unchecked:
         # the unchecked groups are those not scanned, wherever new events have moved them since
         skip = max(0, start - len(checked_open))
-        more, _n = await in_thread(store.query_groups, event_filter, 1, end - max(start, len(checked_open)),
-                                   "recent", skip, scan.keys)
+        more, _n = await in_thread(
+            store.query_groups, event_filter, 1, end - max(start, len(checked_open)), "recent", skip, scan.keys
+        )
         groups = groups + more
 
     totals = _host_totals(checked_open)
@@ -348,7 +404,7 @@ async def _covered_groups(store, event_filter, exceptions, page: int, per_page: 
     scan = await scan_groups(store, event_filter, exceptions)
     hidden = _by_host(scan.hidden)
     page = min(page, max(1, -(-len(hidden) // per_page)))
-    return hidden[(page - 1) * per_page:page * per_page], len(hidden), _host_totals(hidden), scan, page
+    return hidden[(page - 1) * per_page : page * per_page], len(hidden), _host_totals(hidden), scan, page
 
 
 def _host_totals(groups: list[EventGroup]) -> dict[str, tuple[int, int]]:
@@ -370,8 +426,9 @@ def _by_host(groups: list) -> list:
     return sorted(groups, key=lambda g: rank[g.host])  # stable: keeps newest first per host
 
 
-def _covered(events, exceptions: list[PolicyException],
-             seconds: float | None = None) -> tuple[dict[int, list[dict[str, str]]], bool]:
+def _covered(
+    events, exceptions: list[PolicyException], seconds: float | None = None
+) -> tuple[dict[int, list[dict[str, str]]], bool]:
     """Event id -> the exceptions that match it, with action and scope; and whether some
     match could not be decided (a pattern took too long, or the budget ran out). The budget
     starts here, in the worker thread, not while the call waits for one."""
@@ -387,9 +444,14 @@ def _covered(events, exceptions: list[PolicyException],
 @router.get("/events/{event_id}/pane")
 def event_pane(request: Request, event_id: int, back: str = "", n: int = 0) -> Response:
     """The part next to the event list, for the group the user picked."""
-    return render(request, "_event_pane.html", {
-        "pane": quick_form(request, stored_event(request, event_id), n, safe_back(back)),
-        "action_label": action_label})
+    return render(
+        request,
+        "_event_pane.html",
+        {
+            "pane": quick_form(request, stored_event(request, event_id), n, safe_back(back)),
+            "action_label": action_label,
+        },
+    )
 
 
 @router.get("/events/{event_id}")
@@ -400,7 +462,15 @@ def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) ->
     except (ValueError, TypeError):
         raw = event.raw
     fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
-    return render(request, "event_detail.html", {
-        "event": event, "fields": fields, "raw": raw, "action_label": action_label,
-        "pane": quick_form(request, event, n, safe_back(back)), "back": safe_back(back),
-    })
+    return render(
+        request,
+        "event_detail.html",
+        {
+            "event": event,
+            "fields": fields,
+            "raw": raw,
+            "action_label": action_label,
+            "pane": quick_form(request, event, n, safe_back(back)),
+            "back": safe_back(back),
+        },
+    )

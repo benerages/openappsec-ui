@@ -100,8 +100,9 @@ def _address(text: str) -> str:
     return value
 
 
-def from_rows(name: str, rows: Sequence[tuple[str, str, str]], default: str, description: str,
-              follows_admins: bool = False) -> tuple[AccessList, list[str]]:
+def from_rows(
+    name: str, rows: Sequence[tuple[str, str, str]], default: str, description: str, follows_admins: bool = False
+) -> tuple[AccessList, list[str]]:
     """The list a form describes, and what is wrong with it. Rows without address and note are skipped."""
     entries, errors, seen = [], [], set()
     for number, (action, address, note) in enumerate(rows, start=1):
@@ -117,8 +118,9 @@ def from_rows(name: str, rows: Sequence[tuple[str, str, str]], default: str, des
         try:
             address = _address(address)
         except ValueError:
-            errors.append(f"Row {number}: “{address}” is not an address or network, for example 192.0.2.7 or "
-                          "192.0.2.0/24.")
+            errors.append(
+                f"Row {number}: “{address}” is not an address or network, for example 192.0.2.7 or 192.0.2.0/24."
+            )
         if len(note) > MAX_NOTE:
             errors.append(f"Row {number}: the note has more than {MAX_NOTE} characters.")
         if address in seen:

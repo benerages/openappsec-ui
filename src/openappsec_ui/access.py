@@ -141,6 +141,7 @@ def session_expired(request: Request) -> Response:
         return Response("Your session has ended. Sign in again.", status_code=401, media_type="text/plain")
     referer = request.headers.get("referer", "")
     base = request.app.state.settings.base_url
-    target = referer[len(base):] if referer.startswith(base + "/") else ""
+    target = referer[len(base) :] if referer.startswith(base + "/") else ""
     return request.app.state.templates.TemplateResponse(
-        request, "session_expired.html", {"login": login_url(request, target or "/")}, status_code=401)
+        request, "session_expired.html", {"login": login_url(request, target or "/")}, status_code=401
+    )

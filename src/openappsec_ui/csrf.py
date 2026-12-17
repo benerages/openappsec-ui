@@ -46,8 +46,7 @@ def csrf_token(request: Request) -> str:
 
 def set_csrf_cookie(request: Request, response: Response) -> None:
     if getattr(request.state, "csrf_issue", False):
-        response.set_cookie(COOKIE, request.state.csrf_token, httponly=True, secure=True,
-                            samesite="strict", path="/")
+        response.set_cookie(COOKIE, request.state.csrf_token, httponly=True, secure=True, samesite="strict", path="/")
 
 
 def verify_csrf(request: Request, form_token: str | None) -> None:

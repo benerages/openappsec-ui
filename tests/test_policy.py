@@ -21,18 +21,27 @@ def pf(tmp_path):
 
 
 def changed_lines(old: str, new: str) -> list[str]:
-    return [line for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
-            if line[:1] in "+-" and line[:3] not in ("+++", "---")]
+    return [
+        line
+        for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+        if line[:1] in "+-" and line[:3] not in ("+++", "---")
+    ]
 
 
 def exc(name="ui-test", action="accept", **conditions):
-    return PolicyException(name=name, action=action, comment="false positive",
-                           conditions=conditions or {"url": ["^/search$"]}, hosts=[])
+    return PolicyException(
+        name=name, action=action, comment="false positive", conditions=conditions or {"url": ["^/search$"]}, hosts=[]
+    )
 
 
 def test_modes_labels():
-    assert MODES == {"prevent-learn": "Prevent + learn", "detect-learn": "Detect + learn",
-                     "prevent": "Prevent", "detect": "Detect", "inactive": "Inactive"}
+    assert MODES == {
+        "prevent-learn": "Prevent + learn",
+        "detect-learn": "Detect + learn",
+        "prevent": "Prevent",
+        "detect": "Detect",
+        "inactive": "Inactive",
+    }
 
 
 def test_roundtrip_identity(pf):
@@ -77,7 +86,8 @@ def test_add_and_remove_exception(pf):
     pf.add_exception("shop.example.com", exc(), pf.read().sha256)
     s = pf.read()
     assert [(e.name, e.action, e.comment, e.conditions, e.hosts) for e in s.exceptions] == [
-        ("ui-test", "accept", "false positive", {"url": ["^/search$"]}, ["shop.example.com"])]
+        ("ui-test", "accept", "false positive", {"url": ["^/search$"]}, ["shop.example.com"])
+    ]
     assert {r.host: r.exceptions for r in s.rules}["shop.example.com"] == ["ui-test"]
     new = Path(pf.path).read_text()
     # only additions, and the comment before the next rule stays in place
@@ -87,8 +97,9 @@ def test_add_and_remove_exception(pf):
     assert lines[i - 1] == "      custom-response: appsec-default-web-user-response"
     assert lines[i + 1 : i + 4] == ["", "    # --- internal only ---", '    - host: "intern.example.com"']
     doc = YAML(typ="safe").load(new)
-    assert doc["exceptions"] == [{"name": "ui-test", "action": "accept", "comment": "false positive",
-                                  "url": ["^/search$"]}]
+    assert doc["exceptions"] == [
+        {"name": "ui-test", "action": "accept", "comment": "false positive", "url": ["^/search$"]}
+    ]
 
     pf.remove_exception("ui-test", pf.read().sha256)
     assert Path(pf.path).read_text() == old
@@ -122,13 +133,23 @@ def test_remove_unknown(pf):
 
 
 def test_handwritten_exception_listed(pf):
-    text = Path(pf.path).read_text().replace(
-        "      custom-response: appsec-default-web-user-response\n\n    # --- internal",
-        "      custom-response: appsec-default-web-user-response\n      exceptions:\n        - manual-1\n\n    # --- internal")
+    text = (
+        Path(pf.path)
+        .read_text()
+        .replace(
+            "      custom-response: appsec-default-web-user-response\n\n    # --- internal",
+            "      custom-response: appsec-default-web-user-response\n      exceptions:\n        - manual-1\n\n    # --- internal",
+        )
+    )
     text += "\nexceptions:\n  - name: manual-1\n    action: skip\n    sourceIp: 192.0.2.5\n"
     Path(pf.path).write_text(text)
     e = pf.read().exceptions[0]
-    assert (e.name, e.action, e.conditions, e.hosts) == ("manual-1", "skip", {"sourceIp": ["192.0.2.5"]}, ["shop.example.com"])
+    assert (e.name, e.action, e.conditions, e.hosts) == (
+        "manual-1",
+        "skip",
+        {"sourceIp": ["192.0.2.5"]},
+        ["shop.example.com"],
+    )
     pf.remove_exception("manual-1", pf.read().sha256)
     assert "manual-1" not in Path(pf.path).read_text()
 
@@ -198,11 +219,14 @@ def with_two(pf):
 
 def test_update_changes_values_action_comment(pf):
     with_two(pf)
-    pf.update_exception("first", "suppressLog", "x", {"url": ["^/api/.*$"], "paramName": ["^id$"]},
-                        pf.read().sha256)
+    pf.update_exception("first", "suppressLog", "x", {"url": ["^/api/.*$"], "paramName": ["^id$"]}, pf.read().sha256)
     e = next(e for e in pf.read().exceptions if e.name == "first")
     assert (e.action, e.comment, e.conditions, e.hosts) == (
-        "suppressLog", "x", {"url": ["^/api/.*$"], "paramName": ["^id$"]}, ["app.example.com"])
+        "suppressLog",
+        "x",
+        {"url": ["^/api/.*$"], "paramName": ["^id$"]},
+        ["app.example.com"],
+    )
 
 
 def test_update_keeps_position(pf):
@@ -213,8 +237,9 @@ def test_update_keeps_position(pf):
 
 def test_update_removes_and_adds_keys(pf):
     with_two(pf)
-    pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "sourceIp": ["192.0.2.0/24"]},
-                        pf.read().sha256)
+    pf.update_exception(
+        "first", "accept", "false positive", {"url": ["^/a$"], "sourceIp": ["192.0.2.0/24"]}, pf.read().sha256
+    )
     e = pf.read().exceptions[0]
     assert e.conditions == {"url": ["^/a$"], "sourceIp": ["192.0.2.0/24"]}
 
@@ -233,8 +258,9 @@ def test_update_noop_does_not_write(pf, tmp_path):
     with_two(pf)
     backups = len(os.listdir(tmp_path / "backups"))
     sha = pf.read().sha256
-    assert pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "paramName": ["^id$"]},
-                               sha) == sha
+    assert (
+        pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "paramName": ["^id$"]}, sha) == sha
+    )
     assert len(os.listdir(tmp_path / "backups")) == backups
 
 
@@ -242,16 +268,16 @@ def test_update_keeps_following_comment(pf):
     with_two(pf)
     text = Path(pf.path).read_text().replace("  - name: second\n", "\n  # --- next ---\n  - name: second\n")
     Path(pf.path).write_text(text)
-    pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "paramName": ["^id2$"]},
-                        pf.read().sha256)
+    pf.update_exception(
+        "first", "accept", "false positive", {"url": ["^/a$"], "paramName": ["^id2$"]}, pf.read().sha256
+    )
     new = Path(pf.path).read_text()
     assert "\n  # --- next ---\n  - name: second\n" in new
     assert "^id2$" in new
     pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"]}, pf.read().sha256)
     new = Path(pf.path).read_text()
     assert "\n  # --- next ---\n  - name: second\n" in new
-    pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "hostName": ["^x$"]},
-                        pf.read().sha256)
+    pf.update_exception("first", "accept", "false positive", {"url": ["^/a$"], "hostName": ["^x$"]}, pf.read().sha256)
     new = Path(pf.path).read_text()
     assert "\n  # --- next ---\n  - name: second\n" in new
     assert pf.read().exceptions[0].conditions == {"url": ["^/a$"], "hostName": ["^x$"]}
@@ -299,19 +325,27 @@ exceptions:
 """
 
 
-@pytest.mark.parametrize(("values", "expected"), [
-    (["^/a$", "^/x$", "^/c$"], ["      - '^/a$'  # keep-a", "      - '^/x$'  # keep-b", "      - '^/c$'  # keep-c"]),
-    (["^/b$", "^/c$"], ["      - '^/b$'  # keep-b", "      - '^/c$'  # keep-c"]),
-    (["^/a$", "^/b$"], ["      - '^/a$'  # keep-a", "      - '^/b$'  # keep-b"]),
-    (["^/a$", "^/b$", "^/c$", "^/d$"], ["      - '^/a$'  # keep-a", "      - '^/b$'  # keep-b",
-                                         "      - '^/c$'  # keep-c", "      - ^/d$"]),
-])
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (
+            ["^/a$", "^/x$", "^/c$"],
+            ["      - '^/a$'  # keep-a", "      - '^/x$'  # keep-b", "      - '^/c$'  # keep-c"],
+        ),
+        (["^/b$", "^/c$"], ["      - '^/b$'  # keep-b", "      - '^/c$'  # keep-c"]),
+        (["^/a$", "^/b$"], ["      - '^/a$'  # keep-a", "      - '^/b$'  # keep-b"]),
+        (
+            ["^/a$", "^/b$", "^/c$", "^/d$"],
+            ["      - '^/a$'  # keep-a", "      - '^/b$'  # keep-b", "      - '^/c$'  # keep-c", "      - ^/d$"],
+        ),
+    ],
+)
 def test_update_edits_list_in_place(pf, values, expected):
     Path(pf.path).write_text(Path(pf.path).read_text() + LIST_WITH_COMMENTS, newline="\n")
     pf.update_exception("by-hand", "accept", "", {"url": values}, pf.read().sha256)
     lines = Path(pf.path).read_text().split("    url:\n")[1].splitlines()
-    assert lines[:len(expected)] == expected
-    assert lines[len(expected):len(expected) + 2] == ["", "    # --- after the list ---"]
+    assert lines[: len(expected)] == expected
+    assert lines[len(expected) : len(expected) + 2] == ["", "    # --- after the list ---"]
     assert pf.read().exceptions[0].conditions == {"url": values}
 
 
@@ -341,9 +375,14 @@ def test_update_does_not_change_a_list_shared_by_alias(pf):
 def test_new_exception_keeps_a_single_name_written_without_a_list(pf):
     """`exceptions: manual-1` (one name, no list) is read as a list of one; adding an exception must
     keep it in force instead of replacing it."""
-    text = Path(pf.path).read_text().replace(
-        "      custom-response: appsec-default-web-user-response\n\n    # --- internal",
-        "      custom-response: appsec-default-web-user-response\n      exceptions: manual-1\n\n    # --- internal")
+    text = (
+        Path(pf.path)
+        .read_text()
+        .replace(
+            "      custom-response: appsec-default-web-user-response\n\n    # --- internal",
+            "      custom-response: appsec-default-web-user-response\n      exceptions: manual-1\n\n    # --- internal",
+        )
+    )
     text += "\nexceptions:\n  - name: manual-1\n    action: skip\n    sourceIp: 192.0.2.5\n"
     Path(pf.path).write_text(text)
     assert pf.read().exceptions[0].hosts == ["shop.example.com"]

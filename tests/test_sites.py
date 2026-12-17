@@ -21,8 +21,12 @@ def sclient(make_client, policy, tmp_path):
     for name, names in (("app", "app.example.com"), ("git", "git.example.org"), ("wild", "*.example.net")):
         (extra / f"{name}.conf").write_text(VHOST.format(names=names))
     c = make_client(proxy_conf_dir=str(conf), proxy_extra_conf_dir=str(extra))
-    c.app.state.tuning = TuningClient(c.app.state.settings, transport=httpx.MockTransport(
-        lambda r: httpx.Response(200, json={"statistics": {"readinessDisplayName": "Primary School"}})))
+    c.app.state.tuning = TuningClient(
+        c.app.state.settings,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, json={"statistics": {"readinessDisplayName": "Primary School"}})
+        ),
+    )
     return c
 
 
@@ -49,9 +53,14 @@ def test_a_site_without_a_rule_shows_the_default_one(sclient):
 
 
 def test_open_events_are_counted_for_the_right_row(sclient):
-    add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"),
-        ev(path="/c", host="Any", http_host="x.example.net"), ev(path="/d", host="Any", http_host="y.example.net"),
-        ev(path="/e", host="Any", http_host="192.0.2.1"))
+    add(
+        sclient,
+        ev(path="/a"),
+        ev(path="/b", host="Any", http_host="git.example.org"),
+        ev(path="/c", host="Any", http_host="x.example.net"),
+        ev(path="/d", host="Any", http_host="y.example.net"),
+        ev(path="/e", host="Any", http_host="192.0.2.1"),
+    )
     html = sclient.get("/sites").text
     assert "1 open" in row(html, 'data-manual="app.conf"') and "1 open" in row(html, 'data-manual="git.conf"')
     assert "2 open" in row(html, 'data-manual="wild.conf"')
@@ -61,8 +70,13 @@ def test_open_events_are_counted_for_the_right_row(sclient):
 
 
 def test_every_open_link_lists_the_events(sclient):
-    add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"),
-        ev(path="/c", host="Any", http_host="x.example.net"), ev(path="/d", host="Any", http_host="y.example.net"))
+    add(
+        sclient,
+        ev(path="/a"),
+        ev(path="/b", host="Any", http_host="git.example.org"),
+        ev(path="/c", host="Any", http_host="x.example.net"),
+        ev(path="/d", host="Any", http_host="y.example.net"),
+    )
     html = sclient.get("/sites").text.replace("&amp;", "&")
     links = re.findall(r'href="(/events\?open=1&[^"]+)"', html)
     assert len(links) == 3
@@ -94,8 +108,10 @@ def test_menu_number_follows_events_and_policy(client, policy):
     add(client, ev(path="/a"), ev(path="/b"))
     assert count(client) == "2"
     rule = '    - host: "app.example.com"\n'
-    policy.write_text(policy.read_text().replace(rule, rule + "      exceptions: [a]\n", 1)
-                      + "\nexceptions:\n  - name: a\n    action: accept\n    url:\n      - ^/a$\n")
+    policy.write_text(
+        policy.read_text().replace(rule, rule + "      exceptions: [a]\n", 1)
+        + "\nexceptions:\n  - name: a\n    action: accept\n    url:\n      - ^/a$\n"
+    )
     assert count(client) == "1"
 
 
@@ -126,8 +142,14 @@ def test_menu_number_without_the_policy(client):
 def test_every_static_file_is_served_under_its_own_version(client, policy):
     html = client.get("/sites").text
     urls = set(re.findall(r'(?:href|src)="(/static/[^"]+)"', html))
-    assert {u.split("?")[0] for u in urls} == {"/static/style.css", "/static/app.js", "/static/htmx.min.js",
-                                               "/static/theme.js", "/static/logo.svg", "/static/touch-icon.png"}
+    assert {u.split("?")[0] for u in urls} == {
+        "/static/style.css",
+        "/static/app.js",
+        "/static/htmx.min.js",
+        "/static/theme.js",
+        "/static/logo.svg",
+        "/static/touch-icon.png",
+    }
     for url in urls:
         assert "?v=" in url and client.get(url).status_code == 200, url
     css = client.get("/static/style.css").text
@@ -137,8 +159,13 @@ def test_every_static_file_is_served_under_its_own_version(client, policy):
 
 
 def test_one_menu_item_is_current(client, policy):
-    for path, label in (("/", "Overview"), ("/events", "Events"), ("/tuning", "Sites"), ("/nginx/access", "Sites"),
-                        ("/settings/backups", "Settings")):
+    for path, label in (
+        ("/", "Overview"),
+        ("/events", "Events"),
+        ("/tuning", "Sites"),
+        ("/nginx/access", "Sites"),
+        ("/settings/backups", "Settings"),
+    ):
         html = client.get(path).text
         side = html.split('<nav aria-label="Main">')[1].split("</nav>")[0]
         current = re.findall(r'<a [^>]*aria-current="page">(.*?)</a>', side, re.S)
@@ -245,8 +272,13 @@ def test_a_file_whose_names_have_different_rules_is_a_row_per_rule(mixed):
 
 
 def test_events_of_a_file_with_several_names_are_linked_by_name(mixed):
-    add(mixed, ev(path="/a"), ev(path="/b", host="shop.example.com", http_host="shop.example.com"),
-        ev(path="/c", host="Any", http_host="www.example.com"), ev(path="/x", host="Any", http_host="git.example.org"))
+    add(
+        mixed,
+        ev(path="/a"),
+        ev(path="/b", host="shop.example.com", http_host="shop.example.com"),
+        ev(path="/c", host="Any", http_host="www.example.com"),
+        ev(path="/x", host="Any", http_host="git.example.org"),
+    )
     rows = rows_of(mixed.get("/sites").text, "app.conf")
     for name, row_html in rows.items():
         assert "1 open" in row_html and f"open=1&amp;site={name}" in row_html, name
@@ -267,8 +299,12 @@ def test_a_wildcard_rule_among_the_names_is_confirmed_by_its_name(sclient, polic
 
 
 def test_the_wildcard_row_lists_exactly_its_events(sclient):
-    add(sclient, ev(path="/c", host="Any", http_host="x.example.net"), ev(path="/d", host="Any", http_host="y.example.net"),
-        ev(path="/e", host="Any", http_host="192.0.2.1"))
+    add(
+        sclient,
+        ev(path="/c", host="Any", http_host="x.example.net"),
+        ev(path="/d", host="Any", http_host="y.example.net"),
+        ev(path="/e", host="Any", http_host="192.0.2.1"),
+    )
     wild = re.search(r'data-manual="wild.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
     link = re.search(r'href="(/events\?open=1[^"]+)"', wild).group(1).replace("&amp;", "&")
     html = sclient.get(link).text
@@ -293,8 +329,11 @@ def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatc
     from openappsec_ui.web import routes_events
 
     monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
-    add(sclient, ev(path="/a", host="Any", http_host="git.example.org"),
-        ev(path="/a", host="Any", http_host="x.example.net", minutes_ago=9))
+    add(
+        sclient,
+        ev(path="/a", host="Any", http_host="git.example.org"),
+        ev(path="/a", host="Any", http_host="x.example.net", minutes_ago=9),
+    )
     html = sclient.get("/sites").text
     assert "1 open" in row(html, 'data-manual="git.conf"') and "none open" not in html
 

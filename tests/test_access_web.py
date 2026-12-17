@@ -50,17 +50,29 @@ def dirs(tmp_path):
 
 @pytest.fixture
 def c(make_client, dirs):
-    client = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"),
-                         proxy_access_dir=str(dirs / "snippets"), proxy_cert_dir=str(CERTS), proxy_cert_path="/live")
+    client = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_extra_conf_dir=str(dirs / "conf.d"),
+        proxy_access_dir=str(dirs / "snippets"),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+    )
     client.app.state.reloader = FakeReloader()
     return client
 
 
 def data(dirs, name, rows, default="deny", **kw):
     path = dirs / "snippets" / f"{name}.conf"
-    return {"name": name, "action": [r[0] for r in rows], "address": [r[1] for r in rows],
-            "note": [r[2] for r in rows], "default": default, "description": "Internal",
-            "version": file_version(path.read_text()) if path.exists() else "", **kw}
+    return {
+        "name": name,
+        "action": [r[0] for r in rows],
+        "address": [r[1] for r in rows],
+        "note": [r[2] for r in rows],
+        "default": default,
+        "description": "Internal",
+        "version": file_version(path.read_text()) if path.exists() else "",
+        **kw,
+    }
 
 
 OFFICE = [("allow", "192.0.2.0/24", "office"), ("allow", "", "")]
@@ -89,8 +101,9 @@ def test_edit_a_list(c, dirs):
     assert (dirs / "snippets" / "lan.conf").read_text() == LAN and c.app.state.reloader.calls == 0
     r = csrf_post(c, "/nginx/access/edit", data(dirs, "lan", rows))
     assert r.status_code == 303
-    assert (dirs / "snippets" / "lan.conf").read_text() == \
-        "# Internal\nallow 192.0.2.0/24; # office\nallow 198.51.100.7; # vpn\ndeny all;\n"
+    assert (
+        dirs / "snippets" / "lan.conf"
+    ).read_text() == "# Internal\nallow 192.0.2.0/24; # office\nallow 198.51.100.7; # vpn\ndeny all;\n"
 
 
 def test_wrong_rows_come_back_with_the_input(c, dirs):
@@ -159,6 +172,7 @@ def test_a_form_save_does_not_let_in_an_address_removed_during_the_test(c, dirs)
         async def check(self, files, changes, names=()):
             store.replace_admin_list([("192.0.2.0/24", "")])
             return await super().check(files, changes, names)
+
     c.app.state.reloader = Removes()
     r = csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1"))
     assert r.status_code == 409 and "admin list was changed" in r.text and path.read_text() == LAN
@@ -202,8 +216,12 @@ def test_an_empty_admin_list_is_reported_and_not_taken_over(c, dirs):
 
 
 def test_the_ui_host_needs_a_confirmation_for_rules_the_ui_cannot_read(make_client, dirs):
-    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_cert_dir=str(CERTS), proxy_cert_path="/live",
-                    proxy_access="Hidden=/etc/nginx/hidden.conf; Other=/etc/nginx/other.conf")
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+        proxy_access="Hidden=/etc/nginx/hidden.conf; Other=/etc/nginx/other.conf",
+    )
     c.app.state.reloader = FakeReloader()
     path = dirs / "proxy" / "appsec.example.com.conf"
     h = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8091", "cert": "wild", "access": "hidden"}
@@ -215,6 +233,7 @@ def test_the_ui_host_needs_a_confirmation_for_rules_the_ui_cannot_read(make_clie
 
     def edit(**kw):
         return csrf_post(c, "/nginx/edit", {**h, "version": file_version(path.read_text()), **kw})
+
     assert edit(max_body="5m").status_code == 303  # the same access as before
     r = edit(access="other")
     assert r.status_code == 400 and 'name="confirmed"' in r.text
@@ -229,11 +248,15 @@ def test_the_access_of_the_ui_host_is_checked_when_nothing_can_change_any_more(c
         async def reload(self, names=()):
             lan.write_text("allow 198.51.100.1;\ndeny all;\n")
             return True, ""
+
     c.app.state.reloader = Meanwhile()
     (dirs / "proxy" / "x.conf").write_text("new")
     files.begin("x", [FileChange(files.dir, "x.conf", "old", "new")])  # settled first, under the lock
-    r = csrf_post(c, "/nginx", {"host": "appsec.example.com", "upstream": "http://127.0.0.1:1", "cert": "wild",
-                                "access": "file:lan"})
+    r = csrf_post(
+        c,
+        "/nginx",
+        {"host": "appsec.example.com", "upstream": "http://127.0.0.1:1", "cert": "wild", "access": "file:lan"},
+    )
     assert r.status_code == 400 and "lock you out" in r.text
     assert not (dirs / "proxy" / "appsec.example.com.conf").exists()
 
@@ -244,8 +267,12 @@ def test_a_test_leaves_an_unfinished_change_alone(c, dirs):
     files.begin("x", [FileChange(files.dir, "x.conf", "old", "new")])
     h = {"host": "a.example.com", "upstream": "http://127.0.0.1:1", "cert": "wild", "access": "public", "test": "1"}
     site = {"name": "ui.conf", "version": file_version(UI_SITE), "test": "1"}
-    for url, form in (("/nginx", h), ("/nginx/access/edit", data(dirs, "lan", OFFICE, test="1")),
-                      ("/nginx/files/move", site), ("/nginx/files/edit", {**site, "content": UI_SITE + "# x\n"})):
+    for url, form in (
+        ("/nginx", h),
+        ("/nginx/access/edit", data(dirs, "lan", OFFICE, test="1")),
+        ("/nginx/files/move", site),
+        ("/nginx/files/edit", {**site, "content": UI_SITE + "# x\n"}),
+    ):
         r = csrf_post(c, url, form)
         assert r.status_code == 502 and "nothing can be tested now" in r.text and "Nothing was changed" in r.text
     assert (dirs / "proxy" / "x.conf").read_text() == "new" and files.unsettled() == "x" and reloader.calls == 0
@@ -261,6 +288,7 @@ def test_a_lost_record_is_not_hidden_by_a_failed_change(c, dirs):
 def test_a_directory_that_cannot_be_listed_may_hold_a_lost_record(c, monkeypatch):
     def refused(_path):
         raise PermissionError
+
     monkeypatch.setattr("openappsec_ui.proxy_hosts.os.listdir", refused)
     assert c.app.state.proxy_files.has_invalid_pending()
 
@@ -268,10 +296,18 @@ def test_a_directory_that_cannot_be_listed_may_hold_a_lost_record(c, monkeypatch
 def test_the_move_page_warns_when_the_order_of_the_files_matters(c, dirs):
     def warns():
         return "default_server" in c.get("/nginx/files/move?name=ui.conf").text
+
     default, ui = dirs / "conf.d" / "default.conf", dirs / "conf.d" / "ui.conf"
     assert warns()
-    for listen, warned in (("80", True), ("[::]:443", True), ("127.0.0.1:443", True), ("443 quic", True), ("443", False), ("*:443", False),
-                           ("0.0.0.0:443", False)):
+    for listen, warned in (
+        ("80", True),
+        ("[::]:443", True),
+        ("127.0.0.1:443", True),
+        ("443 quic", True),
+        ("443", False),
+        ("*:443", False),
+        ("0.0.0.0:443", False),
+    ):
         default.write_text(f"server {{ listen {listen} default_server; }}\n")
         assert warns() is warned, listen
     default.write_text("server { listen 443 default; }\n")  # another name for the same
@@ -304,8 +340,14 @@ def test_move_a_site_to_the_form(c, dirs):
     version = file_version(path.read_text())
     r = csrf_post(c, "/nginx/delete", {"host": "appsec.example.com", "version": version})
     assert r.status_code == 400 and "serves this UI" in r.text
-    h = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8091", "cert": "wild", "access": "file:spare",
-         "custom_server": "listen 443 ssl;", "version": version}
+    h = {
+        "host": "appsec.example.com",
+        "upstream": "http://127.0.0.1:8091",
+        "cert": "wild",
+        "access": "file:spare",
+        "custom_server": "listen 443 ssl;",
+        "version": version,
+    }
     r = csrf_post(c, "/nginx/edit", h)
     assert r.status_code == 400 and "lock you out" in r.text
     assert csrf_post(c, "/nginx/edit", {**h, "access": "file:lan"}).status_code == 303
@@ -314,14 +356,22 @@ def test_move_a_site_to_the_form(c, dirs):
 
 
 def test_options_for_a_moved_site(make_client, dirs):
-    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"), proxy_cert_dir=str(CERTS),
-                    proxy_cert_path="/live", proxy_access_dir=str(dirs / "snippets"),
-                    proxy_sign_in="Login=authelia http://authelia:9091")
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_extra_conf_dir=str(dirs / "conf.d"),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+        proxy_access_dir=str(dirs / "snippets"),
+        proxy_sign_in="Login=authelia http://authelia:9091",
+    )
     c.app.state.reloader = FakeReloader()
-    (dirs / "snippets" / "security.conf").write_text('add_header Strict-Transport-Security "max-age=9" always;\nadd_header X-A 1;\n')
+    (dirs / "snippets" / "security.conf").write_text(
+        'add_header Strict-Transport-Security "max-age=9" always;\nadd_header X-A 1;\n'
+    )
     (dirs / "conf.d" / "ui.conf").unlink()
     site = UI_SITE.replace("appsec.example.com", "git.example.com").replace(
-        "listen 443 ssl;", "listen 443 ssl;\n    include /etc/nginx/snippets/security.conf;")
+        "listen 443 ssl;", "listen 443 ssl;\n    include /etc/nginx/snippets/security.conf;"
+    )
     (dirs / "conf.d" / "git.conf").write_text(site)
     assert csrf_post(c, "/nginx/files/move", {"name": "git.conf", "version": file_version(site)}).status_code == 303
     path = dirs / "proxy" / "git.example.com.conf"
@@ -330,8 +380,15 @@ def test_options_for_a_moved_site(make_client, dirs):
     assert 'name="sign_in"' in html and "PROXY_CLIENT_CA" in html and "PROXY_SIGN_IN" not in html
     assert 'name="redirect_http"' not in html and 'name="websockets"' not in html
     h = parse_host_file(path.read_text())
-    form = {"host": h.host, "upstream": h.upstream, "cert": h.cert, "access": h.access, "custom_server": h.custom_server,
-            "custom_location": h.custom_location, "version": file_version(path.read_text())}
+    form = {
+        "host": h.host,
+        "upstream": h.upstream,
+        "cert": h.cert,
+        "access": h.access,
+        "custom_server": h.custom_server,
+        "custom_location": h.custom_location,
+        "version": file_version(path.read_text()),
+    }
     preview = csrf_post(c, "/nginx/preview", {**form, "hsts": "on"}).text
     assert "max-age=63072000" in preview and "max-age=9" not in preview
     # an error keeps the choice as it was made
@@ -354,14 +411,20 @@ def test_a_file_the_form_cannot_hold_says_why(c, dirs):
 def test_old_links(client):
     r = client.get("/proxy-hosts/edit?host=a.example.com", follow_redirects=False)
     assert r.status_code == 308 and r.headers["location"] == "/nginx/edit?host=a.example.com"
-    assert client.get("/proxy-hosts/manual/edit?name=a", follow_redirects=False).headers["location"] == \
-        "/nginx/files/edit?name=a"
+    assert (
+        client.get("/proxy-hosts/manual/edit?name=a", follow_redirects=False).headers["location"]
+        == "/nginx/files/edit?name=a"
+    )
     assert client.get("/proxy-hosts/nothing").status_code == 404
 
 
 def test_a_sign_in_for_the_site_of_this_ui_is_asked_about(make_client, dirs):
-    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_cert_dir=str(CERTS),
-                    proxy_sign_in="Login=authelia http://authelia:9091", proxy_client_ca="Staff=/ca.pem")
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_cert_dir=str(CERTS),
+        proxy_sign_in="Login=authelia http://authelia:9091",
+        proxy_client_ca="Staff=/ca.pem",
+    )
     c.app.state.reloader = FakeReloader()
     site = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8090", "cert": "wild", "access": "public"}
     for extra in ({"sign_in": "login"}, {"client_ca": "staff"}):
@@ -377,12 +440,22 @@ def test_a_sign_in_for_the_site_of_this_ui_is_asked_about(make_client, dirs):
 
 
 def test_less_protection_for_the_site_of_this_ui_is_not_asked_about(make_client, dirs):
-    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_cert_dir=str(CERTS),
-                    proxy_sign_in="Login=authelia http://authelia:9091", proxy_client_ca="Staff=/ca.pem")
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_cert_dir=str(CERTS),
+        proxy_sign_in="Login=authelia http://authelia:9091",
+        proxy_client_ca="Staff=/ca.pem",
+    )
     c.app.state.reloader = FakeReloader()
     path = dirs / "proxy" / "appsec.example.com.conf"
-    both = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8090", "cert": "wild", "access": "public",
-            "sign_in": "login", "client_ca": "staff"}
+    both = {
+        "host": "appsec.example.com",
+        "upstream": "http://127.0.0.1:8090",
+        "cert": "wild",
+        "access": "public",
+        "sign_in": "login",
+        "client_ca": "staff",
+    }
     assert csrf_post(c, "/nginx", {**both, "confirmed": "1"}).status_code == 303
 
     def edit(**kw):
@@ -398,32 +471,59 @@ def test_less_protection_for_the_site_of_this_ui_is_not_asked_about(make_client,
 
 
 def test_a_protection_for_the_moved_site_of_this_ui_is_asked_about(make_client, dirs):
-    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"),
-                    proxy_access_dir=str(dirs / "snippets"), proxy_cert_dir=str(CERTS), proxy_cert_path="/live",
-                    proxy_sign_in="Login=authelia http://authelia:9091", proxy_client_ca="Staff=/ca.pem")
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_extra_conf_dir=str(dirs / "conf.d"),
+        proxy_access_dir=str(dirs / "snippets"),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+        proxy_sign_in="Login=authelia http://authelia:9091",
+        proxy_client_ca="Staff=/ca.pem",
+    )
     c.app.state.reloader = FakeReloader()
     assert csrf_post(c, "/nginx/files/move", {"name": "ui.conf", "version": file_version(UI_SITE)}).status_code == 303
     path = dirs / "proxy" / "appsec.example.com.conf"
-    form = {"host": "appsec.example.com", "upstream": "http://127.0.0.1:8091", "cert": "wild", "access": "file:lan",
-            "custom_server": "listen 443 ssl;", "version": file_version(path.read_text()), "sign_in": "login",
-            "client_ca": "staff", "hsts": "on", "no_request_buffering": "1"}
+    form = {
+        "host": "appsec.example.com",
+        "upstream": "http://127.0.0.1:8091",
+        "cert": "wild",
+        "access": "file:lan",
+        "custom_server": "listen 443 ssl;",
+        "version": file_version(path.read_text()),
+        "sign_in": "login",
+        "client_ca": "staff",
+        "hsts": "on",
+        "no_request_buffering": "1",
+    }
     r = csrf_post(c, "/nginx/edit", form)
     assert r.status_code == 400 and "lock you out" in r.text and "auth_request" not in path.read_text()
     assert csrf_post(c, "/nginx/edit", {**form, "confirmed": "1"}).status_code == 303
     text = path.read_text()
-    for line in ("auth_request /.openappsec-ui/auth;", "ssl_verify_client on;", "max-age=63072000", "proxy_request_buffering off;"):
+    for line in (
+        "auth_request /.openappsec-ui/auth;",
+        "ssl_verify_client on;",
+        "max-age=63072000",
+        "proxy_request_buffering off;",
+    ):
         assert line in text
     html = c.get("/sites").text
     assert "sign-in with Login" in html and "client certificate" in html
 
 
 def test_a_moved_site_shows_buffering_and_odd_values(make_client, dirs):
-    c = make_client(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"), proxy_cert_dir=str(CERTS),
-                    proxy_cert_path="/live", proxy_access_dir=str(dirs / "snippets"))
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_extra_conf_dir=str(dirs / "conf.d"),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+        proxy_access_dir=str(dirs / "snippets"),
+    )
     c.app.state.reloader = FakeReloader()
-    site = UI_SITE.replace("appsec.example.com", "git.example.com").replace(
-        "listen 443 ssl;", 'listen 443 ssl;\n    add_header X-Frame-Options "always" always;').replace(
-        "proxy_pass ", "proxy_request_buffering off;\n        proxy_pass ")
+    site = (
+        UI_SITE.replace("appsec.example.com", "git.example.com")
+        .replace("listen 443 ssl;", 'listen 443 ssl;\n    add_header X-Frame-Options "always" always;')
+        .replace("proxy_pass ", "proxy_request_buffering off;\n        proxy_pass ")
+    )
     (dirs / "conf.d" / "git.conf").write_text(site)
     html = c.get("/nginx/files/move?name=git.conf").text
     assert "no request buffering" in html and "no response buffering" not in html
@@ -432,21 +532,36 @@ def test_a_moved_site_shows_buffering_and_odd_values(make_client, dirs):
     # a null byte is refused with a message
     text = (dirs / "proxy" / "git.example.com.conf").read_text()
     h = parse_host_file(text)
-    form = {"host": h.host, "upstream": h.upstream, "cert": h.cert, "access": h.access, "hsts": "on", "version": file_version(text),
-            "custom_location": h.custom_location, "custom_server": h.custom_server + '\ninclude "/etc/nginx/snippets/a\x00b";'}
+    form = {
+        "host": h.host,
+        "upstream": h.upstream,
+        "cert": h.cert,
+        "access": h.access,
+        "hsts": "on",
+        "version": file_version(text),
+        "custom_location": h.custom_location,
+        "custom_server": h.custom_server + '\ninclude "/etc/nginx/snippets/a\x00b";',
+    }
     assert csrf_post(c, "/nginx/edit", form).status_code == 400
     assert csrf_post(c, "/nginx/preview", form).status_code == 200
 
 
 def test_http3_in_the_form(make_client, dirs):
-    common = dict(proxy_conf_dir=str(dirs / "proxy"), proxy_extra_conf_dir=str(dirs / "conf.d"), proxy_cert_dir=str(CERTS),
-                  proxy_cert_path="/live", proxy_access_dir=str(dirs / "snippets"))
+    common = dict(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_extra_conf_dir=str(dirs / "conf.d"),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+        proxy_access_dir=str(dirs / "snippets"),
+    )
     c = make_client(**common)
     assert 'name="http3"' not in c.get("/nginx/new").text and "#http3" in c.get("/nginx/new").text
     c = make_client(**common, proxy_http3=True)
     c.app.state.reloader = FakeReloader()
     assert 'name="http3"' in c.get("/nginx/new").text
-    site = UI_SITE.replace("appsec.example.com", "git.example.com").replace("listen 443 ssl;", "listen 443 ssl;\n    listen 443 quic;")
+    site = UI_SITE.replace("appsec.example.com", "git.example.com").replace(
+        "listen 443 ssl;", "listen 443 ssl;\n    listen 443 quic;"
+    )
     (dirs / "conf.d" / "git.conf").write_text(site)
     assert csrf_post(c, "/nginx/files/move", {"name": "git.conf", "version": file_version(site)}).status_code == 303
     html = c.get("/nginx/edit?host=git.example.com").text
@@ -455,9 +570,21 @@ def test_http3_in_the_form(make_client, dirs):
 
     def save(**options):
         h = parse_host_file(path.read_text())
-        return csrf_post(c, "/nginx/edit", {"host": h.host, "upstream": h.upstream, "cert": h.cert, "access": h.access,
-                                            "custom_server": h.custom_server, "custom_location": h.custom_location,
-                                            "version": file_version(path.read_text()), **options})
+        return csrf_post(
+            c,
+            "/nginx/edit",
+            {
+                "host": h.host,
+                "upstream": h.upstream,
+                "cert": h.cert,
+                "access": h.access,
+                "custom_server": h.custom_server,
+                "custom_location": h.custom_location,
+                "version": file_version(path.read_text()),
+                **options,
+            },
+        )
+
     assert save(http3="off").status_code == 303 and "quic" not in path.read_text()
     assert save(http3="on").status_code == 303 and "listen 443 quic;" in path.read_text()
     assert "HTTP/3" in c.get("/sites").text

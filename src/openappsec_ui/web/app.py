@@ -57,8 +57,7 @@ def configure_logging() -> None:
     root = logging.getLogger()
     if root.handlers:
         return
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-                        stream=sys.stderr)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
@@ -71,17 +70,22 @@ def users_path(settings: Settings) -> str:
 def _announce(user: str, password: str) -> None:
     """Show the first credentials once, in the container log only."""
     rule = "=" * 62
-    print(f"{rule}\nopenappsec-ui: first start, a user for the login was created.\n"
-          f"  User name: {user}\n  Password:  {password}\n"
-          f"Change it under Account after signing in. This is shown once.\n{rule}",
-          file=sys.stderr, flush=True)
+    print(
+        f"{rule}\nopenappsec-ui: first start, a user for the login was created.\n"
+        f"  User name: {user}\n  Password:  {password}\n"
+        f"Change it under Account after signing in. This is shown once.\n{rule}",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 async def _purge_loop(store: Store, settings: Settings) -> None:
     # each purge on its own, so one that fails does not keep the others' data past its retention
-    purges = (("events", store.purge_older_than, settings.retention_days),
-              ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
-              ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days))
+    purges = (
+        ("events", store.purge_older_than, settings.retention_days),
+        ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
+        ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days),
+    )
     while True:
         for what, purge, days in purges:
             try:
@@ -100,8 +104,7 @@ async def _backup_loop(store: Store, settings: Settings) -> None:
     while True:
         try:
             if await asyncio.to_thread(backup.due, directory):
-                path = await asyncio.to_thread(backup.make_backup, store, users, directory,
-                                               settings.backup_keep_days)
+                path = await asyncio.to_thread(backup.make_backup, store, users, directory, settings.backup_keep_days)
                 log.info("backed up the database to %s", path)
         except Exception:
             log.exception("backing up the database failed")
@@ -120,8 +123,7 @@ async def _settle_loop(app: FastAPI) -> None:
                     host = await asyncio.to_thread(files.unsettled)  # it may have been settled meanwhile
                     ok, output = await settle(files, reloader)
                 if host is not None:
-                    log.warning("undoing an unfinished change of %s: %s", host,
-                                "done" if ok else output)
+                    log.warning("undoing an unfinished change of %s: %s", host, "done" if ok else output)
         except Exception:  # keep the loop alive
             log.exception("undoing an unfinished nginx change failed")
         else:

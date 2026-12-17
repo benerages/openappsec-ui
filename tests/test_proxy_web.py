@@ -34,8 +34,15 @@ def pclient(make_client, conf):
 
 
 def form(**kw):
-    data = {"host": "app.example.com", "upstream": "http://192.0.2.1:3000", "cert": "wild", "access": "private",
-            "redirect_http": "1", "websockets": "1", "max_body": ""}
+    data = {
+        "host": "app.example.com",
+        "upstream": "http://192.0.2.1:3000",
+        "cert": "wild",
+        "access": "private",
+        "redirect_http": "1",
+        "websockets": "1",
+        "max_body": "",
+    }
     data.update(kw)
     return data
 
@@ -113,8 +120,7 @@ def test_edit_and_delete(pclient, conf):
     csrf_post(pclient, "/nginx", form())
     html = pclient.get("/nginx/edit?host=app.example.com").text
     assert 'value="http://192.0.2.1:3000"' in html and "readonly" in html
-    r = csrf_post(pclient, "/nginx/edit", form(upstream="http://192.0.2.1:4000", websockets="",
-                                                         version=version(conf)))
+    r = csrf_post(pclient, "/nginx/edit", form(upstream="http://192.0.2.1:4000", websockets="", version=version(conf)))
     assert r.status_code == 303
     h = parse_host_file((conf / "app.example.com.conf").read_text())
     assert h.upstream == "http://192.0.2.1:4000" and h.websockets is False
@@ -155,7 +161,11 @@ def test_watcher_not_running_message(pclient, conf):
 def test_warnings_after_a_successful_apply_are_shown(pclient):
     pclient.app.state.reloader = FakeReloader(True, 'nginx: [warn] "ssl_stapling" ignored, no OCSP responder URL\nok')
     r = csrf_post(pclient, "/nginx", form())
-    assert r.status_code == 200 and "ssl_stapling" in html_unescape(r.text) and "Added; nginx tested and loaded the configuration" in r.text
+    assert (
+        r.status_code == 200
+        and "ssl_stapling" in html_unescape(r.text)
+        and "Added; nginx tested and loaded the configuration" in r.text
+    )
 
 
 def test_stale_edit_and_delete_are_refused(pclient, conf):
@@ -310,7 +320,8 @@ def test_list_shows_existing_manual_configs_and_marks_ui_host(mclient, extra_con
     (extra_conf / "git.example.com.conf").write_text(MANUAL_VHOST, newline="\n")
     (extra_conf / "ui.conf").write_text(UI_VHOST, newline="\n")
     (extra_conf / "00-default.conf").write_text(
-        "server {\n    listen 80 default_server;\n    server_name _;\n    return 444;\n}\n", newline="\n")
+        "server {\n    listen 80 default_server;\n    server_name _;\n    return 444;\n}\n", newline="\n"
+    )
     html = mclient.get("/nginx").text
     assert 'data-manual="git.example.com.conf"' in html
     assert "git.example.com.conf" in html and "http://127.0.0.1:3003" in html
@@ -332,10 +343,15 @@ def test_manual_edit_validates_saves_and_rolls_back(mclient, extra_conf):
     assert re.search(r'<textarea[^>]*name="content"[^>]*>\nserver \{', form_html)
 
     # Syntax check rejects unclosed brace before touching disk or reloading
-    bad = csrf_post(mclient, "/nginx/files/edit", {
-        "name": "git.example.com.conf", "version": ver,
-        "content": "server {\n    server_name git.example.com;\n",
-    })
+    bad = csrf_post(
+        mclient,
+        "/nginx/files/edit",
+        {
+            "name": "git.example.com.conf",
+            "version": ver,
+            "content": "server {\n    server_name git.example.com;\n",
+        },
+    )
     assert bad.status_code == 400 and "Unclosed" in bad.text
     assert mclient.app.state.reloader.calls == 0
     assert target.read_text() == MANUAL_VHOST
@@ -343,26 +359,43 @@ def test_manual_edit_validates_saves_and_rolls_back(mclient, extra_conf):
     # Failed nginx -t shows nginx output, rolls back file, and keeps edited text
     mclient.app.state.reloader = RefusesOnce()
     edited = MANUAL_VHOST.replace("3003", "3099")
-    fail = csrf_post(mclient, "/nginx/files/edit", {
-        "name": "git.example.com.conf", "version": ver, "content": edited,
-    })
+    fail = csrf_post(
+        mclient,
+        "/nginx/files/edit",
+        {
+            "name": "git.example.com.conf",
+            "version": ver,
+            "content": edited,
+        },
+    )
     assert fail.status_code == 502 and "broken" in fail.text
     assert "3099" in fail.text
     assert target.read_text() == MANUAL_VHOST
 
     # Successful edit saves LF-normalized content and redirects
     mclient.app.state.reloader = FakeReloader()
-    ok = csrf_post(mclient, "/nginx/files/edit", {
-        "name": "git.example.com.conf", "version": ver,
-        "content": edited.replace("\n", "\r\n"),
-    })
+    ok = csrf_post(
+        mclient,
+        "/nginx/files/edit",
+        {
+            "name": "git.example.com.conf",
+            "version": ver,
+            "content": edited.replace("\n", "\r\n"),
+        },
+    )
     assert ok.status_code == 303 and ok.headers["location"] == "/sites?done=saved&host=git.example.com.conf"
     assert target.read_bytes() == edited.encode("utf-8")
 
     # Stale version returns 409 without overwriting
-    stale = csrf_post(mclient, "/nginx/files/edit", {
-        "name": "git.example.com.conf", "version": ver, "content": MANUAL_VHOST,
-    })
+    stale = csrf_post(
+        mclient,
+        "/nginx/files/edit",
+        {
+            "name": "git.example.com.conf",
+            "version": ver,
+            "content": MANUAL_VHOST,
+        },
+    )
     assert stale.status_code == 409 and "changed since" in stale.text
     assert "3099" in target.read_text()
 
@@ -380,33 +413,58 @@ def test_manual_protects_ui_host_regex_and_default_server(mclient, extra_conf):
     default_file.write_text(default_text, newline="\n")
 
     # Removing the file serving this UI (exact or regex) or default_server is refused
-    r_ui = csrf_post(mclient, "/nginx/files/delete", {
-        "name": "ui.conf", "version": file_version(UI_VHOST),
-    })
+    r_ui = csrf_post(
+        mclient,
+        "/nginx/files/delete",
+        {
+            "name": "ui.conf",
+            "version": file_version(UI_VHOST),
+        },
+    )
     assert r_ui.status_code == 400 and "serves this UI" in r_ui.text and ui_file.exists()
 
-    r_rx = csrf_post(mclient, "/nginx/files/delete", {
-        "name": "ui-regex.conf", "version": file_version(rx_ui_text),
-    })
+    r_rx = csrf_post(
+        mclient,
+        "/nginx/files/delete",
+        {
+            "name": "ui-regex.conf",
+            "version": file_version(rx_ui_text),
+        },
+    )
     assert r_rx.status_code == 400 and "serves this UI" in r_rx.text and rx_ui_file.exists()
 
-    r_def = csrf_post(mclient, "/nginx/files/delete", {
-        "name": "00-default.conf", "version": file_version(default_text),
-    })
+    r_def = csrf_post(
+        mclient,
+        "/nginx/files/delete",
+        {
+            "name": "00-default.conf",
+            "version": file_version(default_text),
+        },
+    )
     assert r_def.status_code == 400 and "default_server" in r_def.text and default_file.exists()
 
     # Editing the UI's config to drop the UI host is refused (prevents self-lockout)
-    r_drop = csrf_post(mclient, "/nginx/files/edit", {
-        "name": "ui.conf", "version": file_version(UI_VHOST),
-        "content": UI_VHOST.replace("appsec.example.com", "other.example.com"),
-    })
+    r_drop = csrf_post(
+        mclient,
+        "/nginx/files/edit",
+        {
+            "name": "ui.conf",
+            "version": file_version(UI_VHOST),
+            "content": UI_VHOST.replace("appsec.example.com", "other.example.com"),
+        },
+    )
     assert r_drop.status_code == 400 and "no longer matches appsec.example.com" in r_drop.text
     assert ui_file.read_text() == UI_VHOST
 
     # Removing another manual config works and reloads nginx
-    r_git = csrf_post(mclient, "/nginx/files/delete", {
-        "name": "git.example.com.conf", "version": file_version(MANUAL_VHOST),
-    })
+    r_git = csrf_post(
+        mclient,
+        "/nginx/files/delete",
+        {
+            "name": "git.example.com.conf",
+            "version": file_version(MANUAL_VHOST),
+        },
+    )
     assert r_git.status_code == 303 and not git_file.exists()
 
 
@@ -426,9 +484,15 @@ def test_manual_non_utf8_file_is_view_only_and_never_500s(mclient, extra_conf):
     assert listing.status_code == 200 and "raw.example.com.conf" in listing.text
     r = mclient.get("/nginx/files/edit?name=raw.example.com.conf")
     assert r.status_code == 200 and "not valid UTF-8" in r.text and "<textarea" not in r.text
-    post = csrf_post(mclient, "/nginx/files/edit", {
-        "name": "raw.example.com.conf", "version": "x", "content": "server {}\n",
-    })
+    post = csrf_post(
+        mclient,
+        "/nginx/files/edit",
+        {
+            "name": "raw.example.com.conf",
+            "version": "x",
+            "content": "server {}\n",
+        },
+    )
     assert post.status_code == 400 and (extra_conf / "raw.example.com.conf").read_bytes() == raw
 
 
@@ -505,8 +569,9 @@ def test_custom_template_without_advanced_vars_warns_and_refuses(make_client, co
 
 
 def test_switches_are_saved_and_shown_again(pclient):
-    data = form(hsts="on", frame="DENY", noindex="1", upstream_host="1", no_request_buffering="1",
-                no_response_buffering="1")
+    data = form(
+        hsts="on", frame="DENY", noindex="1", upstream_host="1", no_request_buffering="1", no_response_buffering="1"
+    )
     assert csrf_post(pclient, "/nginx", data).status_code == 303
     html = pclient.get("/nginx/edit?host=app.example.com").text
     for field in ("noindex", "upstream_host", "no_request_buffering", "no_response_buffering"):
@@ -524,8 +589,13 @@ def test_switches_are_off_for_a_new_site(pclient):
 
 @pytest.fixture
 def sign_in_client(make_client, conf):
-    c = make_client(proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS), proxy_cert_path="/etc/nginx/certs/live",
-                    proxy_sign_in="My login=authelia http://authelia:9091", proxy_client_ca="Staff=/etc/nginx/ca.pem")
+    c = make_client(
+        proxy_conf_dir=str(conf),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/etc/nginx/certs/live",
+        proxy_sign_in="My login=authelia http://authelia:9091",
+        proxy_client_ca="Staff=/etc/nginx/ca.pem",
+    )
     c.app.state.reloader = FakeReloader()
     return c
 
@@ -573,6 +643,7 @@ def test_a_rollback_record_cut_short_is_moved_aside(pclient, conf, record):
 
 def test_files_are_synced_before_they_replace_the_old_ones(pclient, conf, monkeypatch):
     import os
+
     synced = []
     real = os.fsync
     monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real(fd)))
@@ -615,6 +686,6 @@ def test_a_refusal_during_a_change_is_shown_as_such(pclient, monkeypatch):
 
 
 def test_a_reload_with_warnings_shows_only_them(pclient):
-    pclient.app.state.reloader = FakeReloader(True, "nginx: [warn] the \"http2\" directive\nnginx: syntax is ok")
+    pclient.app.state.reloader = FakeReloader(True, 'nginx: [warn] the "http2" directive\nnginx: syntax is ok')
     r = csrf_post(pclient, "/nginx/reload", {})
     assert r.status_code == 200 and "[warn] the" in r.text and "syntax is ok" not in r.text

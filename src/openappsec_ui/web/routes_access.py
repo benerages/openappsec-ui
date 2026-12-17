@@ -21,9 +21,11 @@ from .nginx_changes import TESTED, attempt, proxy_files, required_files
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-DONE = {"added": "Added; nginx tested the configuration with it. Pick it under Access in a host to use it.",
-        "saved": "Saved; nginx tested and loaded the configuration.",
-        "removed": "Removed."}
+DONE = {
+    "added": "Added; nginx tested the configuration with it. Pick it under Access in a host to use it.",
+    "saved": "Saved; nginx tested and loaded the configuration.",
+    "removed": "Removed.",
+}
 NO_LIST = "No access list of that name was found."
 EMPTY_ROWS = 2
 
@@ -72,24 +74,56 @@ async def _item(request: Request, name: str) -> ListItem:
 
 async def _list(request: Request, status_code: int = 200, **extra) -> Response:
     items = await in_thread(list_items, required_files(request), ui_host(request))
-    return await render_async(request, "access_lists.html", {
-        "enabled": True, "items": items, "failed": request.app.state.follow_failed,
-        "override": override_active(request.app),
-        "behind": {a.name for a, _t in await in_thread(
-            lambda: behind(request.app.state.settings.proxy_access_dir, admin_entries(request.app)))},
-        "directory": request.app.state.settings.proxy_access_path, **extra,
-    }, status_code=status_code)
+    return await render_async(
+        request,
+        "access_lists.html",
+        {
+            "enabled": True,
+            "items": items,
+            "failed": request.app.state.follow_failed,
+            "override": override_active(request.app),
+            "behind": {
+                a.name
+                for a, _t in await in_thread(
+                    lambda: behind(request.app.state.settings.proxy_access_dir, admin_entries(request.app))
+                )
+            },
+            "directory": request.app.state.settings.proxy_access_path,
+            **extra,
+        },
+        status_code=status_code,
+    )
 
 
-async def _form(request: Request, access: AccessList, *, item: ListItem | None = None, version: str = "",
-                errors: list[str] | None = None, nginx_output: str = "", status_code: int = 200, risk: str = "",
-                tested: str = "") -> Response:
+async def _form(
+    request: Request,
+    access: AccessList,
+    *,
+    item: ListItem | None = None,
+    version: str = "",
+    errors: list[str] | None = None,
+    nginx_output: str = "",
+    status_code: int = 200,
+    risk: str = "",
+    tested: str = "",
+) -> Response:
     blank = [Entry("allow", "")] * EMPTY_ROWS
-    return await render_async(request, "access_list_form.html", {
-        "access": access, "entries": [*access.entries, *blank], "item": item,
-        "version": version or (item.version if item else ""), "admins": await in_thread(admin_entries, request.app),
-        "errors": errors or [], "nginx_output": nginx_output, "risk": risk, "tested": tested,
-    }, status_code=status_code)
+    return await render_async(
+        request,
+        "access_list_form.html",
+        {
+            "access": access,
+            "entries": [*access.entries, *blank],
+            "item": item,
+            "version": version or (item.version if item else ""),
+            "admins": await in_thread(admin_entries, request.app),
+            "errors": errors or [],
+            "nginx_output": nginx_output,
+            "risk": risk,
+            "tested": tested,
+        },
+        status_code=status_code,
+    )
 
 
 @router.get("/nginx/access")
@@ -114,24 +148,61 @@ async def edit_form(request: Request, name: str = "") -> Response:
 
 
 @router.post("/nginx/access")
-async def create(request: Request, name: str = Form(""), action: list[str] = Form([]), address: list[str] = Form([]),
-                 note: list[str] = Form([]), default: str = Form(""), description: str = Form(""),
-                 follow: str = Form(""), test: str = Form(""), csrf: str | None = Form(None)) -> Response:
+async def create(
+    request: Request,
+    name: str = Form(""),
+    action: list[str] = Form([]),
+    address: list[str] = Form([]),
+    note: list[str] = Form([]),
+    default: str = Form(""),
+    description: str = Form(""),
+    follow: str = Form(""),
+    test: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
     verify_csrf(request, csrf)
     if not _ready(request):
         raise HTTPException(404, "Access lists are not set up.")
-    return await _save(request, name.strip().lower(), _rows(action, address, note), default, description,
-                       follow == "1", None, test=test == "1")
+    return await _save(
+        request,
+        name.strip().lower(),
+        _rows(action, address, note),
+        default,
+        description,
+        follow == "1",
+        None,
+        test=test == "1",
+    )
 
 
 @router.post("/nginx/access/edit")
-async def edit(request: Request, name: str = Form(""), action: list[str] = Form([]), address: list[str] = Form([]),
-               note: list[str] = Form([]), default: str = Form(""), description: str = Form(""),
-               follow: str = Form(""), version: str = Form(""), confirmed: str = Form(""), test: str = Form(""),
-               csrf: str | None = Form(None)) -> Response:
+async def edit(
+    request: Request,
+    name: str = Form(""),
+    action: list[str] = Form([]),
+    address: list[str] = Form([]),
+    note: list[str] = Form([]),
+    default: str = Form(""),
+    description: str = Form(""),
+    follow: str = Form(""),
+    version: str = Form(""),
+    confirmed: str = Form(""),
+    test: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
     verify_csrf(request, csrf)
-    return await _save(request, name, _rows(action, address, note), default, description, follow == "1",
-                       await _item(request, name), version=version, confirmed=confirmed == "1", test=test == "1")
+    return await _save(
+        request,
+        name,
+        _rows(action, address, note),
+        default,
+        description,
+        follow == "1",
+        await _item(request, name),
+        version=version,
+        confirmed=confirmed == "1",
+        test=test == "1",
+    )
 
 
 def _rows(action: list[str], address: list[str], note: list[str]) -> list[tuple[str, str, str]]:
@@ -140,9 +211,19 @@ def _rows(action: list[str], address: list[str], note: list[str]) -> list[tuple[
     return list(zip(action, address, note, strict=True))
 
 
-async def _save(request: Request, name: str, rows: list[tuple[str, str, str]], default: str, description: str,
-                follow: bool, item: ListItem | None, *, version: str = "", confirmed: bool = False,
-                test: bool = False) -> Response:
+async def _save(
+    request: Request,
+    name: str,
+    rows: list[tuple[str, str, str]],
+    default: str,
+    description: str,
+    follow: bool,
+    item: ListItem | None,
+    *,
+    version: str = "",
+    confirmed: bool = False,
+    test: bool = False,
+) -> Response:
     files = required_files(request)
     admins: list[tuple[str, str]] = []
     access, errors = access_lists.from_rows(name, [] if follow else rows, "deny" if follow else default, description)
@@ -161,14 +242,35 @@ async def _save(request: Request, name: str, rows: list[tuple[str, str, str]], d
         if follow and admin_entries(request.app) != admins:
             raise ProxyHostChanged("The admin list was changed meanwhile")
 
-    result = await attempt(files, apply_access_change(
-        files, request.app.state.reloader, name, access, new=item is None, expected=version if item else None,
-        ui_host=ui_host(request), client=request.state.client_ip, confirmed=confirmed, test_only=test,
-        guard=same_admins), test=test)
+    result = await attempt(
+        files,
+        apply_access_change(
+            files,
+            request.app.state.reloader,
+            name,
+            access,
+            new=item is None,
+            expected=version if item else None,
+            ui_host=ui_host(request),
+            client=request.state.client_ip,
+            confirmed=confirmed,
+            test_only=test,
+            guard=same_admins,
+        ),
+        test=test,
+    )
     if not result.ok or test:
-        return await _form(request, shown, item=item, version=version, errors=result.errors, risk=result.risk,
-                           tested=TESTED if result.ok else "", status_code=result.status,
-                           nginx_output=result.warnings if result.ok else result.output)
+        return await _form(
+            request,
+            shown,
+            item=item,
+            version=version,
+            errors=result.errors,
+            risk=result.risk,
+            tested=TESTED if result.ok else "",
+            status_code=result.status,
+            nginx_output=result.warnings if result.ok else result.output,
+        )
     done = "saved" if item else "added"
     if result.warnings:
         return await _list(request, done=DONE[done], done_name=name, nginx_output=result.warnings)
@@ -176,13 +278,17 @@ async def _save(request: Request, name: str, rows: list[tuple[str, str, str]], d
 
 
 @router.post("/nginx/access/delete")
-async def delete(request: Request, name: str = Form(""), version: str = Form(""),
-                 csrf: str | None = Form(None)) -> Response:
+async def delete(
+    request: Request, name: str = Form(""), version: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
     verify_csrf(request, csrf)
     await _item(request, name)
     files = required_files(request)
-    result = await attempt(files, apply_access_change(files, request.app.state.reloader, name, None, expected=version,
-                                                      ui_host=ui_host(request)), refused="Not removed")
+    result = await attempt(
+        files,
+        apply_access_change(files, request.app.state.reloader, name, None, expected=version, ui_host=ui_host(request)),
+        refused="Not removed",
+    )
     if not result.ok:
         return await _list(request, result.status, error=result.errors[0], nginx_output=result.output)
     return RedirectResponse("/nginx/access?" + urlencode({"done": "removed", "name": name}), status_code=303)

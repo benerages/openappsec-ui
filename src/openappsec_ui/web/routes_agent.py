@@ -30,9 +30,15 @@ def _summary(raw: str) -> dict[str, str]:
     """What a line about a request says at a glance: the request and what the agent did with it."""
     try:
         data = json.loads(raw)["eventData"]
-        parts = {key: data.get(name) for key, name in
-                 (("site", "httpHostName"), ("path", "httpUriPath"), ("action", "securityAction"),
-                  ("type", "waapIncidentType"))}
+        parts = {
+            key: data.get(name)
+            for key, name in (
+                ("site", "httpHostName"),
+                ("path", "httpUriPath"),
+                ("action", "securityAction"),
+                ("type", "waapIncidentType"),
+            )
+        }
     except (ValueError, TypeError, KeyError, AttributeError):
         return {}
     return {key: value for key, value in parts.items() if isinstance(value, str) and value}
@@ -68,16 +74,20 @@ async def agent_page(request: Request, kind: str = "", page: int = 1) -> Respons
         params["page"] = str(n)
         return "/agent?" + urlencode(params)
 
-    return await render_async(request, "agent.html", {
-        "lines": [(line, _pretty(line.raw), _summary(line.raw)) for line in lines],
-        "total": total,
-        "page": page,
-        "pages": pages,
-        "prev_url": page_url(page - 1) if page > 1 else "",
-        "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
-        "kind": kind,
-        "kinds": KINDS,
-        "short_kinds": SHORT_KINDS,
-        "status": status,
-        "gaps": gaps,
-    })
+    return await render_async(
+        request,
+        "agent.html",
+        {
+            "lines": [(line, _pretty(line.raw), _summary(line.raw)) for line in lines],
+            "total": total,
+            "page": page,
+            "pages": pages,
+            "prev_url": page_url(page - 1) if page > 1 else "",
+            "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
+            "kind": kind,
+            "kinds": KINDS,
+            "short_kinds": SHORT_KINDS,
+            "status": status,
+            "gaps": gaps,
+        },
+    )

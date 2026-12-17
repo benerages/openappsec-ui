@@ -20,6 +20,7 @@ INCOMPLETE_SECONDS = 60  # an incomplete count is tried again after this time, n
 @dataclass
 class OpenSummary:
     """Groups of events that no exception in the policy covers."""
+
     groups: list[EventGroup] = field(default_factory=list)  # checked ones, newest first
     total: int = 0  # with the older groups that were not checked
     events: int = 0  # of the checked groups
@@ -53,17 +54,24 @@ async def open_summary(request: Request, since: datetime) -> OpenSummary:
         cached = state.open_cache.get(since)
         if cached and cached[0] == stamp and (cached[2] is None or monotonic() < cached[2]):
             return cached[1]
-        scan = await scan_groups(state.store, EventFilter(since=since, until=None, flagged_only=True), snapshot.exceptions)
+        scan = await scan_groups(
+            state.store, EventFilter(since=since, until=None, flagged_only=True), snapshot.exceptions
+        )
         sites: dict[tuple[str, str], int] = {}
         for places in scan.sites.values():
             for place in places:
                 sites[place] = sites.get(place, 0) + 1
-        summary = OpenSummary(scan.open, len(scan.open) + scan.unchecked, sum(g.count for g in scan.open),
-                              scan.unchecked, scan.variants_capped, sites)
+        summary = OpenSummary(
+            scan.open,
+            len(scan.open) + scan.unchecked,
+            sum(g.count for g in scan.open),
+            scan.unchecked,
+            scan.variants_capped,
+            sites,
+        )
         state.open_cache.pop(since, None)
         while len(state.open_cache) >= CACHED:
             state.open_cache.pop(next(iter(state.open_cache)))
         until = monotonic() + INCOMPLETE_SECONDS if scan.incomplete else None
         state.open_cache[since] = (stamp, summary, until)
         return summary
-

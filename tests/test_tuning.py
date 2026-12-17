@@ -7,14 +7,28 @@ import pytest
 from conftest import csrf_post
 from openappsec_ui.tuning import TuningClient, TuningUnavailable
 
-STATS = {"status": "Ready", "totalRequests": 1200, "readinessDisplayName": "Kindergarten",
-         "recommendationDisplayName": "Keep learning", "mitigationMode": "Learning"}
+STATS = {
+    "status": "Ready",
+    "totalRequests": 1200,
+    "readinessDisplayName": "Kindergarten",
+    "recommendationDisplayName": "Keep learning",
+    "mitigationMode": "Learning",
+}
 
 
 def suggestion(id_, decision="undecided", title="/login.php"):
-    return {"id": id_, "decision": decision, "eventType": "url", "eventTitle": title,
-            "severity": "High", "logQuery": "", "metrics": [{"metric": "requests", "count": 17}],
-            "attackTypes": ["SQL Injection"], "enforced": False, "policyVersion": 3}
+    return {
+        "id": id_,
+        "decision": decision,
+        "eventType": "url",
+        "eventTitle": title,
+        "severity": "High",
+        "logQuery": "",
+        "metrics": [{"metric": "requests", "count": 17}],
+        "attackTypes": ["SQL Injection"],
+        "enforced": False,
+        "policyVersion": 3,
+    }
 
 
 def envelope(items):
@@ -67,7 +81,10 @@ def test_suggestions_filters_undecided(settings):
 
 
 def test_suggestions_404_empty(settings):
-    assert run(client_for(settings, lambda r: httpx.Response(404, text="Tuning events not found")).suggestions("Any")) == []
+    assert (
+        run(client_for(settings, lambda r: httpx.Response(404, text="Tuning events not found")).suggestions("Any"))
+        == []
+    )
 
 
 def test_reviewed(settings):
@@ -102,7 +119,9 @@ def test_decide_posts_list(settings):
 
 
 def test_list_envelope_null_is_empty(settings):
-    assert run(client_for(settings, lambda r: httpx.Response(200, json={"tuningEvents": None})).suggestions("Any")) == []
+    assert (
+        run(client_for(settings, lambda r: httpx.Response(200, json={"tuningEvents": None})).suggestions("Any")) == []
+    )
 
 
 def test_bare_list_is_rejected(settings):
@@ -138,9 +157,11 @@ def test_asset_quoted(settings):
     run(c.stats("Any"))
     run(c.stats("app.example.com"))
     run(c.stats("app.example.com/shop"))
-    assert paths == ["/api/v2/assets/Any/statistics",
-                     "/api/v2/assets/app.example.com/statistics",
-                     "/api/v2/assets/app.example.com%2Fshop/statistics"]
+    assert paths == [
+        "/api/v2/assets/Any/statistics",
+        "/api/v2/assets/app.example.com/statistics",
+        "/api/v2/assets/app.example.com%2Fshop/statistics",
+    ]
 
 
 def test_logs_csv(settings):
@@ -183,18 +204,22 @@ def test_one_http_client_for_all_requests(settings):
     run(twice())
 
 
-@pytest.mark.parametrize("handler", [
-    lambda r: httpx.Response(500, text="boom"),
-    lambda r: httpx.Response(200, text="not json"),
-    lambda r: (_ for _ in ()).throw(httpx.ConnectError("refused")),
-    lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("slow")),
-])
+@pytest.mark.parametrize(
+    "handler",
+    [
+        lambda r: httpx.Response(500, text="boom"),
+        lambda r: httpx.Response(200, text="not json"),
+        lambda r: (_ for _ in ()).throw(httpx.ConnectError("refused")),
+        lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("slow")),
+    ],
+)
 def test_unavailable(settings, handler):
     with pytest.raises(TuningUnavailable):
         run(client_for(settings, handler).suggestions("Any"))
 
 
 # --- page -----------------------------------------------------------------
+
 
 def with_tuning(client, handler):
     client.app.state.tuning = TuningClient(client.app.state.settings, transport=httpx.MockTransport(handler))
@@ -262,8 +287,11 @@ def test_tuning_logs_page_says_when_the_list_was_cut(client, policy):
 def test_decide_requires_csrf(client, policy):
     calls = []
     with_tuning(client, lambda r: calls.append(r) or httpx.Response(200, json=envelope([])))
-    r = client.post("/tuning/decide", data={"host": "app.example.com", "id": "a", "decision": "benign"},
-                    headers={"Origin": "https://appsec.example.com"})
+    r = client.post(
+        "/tuning/decide",
+        data={"host": "app.example.com", "id": "a", "decision": "benign"},
+        headers={"Origin": "https://appsec.example.com"},
+    )
     assert r.status_code == 403
     assert calls == []
 
@@ -376,6 +404,7 @@ def test_tuning_empty_overview_says_not_every_host_checked(client, policy):
 
 def slow_shop(delay):
     """Suggestions for every host; shop.example.com answers only after `delay` seconds."""
+
     async def handler(request):
         path = request.url.path
         if "/shop.example.com/" in path:
@@ -385,6 +414,7 @@ def slow_shop(delay):
         if path.endswith("/tuning"):
             return httpx.Response(200, json=envelope([suggestion("a")]))
         return httpx.Response(404)
+
     return handler
 
 

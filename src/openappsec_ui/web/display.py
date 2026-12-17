@@ -18,8 +18,8 @@ def short_path(path: str, limit: int = 60) -> str:
     parts = path.split("/")
     lead = 1 if path.startswith("/") else 0
     for keep in (2, 1):
-        head = "/".join(parts[:lead + keep])
-        rest = parts[lead + keep:]
+        head = "/".join(parts[: lead + keep])
+        rest = parts[lead + keep :]
         tail: list[str] = []
         for segment in reversed(rest):
             candidate = "/".join([segment, *tail])

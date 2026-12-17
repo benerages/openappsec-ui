@@ -11,13 +11,29 @@ from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.web.routes_dashboard import buckets
 
 
-def event(site="app.example.com", ip="192.0.2.7", sev="Critical", action="Detect", override="None",
-          minutes_ago=5, rule=None):
+def event(
+    site="app.example.com", ip="192.0.2.7", sev="Critical", action="Detect", override="None", minutes_ago=5, rule=None
+):
     t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
-    return Event(ref_id="r", event_time=t, host=rule or site, http_host=site, method="GET", path="/", query="",
-                 source_ip=ip, incident_type="SQL Injection", severity=sev, action=action, confidence="High",
-                 matched_location="", matched_parameter="", matched_sample="",
-                 raw=json.dumps({"eventData": {"waapOverride": override}}), override=override)
+    return Event(
+        ref_id="r",
+        event_time=t,
+        host=rule or site,
+        http_host=site,
+        method="GET",
+        path="/",
+        query="",
+        source_ip=ip,
+        incident_type="SQL Injection",
+        severity=sev,
+        action=action,
+        confidence="High",
+        matched_location="",
+        matched_parameter="",
+        matched_sample="",
+        raw=json.dumps({"eventData": {"waapOverride": override}}),
+        override=override,
+    )
 
 
 def add(client, *events):
@@ -47,13 +63,17 @@ def test_without_logs_explains_how_to_enable_traffic(client, policy):
 
 def test_numbers(make_client, policy, tmp_path):
     client = make_client(nginx_log_dir=str(tmp_path))
-    add(client,
+    add(
+        client,
         event(action="Prevent"),
         event(ip="192.0.2.8", sev="High"),
         event(site="www.example.org", rule="Any", override="Accept", sev="Medium"),
-        event(minutes_ago=60 * 24 * 3))  # outside 24 hours
-    client.app.state.store.add_traffic({(hour(), "app.example.com", "192.0.2.7"): (1200, 3, 1),
-                                        (hour(), "www.example.org", "192.0.2.9"): (300, 0, 0)}, {})
+        event(minutes_ago=60 * 24 * 3),
+    )  # outside 24 hours
+    client.app.state.store.add_traffic(
+        {(hour(), "app.example.com", "192.0.2.7"): (1200, 3, 1), (hour(), "www.example.org", "192.0.2.9"): (300, 0, 0)},
+        {},
+    )
     t = text(client.get("/dashboard").text)
     assert "3 of 1.5K requests were flagged in the last 24 hours, on 2 sites and from 2 addresses." in t
     assert "1.5K from 2 addresses" in t
@@ -80,9 +100,11 @@ def test_banned_top_addresses(client, policy):
         return httpx.Response(200, content=b'[{"type": "ban"}]' if banned else b"null")
 
     client.app.state.crowdsec = CrowdSecClient(
-        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
-                                            crowdsec_bouncer_key="k"),
-        transport=httpx.MockTransport(handler))
+        client.app.state.settings.__class__(
+            base_url="https://x.example", crowdsec_lapi_url="http://lapi", crowdsec_bouncer_key="k"
+        ),
+        transport=httpx.MockTransport(handler),
+    )
     add(client, event(), event(ip="192.0.2.8"))
     t = text(client.get("/dashboard").text)
     assert "1 of the top 2 banned" in t
@@ -95,9 +117,11 @@ def test_unknown_ban_state_is_not_counted_as_unbanned(client, policy):
         return httpx.Response(500)  # unknown
 
     client.app.state.crowdsec = CrowdSecClient(
-        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
-                                            crowdsec_bouncer_key="k"),
-        transport=httpx.MockTransport(handler))
+        client.app.state.settings.__class__(
+            base_url="https://x.example", crowdsec_lapi_url="http://lapi", crowdsec_bouncer_key="k"
+        ),
+        transport=httpx.MockTransport(handler),
+    )
     add(client, event(), event(ip="192.0.2.8"))
     t = text(client.get("/dashboard").text)
     assert "0 of the top 1 banned" in t and "1 unknown" in t
@@ -105,9 +129,11 @@ def test_unknown_ban_state_is_not_counted_as_unbanned(client, policy):
 
 def test_ban_claim_left_out_when_crowdsec_cannot_answer(client, policy):
     client.app.state.crowdsec = CrowdSecClient(
-        client.app.state.settings.__class__(base_url="https://x.example", crowdsec_lapi_url="http://lapi",
-                                            crowdsec_bouncer_key="k"),
-        transport=httpx.MockTransport(lambda request: httpx.Response(500)))
+        client.app.state.settings.__class__(
+            base_url="https://x.example", crowdsec_lapi_url="http://lapi", crowdsec_bouncer_key="k"
+        ),
+        transport=httpx.MockTransport(lambda request: httpx.Response(500)),
+    )
     add(client, event(), event(ip="192.0.2.8"))
     t = text(client.get("/dashboard").text)
     assert "of the top" not in t and "ban state unknown" in t
@@ -216,8 +242,10 @@ def test_hero_without_events_and_without_policy(client, policy):
 def test_hero_says_when_everything_is_covered(client, policy):
     add(client, event(), event(ip="192.0.2.8"))
     rule = '    - host: "app.example.com"\n'
-    policy.write_text(policy.read_text().replace(rule, rule + "      exceptions: [all]\n", 1)
-                      + "\nexceptions:\n  - name: all\n    action: accept\n    hostName:\n      - ^app\\.example\\.com$\n")
+    policy.write_text(
+        policy.read_text().replace(rule, rule + "      exceptions: [all]\n", 1)
+        + "\nexceptions:\n  - name: all\n    action: accept\n    hostName:\n      - ^app\\.example\\.com$\n"
+    )
     t = text(client.get("/dashboard").text)
     assert "Nothing waits for your decision" in t
     assert "Exceptions in the policy cover all of them." in t
@@ -281,7 +309,11 @@ def test_every_site_only_detects_needs_a_detecting_mode(client, policy):
 def test_hero_counts_covered_requests_among_all_flagged_ones(client, policy):
     """One is covered now; one let through earlier is not covered any more. Both were flagged."""
     cover(policy)
-    add(client, event(ip="192.0.2.50"), event(ip="192.0.2.50", minutes_ago=6),
-        event(site="b.example.com", rule="Any", override="Accept"))
+    add(
+        client,
+        event(ip="192.0.2.50"),
+        event(ip="192.0.2.50", minutes_ago=6),
+        event(site="b.example.com", rule="Any", override="Accept"),
+    )
     t = text(client.get("/dashboard").text)
     assert "1 flagged request needs your decision" in t and "Exceptions in the policy cover the other 2." in t

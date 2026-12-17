@@ -65,7 +65,8 @@ CANDIDATE_FILE = ".reload-candidate"  # with .1, .2, ...: new contents for the w
 HOST_RE = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 UPSTREAM_RE = re.compile(
     r"https?://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])"
-    r"(?::(?P<port>[0-9]{1,5}))?(?:/[A-Za-z0-9._~%/-]*)?")
+    r"(?::(?P<port>[0-9]{1,5}))?(?:/[A-Za-z0-9._~%/-]*)?"
+)
 BODY_RE = re.compile(r"[0-9]{1,6}[kmgKMG]?")
 CERT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 SNIPPET_RE = re.compile(r"/[A-Za-z0-9._/-]+")
@@ -212,12 +213,31 @@ class ProxyHost:
     rev: str = field(default="", compare=False)  # new with every save, so no two saved files are the same
 
     @classmethod
-    def from_form(cls, host: str, upstream: str, cert: str, access: str, redirect_http: bool = True,
-                  websockets: bool = True, max_body: str = "",
-                  custom_location: str = "", custom_server: str = "", **switches: str | bool) -> ProxyHost:
-        return cls(host.strip().lower().rstrip("."), upstream.strip(), cert.strip(), access.strip(),
-                   redirect_http, websockets, max_body.strip(),
-                   normalize_custom_config(custom_location), normalize_custom_config(custom_server), **switches)
+    def from_form(
+        cls,
+        host: str,
+        upstream: str,
+        cert: str,
+        access: str,
+        redirect_http: bool = True,
+        websockets: bool = True,
+        max_body: str = "",
+        custom_location: str = "",
+        custom_server: str = "",
+        **switches: str | bool,
+    ) -> ProxyHost:
+        return cls(
+            host.strip().lower().rstrip("."),
+            upstream.strip(),
+            cert.strip(),
+            access.strip(),
+            redirect_http,
+            websockets,
+            max_body.strip(),
+            normalize_custom_config(custom_location),
+            normalize_custom_config(custom_server),
+            **switches,
+        )
 
     def adopt_from(self, existing: ProxyHost, settings: Settings) -> None:
         """For an edit: a host taken over from a file stays one. Its redirect and websockets are where
@@ -250,6 +270,7 @@ class Access:
 @dataclass
 class ManualConfig:
     """An existing hand-written nginx .conf file in PROXY_EXTRA_CONF_DIR."""
+
     filename: str
     server_names: list[str]
     upstreams: list[str]
@@ -309,6 +330,7 @@ def covers(names: list[str], host: str) -> bool:
 @dataclass
 class ClientCA:
     """An authority whose client certificates a site can ask for."""
+
     key: str
     label: str
     path: str  # as nginx sees it
@@ -379,9 +401,16 @@ def _sets(directive: str, names: Collection[str]) -> Callable[[Statement], bool]
 
 def _header_names(h: ProxyHost) -> set[str]:
     """The response headers the form decides about."""
-    return {name.lower() for name, chosen in (
-        ("Strict-Transport-Security", h.hsts), ("X-Robots-Tag", h.noindex), ("X-Frame-Options", h.frame),
-        ("Alt-Svc", h.http3)) if chosen}
+    return {
+        name.lower()
+        for name, chosen in (
+            ("Strict-Transport-Security", h.hsts),
+            ("X-Robots-Tag", h.noindex),
+            ("X-Frame-Options", h.frame),
+            ("Alt-Svc", h.http3),
+        )
+        if chosen
+    }
 
 
 def _has_quic(s: Statement) -> bool:
@@ -392,8 +421,11 @@ def _tls_addresses(h: ProxyHost, server: SiteText) -> list[str]:
     """Where the site listens for HTTPS, as in its listen directives."""
     if not h.adopted:
         return ["443", "[::]:443"]
-    return list(dict.fromkeys(f.values[1] for f in server.named("listen")
-                              if "ssl" in f.values[2:] and not f.values[1].startswith("unix:")))
+    return list(
+        dict.fromkeys(
+            f.values[1] for f in server.named("listen") if "ssl" in f.values[2:] and not f.values[1].startswith("unix:")
+        )
+    )
 
 
 def _http3_directives(h: ProxyHost, server: SiteText) -> tuple[list[str], str]:
@@ -403,8 +435,7 @@ def _http3_directives(h: ProxyHost, server: SiteText) -> tuple[list[str], str]:
         raise ChangeRefused("HTTP/3: the site has no listen directive with ssl to go by")
     ports = dict.fromkeys(m[1] if (m := re.search(r"(?:^|:)([0-9]+)$", address)) else "80" for address in addresses)
     offer = ", ".join(f'h3=":{port}"; ma=86400' for port in ports)
-    return ([f"listen {address} quic;" for address in addresses],
-            f"add_header Alt-Svc '{offer}' always;")
+    return ([f"listen {address} quic;" for address in addresses], f"add_header Alt-Svc '{offer}' always;")
 
 
 def _variables(words: Sequence[str]) -> set[str]:
@@ -415,7 +446,10 @@ def _against_http3(text: str, settings: Settings) -> str:
     """What in a server block with HTTP/3 would not work there, where requests need not have a Host
     header. nginx keeps an empty $http_host that a set or if has read, even if the attachment adds the
     header afterwards."""
-    def walk(statements: Sequence[Statement], conditions: tuple[Statement, ...] = ()) -> Iterator[tuple[Statement, set[str]]]:
+
+    def walk(
+        statements: Sequence[Statement], conditions: tuple[Statement, ...] = ()
+    ) -> Iterator[tuple[Statement, set[str]]]:
         """Each directive with the variables it depends on: its own and those of the if around it."""
         for s in statements:
             around = (*conditions, s) if s.values[0] == "if" else conditions
@@ -437,20 +471,34 @@ def _against_http3(text: str, settings: Settings) -> str:
             by_host = {"http_host"}
         for s, _used in found:
             own = _variables(s.values[1:]) & by_host
-            if own and "http3" not in early and s.values[0] == "if" and any(
-                    inner.values[0] in ("return", "rewrite") for inner in s.children):
-                return ("the site compares $http_host, which is empty there, so nobody could open it that way. Use the "
-                        "check for HTTP/3 in docs/agent-behavior.md instead")
+            if (
+                own
+                and "http3" not in early
+                and s.values[0] == "if"
+                and any(inner.values[0] in ("return", "rewrite") for inner in s.children)
+            ):
+                return (
+                    "the site compares $http_host, which is empty there, so nobody could open it that way. Use the "
+                    "check for HTTP/3 in docs/agent-behavior.md instead"
+                )
             if own and "http_host" in early and _sets("proxy_set_header", {"host"})(s):
-                return ("the site passes $http_host on to the application, which is empty there after the set or if that "
-                        "reads it; use $host in proxy_set_header Host")
+                return (
+                    "the site passes $http_host on to the application, which is empty there after the set or if that "
+                    "reads it; use $host in proxy_set_header Host"
+                )
     return ""
 
 
 def _about(h: ProxyHost, settings: Settings) -> list[str]:
     """The lines that tell the application who the user is."""
-    about = ["proxy_set_header X-SSL-Client-Verify $ssl_client_verify;",
-             "proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;"] if h.client_ca else []
+    about = (
+        [
+            "proxy_set_header X-SSL-Client-Verify $ssl_client_verify;",
+            "proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;",
+        ]
+        if h.client_ca
+        else []
+    )
     service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
     return about + (sign_in_directives(service, h.host, "").about_user if service else [])
 
@@ -460,7 +508,10 @@ def lifted(h: ProxyHost, settings: Settings) -> ProxyHost:
     as that switch. What nginx reads stays the same."""
     if not h.adopted:
         return h
-    for directive, name in (("proxy_request_buffering", "request_buffering"), ("proxy_buffering", "response_buffering")):
+    for directive, name in (
+        ("proxy_request_buffering", "request_buffering"),
+        ("proxy_buffering", "response_buffering"),
+    ):
         try:
             site = SiteText(h.custom_location, settings)
         except ParseError:
@@ -482,18 +533,26 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
     if h.http3 == "on" and any(_has_quic(f.statement) for f in SiteText(h.custom_server, settings).found):
         h = replace(h, http3="")  # it has that already
     names, about = _header_names(h), {line.split()[1].lower() for line in _about(h, settings)}
-    single = {d for d, on in (("proxy_request_buffering", not h.request_buffering),
-                              ("proxy_buffering", not h.response_buffering),
-                              ("proxy_ssl_server_name", h.upstream_host and h.upstream.startswith("https://"))) if on}
+    single = {
+        d
+        for d, on in (
+            ("proxy_request_buffering", not h.request_buffering),
+            ("proxy_buffering", not h.response_buffering),
+            ("proxy_ssl_server_name", h.upstream_host and h.upstream.startswith("https://")),
+        )
+        if on
+    }
     if not (names or single or h.upstream_host or h.sign_in or h.client_ca):
         return h
     server, location = SiteText(h.custom_server, settings), SiteText(h.custom_location, settings)
     only_location = not (names or h.upstream_host or h.sign_in or h.client_ca)
     unreadable = location.unreadable + ([] if only_location else server.unreadable)
     if unreadable:
-        raise ChangeRefused(f"the UI cannot read {', '.join(dict.fromkeys(unreadable))}, which this site includes, so it "
-                         "cannot tell how the chosen options and that file work together. It reads single files in "
-                         "PROXY_ACCESS_DIR")
+        raise ChangeRefused(
+            f"the UI cannot read {', '.join(dict.fromkeys(unreadable))}, which this site includes, so it "
+            "cannot tell how the chosen options and that file work together. It reads single files in "
+            "PROXY_ACCESS_DIR"
+        )
     header, to_app = _sets("add_header", names), about | ({"host"} if h.upstream_host else set())
     passed, passed_here = _sets("proxy_set_header", about), _sets("proxy_set_header", to_app)
     no_quic = h.http3 == OFF
@@ -501,16 +560,26 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
         listens = server.named("listen")
         quic = [f for f in listens if _has_quic(f.statement)]
         if any("reuseport" in f.values or marks_default(f.values) for f in quic):
-            raise ChangeRefused("HTTP/3: the listen directive of this site has reuseport or default_server, which counts for every "
-                             "site with HTTP/3. Move it to a server block of its own first")
+            raise ChangeRefused(
+                "HTTP/3: the listen directive of this site has reuseport or default_server, which counts for every "
+                "site with HTTP/3. Move it to a server block of its own first"
+            )
         if quic and not any("ssl" in f.values[2:] for f in listens):
             raise ChangeRefused("HTTP/3: without it, this site would not listen for HTTPS at all")
-    h = replace(h, hsts="" if h.hsts == OFF else h.hsts, frame="" if h.frame == OFF else h.frame, http3="" if no_quic else h.http3,
-                custom_server=h.custom_server if only_location else server.take_out(
-                    lambda s: header(s) or passed(s) or (no_quic and _has_quic(s))),
-                custom_location=location.take_out(lambda s: header(s) or passed_here(s) or s.values[0] in single))
+    h = replace(
+        h,
+        hsts="" if h.hsts == OFF else h.hsts,
+        frame="" if h.frame == OFF else h.frame,
+        http3="" if no_quic else h.http3,
+        custom_server=h.custom_server
+        if only_location
+        else server.take_out(lambda s: header(s) or passed(s) or (no_quic and _has_quic(s))),
+        custom_location=location.take_out(lambda s: header(s) or passed_here(s) or s.values[0] in single),
+    )
     if max(len(text.encode()) for text in (h.custom_server, h.custom_location)) > MAX_CUSTOM_LEN:
-        raise ChangeRefused(f"with the lines of the included files, the custom configuration is longer than {MAX_CUSTOM_LEN} bytes")
+        raise ChangeRefused(
+            f"with the lines of the included files, the custom configuration is longer than {MAX_CUSTOM_LEN} bytes"
+        )
     return h
 
 
@@ -520,8 +589,9 @@ def _send_own_host(h: ProxyHost, settings: Settings) -> None:
     if "upstream_host" in written(h, settings):
         return
     try:
-        in_server = (SiteText(h.custom_server, settings).named("proxy_set_header")
-                     and not SiteText(h.custom_location, settings).named("proxy_set_header"))
+        in_server = SiteText(h.custom_server, settings).named("proxy_set_header") and not SiteText(
+            h.custom_location, settings
+        ).named("proxy_set_header")
     except ParseError:
         return  # validate() says so
     name = "custom_server" if in_server else "custom_location"  # a line in the location would hide those of the server
@@ -542,9 +612,13 @@ def written(h: ProxyHost, settings: Settings) -> dict[str, Found]:
         return {}
     result = {}
     for key, directive, header in (
-            ("hsts", "add_header", "strict-transport-security"), ("frame", "add_header", "x-frame-options"),
-            ("noindex", "add_header", "x-robots-tag"), ("upstream_host", "proxy_set_header", "host"),
-            ("request_buffering", "proxy_request_buffering", ""), ("response_buffering", "proxy_buffering", "")):
+        ("hsts", "add_header", "strict-transport-security"),
+        ("frame", "add_header", "x-frame-options"),
+        ("noindex", "add_header", "x-robots-tag"),
+        ("upstream_host", "proxy_set_header", "host"),
+        ("request_buffering", "proxy_request_buffering", ""),
+        ("response_buffering", "proxy_buffering", ""),
+    ):
         found_in = location.found if location.named(directive) else server.found  # nginx takes one or the other
         if directive == "add_header" and (mode := _header_inheritance(server, location)) != "on":
             found_in = location.found + (server.found if mode == "merge" else [])
@@ -569,20 +643,34 @@ def _clashes(h: ProxyHost, settings: Settings) -> list[str]:
     both, errors = [*server.found, *location.found], []
     service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
     if service and any(f.values[0] == "auth_request" for f in both):
-        errors.append("Sign-in: the site has an auth_request of its own for all pages, in its custom directives or a file they "
-                      "include. Take it out, or leave the sign-in off here.")
-    if service and not SERVICES[service.kind].location and any(
-            f.values[0] == "auth_basic" and f.values[1:] != ["off"] for f in both):
-        errors.append(f"Sign-in: the site also asks for a password (auth_basic). With {service.label}, the browser would "
-                      "never show that question. Take auth_basic out, or leave the sign-in off.")
+        errors.append(
+            "Sign-in: the site has an auth_request of its own for all pages, in its custom directives or a file they "
+            "include. Take it out, or leave the sign-in off here."
+        )
+    if (
+        service
+        and not SERVICES[service.kind].location
+        and any(f.values[0] == "auth_basic" and f.values[1:] != ["off"] for f in both)
+    ):
+        errors.append(
+            f"Sign-in: the site also asks for a password (auth_basic). With {service.label}, the browser would "
+            "never show that question. Take auth_basic out, or leave the sign-in off."
+        )
     if h.client_ca and server.named("ssl_client_certificate", "ssl_verify_client"):
-        errors.append("Client certificate: the site has ssl_client_certificate or ssl_verify_client of its own. Take them out, "
-                      "or leave the client certificate off here.")
+        errors.append(
+            "Client certificate: the site has ssl_client_certificate or ssl_verify_client of its own. Take them out, "
+            "or leave the client certificate off here."
+        )
     listens = server.named("listen")
-    if h.client_ca and not h.client_cert_optional and (
-            (h.adopted and not listens) or any(not {"ssl", "quic"} & set(f.values) for f in listens)):
-        errors.append("Client certificate: the site also listens without TLS, where nginx asks nobody for a certificate. Give "
-                      "that listener a server block of its own.")
+    if (
+        h.client_ca
+        and not h.client_cert_optional
+        and ((h.adopted and not listens) or any(not {"ssl", "quic"} & set(f.values) for f in listens))
+    ):
+        errors.append(
+            "Client certificate: the site also listens without TLS, where nginx asks nobody for a certificate. Give "
+            "that listener a server block of its own."
+        )
     return errors
 
 
@@ -600,9 +688,15 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
     Host header for the upstream. A ValueError for a choice that is not offered (any more): a site
     must not lose its sign-in because a setting is gone."""
     in_server, in_location = SiteText(h.custom_server, settings), SiteText(h.custom_location, settings)
-    headers = [(name, value) for name, value in (
-        ("Strict-Transport-Security", HSTS[h.hsts]), ("X-Robots-Tag", "noindex, nofollow" if h.noindex else ""),
-        ("X-Frame-Options", h.frame)) if value]
+    headers = [
+        (name, value)
+        for name, value in (
+            ("Strict-Transport-Security", HSTS[h.hsts]),
+            ("X-Robots-Tag", "noindex, nofollow" if h.noindex else ""),
+            ("X-Frame-Options", h.frame),
+        )
+        if value
+    ]
     add = [f'add_header {name} "{value}" always;' for name, value in headers]
     hide = [f"proxy_hide_header {name};" for name, _value in headers]  # the application may send it too
     server, location, about = [], [], _about(h, settings)
@@ -615,8 +709,10 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
         ca = next((c for c in client_cas(settings) if c.key == h.client_ca), None)
         if ca is None:
             raise ChangeRefused(f"PROXY_CLIENT_CA does not offer {h.client_ca!r}")
-        server += [f"ssl_client_certificate {ca.path};",
-                   f"ssl_verify_client {'optional' if h.client_cert_optional else 'on'};"]
+        server += [
+            f"ssl_client_certificate {ca.path};",
+            f"ssl_verify_client {'optional' if h.client_cert_optional else 'on'};",
+        ]
     if h.sign_in:
         service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
         if service is None:
@@ -639,7 +735,9 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
     own = bool(to_app) or not h.adopted
     if h.upstream_host and not own:
         to_app, own = in_server.named("proxy_set_header"), True
-        location += [" ".join(f.statement.words) + ";" for f in to_app if not _sets("proxy_set_header", {"host"})(f.statement)]
+        location += [
+            " ".join(f.statement.words) + ";" for f in to_app if not _sets("proxy_set_header", {"host"})(f.statement)
+        ]
     # Who it is: here for location /, and in the server block for further locations that have none
     server += about
     if own:
@@ -661,8 +759,11 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
             location.append("proxy_set_header X-Forwarded-Host  $host;")
         if h.upstream.startswith("https://"):
             location.append("proxy_ssl_server_name on;")
-    return {"server_options": "\n".join(add + hide + server), "location_options": "\n".join(location),
-            "host_header": "$proxy_host" if h.upstream_host else "$host"}
+    return {
+        "server_options": "\n".join(add + hide + server),
+        "location_options": "\n".join(location),
+        "host_header": "$proxy_host" if h.upstream_host else "$host",
+    }
 
 
 def validate(h: ProxyHost, settings: Settings) -> list[str]:
@@ -671,8 +772,10 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         errors.append("Host name: a full name like app.example.com, letters, digits, dots and dashes.")
     m = UPSTREAM_RE.fullmatch(h.upstream)
     if not m or (m.group("port") and not 1 <= int(m.group("port")) <= 65535):
-        errors.append("Upstream: http:// or https://, a host or address, an optional port and path, "
-                      "for example http://127.0.0.1:3000.")
+        errors.append(
+            "Upstream: http:// or https://, a host or address, an optional port and path, "
+            "for example http://127.0.0.1:3000."
+        )
     if h.cert not in {c.name for c in certificates(settings)}:
         errors.append("Certificate: pick one of the listed certificates.")
     if h.access not in {a.key for a in access_choices(settings)}:
@@ -685,7 +788,9 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     if h.http3 not in ("", "on", *off):
         return [*errors, "HTTP/3: pick one of the listed choices."]
     if h.http3 == "on" and not settings.proxy_http3:
-        errors.append("HTTP/3: it is not set up (PROXY_HTTP3). Turn it off for this site, or set it up as the README says.")
+        errors.append(
+            "HTTP/3: it is not set up (PROXY_HTTP3). Turn it off for this site, or set it up as the README says."
+        )
     service = next((s for s in sign_ins(settings) if s.key == h.sign_in), None)
     if (h.sign_in and service is None) or (h.client_ca and h.client_ca not in {c.key for c in client_cas(settings)}):
         return [*errors, "Sign-in and client certificate: pick one of the listed choices."]
@@ -693,7 +798,9 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         errors.append(f"This site is {service.label} itself. Behind its own sign-in, nobody could sign in any more.")
     errors += _clashes(h, settings)
     if h.hsts == "preload" and not h.redirect_http and not h.adopted:
-        errors.append("HSTS with preload needs the redirect from HTTP to HTTPS: browsers' lists accept a site only with it.")
+        errors.append(
+            "HSTS with preload needs the redirect from HTTP to HTTPS: browsers' lists accept a site only with it."
+        )
     known = None if h.adopted else template_variables(settings)
     if known is not None:
         plain = switch_directives(ProxyHost(h.host, h.upstream, h.cert, h.access), settings)
@@ -702,8 +809,10 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         except ParseError:  # reported below
             missing = []
         if missing:
-            errors.append(f"Your PROXY_TEMPLATE does not include {', '.join(f'{{{{ {k} }}}}' for k in missing)}, which "
-                          "the chosen options need; add it to the template or leave them off.")
+            errors.append(
+                f"Your PROXY_TEMPLATE does not include {', '.join(f'{{{{ {k} }}}}' for k in missing)}, which "
+                "the chosen options need; add it to the template or leave them off."
+            )
     if h.custom_location or h.custom_server:
         supports_loc, supports_srv = (True, True) if h.adopted else template_custom_support(settings)
         for var_name, value, label, supported in (
@@ -717,21 +826,35 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
             else:
                 errors.extend(_validate_nginx_structure(value, label=label))
             if not supported:
-                errors.append(f"{label}: your PROXY_TEMPLATE does not include {{{{ {var_name} }}}}; "
-                              "add it to the template or leave this field empty.")
+                errors.append(
+                    f"{label}: your PROXY_TEMPLATE does not include {{{{ {var_name} }}}}; "
+                    "add it to the template or leave this field empty."
+                )
     return errors
 
 
 # left out of the marker while they have their default, so older versions read the file too
-_MARKER_OMIT_DEFAULT = {"rev": "", "custom_location": "", "custom_server": "", "adopted": False, "hsts": "",
-                        "noindex": False, "frame": "", "request_buffering": True, "response_buffering": True,
-                        "upstream_host": False, "sign_in": "", "client_ca": "", "client_cert_optional": False,
-                        "http3": ""}
+_MARKER_OMIT_DEFAULT = {
+    "rev": "",
+    "custom_location": "",
+    "custom_server": "",
+    "adopted": False,
+    "hsts": "",
+    "noindex": False,
+    "frame": "",
+    "request_buffering": True,
+    "response_buffering": True,
+    "upstream_host": False,
+    "sign_in": "",
+    "client_ca": "",
+    "client_cert_optional": False,
+    "http3": "",
+}
 
 
 def _encode_marker(payload: str) -> str:
     """Encode marker JSON across one or more bounded comment lines (< nginx's 4096-byte limit)."""
-    chunks = [payload[i:i + _MARKER_CHUNK] for i in range(0, len(payload), _MARKER_CHUNK)] or [""]
+    chunks = [payload[i : i + _MARKER_CHUNK] for i in range(0, len(payload), _MARKER_CHUNK)] or [""]
     lines = [MARKER + chunks[0], *(MARKER_CONT + chunk for chunk in chunks[1:])]
     return "\n".join(lines)
 
@@ -778,10 +901,10 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
     lines = text.split("\n")
     if not lines or not lines[0].startswith(MARKER):
         return None
-    parts = [lines[0][len(MARKER):]]
+    parts = [lines[0][len(MARKER) :]]
     for line in lines[1:]:
         if line.startswith(MARKER_CONT):
-            parts.append(line[len(MARKER_CONT):])
+            parts.append(line[len(MARKER_CONT) :])
         else:
             break
     try:
@@ -789,15 +912,43 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
         h = ProxyHost(**{f.name: data[f.name] for f in fields(ProxyHost) if f.name in data})
     except (ValueError, TypeError, AttributeError):
         return None
-    types_ok = all(isinstance(getattr(h, f), str) for f in (
-        "host", "upstream", "cert", "access", "max_body", "custom_location", "custom_server", "rev", "hsts", "frame",
-        "sign_in", "client_ca", "http3"
-    )) and all(
-        isinstance(getattr(h, f), bool) for f in ("redirect_http", "websockets", "adopted", "noindex",
-                                                    "request_buffering", "response_buffering", "upstream_host",
-                                                    "client_cert_optional")
+    types_ok = all(
+        isinstance(getattr(h, f), str)
+        for f in (
+            "host",
+            "upstream",
+            "cert",
+            "access",
+            "max_body",
+            "custom_location",
+            "custom_server",
+            "rev",
+            "hsts",
+            "frame",
+            "sign_in",
+            "client_ca",
+            "http3",
+        )
+    ) and all(
+        isinstance(getattr(h, f), bool)
+        for f in (
+            "redirect_http",
+            "websockets",
+            "adopted",
+            "noindex",
+            "request_buffering",
+            "response_buffering",
+            "upstream_host",
+            "client_cert_optional",
+        )
     )
-    if not types_ok or h.hsts not in HSTS or h.frame not in FRAME or h.http3 not in ("", "on") or (name is not None and h.host != name):
+    if (
+        not types_ok
+        or h.hsts not in HSTS
+        or h.frame not in FRAME
+        or h.http3 not in ("", "on")
+        or (name is not None and h.host != name)
+    ):
         return None
     return h
 
@@ -916,8 +1067,9 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
     proxying_servers = 0
 
     def passes_on(statements: Sequence[Statement]) -> bool:
-        return any(st.values[0] in _PASS_DIRECTIVES or (st.body is not None and passes_on(st.children))
-                   for st in statements)
+        return any(
+            st.values[0] in _PASS_DIRECTIVES or (st.body is not None and passes_on(st.children)) for st in statements
+        )
 
     def walk(statements: Sequence[Statement], for_root: bool, seen: tuple[str, ...]) -> None:
         nonlocal other_rules, unreadable, proxying_servers
@@ -928,8 +1080,7 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
                 if word == "server" and passes_on(st.children):
                     proxying_servers += 1
                 # location / covers every request only while no other location takes some of them
-                root = word in ("server", "http") or (word == "location" and st.values[1:] == ["/"]
-                                                      and locations == 1)
+                root = word in ("server", "http") or (word == "location" and st.values[1:] == ["/"] and locations == 1)
                 walk(st.children, for_root and root, seen)
             elif word == "include" and len(st.values) == 2:
                 label = snippet_labels.get(f"include {st.values[1]};")
@@ -961,9 +1112,9 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
     return CUSTOM_ACCESS if unreadable else "Public"
 
 
-def parse_manual_config(text: str, filename: str, writable: bool,
-                        settings: Settings, *,
-                        snippet_labels: dict[str, str] | None = None) -> ManualConfig:
+def parse_manual_config(
+    text: str, filename: str, writable: bool, settings: Settings, *, snippet_labels: dict[str, str] | None = None
+) -> ManualConfig:
     """Extract a summary of a hand-written nginx .conf file for display in the list of hosts."""
     directives = _directives(text)
     raw_names = server_names(text)
@@ -1140,6 +1291,7 @@ _EXACT = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}
 @dataclass(frozen=True)
 class FileChange:
     """One file of a change: `old` is replaced by `new`, None stands for no file."""
+
     dir: str
     filename: str
     old: str | None
@@ -1187,8 +1339,11 @@ class ProxyHostFiles:
 
     def entries(self) -> list[tuple[ProxyHost, str]]:
         """The UI's hosts, each with the version of its file."""
-        names = (name[: -len(".conf")] for name in sorted(os.listdir(self.dir))
-                 if name.endswith(".conf") and name != MAP_FILE)
+        names = (
+            name[: -len(".conf")]
+            for name in sorted(os.listdir(self.dir))
+            if name.endswith(".conf") and name != MAP_FILE
+        )
         return [entry for entry in map(self.entry, names) if entry is not None]
 
     def entry(self, host: str) -> tuple[ProxyHost, str] | None:
@@ -1257,20 +1412,35 @@ class ProxyHostFiles:
             except OSError:
                 continue
             if stat.S_ISLNK(st.st_mode):
-                items.append(ManualConfig(
-                    filename=filename, server_names=[], upstreams=[], cert="", access="",
-                    max_body="", version="", writable=False, editable_encoding=False, is_symlink=True,
-                ))
+                items.append(
+                    ManualConfig(
+                        filename=filename,
+                        server_names=[],
+                        upstreams=[],
+                        cert="",
+                        access="",
+                        max_body="",
+                        version="",
+                        writable=False,
+                        editable_encoding=False,
+                        is_symlink=True,
+                    )
+                )
                 continue
             if not stat.S_ISREG(st.st_mode):
                 continue
             text = self._read_regular(path)
             if text is None or self._is_managed_in_extra(filename, text):
                 continue
-            items.append(parse_manual_config(
-                text, filename, self._is_writable(self.extra_dir, path),
-                self.settings, snippet_labels=snippet_labels,
-            ))
+            items.append(
+                parse_manual_config(
+                    text,
+                    filename,
+                    self._is_writable(self.extra_dir, path),
+                    self.settings,
+                    snippet_labels=snippet_labels,
+                )
+            )
         return items
 
     def manual_entry(self, filename: str) -> tuple[ManualConfig, str] | None:
@@ -1353,9 +1523,19 @@ class ProxyHostFiles:
     # change, or the files from before it. While there is a record, nginx may be running something
     # else than the files say (see settle).
     def begin(self, label: str, changes: Sequence[FileChange]) -> None:
-        record = {"host": label, "files": [
-            {"dir": c.dir, "filename": c.filename, "old": c.old, "mode": c.mode,
-             "written": file_version(c.new) if c.new is not None else None} for c in changes]}
+        record = {
+            "host": label,
+            "files": [
+                {
+                    "dir": c.dir,
+                    "filename": c.filename,
+                    "old": c.old,
+                    "mode": c.mode,
+                    "written": file_version(c.new) if c.new is not None else None,
+                }
+                for c in changes
+            ],
+        }
         # Always keep the rollback record owner-only so credentials in manual configs are never widened.
         self._write(self.pending, json.dumps(record), mode=0o600)
 
@@ -1377,17 +1557,38 @@ class ProxyHostFiles:
             return None
         try:
             if "files" not in record:  # written by a version before 0.11: one file, and maybe the map
-                files = [{"dir": record.get("dir") or self.dir, "old": record["old"], "written": record["written"],
-                          "filename": record.get("filename") or f"{record['host']}.conf",
-                          "mode": record.get("mode", 0o644)}]
+                files = [
+                    {
+                        "dir": record.get("dir") or self.dir,
+                        "old": record["old"],
+                        "written": record["written"],
+                        "filename": record.get("filename") or f"{record['host']}.conf",
+                        "mode": record.get("mode", 0o644),
+                    }
+                ]
                 if record["map_written"]:
-                    files.append({"dir": self.dir, "filename": MAP_FILE, "old": None, "mode": 0o644,
-                                  "written": file_version(MAP_TEXT)})
+                    files.append(
+                        {
+                            "dir": self.dir,
+                            "filename": MAP_FILE,
+                            "old": None,
+                            "mode": 0o644,
+                            "written": file_version(MAP_TEXT),
+                        }
+                    )
                 record["files"] = files
-            if not isinstance(record["host"], str) or not isinstance(record["files"], list) or not all(
-                    isinstance(item, dict) and isinstance(item["dir"], str) and isinstance(item["filename"], str)
-                    and isinstance(item["old"], str | None) and isinstance(item["written"], str | None)
-                    for item in record["files"]):
+            if (
+                not isinstance(record["host"], str)
+                or not isinstance(record["files"], list)
+                or not all(
+                    isinstance(item, dict)
+                    and isinstance(item["dir"], str)
+                    and isinstance(item["filename"], str)
+                    and isinstance(item["old"], str | None)
+                    and isinstance(item["written"], str | None)
+                    for item in record["files"]
+                )
+            ):
                 raise TypeError("unexpected structure")
         except (KeyError, TypeError, AttributeError) as exc:
             self._quarantine(f"it is not a record of a change ({type(exc).__name__}: {exc})")
@@ -1397,10 +1598,12 @@ class ProxyHostFiles:
     def _quarantine(self, reason: str) -> None:
         """Move the record aside under a name of its own; the nginx page says so (has_invalid_pending).
         A failure to move it propagates: a record that stays must not count as settled."""
-        quarantine = os.path.join(os.path.dirname(self.pending) or ".",
-                                  f"{INVALID_PENDING_PREFIX}-{secrets.token_hex(6)}.json")
-        log.error("the rollback record of an unfinished nginx change cannot be used, %s; moving it to %s",
-                  reason, quarantine)
+        quarantine = os.path.join(
+            os.path.dirname(self.pending) or ".", f"{INVALID_PENDING_PREFIX}-{secrets.token_hex(6)}.json"
+        )
+        log.error(
+            "the rollback record of an unfinished nginx change cannot be used, %s; moving it to %s", reason, quarantine
+        )
         try:
             os.replace(self.pending, quarantine)
         except FileNotFoundError:
@@ -1415,8 +1618,9 @@ class ProxyHostFiles:
         """Whether any older pending record was quarantined because its target dir became unavailable."""
         parent = os.path.dirname(self.pending) or "."
         try:
-            return any(name.startswith(INVALID_PENDING_PREFIX) and name.endswith(".json")
-                       for name in os.listdir(parent))
+            return any(
+                name.startswith(INVALID_PENDING_PREFIX) and name.endswith(".json") for name in os.listdir(parent)
+            )
         except FileNotFoundError:
             return False
         except OSError:  # unknown, so do not say that all is well
@@ -1455,8 +1659,7 @@ class ProxyHostFiles:
                     os.remove(path)
         # the map goes last, and only if no host that is left needs it
         for path, item in items:
-            if self._is_map(item) and item["old"] is None and _read_text(path) == MAP_TEXT \
-                    and not self._map_used():
+            if self._is_map(item) and item["old"] is None and _read_text(path) == MAP_TEXT and not self._map_used():
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
         return record["host"]
@@ -1465,8 +1668,11 @@ class ProxyHostFiles:
         return item["filename"] == MAP_FILE and item["dir"] == self.dir
 
     def _map_used(self) -> bool:
-        return any(MAP_VARIABLE in _read_text(os.path.join(self.dir, name)) for name in os.listdir(self.dir)
-                   if name.endswith(".conf") and name != MAP_FILE)
+        return any(
+            MAP_VARIABLE in _read_text(os.path.join(self.dir, name))
+            for name in os.listdir(self.dir)
+            if name.endswith(".conf") and name != MAP_FILE
+        )
 
 
 # A change asked for by a page waits for the watcher up to four times (settle, test, reload, settle).
@@ -1532,10 +1738,14 @@ class Reloader:
     def _silent(self) -> str:
         left = _time_left()
         if left is not None and left <= self.interval:
-            return (f"nginx has not confirmed this within the {CHANGE_SECONDS:g} seconds a page waits. What is "
-                    "not confirmed is undone in the background, and the nginx page shows when that is done.")
-        return (f"No answer from the reload watcher in the nginx container within {self.timeout:g} seconds. "
-                "Check that contrib/nginx-reload-watcher.sh runs there and watches this directory.")
+            return (
+                f"nginx has not confirmed this within the {CHANGE_SECONDS:g} seconds a page waits. What is "
+                "not confirmed is undone in the background, and the nginx page shows when that is done."
+            )
+        return (
+            f"No answer from the reload watcher in the nginx container within {self.timeout:g} seconds. "
+            "Check that contrib/nginx-reload-watcher.sh runs there and watches this directory."
+        )
 
     async def request(self, names: Sequence[str] = ()) -> str:
         """Ask for a test and a reload without waiting; the token of the answer. The watcher
@@ -1547,19 +1757,21 @@ class Reloader:
         answer = await self._answer(await self.request(names))
         return (None, self._silent()) if answer is None else (answer[0] == "ok", answer[1])
 
-    async def check(self, files: ProxyHostFiles, changes: Sequence[FileChange],
-                    names: Sequence[str] = ()) -> tuple[bool | None, str]:
+    async def check(
+        self, files: ProxyHostFiles, changes: Sequence[FileChange], names: Sequence[str] = ()
+    ) -> tuple[bool | None, str]:
         """Have the watcher test the changes in a copy of nginx's configuration. No file nginx reads
         is touched. Answers like reload()."""
         if not await asyncio.to_thread(os.path.isfile, os.path.join(self.dir, VERSION_FILE)):
-            return None, ("The reload watcher in the nginx container is not running, or it is older than this UI and "
-                          "cannot test a change. Nothing was changed. Update contrib/nginx-reload-watcher.sh there "
-                          "and restart the nginx container.")
+            return None, (
+                "The reload watcher in the nginx container is not running, or it is older than this UI and "
+                "cannot test a change. Nothing was changed. Update contrib/nginx-reload-watcher.sh there "
+                "and restart the nginx container."
+            )
         lines, candidates = [" ".join(names)], []
         try:
             for number, c in enumerate(changes, start=1):
-                lines.append(f"{'remove' if c.new is None else 'write'} {c.need} "
-                             f"{files.nginx_path(c.dir, c.filename)}")
+                lines.append(f"{'remove' if c.new is None else 'write'} {c.need} {files.nginx_path(c.dir, c.filename)}")
                 if c.new is not None:
                     path = os.path.join(self.dir, f"{CANDIDATE_FILE}.{number}")
                     candidates.append(path)
@@ -1617,10 +1829,14 @@ async def settle(files: ProxyHostFiles, reloader) -> tuple[bool | None, str]:
     return ok, output
 
 
-NOT_SETTLED = ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that it loaded the files "
-               "from before it. No other change is made until it does.")
-NOT_TESTED = ("openappsec-ui: nginx has not confirmed an earlier change yet, so nothing can be tested now. The nginx "
-              "page shows when that is done.")
+NOT_SETTLED = (
+    "\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that it loaded the files "
+    "from before it. No other change is made until it does."
+)
+NOT_TESTED = (
+    "openappsec-ui: nginx has not confirmed an earlier change yet, so nothing can be tested now. The nginx "
+    "page shows when that is done."
+)
 
 
 async def blocked(files: ProxyHostFiles, reloader, test_only: bool) -> str | None:
@@ -1636,13 +1852,21 @@ def _with_clashes(output: str, names: Sequence[str]) -> str:
     clashes = [n for n in names if f'conflicting server name "{n}"' in output]
     if not clashes:
         return output
-    return output + (f"\nopenappsec-ui: another server block uses the same host name ({', '.join(clashes)}), so "
-                     "nginx would ignore one of them.")
+    return output + (
+        f"\nopenappsec-ui: another server block uses the same host name ({', '.join(clashes)}), so "
+        "nginx would ignore one of them."
+    )
 
 
-async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Sequence[FileChange],
-                        names: Sequence[str] = (), test_only: bool = False,
-                        guard: Callable[[], None] | None = None) -> tuple[bool, str]:
+async def apply_changes(
+    files: ProxyHostFiles,
+    reloader,
+    label: str,
+    changes: Sequence[FileChange],
+    names: Sequence[str] = (),
+    test_only: bool = False,
+    guard: Callable[[], None] | None = None,
+) -> tuple[bool, str]:
     """Test the changes in a copy of the configuration, then write them and have nginx load them.
     If the test fails, nothing is written. Without a confirmation, and on any error, the files are
     put back (see settle). Returns (ok, nginx output). With `test_only` it ends after the test.
@@ -1660,8 +1884,7 @@ async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Se
         await _in_thread(guard)
     left = _time_left()
     if left is not None and left < MIN_SECONDS_TO_APPLY:
-        return False, ("openappsec-ui: the test took most of the time a page waits, so nothing was written. "
-                       "Try again.")
+        return False, ("openappsec-ui: the test took most of the time a page waits, so nothing was written. Try again.")
     files.applying = True
     try:
         await _in_thread(files.begin, label, changes)
@@ -1683,16 +1906,25 @@ async def apply_changes(files: ProxyHostFiles, reloader, label: str, changes: Se
     # also after a refusal: something else may have reloaded nginx while the change was in place
     settled, settle_output = await settle(files, reloader)
     if settled is None:
-        output += ("\nopenappsec-ui: the previous files are back, but the watcher did not answer, so nginx "
-                   "may still run the changed configuration. openappsec-ui keeps trying to reload it.")
+        output += (
+            "\nopenappsec-ui: the previous files are back, but the watcher did not answer, so nginx "
+            "may still run the changed configuration. openappsec-ui keeps trying to reload it."
+        )
     elif not settled:
         output += "\nopenappsec-ui: reloading the previous files failed too:\n" + settle_output
     return False, output
 
 
-async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | None, new: bool = False,
-                       expected: str | None = None, test_only: bool = False,
-                       guard: Callable[[ProxyHost | None], None] | None = None) -> tuple[bool, str]:
+async def apply_change(
+    files: ProxyHostFiles,
+    reloader,
+    host: str,
+    text: str | None,
+    new: bool = False,
+    expected: str | None = None,
+    test_only: bool = False,
+    guard: Callable[[ProxyHost | None], None] | None = None,
+) -> tuple[bool, str]:
     """Write (or with text None remove) a host's file, see apply_changes.
 
     Checked under the lock: an earlier change must be settled; with `new` the host must not exist
@@ -1704,8 +1936,11 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
         old = await _in_thread(files.read_raw, host)
         managed = old is not None and parse_host_file(old, host) is not None
         if new and old is not None:
-            raise ChangeRefused(f"{host} already exists" if managed else
-                             f"{host}.conf exists in the proxy host directory and was not written by openappsec-ui")
+            raise ChangeRefused(
+                f"{host} already exists"
+                if managed
+                else f"{host}.conf exists in the proxy host directory and was not written by openappsec-ui"
+            )
         if not new and not managed:
             raise ProxyHostChanged(f"{host} was removed or replaced in the meantime")
         if not new and expected is not None and file_version(old) != expected:
@@ -1719,10 +1954,17 @@ async def apply_change(files: ProxyHostFiles, reloader, host: str, text: str | N
         return await apply_changes(files, reloader, host, changes, names, test_only)
 
 
-async def apply_manual_change(files: ProxyHostFiles, reloader, filename: str,
-                              text: str | None, *, expected: str | None = None,
-                              ui_host: str = "", check_writable: bool = False,
-                              test_only: bool = False) -> tuple[bool, str]:
+async def apply_manual_change(
+    files: ProxyHostFiles,
+    reloader,
+    filename: str,
+    text: str | None,
+    *,
+    expected: str | None = None,
+    ui_host: str = "",
+    check_writable: bool = False,
+    test_only: bool = False,
+) -> tuple[bool, str]:
     """Update or remove an existing hand-written nginx .conf file in PROXY_EXTRA_CONF_DIR, see
     apply_changes."""
     async with files.lock:
@@ -1745,14 +1987,16 @@ async def apply_manual_change(files: ProxyHostFiles, reloader, filename: str,
                 raise ChangeRefused(f"{filename} defines a default_server block and cannot be removed from here")
         elif ui_host and covers_host_config(old, ui_host) and not covers_host_config(text, ui_host):
             raise ChangeRefused(
-                f"{filename} serves this UI ({ui_host}), and the edited configuration no longer matches {ui_host}")
+                f"{filename} serves this UI ({ui_host}), and the edited configuration no longer matches {ui_host}"
+            )
         mode = await _in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode) or 0o644)
         # Only check server names newly added by this edit so existing catch-all (_) or pre-existing
         # configs can still be edited safely.
         old_names = set(server_names(old))
         names = [n for n in server_names(text) if n != "_" and n not in old_names] if text is not None else []
-        return await apply_changes(files, reloader, filename,
-                                   [FileChange(files.extra_dir, filename, old, text, mode)], names, test_only)
+        return await apply_changes(
+            files, reloader, filename, [FileChange(files.extra_dir, filename, old, text, mode)], names, test_only
+        )
 
 
 async def reload_nginx(files: ProxyHostFiles, reloader) -> tuple[bool, str]:
@@ -1760,7 +2004,9 @@ async def reload_nginx(files: ProxyHostFiles, reloader) -> tuple[bool, str]:
     async with files.lock:
         settled, output = await settle(files, reloader)
         if not settled:
-            return False, output + ("\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that "
-                                    "it loaded the files from before it.")
+            return False, output + (
+                "\nopenappsec-ui: an earlier change was undone, and nginx has not confirmed that "
+                "it loaded the files from before it."
+            )
         ok, output = await reloader.reload()
         return bool(ok), output

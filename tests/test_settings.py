@@ -39,31 +39,41 @@ def test_add_duplicate_rejected(client):
 
 def test_post_without_csrf_rejected(client):
     client.get("/settings")
-    r = client.post("/settings/admin", data={"network": "198.51.100.0/24", "label": "x"},
-                    headers={"Origin": BASE_URL})
+    r = client.post("/settings/admin", data={"network": "198.51.100.0/24", "label": "x"}, headers={"Origin": BASE_URL})
     assert r.status_code == 403
     assert len(_list(client)) == 1
 
 
 def test_post_wrong_csrf_rejected(client):
     client.get("/settings")
-    r = client.post("/settings/admin", data={"network": "198.51.100.0/24", "label": "x", "csrf": "x" * 43},
-                    headers={"Origin": BASE_URL})
+    r = client.post(
+        "/settings/admin",
+        data={"network": "198.51.100.0/24", "label": "x", "csrf": "x" * 43},
+        headers={"Origin": BASE_URL},
+    )
     assert r.status_code == 403
 
 
 def test_csrf_header_accepted(client):
     client.get("/settings")
-    r = client.post("/settings/admin", data={"network": "198.51.100.0/24", "label": "x"},
-                    headers={"Origin": BASE_URL, "X-CSRF-Token": client.cookies.get(CSRF_COOKIE)},
-                    follow_redirects=False)
+    r = client.post(
+        "/settings/admin",
+        data={"network": "198.51.100.0/24", "label": "x"},
+        headers={"Origin": BASE_URL, "X-CSRF-Token": client.cookies.get(CSRF_COOKIE)},
+        follow_redirects=False,
+    )
     assert r.status_code == 303
 
 
 def test_post_wrong_origin_rejected(client):
-    for origin in ("https://evil.example.net", "https://appsec.example.com.evil.example.net", "http://appsec.example.com"):
-        r = csrf_post(client, "/settings/admin", {"network": "198.51.100.0/24", "label": "x"},
-                      headers={"Origin": origin})
+    for origin in (
+        "https://evil.example.net",
+        "https://appsec.example.com.evil.example.net",
+        "http://appsec.example.com",
+    ):
+        r = csrf_post(
+            client, "/settings/admin", {"network": "198.51.100.0/24", "label": "x"}, headers={"Origin": origin}
+        )
         assert r.status_code == 403, origin
     assert len(_list(client)) == 1
 
@@ -71,8 +81,7 @@ def test_post_wrong_origin_rejected(client):
 def test_referer_fallback(client):
     client.get("/settings")
     data = {"network": "198.51.100.0/24", "label": "x", "csrf": client.cookies.get(CSRF_COOKIE)}
-    r = client.post("/settings/admin", data=data, headers={"Referer": BASE_URL + "/settings"},
-                    follow_redirects=False)
+    r = client.post("/settings/admin", data=data, headers={"Referer": BASE_URL + "/settings"}, follow_redirects=False)
     assert r.status_code == 303
     r = client.post("/settings/admin", data=data, follow_redirects=False)
     assert r.status_code == 403
@@ -93,15 +102,19 @@ def test_delete_entry(client):
 
 
 def test_update_entry(client):
-    r = csrf_post(client, "/settings/admin/update",
-                  {"network": "192.0.2.0/24", "new_network": "192.0.2.0/25", "label": "admin LAN"})
+    r = csrf_post(
+        client,
+        "/settings/admin/update",
+        {"network": "192.0.2.0/24", "new_network": "192.0.2.0/25", "label": "admin LAN"},
+    )
     assert r.status_code == 303
     assert _list(client) == [("192.0.2.0/25", "admin LAN")]
 
 
 def test_update_lockout_prevented(client):
-    r = csrf_post(client, "/settings/admin/update",
-                  {"network": "192.0.2.0/24", "new_network": "192.0.2.128/25", "label": "x"})
+    r = csrf_post(
+        client, "/settings/admin/update", {"network": "192.0.2.0/24", "new_network": "192.0.2.128/25", "label": "x"}
+    )
     assert r.status_code == 400
     assert "This would lock you out" in r.text
 
@@ -125,15 +138,23 @@ def test_settings_page_escapes_label(client):
 
 def test_default_port_in_base_url_matches_browser_origin(make_client):
     c = make_client(base_url="https://appsec.example.com:443")
-    r = csrf_post(c, "/settings/admin", {"network": "198.51.100.7", "label": "x"},
-                  headers={"Origin": "https://appsec.example.com"})
+    r = csrf_post(
+        c,
+        "/settings/admin",
+        {"network": "198.51.100.7", "label": "x"},
+        headers={"Origin": "https://appsec.example.com"},
+    )
     assert r.status_code == 303
 
 
 def test_nondefault_port_must_match(make_client):
     c = make_client(base_url="https://appsec.example.com:8443")
-    r = csrf_post(c, "/settings/admin", {"network": "198.51.100.7", "label": "x"},
-                  headers={"Origin": "https://appsec.example.com"})
+    r = csrf_post(
+        c,
+        "/settings/admin",
+        {"network": "198.51.100.7", "label": "x"},
+        headers={"Origin": "https://appsec.example.com"},
+    )
     assert r.status_code == 403
 
 
@@ -154,8 +175,12 @@ def test_concurrent_adds_keep_both_entries(client, monkeypatch):
     monkeypatch.setattr(store, "admin_list", slow_list)
 
     def add(network):
-        client.post("/settings/admin", data={"network": network, "label": "", "csrf": token},
-                    headers={"Origin": BASE_URL}, follow_redirects=False)
+        client.post(
+            "/settings/admin",
+            data={"network": network, "label": "", "csrf": token},
+            headers={"Origin": BASE_URL},
+            follow_redirects=False,
+        )
 
     threads = [threading.Thread(target=add, args=(n,)) for n in ("198.51.100.1", "198.51.100.2")]
     for t in threads:
@@ -173,8 +198,11 @@ def test_refused_new_address_keeps_the_input(client):
 
 
 def test_refused_change_keeps_the_input_and_the_edit_open(client):
-    r = csrf_post(client, "/settings/admin/update",
-                  {"network": "192.0.2.0/24", "new_network": "198.51.100.0/24", "label": "elsewhere"})
+    r = csrf_post(
+        client,
+        "/settings/admin/update",
+        {"network": "192.0.2.0/24", "new_network": "198.51.100.0/24", "label": "elsewhere"},
+    )
     assert r.status_code == 400  # would lock the client out
     assert "<details open>" in r.text
     assert 'value="198.51.100.0/24"' in r.text and 'value="elsewhere"' in r.text

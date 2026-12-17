@@ -37,7 +37,7 @@ def _back(request: Request) -> str:
     """The page the request came from, if it is one of this UI; else the overview."""
     referer = request.headers.get("referer", "")
     base = request.app.state.settings.base_url
-    path = referer[len(base):]
+    path = referer[len(base) :]
     if referer.startswith(base + "/") and not path.startswith(("//", "/\\")) and path != request.url.path:
         return path
     return "/"
@@ -52,9 +52,14 @@ async def error_page(request: Request, status: int, message: str, headers: dict[
         response = _text(status, message)
     else:
         title = TITLES.get(status) or HTTPStatus(status).phrase
-        context = {"status": status, "title": title, "message": message, "back": _back(request),
-                   "login": login_url(request, _back(request)),
-                   "signed_in": bool(getattr(request.state, "user", ""))}
+        context = {
+            "status": status,
+            "title": title,
+            "message": message,
+            "back": _back(request),
+            "login": login_url(request, _back(request)),
+            "signed_in": bool(getattr(request.state, "user", "")),
+        }
         try:
             response = await asyncio.to_thread(render, request, "error.html", context, status)
         except Exception:

@@ -33,16 +33,19 @@ STATS_SECONDS = 5.0  # the page waits this long for the tuning service, all rule
 URL_MAX = 2000  # characters of a link that names the sites it lists
 
 
-DONE = {"added": "Added; nginx tested and loaded the configuration.",
-        "saved": "Saved; nginx tested and loaded the configuration.",
-        "moved": "Moved to the form; nginx tested and loaded the configuration.",
-        "removed": "Removed; nginx loaded the configuration without it.",
-        "reloaded": "nginx tested and reloaded the configuration."}
+DONE = {
+    "added": "Added; nginx tested and loaded the configuration.",
+    "saved": "Saved; nginx tested and loaded the configuration.",
+    "moved": "Moved to the form; nginx tested and loaded the configuration.",
+    "removed": "Removed; nginx loaded the configuration without it.",
+    "reloaded": "nginx tested and reloaded the configuration.",
+}
 
 
 @dataclass
 class Site:
     """One row: a server block of nginx (or its names with the same rule), a rule of the policy, or both."""
+
     name: str
     names: list[str]
     kind: str = ""  # "form": written by the UI, "file": an existing file, "": only a rule
@@ -120,8 +123,11 @@ def _rows(nginx: list[Site], rules) -> list[Site]:
                 row.own_rule = rule is not default
                 row.rule, row.mode, row.exceptions = rule.host, rule.mode, len(rule.exceptions)
             blocks.append(row)
-    others = [Site(r.host, [r.host], rule=r.host, own_rule=r is not default, mode=r.mode, exceptions=len(r.exceptions))
-              for r in rules if r is default or r.host not in used]
+    others = [
+        Site(r.host, [r.host], rule=r.host, own_rule=r is not default, mode=r.mode, exceptions=len(r.exceptions))
+        for r in rules
+        if r is default or r.host not in used
+    ]
     return sorted([*blocks, *others], key=lambda s: (s.name == DEFAULT_HOST, s.name == "_", s.name.lower()))
 
 
@@ -133,9 +139,11 @@ def _row_for(rows: list[Site], name: str, rule: str) -> Site | None:
     for row in rows:
         if row.kind and any(n != "_" and nginx_name_matches(n, name) for n in row.names):
             return row
-    return next((r for r in rows if not r.kind and r.rule == rule), None) or \
-        next((r for r in rows if r.kind and r.own_rule and r.rule == rule), None) or \
-        next((r for r in rows if r.rule == DEFAULT_HOST and not r.kind), None)
+    return (
+        next((r for r in rows if not r.kind and r.rule == rule), None)
+        or next((r for r in rows if r.kind and r.own_rule and r.rule == rule), None)
+        or next((r for r in rows if r.rule == DEFAULT_HOST and not r.kind), None)
+    )
 
 
 def manual_covers_ui(item: ManualConfig, host: str) -> bool:
@@ -175,10 +183,12 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     sites = [Site(h.host, [h.host], "form", h, version) for h, version in entries]
     sites += [Site((m.server_names or ["_"])[0], m.server_names or ["_"], "file", m, m.version) for m in manual]
     return sites, {
-        "enabled": True, "ui_host": host,
+        "enabled": True,
+        "ui_host": host,
         "ui_files": {m.filename for m in manual if manual_covers_ui(m, host)},
         "adoptable": await in_thread(_adoptable, files, settings, manual),
-        "extra_dir": settings.proxy_extra_conf_dir, "unsettled": unsettled,
+        "extra_dir": settings.proxy_extra_conf_dir,
+        "unsettled": unsettled,
         "invalid_pending": await in_thread(files.has_invalid_pending),
         "labels": {a.key: a.label for a in await in_thread(access_choices, settings)},
         "sign_in_labels": {s.key: s.label for s in sign_ins(settings)},
@@ -204,8 +214,10 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     asked = list(dict.fromkeys(row.rule for row in rows if row.rule))
     day, summary, stats = await asyncio.gather(
         in_thread(store.dashboard_events, datetime.now(UTC) - timedelta(hours=24)),
-        open_summary(request, default_since(request)), stats_by_rule(request, asked, STATS_SECONDS),
-        return_exceptions=True)
+        open_summary(request, default_since(request)),
+        stats_by_rule(request, asked, STATS_SECONDS),
+        return_exceptions=True,
+    )
     events_error = next((str(r) or type(r).__name__ for r in (day, summary) if isinstance(r, BaseException)), "")
     if events_error:  # nginx and the modes can be managed without them, also after a change just made
         log.warning("cannot count the events of the sites: %s", events_error)
@@ -223,11 +235,23 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         answer = stats.get(row.rule)
         row.learning_error = isinstance(answer, BaseException)
         row.learning = None if row.learning_error else learning(answer)
-    return await render_async(request, "sites.html", {
-        "rows": rows, "sha256": sha256, "modes": MODES, "default": DEFAULT_HOST, "message": message,
-        "events_error": events_error, "open_unknown": bool(events_error) or summary.partial,
-        "policy_error": policy_error, **context, **extra,
-    }, status_code=status_code)
+    return await render_async(
+        request,
+        "sites.html",
+        {
+            "rows": rows,
+            "sha256": sha256,
+            "modes": MODES,
+            "default": DEFAULT_HOST,
+            "message": message,
+            "events_error": events_error,
+            "open_unknown": bool(events_error) or summary.partial,
+            "policy_error": policy_error,
+            **context,
+            **extra,
+        },
+        status_code=status_code,
+    )
 
 
 @router.get("/sites")
@@ -237,8 +261,9 @@ async def sites(request: Request) -> Response:
 
 
 @router.post("/hosts/mode")
-async def set_mode(request: Request, host: str = Form(""), mode: str = Form(""), sha256: str = Form(""),
-                   csrf: str | None = Form(None)) -> Response:
+async def set_mode(
+    request: Request, host: str = Form(""), mode: str = Form(""), sha256: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
     verify_csrf(request, csrf)
     try:
         new_sha256 = await in_thread(policy_file(request).set_mode, host, mode, sha256)
@@ -264,5 +289,6 @@ def old_pages(request: Request) -> Response:
 async def open_count(request: Request) -> Response:
     """The number in the menu. Loaded after the page, so that no page waits for it."""
     summary = await open_summary(request, default_since(request))
-    return await asyncio.to_thread(render, request, "_open_count.html",
-                                   {"count": summary.total, "error": summary.error})
+    return await asyncio.to_thread(
+        render, request, "_open_count.html", {"count": summary.total, "error": summary.error}
+    )

@@ -30,9 +30,12 @@ def fast_bcrypt(monkeypatch):
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(base_url=BASE_URL, data_dir=str(tmp_path / "data"),
-                    policy_path=str(tmp_path / "policy" / "local_policy.yaml"),
-                    admin_allow=("192.0.2.0/24",))
+    return Settings(
+        base_url=BASE_URL,
+        data_dir=str(tmp_path / "data"),
+        policy_path=str(tmp_path / "policy" / "local_policy.yaml"),
+        admin_allow=("192.0.2.0/24",),
+    )
 
 
 def unreachable(request):
@@ -107,8 +110,12 @@ def pending_from_0_10(files, host, old, new, map_written, *, target_dir="", file
     """The record of an unfinished change as versions before 0.11 wrote it."""
     from openappsec_ui.proxy_hosts import file_version
 
-    record = {"host": host, "old": old, "written": file_version(new) if new is not None else None,
-              "map_written": map_written}
+    record = {
+        "host": host,
+        "old": old,
+        "written": file_version(new) if new is not None else None,
+        "map_written": map_written,
+    }
     if target_dir:
         record.update(dir=target_dir, filename=filename)
     if mode != 0o644:

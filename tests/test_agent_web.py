@@ -66,8 +66,12 @@ def test_nav_has_agent(client):
 
 
 def test_agent_line_says_which_request_and_what_happened(client):
-    data = {"httpHostName": "app.example.com", "httpUriPath": "/search", "securityAction": "Prevent",
-            "waapIncidentType": "SQL Injection"}
+    data = {
+        "httpHostName": "app.example.com",
+        "httpUriPath": "/search",
+        "securityAction": "Prevent",
+        "waapIncidentType": "SQL Injection",
+    }
     line(client, 1, 5, kind="security", name="Web Request", raw=json.dumps({"eventData": data}))
     line(client, 2, 4, kind="security", name="Web Request", raw=json.dumps({"eventData": ["odd"]}))
     html = client.get("/agent").text

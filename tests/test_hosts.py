@@ -20,16 +20,33 @@ def with_tuning(client, handler):
 
 def stats_handler(request):
     if "app.example.com" in request.url.path:
-        return httpx.Response(200, json={"statistics": {"readinessDisplayName": "Kindergarten",
-                                                        "recommendationDisplayName": "Keep learning"}})
+        return httpx.Response(
+            200,
+            json={"statistics": {"readinessDisplayName": "Kindergarten", "recommendationDisplayName": "Keep learning"}},
+        )
     return httpx.Response(404)
 
 
 def event(host, action, minutes_ago=5):
     t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
-    return Event(ref_id="r", event_time=t, host=host, http_host=host, method="GET", path="/", query="",
-                 source_ip="192.0.2.7", incident_type="SQL Injection", severity="High", action=action,
-                 confidence="High", matched_location="", matched_parameter="", matched_sample="", raw="{}")
+    return Event(
+        ref_id="r",
+        event_time=t,
+        host=host,
+        http_host=host,
+        method="GET",
+        path="/",
+        query="",
+        source_ip="192.0.2.7",
+        incident_type="SQL Injection",
+        severity="High",
+        action=action,
+        confidence="High",
+        matched_location="",
+        matched_parameter="",
+        matched_sample="",
+        raw="{}",
+    )
 
 
 def row(html, host):
@@ -104,8 +121,11 @@ def test_switch_mode_invalid(client, policy):
 
 
 def test_switch_mode_requires_csrf(client, policy):
-    r = client.post("/hosts/mode", data={"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)},
-                    headers={"Origin": "https://appsec.example.com"})
+    r = client.post(
+        "/hosts/mode",
+        data={"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)},
+        headers={"Origin": "https://appsec.example.com"},
+    )
     assert r.status_code == 403
 
 
@@ -128,6 +148,7 @@ def test_hosts_page_without_policy(client):
 
 # --- policy status --------------------------------------------------------
 
+
 def _set(client, **values):
     for key, value in values.items():
         client.app.state.store.set_state(key, value)
@@ -135,8 +156,11 @@ def _set(client, **values):
 
 def test_status_waiting_then_loaded(client):
     now = datetime.now(UTC)
-    _set(client, policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
-         policy_written_at=to_agent_ts(now - timedelta(seconds=5)))
+    _set(
+        client,
+        policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
+        policy_written_at=to_agent_ts(now - timedelta(seconds=5)),
+    )
     r = client.get("/_status")
     assert "Waiting for agent" in r.text
     assert 'hx-trigger="every 3s"' in r.text
@@ -148,15 +172,21 @@ def test_status_waiting_then_loaded(client):
 
 def test_status_still_waiting_at_75_seconds(client):
     now = datetime.now(UTC)
-    _set(client, policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
-         policy_written_at=to_agent_ts(now - timedelta(seconds=75)))
+    _set(
+        client,
+        policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
+        policy_written_at=to_agent_ts(now - timedelta(seconds=75)),
+    )
     assert "Waiting for agent" in client.get("/_status").text
 
 
 def test_status_timeout_warning(client):
     now = datetime.now(UTC)
-    _set(client, policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
-         policy_written_at=to_agent_ts(now - timedelta(seconds=120)))
+    _set(
+        client,
+        policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
+        policy_written_at=to_agent_ts(now - timedelta(seconds=120)),
+    )
     r = client.get("/_status")
     assert "The agent has not confirmed the policy." in r.text
     assert "docker restart openappsec-agent" in r.text
@@ -170,6 +200,7 @@ def test_status_in_header(client):
 
 
 # --- backups --------------------------------------------------------------
+
 
 def test_restore_backup(client, policy):
     with_tuning(client, stats_handler)

@@ -26,10 +26,10 @@ def _auth(request: Request) -> Authenticator:
     return request.app.state.auth
 
 
-def _form(request: Request, next_url: str, username: str = "", message: str = "",
-          status_code: int = 200) -> Response:
-    return render(request, "login.html", {"next": next_url, "username": username, "message": message},
-                  status_code=status_code)
+def _form(request: Request, next_url: str, username: str = "", message: str = "", status_code: int = 200) -> Response:
+    return render(
+        request, "login.html", {"next": next_url, "username": username, "message": message}, status_code=status_code
+    )
 
 
 @router.get("/login")
@@ -41,8 +41,13 @@ def login_page(request: Request, next: str = "/") -> Response:  # noqa: A002 - q
 
 
 @router.post("/login")
-def login(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/"),  # noqa: A002
-          csrf: str | None = Form(None)) -> Response:
+def login(
+    request: Request,
+    username: str = Form(""),
+    password: str = Form(""),
+    next: str = Form("/"),  # noqa: A002
+    csrf: str | None = Form(None),
+) -> Response:
     auth = _auth(request)
     verify_csrf(request, csrf)
     target = safe_next(next)
