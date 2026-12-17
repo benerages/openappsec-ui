@@ -315,8 +315,9 @@ def validate_conditions(conditions: dict[str, list[str]], action: str = "") -> d
     trimmed; regular expressions are kept as entered.
 
     Raises ValueError for unknown keys, invalid addresses, regular expressions that do not
-    compile, when no value is left, and for more than the agent reads with this action. Python's re is only a sanity check: the agent uses
-    its own regex engine.
+    compile, when no value is left, and for more than the agent reads with this action. Patterns are
+    compiled with the `regex` module that also matches them against events (see _compiled); it is only a
+    sanity check, the agent uses its own regex engine.
     """
     known = [key for key, _label, _getter in FIELDS]
     unknown = sorted(set(conditions) - set(known))
@@ -333,9 +334,9 @@ def validate_conditions(conditions: dict[str, list[str]], action: str = "") -> d
                 except ValueError:
                     raise ValueError(f"not an IP address or network: {value}") from None
             elif key in REGEX_KEYS:
-                try:
-                    re.compile(value)
-                except re.error as err:
+                try:  # with the module that matches events too: a pattern it cannot read would cover none
+                    regex.compile(value)
+                except (regex.error, ValueError) as err:
                     raise ValueError(f"not a valid regular expression: {value} ({err})") from None
         if values:
             cleaned[key] = values

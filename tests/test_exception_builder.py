@@ -650,3 +650,13 @@ def test_the_advice_fits_the_field(ev):
     assert "patterns as one" not in str(err.value)
     with pytest.raises(ValueError, match=r"patterns as one.*Use a network"):
         build_exception(ev, {"sourceIp", "url"}, "drop", "", NOW, overrides={"sourceIp": many, "url": ["a", "b", "c"]})
+
+
+def test_patterns_are_checked_by_the_module_that_matches_them():
+    """A pattern is accepted exactly when the engine that marks covered events can read it."""
+    from openappsec_ui import exception_builder
+    from openappsec_ui.exception_builder import validate_conditions
+    assert validate_conditions({"url": [r"^/\p{L}+$"]}) == {"url": [r"^/\p{L}+$"]}  # Python's re refuses \p
+    assert exception_builder._compiled(r"^/\p{L}+$") is not None
+    with pytest.raises(ValueError, match=r"not a valid regular expression: \^\(/bad\$"):
+        validate_conditions({"url": ["^(/bad$"]})
