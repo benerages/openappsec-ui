@@ -342,7 +342,7 @@ async def scan_groups(store, event_filter: EventFilter, exceptions: list[PolicyE
     keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in scanned]
     variants = await in_thread(store.group_variants, event_filter, VARIANT_LIMIT, keys)
     members = {g.latest_id: variants.get(key, ([g.latest_id], 1)) for g, key in zip(scanned, keys, strict=True)}
-    loaded = await in_thread(store.get_events, sorted({i for ids, _n in members.values() for i in ids}))
+    loaded = await in_thread(store.events_for_matching, sorted({i for ids, _n in members.values() for i in ids}))
     covered, incomplete = await in_thread(_covered, list(loaded.values()), exceptions, OPEN_BUDGET_SECONDS)
     open_groups, hidden, sites = [], [], {}
     for g in scanned:

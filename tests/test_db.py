@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -295,6 +296,66 @@ def test_group_variants_only_for_given_groups(store):
     key = ("a.example.com", "/search", "SQL Injection", "id")
     variants = store.group_variants(EventFilter(since=None, until=None), limit=1, keys=[key])
     assert list(variants) == [key] and variants[key][1] == 2 and len(variants[key][0]) == 1
+
+
+# query_groups as it was until 0.15, with whole rows through window functions: the reference the
+# aggregating query must agree with
+_OLD_GROUPS = """
+    WITH matching AS (SELECT * FROM events {clause}),
+    ranked AS (
+        SELECT *, row_number() OVER (PARTITION BY {key} ORDER BY event_time DESC, id DESC) AS rn,
+               count(*) OVER (PARTITION BY {key}) AS n,
+               min(event_time) OVER (PARTITION BY {key}) AS first_seen,
+               max(event_time) OVER (PARTITION BY host) AS host_last
+        FROM matching
+    ),
+    ips AS (SELECT {key}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {key})
+    SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
+           event_time AS last_seen, source_ips, action, id
+    FROM ranked JOIN ips USING ({key})
+    WHERE rn = 1
+    ORDER BY {order}"""
+
+
+def _random_events(rng, n):
+    times = [f"2026-12-13T{h:02d}:00:00.000" for h in range(8, 12)]  # few times: many ties
+    for _ in range(n):
+        e = gev(
+            rng.choice(times),
+            path=rng.choice(["/a", "/b", "/c"]),
+            param=rng.choice(["id", ""]),
+            ip=rng.choice(["192.0.2.1", "192.0.2.2", "192.0.2.3"]),
+            host=rng.choice(["a.example.com", "b.example.com", "", "Any"]),
+            action=rng.choice(["Detect", "Prevent"]),
+        )
+        yield replace(e, http_host=rng.choice([e.host, "x.example.com"]), incident_type=rng.choice(["SQLi", ""]))
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_groups_are_the_same_as_with_the_query_before(store, seed):
+    import random
+
+    from openappsec_ui.db import EventGroup, _where
+
+    rng = random.Random(seed)
+    fill(store, *_random_events(rng, 300))
+    key = "host, path, incident_type, matched_parameter"
+    for f in (
+        EventFilter(since=None, until=None),
+        EventFilter(since=None, until=None, action="Prevent"),
+        EventFilter(since=None, until=None, source_ip="192.0.2.2"),
+    ):
+        clause, params = _where(f)
+        for order, sql_order in (
+            ("host", "host_last DESC, ranked.host, last_seen DESC, id DESC"),
+            ("recent", "last_seen DESC, id DESC"),
+        ):
+            old = [
+                EventGroup(*r) for r in store._q(_OLD_GROUPS.format(clause=clause, key=key, order=sql_order), params)
+            ]
+            new, total = store.query_groups(f, 1, 1000, order)
+            assert new == old and total == len(old)
+            assert store.query_groups(f, 2, 7, order)[0] == old[7:14]
 
 
 def test_groups_offset(store):
@@ -794,3 +855,10 @@ def test_similar_requests_are_looked_for_around_the_event(store):
         "t", "h5", replace(other_param, host="b.example.com", http_host="b.example.com", path="/api/lone")
     )
     assert store.has_similar(lone)  # another parameter on the same path
+
+
+def test_events_for_matching_are_the_events_without_the_stored_line(store):
+    fill(store, gev("2026-12-13T10:00:00.000"), gev("2026-12-13T11:00:00.000", path="/x"))
+    full = store.get_events([1, 2])
+    lean = store.events_for_matching([1, 2, 99])
+    assert lean == {i: replace(e, raw="") for i, e in full.items()}

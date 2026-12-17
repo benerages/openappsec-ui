@@ -394,7 +394,7 @@ class Store:
         if order not in ("host", "recent"):
             raise ValueError(f"unknown order: {order}")
         order_by = (
-            "host_last DESC, ranked.host, last_seen DESC, id DESC" if order == "host" else "last_seen DESC, id DESC"
+            "host_last DESC, r.host, r.last_seen DESC, r.id DESC" if order == "host" else "r.last_seen DESC, r.id DESC"
         )
         clause, params = _where(f)
         keep = _keep(exclude)
@@ -402,20 +402,26 @@ class Store:
             WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
             SELECT count(*) FROM g WHERE 1 {keep.format(t="g")}"""
         page = max(page, 1)
+        # Only the columns a group needs go through grouping and sorting, never the stored line
+        # (raw); the newest event of each group (latest time, then highest id) is read by its id
+        # for the groups of the page only.
         rows_sql = f"""
-            WITH matching AS (SELECT * FROM events {clause}),
+            WITH m AS MATERIALIZED (
+                SELECT id, {_GROUP_KEY}, event_time, source_ip FROM events {clause}),
+            g AS (
+                SELECT {_GROUP_KEY}, count(*) AS n, min(event_time) AS first_seen, max(event_time) AS last_seen,
+                       count(DISTINCT source_ip) AS source_ips
+                FROM m GROUP BY {_GROUP_KEY}),
+            newest AS (
+                SELECT {_GROUP_KEY}, max(m.id) AS id FROM m JOIN g USING ({_GROUP_KEY})
+                WHERE m.event_time = g.last_seen GROUP BY {_GROUP_KEY}),
             ranked AS (
-                SELECT *, row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS rn,
-                       count(*) OVER (PARTITION BY {_GROUP_KEY}) AS n,
-                       min(event_time) OVER (PARTITION BY {_GROUP_KEY}) AS first_seen,
-                       max(event_time) OVER (PARTITION BY host) AS host_last
-                FROM matching
-            ),
-            ips AS (SELECT {_GROUP_KEY}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {_GROUP_KEY})
-            SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
-                   event_time AS last_seen, source_ips, action, id
-            FROM ranked JOIN ips USING ({_GROUP_KEY})
-            WHERE rn = 1 {keep.format(t="ranked")}
+                SELECT g.*, newest.id, max(g.last_seen) OVER (PARTITION BY g.host) AS host_last
+                FROM g JOIN newest USING ({_GROUP_KEY}))
+            SELECT r.host, e.http_host, r.path, r.incident_type, r.matched_parameter, r.n, r.first_seen,
+                   r.last_seen, r.source_ips, e.action, r.id
+            FROM ranked r JOIN events e ON e.id = r.id
+            WHERE 1 {keep.format(t="r")}
             ORDER BY {order_by}
             LIMIT ? OFFSET ?"""
         rows_params = [*params, per_page, (page - 1) * per_page if offset is None else offset]
@@ -485,6 +491,31 @@ class Store:
             chunk = ids[start : start + 900]
             rows = self._q(f"SELECT * FROM events WHERE id IN ({', '.join('?' * len(chunk))})", chunk)
             result.update({r["id"]: self._row(r) for r in rows})
+        return result
+
+    def events_for_matching(self, ids: list[int]) -> dict[int, StoredEvent]:
+        """Like get_events, without the stored line (raw is ""): what matching against exceptions
+        reads, for many events at a time."""
+        if not ids:
+            return {}
+        columns = ", ".join(c for c in _EVENT_COLUMNS if c != "raw")
+        result = {}
+        for start in range(0, len(ids), 900):  # stay below SQLite's limit on bound parameters
+            chunk = ids[start : start + 900]
+            rows = self._q(
+                f"SELECT id, docker_ts, {columns} FROM events WHERE id IN ({', '.join('?' * len(chunk))})", chunk
+            )
+            result.update(
+                {
+                    r["id"]: StoredEvent(
+                        **{c: r[c] for c in r.keys() if c not in ("id", "docker_ts")},
+                        raw="",
+                        id=r["id"],
+                        docker_ts=r["docker_ts"],
+                    )
+                    for r in rows
+                }
+            )
         return result
 
     def events_stamp(self) -> tuple[int, int]:
