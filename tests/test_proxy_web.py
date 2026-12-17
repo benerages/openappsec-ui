@@ -578,3 +578,12 @@ def test_files_are_synced_before_they_replace_the_old_ones(pclient, conf, monkey
     monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real(fd)))
     assert csrf_post(pclient, "/nginx", form()).status_code == 303
     assert len(synced) >= 4  # the record and the host file, each with its directory
+
+
+def test_a_new_site_has_hsts_unless_turned_off(pclient, conf):
+    html = pclient.get("/nginx/new").text
+    assert '<option value="on" selected>This site, for two years</option>' in html
+    assert csrf_post(pclient, "/nginx", form(hsts="on")).status_code == 303
+    assert 'Strict-Transport-Security "max-age=63072000" always;' in (conf / "app.example.com.conf").read_text()
+    assert csrf_post(pclient, "/nginx", form(host="b.example.com", hsts="")).status_code == 303
+    assert "Strict-Transport-Security" not in (conf / "b.example.com.conf").read_text()  # a deliberate choice

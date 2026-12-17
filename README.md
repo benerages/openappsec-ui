@@ -405,7 +405,7 @@ If your server blocks look different (own `listen` snippets, security headers), 
 **Options for a site:** in the form, for new sites and for those [moved there from a file](#moved-sites).
 
 - *HTTP/3*: see [below](#http3).
-- *HTTPS only (HSTS)*: for this site for two years, or with all subdomains and for the browsers' preload list. Browsers remember it, so turning it off here does not take it back.
+- *HTTPS only (HSTS)*: for this site for two years (the default for a new site), or with all subdomains and for the browsers' preload list; "Off" leaves it out. Browsers remember it, so turning it off here does not take it back.
 - *Show inside other pages* (`X-Frame-Options`) and *Ask search engines not to list this site* (`X-Robots-Tag`). The UI's header replaces one the application sends.
 - *Send the host name of the upstream*: for an application that answers only to its own name; it gets the site's name in `X-Forwarded-Host`.
 - *No request buffering*, *no response buffering*: for large uploads and live output. open-appsec still inspects request bodies.

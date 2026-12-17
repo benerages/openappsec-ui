@@ -159,7 +159,9 @@ async def new_form(request: Request) -> Response:
     if proxy_files(request) is None:
         return RedirectResponse("/sites", status_code=303)
     ctx = await in_thread(_context, request)
-    return await _form(request, ProxyHost(host="", upstream="", cert="", access=ctx["accesses"][0].key), editing=False)
+    # HSTS is on unless turned off: every site the form writes answers on HTTPS
+    return await _form(request, ProxyHost(host="", upstream="", cert="", access=ctx["accesses"][0].key, hsts="on"),
+                       editing=False)
 
 
 @router.get("/nginx/edit")
