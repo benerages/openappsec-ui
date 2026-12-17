@@ -276,7 +276,7 @@ def test_tuning_overview_lists_hosts_with_open_suggestions(client, policy):
 
 def test_tuning_overview_none_open(client, policy):
     with_tuning(client, lambda r: httpx.Response(404))
-    assert "No open suggestions on any host." in client.get("/tuning").text
+    assert "No open suggestions on any rule." in client.get("/tuning").text
 
 
 def test_tuning_overview_survives_one_failing_host(client, policy):
@@ -334,7 +334,7 @@ def test_tuning_empty_overview_says_not_every_host_checked(client, policy):
     with_tuning(client, handler)
     html = client.get("/tuning?host=intern.example.com").text
     assert "Tuning service unreachable" in html
-    assert "No open suggestions on any host that could be checked." in html
+    assert "No open suggestions on any rule that could be checked." in html
 
 
 def slow_shop(delay):
@@ -433,3 +433,26 @@ def test_overview_limits_parallel_requests(client, policy, monkeypatch):
     with_tuning(client, handler)
     assert client.get("/tuning").status_code == 200
     assert 1 <= peak <= 2
+
+
+def test_requests_of_a_rule_not_in_the_policy_are_not_taken_from_another(client, policy):
+    calls = []
+    with_tuning(client, lambda r: calls.append(r) or httpx.Response(200, text="url\r\n/x\r\n"))
+    r = client.get("/tuning/logs?host=gone.example.net&id=a")
+    assert r.status_code == 404 and "The rule gone.example.net is not in the policy." in r.text
+    assert calls == []
+
+
+def test_decision_for_a_rule_not_in_the_policy_says_why(client, policy):
+    calls = []
+    with_tuning(client, lambda r: calls.append(r) or httpx.Response(200, json=envelope([suggestion("a")])))
+    r = csrf_post(client, "/tuning/decide", {"host": "gone.example.net", "id": "a", "decision": "benign"})
+    assert r.status_code == 404 and "is not in the policy" in r.text
+    assert "no longer open" not in r.text
+    assert not [c for c in calls if c.method == "POST"]
+
+
+def test_unreadable_policy_is_said_on_the_requests_page(client, settings):
+    with_tuning(client, lambda r: httpx.Response(200, text="url\r\n/x\r\n"))
+    r = client.get("/tuning/logs?host=app.example.com&id=a")  # no policy file
+    assert r.status_code == 404 and "Policy file could not be read" in r.text

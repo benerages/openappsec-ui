@@ -37,7 +37,7 @@ ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
 
 DETAIL_FIELDS = [
     ("event_time", "Time"),
-    ("host", "Rule (asset)"),
+    ("host", "Rule"),
     ("http_host", "Host header"),
     ("method", "Method"),
     ("path", "Path"),

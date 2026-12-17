@@ -317,6 +317,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
 .signin-card .body { padding: 1.5rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .signin form { display: grid; gap: 1rem; } .signin label { color: var(--ink); font-weight: 550; }
 .signin input, .signin button { width: 100%; min-height: 2.9rem; }
+.signin-note { margin: 1rem 0 0; text-align: center; }
 .alone { max-width: 36rem; margin: 14vh auto; padding: 1.5rem; }
 
 @media (prefers-reduced-motion: no-preference) {

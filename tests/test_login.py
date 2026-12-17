@@ -206,3 +206,7 @@ def test_parts_of_a_page_do_not_get_the_login_page(auth_client):
     """htmx would follow the redirect and put the whole login page into the part."""
     r = auth_client.get("/events/1/pane?n=1", headers={"HX-Request": "true"}, follow_redirects=False)
     assert r.status_code == 401 and "<html" not in r.text
+
+
+def test_login_page_says_the_ui_is_unofficial(auth_client):
+    assert "Unofficial UI for open-appsec, not affiliated with Check Point." in auth_client.get("/login").text

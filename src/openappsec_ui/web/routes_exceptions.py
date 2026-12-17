@@ -124,7 +124,7 @@ def sentence(exc: PolicyException) -> dict:
     cond = exc.conditions
     skips_parameter = exc.action == "skip" and any(key in PARAM_KEYS for key in cond)
     verb = {"skip": "Skip" if skips_parameter else "Skip inspection", "accept": "Allow",
-            "suppressLog": "Stop logging", "drop": "Block"}.get(exc.action, exc.action)
+            "suppressLog": "Stop logging only", "drop": "Drop"}.get(exc.action, exc.action)
     known = {key for key, _label, _getter in FIELDS}
     sites = _quoted(cond.get("hostName", []))
     limited = DEFAULT_HOST not in exc.hosts and [s["text"] for s in sites] != exc.hosts

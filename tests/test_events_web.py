@@ -301,7 +301,7 @@ def test_grouped_view_has_host_sections_with_totals(client):
 def test_host_section_links_single_events(client):
     add(client, ev(minutes_ago=2), ev(minutes_ago=1, host="shop.example.com", http_host="shop.example.com"))
     html = client.get("/events?type=sql").text
-    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this host</a>', html)]
+    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this rule</a>', html)]
     assert len(links) == 2
     shop = next(link for link in links if "host=shop.example.com" in link)
     assert "view=list" in shop and "type=sql" in shop and "path=" not in shop

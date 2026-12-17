@@ -1451,3 +1451,11 @@ def test_only_an_allow_is_said_to_let_attacks_through(client, policy):
     assert "One exception applies to more requests than it says" in html and "may let attacks through" not in html
     policy.write_text(policy.read_text().replace("action: drop", "action: accept"))
     assert "may let attacks through" in client.get("/exceptions").text
+
+
+def test_a_drop_exception_is_listed_as_drop():
+    from openappsec_ui.policy import PolicyException
+    from openappsec_ui.web.routes_exceptions import sentence
+
+    exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={"sourceIp": ["192.0.2.1"]})
+    assert sentence(exc)["verb"] == "Drop"
