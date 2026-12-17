@@ -520,6 +520,63 @@ def test_dashboard_events(store):
     assert d.sites["c.example.com"]["events"] == 1
 
 
+def _old_dashboard_events(store, since):
+    """dashboard_events as it was until 0.15, summing rows per site, address, hour, kind and rule
+    in Python: the reference for the numbers SQL works out now."""
+    from openappsec_ui.db import _HARMLESS, DashboardEvents
+    from openappsec_ui.timefmt import to_agent_ts
+
+    def top(counts, n=5):
+        return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
+
+    rows = store._q(
+        f"""
+        SELECT coalesce(nullif(http_host, ''), host) AS site, source_ip, substr(event_time, 1, 13) AS hour,
+               action = 'Prevent' AS blocked, override IN ('Accept', 'Ignore') AS by_exception, host,
+               count(*) AS n
+        FROM events WHERE event_time >= ? AND NOT {_HARMLESS}
+        GROUP BY 1, 2, 3, 4, 5, 6""",
+        (to_agent_ts(since),),
+    )
+    totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
+    by_hour, ips, sites, rule_counts = {}, {}, {}, {}
+    for site, ip, hour, blocked, by_exception, rule, n in rows:
+        per_rule = rule_counts.setdefault(site, {})
+        per_rule[rule] = per_rule.get(rule, 0) + n
+        kind = "blocked" if blocked else "by_exception" if by_exception else "detected"
+        totals["events"] += n
+        totals[kind] += n
+        by_hour[(hour, kind)] = by_hour.get((hour, kind), 0) + n
+        ips[ip] = ips.get(ip, 0) + n
+        row = sites.setdefault(site, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
+        row["events"] += n
+        row[kind] += n
+    totals["sites"], totals["ips"] = len(sites), len(ips)
+    rules = {site: top(counts, 1)[0][0] for site, counts in rule_counts.items()}
+    return DashboardEvents(totals, by_hour, top(ips), sites, rules)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_dashboard_numbers_are_the_same_as_before(store, seed):
+    import random
+
+    rng = random.Random(seed)
+    events = [
+        replace(
+            e,
+            source_ip=f"192.0.2.{rng.randrange(12)}",
+            override=rng.choice(["", "Accept", "Ignore", "None"]),
+            severity=rng.choice(["Info", "High"]),
+            incident_type=rng.choice(["SQLi", ""]),
+            matched_parameter=rng.choice(["id", ""]),
+        )
+        for e in _random_events(rng, 400)
+    ]
+    fill(store, *events)
+    for since in (datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 13, 10, tzinfo=UTC)):
+        assert store.dashboard_events(since) == _old_dashboard_events(store, since)
+
+
 def test_dashboard_events_empty(store):
     d = store.dashboard_events(datetime(2026, 12, 14, tzinfo=UTC))
     assert d.totals["events"] == 0 and d.by_hour == {} and d.top_ips == [] and d.sites == {}

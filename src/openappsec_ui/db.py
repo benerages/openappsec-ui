@@ -239,10 +239,6 @@ class DashboardEvents:
     rules: dict[str, str]  # site -> the rule most of its events matched
 
 
-def _top(counts: dict[str, int], n: int = 5) -> list[tuple[str, int]]:
-    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
-
-
 PURGE_BATCH = 5000
 SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
 
@@ -744,35 +740,58 @@ class Store:
 
     def dashboard_events(self, since: datetime) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
-        Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count."""
+        Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
+
+        Every number comes out of SQL in one statement, which reads the events once: per hour and
+        kind, per site and kind, the most frequent rule per site, the five busiest addresses and the
+        number of addresses. Nothing grows with the number of addresses on the way to Python."""
         rows = self._q(
             f"""
-            SELECT coalesce(nullif(http_host, ''), host) AS site, source_ip, substr(event_time, 1, 13) AS hour,
-                   action = 'Prevent' AS blocked, override IN ('Accept', 'Ignore') AS by_exception, host,
-                   count(*) AS n
-            FROM events WHERE event_time >= ? AND NOT {_HARMLESS}
-            GROUP BY 1, 2, 3, 4, 5, 6""",
+            WITH m AS MATERIALIZED (
+                SELECT coalesce(nullif(http_host, ''), host) AS site, host, source_ip,
+                       substr(event_time, 1, 13) AS hour,
+                       CASE WHEN action = 'Prevent' THEN 'blocked'
+                            WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
+                            ELSE 'detected' END AS kind
+                FROM events WHERE event_time >= ? AND NOT {_HARMLESS})
+            SELECT 'hour', hour, kind, count(*) FROM m GROUP BY hour, kind
+            UNION ALL
+            SELECT 'site', site, kind, count(*) FROM m GROUP BY site, kind
+            UNION ALL
+            SELECT 'rule', site, host, n FROM (
+                SELECT site, host, n, row_number() OVER (PARTITION BY site ORDER BY n DESC, host) AS rn
+                FROM (SELECT site, host, count(*) AS n FROM m GROUP BY site, host))
+            WHERE rn = 1
+            UNION ALL
+            SELECT * FROM (SELECT 'ip', source_ip, '', count(*) AS n FROM m GROUP BY source_ip
+                           ORDER BY n DESC, source_ip LIMIT 5)
+            UNION ALL
+            SELECT 'ips', '', '', count(DISTINCT source_ip) FROM m""",
             (to_agent_ts(since),),
         )
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}
-        ips: dict[str, int] = {}
+        top_ips: list[tuple[str, int]] = []
         sites: dict[str, dict[str, int]] = {}
-        rule_counts: dict[str, dict[str, int]] = {}
-        for site, ip, hour, blocked, by_exception, rule, n in rows:
-            per_rule = rule_counts.setdefault(site, {})
-            per_rule[rule] = per_rule.get(rule, 0) + n
-            kind = "blocked" if blocked else "by_exception" if by_exception else "detected"
-            totals["events"] += n
-            totals[kind] += n
-            by_hour[(hour, kind)] = by_hour.get((hour, kind), 0) + n
-            ips[ip] = ips.get(ip, 0) + n
-            row = sites.setdefault(site, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
-            row["events"] += n
-            row[kind] += n
-        totals["sites"], totals["ips"] = len(sites), len(ips)
-        rules = {site: _top(counts, 1)[0][0] for site, counts in rule_counts.items()}
-        return DashboardEvents(totals, by_hour, _top(ips), sites, rules)
+        rules: dict[str, str] = {}
+        for tag, a, b, n in rows:
+            if tag == "hour":
+                by_hour[(a, b)] = n
+                totals["events"] += n
+                totals[b] += n
+            elif tag == "site":
+                row = sites.setdefault(a, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
+                row["events"] += n
+                row[b] += n
+            elif tag == "rule":
+                rules[a] = b
+            elif tag == "ip":
+                top_ips.append((a, n))
+            else:
+                totals["ips"] = n
+        totals["sites"] = len(sites)
+        top_ips.sort(key=lambda item: (-item[1], item[0]))  # the order of a part of UNION ALL is not kept
+        return DashboardEvents(totals, by_hour, top_ips, sites, rules)
 
     # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
     def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
