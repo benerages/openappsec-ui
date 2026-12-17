@@ -15,6 +15,7 @@ import httpx
 from .config import Settings
 from .db import Store
 from .events import Event, PolicyLoaded, read_line
+from .threads import in_thread
 from .timefmt import normalize_ts, to_agent_ts
 
 log = logging.getLogger(__name__)
@@ -110,11 +111,8 @@ class LogFollower:
     def _now(self) -> str:
         return to_agent_ts(_utcnow())
 
-    async def _db(self, func, *args):
-        return await asyncio.to_thread(func, *args)
-
     async def _status(self, value: str) -> None:
-        await self._db(self.store.set_state, "ingest_status", value)
+        await in_thread(self.store.set_state, "ingest_status", value)
 
     def _handle_lines(self, lines: list[str]) -> None:
         """Store the lines and the read position in one transaction. If that fails, nothing of
@@ -192,7 +190,7 @@ class LogFollower:
 
     async def _read(self, response: httpx.Response, decoder: StreamDecoder) -> None:
         async for chunk in response.aiter_bytes():
-            await self._db(self._take, decoder, chunk)
+            await in_thread(self._take, decoder, chunk)
 
     async def _watch(self, client: httpx.AsyncClient, container_id: str) -> str:
         """Check the agent container every HEARTBEAT_SECONDS while its logs are read, and note that it
@@ -212,7 +210,7 @@ class LogFollower:
             if current != container_id:
                 return "the agent container was replaced"
             try:
-                await self._db(self.store.set_state, "last_seen_at", self._now())
+                await in_thread(self.store.set_state, "last_seen_at", self._now())
             except Exception:
                 log.exception("could not record that the agent was seen")
 
@@ -234,21 +232,21 @@ class LogFollower:
                 info = inspect.json()
                 container_id = info["Id"]
                 tty = bool((info.get("Config") or {}).get("Tty"))
-                await self._db(self._note_container, info, container_id)
+                await in_thread(self._note_container, info, container_id)
 
                 params = {
                     "stdout": "1",
                     "stderr": "1",
                     "follow": "1",
                     "timestamps": "1",
-                    "since": since_param(await self._db(self._since)),
+                    "since": since_param(await in_thread(self._since)),
                 }
                 async with client.stream("GET", f"/containers/{container_id}/logs", params=params) as resp:
                     if resp.status_code != 200:
                         await self._status(f"disconnected: logs returned HTTP {resp.status_code}")
                         return
                     await self._status("connected")
-                    await self._db(self.store.set_state, "last_seen_at", self._now())
+                    await in_thread(self.store.set_state, "last_seen_at", self._now())
                     reader = asyncio.create_task(self._read(resp, StreamDecoder(tty)))
                     watch = asyncio.create_task(self._watch(client, container_id))
                     try:

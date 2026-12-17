@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import hashlib
 from collections.abc import Callable
@@ -21,6 +20,7 @@ from starlette.responses import Response
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..csrf import csrf_token, set_csrf_cookie
 from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
+from ..threads import in_thread  # also imported from here by routes_events, open_events, routes_dashboard
 from ..timefmt import fmt_agent_time, parse_agent_time
 from .display import attack_types, short_path
 
@@ -121,16 +121,11 @@ def render(request: Request, name: str, context: dict[str, Any] | None = None, s
     return response
 
 
-async def in_thread[T](func: Callable[..., T], /, *args: Any) -> T:
-    """Run blocking file or database work in a worker thread (for async routes)."""
-    return await asyncio.to_thread(func, *args)
-
-
 async def render_async(
     request: Request, name: str, context: dict[str, Any] | None = None, status_code: int = 200
 ) -> Response:
     """render() for async routes: the header reads the database."""
-    return await asyncio.to_thread(render, request, name, context, status_code)
+    return await in_thread(render, request, name, context, status_code)
 
 
 def policy_file(request: Request) -> PolicyFile:

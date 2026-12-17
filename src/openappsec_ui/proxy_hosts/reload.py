@@ -70,7 +70,7 @@ class Reloader:
         while waited < limit:
             await asyncio.sleep(self.interval)
             waited += self.interval
-            answer = await asyncio.to_thread(read_text, result)
+            answer = await in_thread(read_text, result)
             if answer:
                 head, _sep, output = answer.partition("\n")
                 got, _sep, status = head.partition(" ")
@@ -108,7 +108,7 @@ class Reloader:
     ) -> tuple[bool | None, str]:
         """Have the watcher test the changes in a copy of nginx's configuration. No file nginx reads
         is touched. Answers like reload()."""
-        if not await asyncio.to_thread(os.path.isfile, os.path.join(self.dir, VERSION_FILE)):
+        if not await in_thread(os.path.isfile, os.path.join(self.dir, VERSION_FILE)):
             return None, (
                 "The reload watcher in the nginx container is not running, or it is older than this UI and "
                 "cannot test a change. Nothing was changed. Update contrib/nginx-reload-watcher.sh there "

@@ -6,7 +6,6 @@ this installation is sent."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -19,6 +18,7 @@ import httpx
 
 from .access_lists import read_file
 from .config import Settings
+from .threads import in_thread
 
 log = logging.getLogger(__name__)
 
@@ -132,7 +132,7 @@ class UpdateCheck:
         found = releases(body.decode("utf-8", "replace"))
         if not found:
             return "the page names no releases"
-        await asyncio.to_thread(store.set_state, STATE, json.dumps({"checked": time.time(), "releases": found}))
+        await in_thread(store.set_state, STATE, json.dumps({"checked": time.time(), "releases": found}))
         return ""
 
     def status(self, store) -> dict | None:

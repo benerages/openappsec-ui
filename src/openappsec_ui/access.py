@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import ipaddress
 from collections.abc import Mapping, Sequence
 from urllib.parse import quote
@@ -14,6 +13,7 @@ from starlette.responses import RedirectResponse, Response
 from .auth import SESSION_COOKIE
 from .config import Settings
 from .db import Store
+from .threads import in_thread
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -116,7 +116,7 @@ class AccessMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         # the checks read the database and the user file: never on the event loop, which a long
         # database statement in another thread would otherwise stop for every request
-        ip, allowed, user = await asyncio.to_thread(_admitted, request)
+        ip, allowed, user = await in_thread(_admitted, request)
         if not allowed:
             peer = request.client.host if request.client else ""
             return request.app.state.templates.TemplateResponse(

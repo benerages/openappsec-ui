@@ -9,7 +9,8 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from .common import in_thread, render_async
+from ..threads import in_thread
+from .common import render_async
 
 router = APIRouter()
 

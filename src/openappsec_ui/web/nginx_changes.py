@@ -11,7 +11,7 @@ from fastapi import HTTPException, Request
 from ..access_changes import LockoutRisk
 from ..errors import ChangeRefused
 from ..proxy_hosts import ProxyHostChanged, ProxyHostFiles, time_limit
-from .common import in_thread
+from ..threads import in_thread
 
 log = logging.getLogger(__name__)
 

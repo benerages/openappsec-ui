@@ -36,7 +36,8 @@ from ..proxy_hosts import (
     validate_manual_config,
     written,
 )
-from .common import in_thread, render_async, ui_host
+from ..threads import in_thread
+from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files
 from .routes_sites import DONE, manual_covers_ui, sites_page
 

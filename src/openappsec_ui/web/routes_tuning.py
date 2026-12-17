@@ -9,8 +9,9 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..csrf import verify_csrf
+from ..threads import in_thread
 from ..tuning import DECISIONS, TuningUnavailable
-from .common import in_thread, policy_hosts, render_async
+from .common import policy_hosts, render_async
 from .display import learning
 
 router = APIRouter()

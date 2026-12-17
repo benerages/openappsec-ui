@@ -18,7 +18,8 @@ from ..config import Settings
 from ..csrf import verify_csrf
 from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError, rule_for_host
 from ..proxy_hosts import ManualConfig, access_choices, certificates, covers_host_config, nginx_name_matches, sign_ins
-from .common import in_thread, policy_file, render, render_async, ui_host
+from ..threads import in_thread
+from .common import policy_file, render, render_async, ui_host
 from .display import learning
 from .nginx_changes import proxy_files, required_files
 from .open_events import default_since, open_summary
@@ -289,6 +290,4 @@ def old_pages(request: Request) -> Response:
 async def open_count(request: Request) -> Response:
     """The number in the menu. Loaded after the page, so that no page waits for it."""
     summary = await open_summary(request, default_since(request))
-    return await asyncio.to_thread(
-        render, request, "_open_count.html", {"count": summary.total, "error": summary.error}
-    )
+    return await in_thread(render, request, "_open_count.html", {"count": summary.total, "error": summary.error})

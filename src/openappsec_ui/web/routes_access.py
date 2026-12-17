@@ -15,7 +15,8 @@ from ..access_changes import ListItem, apply_access_change, behind, follow_admin
 from ..access_lists import AccessList, Entry
 from ..csrf import verify_csrf
 from ..proxy_hosts import ProxyHostChanged
-from .common import in_thread, render_async, ui_host
+from ..threads import in_thread
+from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files
 
 log = logging.getLogger(__name__)

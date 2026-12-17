@@ -22,6 +22,7 @@ from ..db import Store
 from ..ingest import LogFollower
 from ..nginx_version import UpdateCheck
 from ..proxy_hosts import ProxyHostFiles, Reloader, settle
+from ..threads import in_thread
 from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
 from ..users import UserFile, ensure_user_file
@@ -89,7 +90,7 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
     while True:
         for what, purge, days in purges:
             try:
-                removed = await asyncio.to_thread(purge, days)
+                removed = await in_thread(purge, days)
                 if removed:
                     log.info("purged %d old %s", removed, what)
             except Exception:  # keep the loop alive
@@ -103,8 +104,8 @@ async def _backup_loop(store: Store, settings: Settings) -> None:
     users = None if settings.auth_file else users_path(settings)
     while True:
         try:
-            if await asyncio.to_thread(backup.due, directory):
-                path = await asyncio.to_thread(backup.make_backup, store, users, directory, settings.backup_keep_days)
+            if await in_thread(backup.due, directory):
+                path = await in_thread(backup.make_backup, store, users, directory, settings.backup_keep_days)
                 log.info("backed up the database to %s", path)
         except Exception:
             log.exception("backing up the database failed")
@@ -118,9 +119,9 @@ async def _settle_loop(app: FastAPI) -> None:
     files, reloader = app.state.proxy_files, app.state.reloader
     while True:
         try:
-            if await asyncio.to_thread(files.unsettled) is not None:
+            if await in_thread(files.unsettled) is not None:
                 async with files.lock:
-                    host = await asyncio.to_thread(files.unsettled)  # it may have been settled meanwhile
+                    host = await in_thread(files.unsettled)  # it may have been settled meanwhile
                     ok, output = await settle(files, reloader)
                 if host is not None:
                     log.warning("undoing an unfinished change of %s: %s", host, "done" if ok else output)
@@ -135,7 +136,7 @@ async def _update_loop(check: UpdateCheck, store: Store) -> None:
     """Ask nginx.org for new releases when it is time, see UpdateCheck.due."""
     while True:
         try:
-            if await asyncio.to_thread(check.due, store):
+            if await in_thread(check.due, store):
                 await check.fetch(store)
         except Exception:  # keep the loop alive
             log.exception("checking for a newer nginx failed")
@@ -216,7 +217,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     async def healthz(request: Request) -> PlainTextResponse:
         """Healthy when the database can be read and written."""
         try:
-            await asyncio.to_thread(request.app.state.store.check_health)
+            await in_thread(request.app.state.store.check_health)
         except Exception as exc:  # noqa: BLE001 - any failure means not healthy
             log.warning("health check: the database cannot be used: %s", exc)
             return PlainTextResponse("database unavailable", status_code=503)

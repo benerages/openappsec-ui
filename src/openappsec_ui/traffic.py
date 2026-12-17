@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 from .config import Settings
 from .db import Store
+from .threads import in_thread
 
 log = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ class AccessLogFollower:
     async def run(self) -> None:
         while True:
             try:
-                more = await asyncio.to_thread(self.poll_once)
+                more = await in_thread(self.poll_once)
             except Exception as exc:  # keep the loop alive
                 log.exception("reading access logs failed")
                 self.status = f"reading access logs failed: {exc}"

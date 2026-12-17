@@ -4,7 +4,6 @@ which app.js shows."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from http import HTTPStatus
 
@@ -15,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
 from ..access import login_url
+from ..threads import in_thread
 from .common import render
 from .security import add_security_headers
 
@@ -61,7 +61,7 @@ async def error_page(request: Request, status: int, message: str, headers: dict[
             "signed_in": bool(getattr(request.state, "user", "")),
         }
         try:
-            response = await asyncio.to_thread(render, request, "error.html", context, status)
+            response = await in_thread(render, request, "error.html", context, status)
         except Exception:
             log.exception("the error page could not be shown")
             response = HTMLResponse(f"<!DOCTYPE html><title>{title}</title><h1>{title}</h1>", status_code=status)
