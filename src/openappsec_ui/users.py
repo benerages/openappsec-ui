@@ -166,11 +166,6 @@ class UserFile:
             return False
         return True
 
-    def names(self) -> list[str]:
-        """Users who can sign in (bcrypt entries), in file order."""
-        with self._lock:
-            return [user for user, hashed in self._read().items() if hashed.startswith(BCRYPT_PREFIXES)]
-
     @staticmethod
     def _check_password(password: str) -> None:
         problem = password_problem(password)
@@ -223,17 +218,13 @@ class UserFile:
             return hashlib.sha256(fh.read()).hexdigest()[:16]
 
     def snapshot(self) -> tuple[list[str], str]:
-        """names() and version() of one and the same read of the file."""
+        """The users who can sign in (bcrypt entries), in file order, and a version that identifies
+        them as they are now, for changes made from a page loaded earlier; from one read of the file."""
         with self._lock:
             with open(self.path, "rb") as fh:
                 data = fh.read()
         names = [user for user, hashed in self._parse(data).items() if hashed.startswith(BCRYPT_PREFIXES)]
         return names, hashlib.sha256(data).hexdigest()[:16]
-
-    def version(self) -> str:
-        """Identifies the users as they are now, for changes made from a page loaded earlier."""
-        with self._lock:
-            return self._version()
 
     def remove(self, user: str, version: str | None = None) -> bool:
         """Remove `user`; with `version`, only if nothing changed since it was taken, so a
