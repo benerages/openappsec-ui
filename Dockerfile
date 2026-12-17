@@ -8,12 +8,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DATA_DIR=/data
 
 WORKDIR /app
-# Only the versions and hashes in the lock file are installed, then the app itself without dependencies.
-COPY requirements.txt ./
-RUN pip install --no-compile --require-hashes -r requirements.txt
+# Only the versions and hashes in the lock files are installed, then the app itself without dependencies,
+# built with the pinned setuptools (no build isolation, which would fetch an unpinned one).
+COPY requirements.txt requirements-build.txt ./
+RUN pip install --no-compile --require-hashes -r requirements.txt -r requirements-build.txt
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip install --no-compile --no-deps . \
+RUN pip install --no-compile --no-deps --no-build-isolation . \
     && mkdir -p /data && chown 10001:10001 /data
 
 USER 10001:10001

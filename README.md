@@ -627,7 +627,7 @@ Then sign in and check the events, the admin list on the Settings page and the u
 ## Security
 
 - Access is limited to the admin list, checked by the app on every request; requests from other addresses get 403. A change that would remove the address you are using is refused. Restricting the reverse proxy to your admin network as well is recommended.
-- The UI asks for a user name and password on its own login page, which password managers can fill. Passwords are stored as bcrypt hashes; the first password is random and appears only in the container log. Sessions last 12 hours; changing a password ends that user's other sessions. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes. If the user file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
+- The UI asks for a user name and password on its own login page, which password managers can fill. Passwords are stored as bcrypt hashes; the first password is random and appears only in the container log. Sessions last 12 hours; signing out ends all sessions of that user, and changing a password ends that user's other sessions. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes; after 5 failed sign-ins for one user name, from any addresses, that name is locked for 5 minutes as well. If the user file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
 - Every form uses a CSRF token and is accepted only from `BASE_URL`.
 - The UI only reads from Docker, through the socket proxy. It never gets the Docker socket itself.
 - Run the UI as exactly one process (one container, one uvicorn worker, as the image does). Nginx changes, the login limit and the background jobs live in that process; a second one would run them twice.
@@ -639,13 +639,13 @@ Then sign in and check the events, the admin list on the Settings page and the u
 
 ```sh
 python3.13 -m venv .venv
-.venv/bin/pip install --require-hashes -r requirements-dev.txt
-.venv/bin/pip install --no-deps -e .
+.venv/bin/pip install --require-hashes -r requirements-dev.txt -r requirements-build.txt
+.venv/bin/pip install --no-deps --no-build-isolation -e .
 .venv/bin/ruff check src tests
 .venv/bin/pytest
 ```
 
-`requirements.txt` (image) and `requirements-dev.txt` (tests) pin every dependency with its hashes. After a change to the dependencies in `pyproject.toml`, compile both again with Python 3.13 and pip-tools:
+`requirements.txt` (image) and `requirements-dev.txt` (tests) pin every dependency with its hashes, `requirements-build.txt` the build backend (setuptools), so that the package is built without fetching anything unpinned. After a change to the dependencies in `pyproject.toml`, compile the first two again with Python 3.13 and pip-tools (`requirements-build.txt` comes from `requirements-build.in` the same way):
 
 ```sh
 pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url -o requirements.txt pyproject.toml

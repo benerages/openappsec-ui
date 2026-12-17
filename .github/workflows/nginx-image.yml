@@ -5,7 +5,8 @@ name: NGINX image
 on:
   pull_request:
     paths: ["deploy/nginx-image/**", "deploy/nginx/**", ".github/workflows/nginx-image.yml", "contrib/**",
-            "tests/test_watcher_check.py", "tests/test_proxy_hosts.py", "requirements-dev.txt"]
+            "tests/test_watcher_check.py", "tests/test_proxy_hosts.py", "requirements-dev.txt",
+            "requirements-build.txt"]
   workflow_dispatch:
     inputs:
       nginx_branch:
@@ -20,6 +21,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build
         env:
           BRANCH: ${{ inputs.nginx_branch }}
@@ -40,8 +43,8 @@ jobs:
             apk add -q python3
             cp -r /src /w && cd /w
             python3 -m venv /v
-            /v/bin/pip install -q --disable-pip-version-check --require-hashes -r requirements-dev.txt
-            /v/bin/pip install -q --disable-pip-version-check --no-deps -e .
+            /v/bin/pip install -q --disable-pip-version-check --require-hashes -r requirements-dev.txt -r requirements-build.txt
+            /v/bin/pip install -q --disable-pip-version-check --no-deps --no-build-isolation -e .
             adduser -D tester && chown -R tester /w
             su tester -s /bin/sh -c "/v/bin/pytest -p no:cacheprovider tests/test_watcher_check.py tests/test_proxy_hosts.py"
           '
