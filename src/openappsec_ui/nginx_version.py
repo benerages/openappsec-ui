@@ -6,6 +6,7 @@ this installation is sent."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -116,7 +117,8 @@ class UpdateCheck:
             return
         found = releases(body.decode("utf-8", "replace"))
         if found:
-            store.set_state(STATE, json.dumps({"checked": time.time(), "releases": found}))
+            # a database write: not on the event loop
+            await asyncio.to_thread(store.set_state, STATE, json.dumps({"checked": time.time(), "releases": found}))
             self.failed = False
 
     def status(self, store) -> dict | None:
