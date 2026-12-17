@@ -170,7 +170,7 @@ def test_files_lists_only_managed_hosts(settings):
     Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
     Path(settings.proxy_conf_dir, "hand.example.com.conf").write_text("server { }\n")
     Path(settings.proxy_conf_dir, MAP_FILE).write_text("map {}\n")
-    assert [h.host for h in files.list()] == ["app.example.com"]
+    assert [h.host for h, _version in files.entries()] == ["app.example.com"]
     assert files.get("app.example.com") == host() and files.get("hand.example.com") is None
 
 
@@ -220,7 +220,7 @@ def test_delete(settings):
     files = ProxyHostFiles(settings)
     Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
     ok, _out = asyncio.run(apply_change(files, FakeReloader(), "app.example.com", None))
-    assert ok and files.list() == []
+    assert ok and [h for h, _version in files.entries()] == []
 
 
 # --- reloader and watcher ------------------------------------------------------------------------
@@ -362,7 +362,7 @@ def test_template_errors_become_value_errors(settings, tmp_path):
 def test_marker_must_name_its_own_file(settings):
     Path(settings.proxy_conf_dir, "a.example.com.conf").write_text(render(host(host="b.example.com"), settings))
     files = ProxyHostFiles(settings)
-    assert files.list() == [] and files.get("a.example.com") is None and files.get("b.example.com") is None
+    assert [h for h, _version in files.entries()] == [] and files.get("a.example.com") is None and files.get("b.example.com") is None
     bad = render(host(), settings).replace('"websockets": true', '"websockets": "yes"')
     Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(bad)
     assert files.get("app.example.com") is None
@@ -615,7 +615,7 @@ def test_undoing_puts_back_the_exact_bytes(settings):
 def test_files_by_hand_need_not_be_utf8(settings):
     files = ProxyHostFiles(settings)
     Path(settings.proxy_conf_dir, "hand.example.com.conf").write_bytes(b"# caf\xe9\nserver { }\n")
-    assert files.list() == [] and files.get("hand.example.com") is None
+    assert [h for h, _version in files.entries()] == [] and files.get("hand.example.com") is None
 
 
 def test_undoing_keeps_the_map_while_another_file_needs_it(settings):

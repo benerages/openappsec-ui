@@ -1142,9 +1142,6 @@ class ProxyHostFiles:
         h = parse_host_file(text, host) if text is not None else None
         return (h, file_version(text)) if h is not None else None
 
-    def list(self) -> list[ProxyHost]:
-        return [h for h, _version in self.entries()]
-
     def get(self, host: str) -> ProxyHost | None:
         entry = self.entry(host)
         return entry[0] if entry is not None else None
@@ -1249,19 +1246,19 @@ class ProxyHostFiles:
         if os.path.islink(path):
             raise OSError(f"refusing to overwrite symlink: {path}")
         tmp = f"{path}.tmp-{secrets.token_hex(4)}"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        if hasattr(os, "O_NOFOLLOW"):
-            flags |= os.O_NOFOLLOW
-        fd = os.open(tmp, flags, mode)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
         try:
             with os.fdopen(fd, "w", **_EXACT) as fh:
                 fh.write(text)
+                fh.flush()
+                os.fsync(fh.fileno())  # a crash of the host must not leave an empty or cut file
             os.chmod(tmp, mode)
             os.replace(tmp, path)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
             raise
+        _sync_dir(path)
 
     def unchanged(self, change: FileChange) -> bool:
         """Whether the file is still what the change is based on."""
@@ -1313,19 +1310,44 @@ class ProxyHostFiles:
             os.remove(self.pending)
 
     def _record(self) -> dict | None:
+        """The recorded change, None without one. A record that cannot be read (cut short by a crash of
+        the host, or changed by hand) is moved aside like one that points to a lost directory: it cannot
+        be undone, and it must not block every later change."""
         try:
             with open(self.pending, encoding="utf-8") as fh:
                 record = json.load(fh)
         except FileNotFoundError:
             return None
-        if "files" not in record:  # written by a version before 0.11: one file, and maybe the map
-            files = [{"dir": record.get("dir") or self.dir, "old": record["old"], "written": record["written"],
-                      "filename": record.get("filename") or f"{record['host']}.conf", "mode": record.get("mode", 0o644)}]
-            if record["map_written"]:
-                files.append({"dir": self.dir, "filename": MAP_FILE, "old": None, "mode": 0o644,
-                              "written": file_version(MAP_TEXT)})
-            record["files"] = files
+        except ValueError as exc:  # also a JSONDecodeError or bytes that are not UTF-8
+            self._quarantine(f"it cannot be read: {exc}")
+            return None
+        try:
+            if "files" not in record:  # written by a version before 0.11: one file, and maybe the map
+                files = [{"dir": record.get("dir") or self.dir, "old": record["old"], "written": record["written"],
+                          "filename": record.get("filename") or f"{record['host']}.conf",
+                          "mode": record.get("mode", 0o644)}]
+                if record["map_written"]:
+                    files.append({"dir": self.dir, "filename": MAP_FILE, "old": None, "mode": 0o644,
+                                  "written": file_version(MAP_TEXT)})
+                record["files"] = files
+            if not isinstance(record["host"], str) or not isinstance(record["files"], list) or not all(
+                    isinstance(item, dict) and isinstance(item["dir"], str) and isinstance(item["filename"], str)
+                    and isinstance(item["old"], str | None) and isinstance(item["written"], str | None)
+                    for item in record["files"]):
+                raise TypeError("unexpected structure")
+        except (KeyError, TypeError, AttributeError) as exc:
+            self._quarantine(f"it is not a record of a change ({type(exc).__name__}: {exc})")
+            return None
         return record
+
+    def _quarantine(self, reason: str) -> None:
+        """Move the record aside under a name of its own; the nginx page says so (has_invalid_pending).
+        A failure to move it propagates: a record that stays must not count as settled."""
+        quarantine = os.path.join(os.path.dirname(self.pending) or ".",
+                                  f"{INVALID_PENDING_PREFIX}-{secrets.token_hex(6)}.json")
+        log.error("the rollback record of an unfinished nginx change cannot be used, %s; moving it to %s",
+                  reason, quarantine)
+        os.replace(self.pending, quarantine)
 
     def unsettled(self) -> str | None:
         """The host or file of a change that is recorded and not confirmed."""
@@ -1358,14 +1380,7 @@ class ProxyHostFiles:
         try:
             items = [(self._pending_path(item), item) for item in record["files"]]
         except (ValueError, KeyError) as exc:
-            quarantine = os.path.join(
-                os.path.dirname(self.pending) or ".",
-                f"{INVALID_PENDING_PREFIX}-{secrets.token_hex(6)}.json",
-            )
-            log.error("pending proxy rollback record targets an unavailable path (%s); moving it to %s",
-                      exc, quarantine)
-            # Propagate rename errors: never report settlement success while proxy-pending.json remains.
-            os.replace(self.pending, quarantine)
+            self._quarantine(f"it targets an unavailable path ({exc})")
             return None
         for path, item in reversed(items):
             old, current = item["old"], self._read_for_restore(path)
@@ -1469,6 +1484,21 @@ class Reloader:
         if answer is None:
             return None, self._silent()
         return answer[0] == "checked", answer[1]
+
+
+def _sync_dir(path: str) -> None:
+    """Make a rename in the file's directory survive a crash of the host. Some file systems cannot
+    sync a directory; the file itself is synced already."""
+    try:
+        fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        log.debug("cannot sync the directory of %s: %s", path, exc)
+    finally:
+        os.close(fd)
 
 
 def _write_text(path: str, text: str) -> None:

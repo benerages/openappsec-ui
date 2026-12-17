@@ -556,3 +556,25 @@ def test_a_sign_in_that_is_gone_is_kept_until_the_user_decides(sign_in_client, m
 def test_no_choice_without_the_setting(pclient):
     html = pclient.get("/nginx/new").text
     assert 'name="sign_in"' not in html and 'name="client_ca"' not in html
+
+
+@pytest.mark.parametrize("record", ['{"host": "app.exa', "", '{"host": "x", "files": [1]}', "[]", '{"host": 1}'])
+def test_a_rollback_record_cut_short_is_moved_aside(pclient, conf, record):
+    """A crash of the host while a change was recorded can leave the record unreadable: it is moved
+    aside and reported, and later changes work."""
+    files = pclient.app.state.proxy_files
+    Path(files.pending).write_text(record)
+    html = pclient.get("/sites").text
+    assert "could not be used" in html and "proxy-pending.invalid*.json" in html
+    assert not Path(files.pending).exists()
+    r = csrf_post(pclient, "/nginx", form())
+    assert r.status_code == 303 and (conf / "app.example.com.conf").exists()
+
+
+def test_files_are_synced_before_they_replace_the_old_ones(pclient, conf, monkeypatch):
+    import os
+    synced = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real(fd)))
+    assert csrf_post(pclient, "/nginx", form()).status_code == 303
+    assert len(synced) >= 4  # the record and the host file, each with its directory
