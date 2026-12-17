@@ -9,10 +9,11 @@ import os
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from .. import backup
 from ..access import AccessMiddleware
 from ..auth import Authenticator
 from ..config import Settings
@@ -43,8 +44,21 @@ from .common import STATIC_DIR, make_templates
 log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_SECONDS = 24 * 3600
+BACKUP_CHECK_SECONDS = 3600
 SETTLE_INTERVAL_SECONDS = 60
 UPDATE_INTERVAL_SECONDS = 60
+
+
+def configure_logging() -> None:
+    """One line per message with time, level and logger, from INFO on, unless something set up
+    logging already. uvicorn's own loggers keep their handlers; httpx would log every request."""
+    root = logging.getLogger()
+    if root.handlers:
+        return
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        stream=sys.stderr)
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def users_path(settings: Settings) -> str:
@@ -75,6 +89,21 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
             except Exception:  # noqa: BLE001 - keep the loop alive
                 log.exception("purging old %s failed", what)
         await asyncio.sleep(PURGE_INTERVAL_SECONDS)
+
+
+async def _backup_loop(store: Store, settings: Settings) -> None:
+    """A copy of the database and the built-in users once a day, see backup.py."""
+    directory = os.path.join(settings.data_dir, backup.DIRECTORY)
+    users = None if settings.auth_file else users_path(settings)
+    while True:
+        try:
+            if await asyncio.to_thread(backup.due, directory):
+                path = await asyncio.to_thread(backup.make_backup, store, users, directory,
+                                               settings.backup_keep_days)
+                log.info("backed up the database to %s", path)
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            log.exception("backing up the database failed")
+        await asyncio.sleep(BACKUP_CHECK_SECONDS)
 
 
 async def _settle_loop(app: FastAPI) -> None:
@@ -110,6 +139,7 @@ async def _update_loop(check: UpdateCheck, store: Store) -> None:
 
 
 def create_app(settings: Settings | None = None, *, start_background: bool = True) -> FastAPI:
+    configure_logging()
     settings = settings or Settings.from_env(os.environ)
 
     @asynccontextmanager
@@ -121,6 +151,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
+            if settings.backup_keep_days:
+                tasks.append(asyncio.create_task(_backup_loop(store, settings)))
             if settings.nginx_log_dir:
                 app.state.access_log_follower = AccessLogFollower(settings, store)
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
@@ -172,7 +204,13 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_agent.router)
 
     @app.get("/healthz", response_class=PlainTextResponse)
-    def healthz() -> str:
-        return "ok"
+    async def healthz(request: Request) -> PlainTextResponse:
+        """Healthy when the database can be read and written."""
+        try:
+            await asyncio.to_thread(request.app.state.store.check_health)
+        except Exception as exc:  # noqa: BLE001 - any failure means not healthy
+            log.warning("health check: the database cannot be used: %s", exc)
+            return PlainTextResponse("database unavailable", status_code=503)
+        return PlainTextResponse("ok")
 
     return app

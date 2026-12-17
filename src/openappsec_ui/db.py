@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from urllib.request import pathname2url
 
 from .events import Event
 from .timefmt import normalize_ts, to_agent_ts
@@ -558,13 +560,18 @@ class Store:
                 (key, value),
             )
 
-    def check_health(self) -> None:
-        """Read and write the database once; raises if it cannot."""
-        with self._lock:
-            self._db.execute("SELECT 1").fetchone()
-            self._db.execute(
-                "INSERT INTO state (key, value) VALUES ('health_checked_at', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (to_agent_ts(datetime.now(UTC)),))
+    def check_health(self, timeout: float = 3.0) -> None:
+        """Read and write the database file once; raises if it cannot. A connection of its own does
+        it, so a long query holding the lock does not make the UI look broken, while a missing,
+        full or locked database does."""
+        db = sqlite3.connect(f"file:{pathname2url(os.path.abspath(self._path))}?mode=rw", uri=True,
+                             timeout=timeout, isolation_level=None)
+        try:
+            db.execute("SELECT count(*) FROM state").fetchone()
+            db.execute("INSERT INTO state (key, value) VALUES ('health_checked_at', ?) "
+                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (to_agent_ts(datetime.now(UTC)),))
+        finally:
+            db.close()
 
     def snapshot(self, target: str) -> None:
         """Write a consistent copy of the database to `target` (which must not exist). A connection
