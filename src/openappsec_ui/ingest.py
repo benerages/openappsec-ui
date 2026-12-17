@@ -245,10 +245,11 @@ class LogFollower:
                     try:
                         await asyncio.wait((reader, watch), return_when=asyncio.FIRST_COMPLETED)
                     finally:
+                        # cancel both before waiting for either: awaiting a reader that failed raises,
+                        # and the watch must not outlive the client it uses
                         for task in (reader, watch):
                             task.cancel()
-                            with contextlib.suppress(asyncio.CancelledError):
-                                await task
+                        await asyncio.gather(reader, watch, return_exceptions=True)
                     if not reader.cancelled():
                         reader.result()  # raises what ended the stream
                     else:

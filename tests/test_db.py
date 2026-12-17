@@ -656,6 +656,22 @@ def test_health_check_and_snapshot(store, tmp_path):
     copy.close()
 
 
+def test_health_check_writes_at_most_every_few_seconds(store, monkeypatch):
+    """/healthz needs no sign-in, so many requests must not become many writes."""
+    import openappsec_ui.db as db
+    clock = [1000.0]
+    monkeypatch.setattr(db.time, "monotonic", lambda: clock[0])
+    store.check_health()
+    first = store.get_state("health_checked_at")
+    store.set_state("health_checked_at", "marker")
+    clock[0] += db.HEALTH_WRITE_SECONDS - 1
+    store.check_health()
+    assert store.get_state("health_checked_at") == "marker" and first
+    clock[0] += 1
+    store.check_health()
+    assert store.get_state("health_checked_at") != "marker"
+
+
 def test_similar_requests_are_looked_for_around_the_event(store):
     from dataclasses import replace
 

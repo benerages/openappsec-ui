@@ -6,6 +6,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -97,6 +98,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _normalize_event_times,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
+HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
 
 
 class NewerDatabase(RuntimeError):
@@ -222,6 +224,7 @@ class Store:
     def __init__(self, path: str) -> None:
         self._lock = threading.Lock()
         self._path = path
+        self._health_written = float("-inf")  # time.monotonic() of the last write by check_health
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -598,8 +601,14 @@ class Store:
                              timeout=timeout, isolation_level=None)
         try:
             db.execute("SELECT count(*) FROM state").fetchone()
-            db.execute("INSERT INTO state (key, value) VALUES ('health_checked_at', ?) "
-                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (to_agent_ts(datetime.now(UTC)),))
+            # /healthz needs no sign-in: write at most every HEALTH_WRITE_SECONDS, so a flood of
+            # requests cannot turn into a flood of writes
+            now = time.monotonic()
+            if now - self._health_written >= HEALTH_WRITE_SECONDS:
+                db.execute("INSERT INTO state (key, value) VALUES ('health_checked_at', ?) "
+                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                           (to_agent_ts(datetime.now(UTC)),))
+                self._health_written = now
         finally:
             db.close()
 

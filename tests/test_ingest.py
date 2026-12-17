@@ -150,6 +150,27 @@ def test_unexpected_error_marks_disconnected(store, monkeypatch):
     assert status.startswith("disconnected") and "disk is full" in status
 
 
+def test_a_failed_stream_also_ends_the_container_check(store, monkeypatch):
+    """The check uses the HTTP client of the stream: it must not outlive it."""
+    import sqlite3
+    ended = []
+
+    async def watch(self, client, container_id):
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            ended.append(client.is_closed)
+
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(LogFollower, "_watch", watch)
+    monkeypatch.setattr(store, "ingest", broken)
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    assert ended == [False]  # cancelled while the client was still open
+
+
 def test_unexpected_inspect_body_marks_disconnected(store):
     def handler(request):
         return httpx.Response(200, json=["not", "a", "dict"])
