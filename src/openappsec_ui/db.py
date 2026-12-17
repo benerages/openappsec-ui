@@ -105,8 +105,8 @@ _GROUP_KEY = "host, path, incident_type, matched_parameter"
 
 
 # Event.harmless in SQL
-_HARMLESS = ("(incident_type = '' AND matched_parameter = '' AND matched_sample = '' AND action = 'Detect' "
-             "AND severity IN ('', 'Info') AND override != 'Ignore')")
+_HARMLESS = ("(incident_type = '' AND matched_location = '' AND matched_parameter = '' AND matched_sample = '' "
+             "AND action = 'Detect' AND severity = 'Info' AND override IN ('Accept', 'None'))")
 
 
 def _keep(exclude) -> str:

@@ -1405,6 +1405,7 @@ def test_the_list_marks_exceptions_the_agent_reads_differently(client, policy):
     assert html.count("ignores URL") == 1 and html.count("ignores the rest") == 1
     assert "applies to more requests than it says" in client.get("/exceptions/edit?name=wide").text
     assert "ignores the rest" in client.get("/exceptions/edit?name=many").text
+    assert "Edit it to fix that" not in client.get("/exceptions/edit?name=wide").text  # that is what the page is for
     assert "One exception applies to more requests than it says" in client.get("/dashboard").text
     r = csrf_post(client, "/exceptions/edit", {"name": "wide", "action": "skip", "comment": "", "sha256": sha(policy),
                                                "cond_hostName": r"^app\.example\.com$", "cond_url": "^/x$",
@@ -1419,6 +1420,9 @@ def test_an_exception_that_is_too_wide_cannot_be_saved_again_as_it_is(client, po
     data = {"name": "wide", "action": "accept", "comment": "new", "sha256": sha(policy),
             "cond_hostName": r"^app\.example\.com$", "cond_url": "^/x$", "cond_sourceIp": "192.0.2.7"}
     assert csrf_post(client, "/exceptions/edit", data).status_code == 400
+    assert "would ignore URL" in csrf_post(client, "/exceptions/edit/preview", data).text
+    values = {**data, "cond_hostName": "", "cond_url": "^/a$\n^/b$\n^/c$"}
+    assert "first two values of URL" in csrf_post(client, "/exceptions/edit/preview", values).text
     data["cond_hostName"] = ""
     assert csrf_post(client, "/exceptions/edit", data).status_code == 303
 
@@ -1433,3 +1437,17 @@ def test_the_pane_names_the_exception_that_lets_more_through(client, policy):
 def test_an_exception_without_a_rule_is_not_reported_as_too_wide(client, policy):
     _with_exceptions(policy, {}, WIDE)
     assert "more requests than it says" not in client.get("/dashboard").text
+
+
+def test_several_exceptions_that_reach_a_request_by_mistake(client, policy):
+    _with_exceptions(policy, {"app.example.com": ["wide", "wide2"]}, WIDE, WIDE.replace("name: wide", "name: wide2"))
+    pane = client.get(f"/events/{add_event(client)}/pane").text
+    assert "also apply to this request" in pane and "Edit them" in pane
+
+
+def test_only_an_allow_is_said_to_let_attacks_through(client, policy):
+    _with_exceptions(policy, {"app.example.com": ["wide"]}, WIDE.replace("accept", "drop"))
+    html = client.get("/exceptions").text
+    assert "One exception applies to more requests than it says" in html and "may let attacks through" not in html
+    policy.write_text(policy.read_text().replace("action: drop", "action: accept"))
+    assert "may let attacks through" in client.get("/exceptions").text

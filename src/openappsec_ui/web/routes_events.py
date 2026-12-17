@@ -242,7 +242,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "clear_url": url([*view_param, *base]),
         "total": total,
         "harmless": harmless,
-        "harmless_url": url([*view_param, *[(k, v) for k, v in base if k != "harmless"],
+        # the list with them is the one of all groups: an exception matches them, so they are not open
+        "harmless_url": url([*view_param, *[(k, v) for k, v in base if k not in ("harmless", "open")],
                              *([("harmless", "1")] if harmless else []), *narrowed]),
         "page": page,
         "pages": pages,

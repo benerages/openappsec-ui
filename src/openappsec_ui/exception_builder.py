@@ -199,6 +199,14 @@ def field_names(keys: Iterable[str]) -> str:
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
+def fewer_values_hint(keys: Collection[str]) -> str:
+    """How to write more than two values so that the agent reads them."""
+    hints = ["Write several patterns as one, for example ^/(a|b|c)$."] if set(keys) & REGEX_KEYS else []
+    if "sourceIp" in keys:
+        hints.append("Use a network that contains the addresses.")
+    return " ".join(hints)
+
+
 def _check_agent_reads_all(action: str, conditions: dict[str, list[str]]) -> None:
     """Refuse what the agent would read differently from how it is written."""
     exc = PolicyException(name="", action=action, comment="", conditions=conditions, hosts=[])
@@ -210,10 +218,8 @@ def _check_agent_reads_all(action: str, conditions: dict[str, list[str]]) -> Non
             "exception would apply to more requests than it says. Leave out a field; Host is not needed if the "
             f"exception is attached to the site's own rule.{instead}")
     if lost := overlooked_values(exc):
-        hint = "Use a network that contains the addresses." if set(lost) == {"sourceIp"} else \
-            "Write several patterns as one, for example ^/(a|b|c)$."
         raise ValueError(f"With the effect {label} the agent reads only the first two values of {field_names(lost)} "
-                         f"and would ignore the rest. {hint}{instead}")
+                         f"and would ignore the rest. {fewer_values_hint(lost)}{instead}")
 
 
 def build_exception(
@@ -438,10 +444,19 @@ def covering(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudge
 
 def reaching(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudget | None = None) -> list[str]:
     """Names of the exceptions the agent applies to this event although a condition it ignores
-    does not match."""
+    does not match. A condition that could not be decided, or on a field the UI does not know, does
+    not count."""
     budget = budget or MatchBudget()
+    getters = {key: getter for key, _label, getter in FIELDS}
+
+    def misses(key: str, patterns: list[str]) -> bool:
+        check = MatchBudget(budget.remaining())  # of its own, to see whether this one was decided
+        matched = any(_value_matches(key, p, getters[key](e), check) for p in patterns)
+        return not matched and not check.incomplete
+
     return [exc.name for exc in exceptions
-            if overlooked_fields(exc) and matches(e, as_applied(exc), budget) and not matches(e, exc, budget)]
+            if (ignored := [key for key in overlooked_fields(exc) if key in getters])
+            and matches(e, as_applied(exc), budget) and any(misses(key, exc.conditions[key]) for key in ignored)]
 
 
 @dataclass(frozen=True)

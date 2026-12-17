@@ -29,6 +29,6 @@
 </span>
 {% endmacro %}
 
-{% macro wide_note(names) -%}
-{% if names %}<div class="note warn" role="status">{{ 'One exception applies' if names|length == 1 else names|length ~ ' exceptions apply' }} to more requests than {{ 'it says' if names|length == 1 else 'they say' }}, and may let attacks through, because the agent checks only two fields of an exception unless its effect is Skip inspection: {% for n in names[:10] %}<a href="/exceptions/edit?name={{ n|urlencode }}">{{ n }}</a>{{ ', ' if not loop.last }}{% endfor %}{% if names|length > 10 %} and {{ names|length - 10 }} more, marked in <a href="/exceptions">the list</a>{% endif %}.</div>{% endif %}
+{% macro wide_note(items) -%}
+{% if items %}<div class="note warn" role="status">{{ 'One exception applies' if items|length == 1 else items|length ~ ' exceptions apply' }} to more requests than {{ 'it says' if items|length == 1 else 'they say' }}{% if items|selectattr('action', 'equalto', 'accept')|list %} and may let attacks through{% endif %}, because the agent checks only two fields of an exception unless its effect is Skip inspection: {% for x in items[:10] %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.name }}</a>{{ ', ' if not loop.last }}{% endfor %}{% if items|length > 10 %} and {{ items|length - 10 }} more, marked in <a href="/exceptions">the list</a>{% endif %}.</div>{% endif %}
 {%- endmacro %}

@@ -225,8 +225,8 @@ requests without a finding out of the lists and counts, with a link that shows t
   preselects it).
 - `suppressLog` does not unblock a request; it only stops the logging. The UI
   labels it "Stop logging only".
-- The UI offers all four actions. With the event's parameter checked it suggests `skip`,
-  otherwise `accept`, and it marks `accept` exceptions with a parameter or value condition
+- The UI offers all four actions. With the event's parameter or more than two fields checked it
+  suggests `skip`, otherwise `accept`, and it marks `accept` exceptions with a parameter or value condition
   as letting the whole request through.
 - The first requests after the agent starts may pass while the WAF warms up.
 

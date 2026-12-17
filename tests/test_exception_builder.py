@@ -629,3 +629,24 @@ def test_default_action_with_three_fields_is_skip(ev):
     assert default_action(plain, ["hostName", "url"]) == "accept"
     assert default_action(plain, ["hostName", "url", "paramName"]) == "accept"  # this event has none
     assert default_action(plain, ["hostName", "url", "sourceIp"]) == "skip"
+
+
+def test_reaching_reports_only_what_is_certain(ev):
+    from openappsec_ui.exception_builder import MatchBudget, reaching
+
+    wide = PolicyException(name="wide", action="accept", comment="", conditions=THREE, hosts=["app.example.com"])
+    slow = replace(ev, path="/" + "a" * 60 + "!")
+    assert reaching(slow, [replace(wide, conditions={**THREE, "url": ["^/(a|aa)+$"]})], MatchBudget(10)) == []
+    assert reaching(replace(ev, path="/other"), [wide], MatchBudget(0)) == []
+    unknown = {"hostName": THREE["hostName"], "paramName": ["^id$"], "sourceIdentifier": ["somebody"]}
+    assert reaching(ev, [replace(wide, conditions=unknown)]) == []  # the UI cannot tell whether that matches
+    assert reaching(replace(ev, path="/other"), [replace(wide, conditions={**unknown, "url": THREE["url"]})]) == ["wide"]
+
+
+def test_the_advice_fits_the_field(ev):
+    many = ["192.0.2.1", "192.0.2.2", "192.0.2.3"]
+    with pytest.raises(ValueError, match="Use a network") as err:
+        build_exception(ev, {"sourceIp"}, "drop", "", NOW, overrides={"sourceIp": many})
+    assert "patterns as one" not in str(err.value)
+    with pytest.raises(ValueError, match=r"patterns as one.*Use a network"):
+        build_exception(ev, {"sourceIp", "url"}, "drop", "", NOW, overrides={"sourceIp": many, "url": ["a", "b", "c"]})

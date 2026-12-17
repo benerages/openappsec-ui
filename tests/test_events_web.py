@@ -379,7 +379,7 @@ def test_requests_without_a_finding_are_not_listed(client, policy):
         link = html_unescape(re.search(r'<a href="([^"]+)">Show them too</a>', html)[1])
         html = client.get(link).text
         assert "/attack" in html and "/fine" in html and "Show them too" not in html
-        assert "harmless=1" in older_kept(html)
+        assert "harmless=1" in older_kept(html) and "open=1" not in link  # there they would be covered
         back = html_unescape(re.search(r'<a href="([^"]+)">Leave them out</a>', html)[1])
         assert "/fine" not in client.get(back).text
     assert "more request" not in client.get("/events?ip=203.0.113.200").text
@@ -408,3 +408,18 @@ def test_the_pane_says_when_nothing_was_found(client, policy):
     assert "needs no exception" not in html and "Create an exception anyway" not in html
     assert "needs no exception" in client.get(f"/exceptions/new?event={by_path['/fine']}").text
     assert "needs no exception" not in client.get(f"/exceptions/new?event={by_path['/attack']}").text
+
+
+def test_the_link_from_open_shows_requests_an_exception_covers(client, policy):
+    text = policy.read_text().replace('- host: "app.example.com"\n', '- host: "app.example.com"\n      exceptions: [x]\n', 1)
+    policy.write_text(text + "exceptions:\n  - name: x\n    action: accept\n    url: ['^/fine$']\n")
+    add(client, ev(path="/attack"), ev(path="/fine", **HARMLESS))
+    html = client.get("/events?open=1").text
+    assert "1 more request" in html and "/fine" not in html
+    assert "/fine" in client.get(html_unescape(re.search(r'<a href="([^"]+)">Show them too</a>', html)[1])).text
+
+
+def test_older_requests_without_a_finding_do_not_count_as_older_events(client):
+    add(client, ev(path="/recent"), ev(path="/fine", minutes_ago=60 * 24 * 12, **HARMLESS))
+    assert older_link(client.get("/events").text) is None
+    assert older_link(client.get("/events?harmless=1").text)

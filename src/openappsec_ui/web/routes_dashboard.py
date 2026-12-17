@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from ..policy import DEFAULT_HOST, MODES
+from ..policy import DEFAULT_HOST, MODES, PolicyException
 from .common import in_thread, policy_file, render_async
 from .display import learning
 from .open_events import open_summary
@@ -219,7 +219,7 @@ async def dashboard(request: Request) -> Response:
         bans = dict(zip(ips, await asyncio.gather(*(crowdsec.is_banned(ip) for ip in ips)), strict=True))
 
     modes: dict[str, str] = {}  # rule -> mode as in the policy
-    wide: list[str] = []  # exceptions that apply to more requests than they say
+    wide: list[PolicyException] = []  # exceptions that apply to more requests than they say
     policy_error = ""
     try:
         policy = await in_thread(policy_file(request).read)

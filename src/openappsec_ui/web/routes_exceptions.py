@@ -26,6 +26,7 @@ from ..exception_builder import (
     covering,
     default_action,
     default_condition_text,
+    fewer_values_hint,
     field_names,
     for_action,
     matches,
@@ -98,22 +99,23 @@ def _avoidable_note(request: Request, exc: PolicyException, saving: str = "Open 
     return f"{AVOIDABLE} {AVOIDABLE_PATTERN if avoidable(replace(exc, action=action, conditions=fixed)) else saving}"
 
 
-def overlooked_note(exc: PolicyException) -> str:
+def overlooked_note(exc: PolicyException, on_its_page: bool = False) -> str:
     """A warning for an exception that the agent reads differently from how it is written."""
-    remedy = "choose Skip inspection" if exc.action == "accept" else ""
     label = ACTION_LABELS.get(exc.action, exc.action)
+    edit = "" if on_its_page else " Edit it to fix that."
+    instead = " Or choose Skip inspection, which checks everything." if exc.action == "accept" else ""
     if ignored := overlooked_fields(exc):
         return (f"With the effect {label} the agent checks only two fields and ignores {field_names(ignored)}, so this "
-                f"applies to more requests than it says. To fix that, edit it and leave out a field{' or ' + remedy if remedy else ''}.")
+                f"applies to more requests than it says.{edit} Leave out a field.{instead}")
     if lost := overlooked_values(exc):
-        return (f"With the effect {label} the agent reads only the first two values of {field_names(lost)} and ignores the rest. "
-                f"To fix that, edit it and write several values as one{' or ' + remedy if remedy else ''}.")
+        return (f"With the effect {label} the agent reads only the first two values of {field_names(lost)} and ignores "
+                f"the rest.{edit} {fewer_values_hint(lost)}{instead}")
     return ""
 
 
-def too_wide(exceptions: list[PolicyException]) -> list[str]:
-    """Names of the exceptions in use that apply to more requests than they say."""
-    return [e.name for e in exceptions if e.hosts and overlooked_fields(e)]
+def too_wide(exceptions: list[PolicyException]) -> list[PolicyException]:
+    """The exceptions in use that apply to more requests than they say."""
+    return [e for e in exceptions if e.hosts and overlooked_fields(e)]
 
 
 def sentence(exc: PolicyException) -> dict:
@@ -463,7 +465,7 @@ def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: s
         "choices": EDIT_ACTION_CHOICES, "broad": allows_whole_request(exc),
         "avoidable": _avoidable_note(request, exc, "Save it to fix that.", action, texts),
         "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
-        "extra": extra, "multiline": _multiline(exc), "message": message, "overlooked": overlooked_note(exc),
+        "extra": extra, "multiline": _multiline(exc), "message": message, "overlooked": overlooked_note(exc, on_its_page=True),
     }, status_code=status_code)
 
 
