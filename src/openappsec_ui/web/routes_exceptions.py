@@ -179,10 +179,13 @@ def ui_host(request: Request) -> str:
     return urlsplit(request.app.state.settings.base_url).hostname or ""
 
 
-def check_ui_reachable(request: Request, exc: PolicyException) -> None:
-    """Refuse a Drop that could also block this UI, and with it the way to undo it."""
+def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[str] | None = None) -> None:
+    """Refuse a Drop that could also block this UI, and with it the way to undo it. `rule_names`: the
+    rules of the policy, read here if not given."""
     host = ui_host(request)
-    if blocks_ui(exc, host):
+    if rule_names is None and exc.action == "drop" and host:
+        rule_names = [rule.host for rule in policy_file(request).read().rules]
+    if blocks_ui(exc, host, rule_names):
         raise ValueError(f"a Drop exception here would also block this UI ({host}). Attach it to a host's own "
                          f"rule, or keep a Host condition that leaves {host} out.")
 
@@ -249,7 +252,7 @@ def _build(request: Request, event: Event, fields: list[str], action: str, comme
     hosts = [rule.host for rule in snapshot.rules]
     if exc.hosts[0] not in hosts:
         exc = replace(exc, hosts=[DEFAULT_HOST])
-    check_ui_reachable(request, exc)
+    check_ui_reachable(request, exc, hosts)
     return exc
 
 

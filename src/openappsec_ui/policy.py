@@ -13,6 +13,7 @@ import tempfile
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from collections.abc import Iterable
 from typing import Any
 
 from ruamel.yaml import YAML
@@ -70,6 +71,42 @@ class PolicySnapshot:
     sha256: str
     rules: list[HostRule]
     exceptions: list[PolicyException]
+
+
+def name_matches(pattern: str, host: str) -> bool:
+    """Whether a host name of nginx's server_name or of a policy rule stands for `host`: the same name,
+    a leading dot (.example.com), a leading wildcard (*.example.com, any depth below) or a trailing one
+    (example.*). Regular expressions are not handled here."""
+    pattern = pattern.strip().lower().rstrip(".")
+    host = host.strip().lower().rstrip(".")
+    if not pattern or not host or pattern == "_":
+        return False
+    if pattern == host:
+        return True
+    if pattern.startswith("*."):
+        suffix = pattern[2:]
+        return bool(suffix) and host.endswith("." + suffix)
+    if pattern.startswith("."):
+        suffix = pattern[1:]
+        return bool(suffix) and (host == suffix or host.endswith("." + suffix))
+    if pattern.endswith(".*"):
+        prefix = pattern[:-2]
+        return bool(prefix) and host.startswith(prefix + ".")
+    return False
+
+
+def rules_for_host(rule_names: Iterable[str], host: str) -> list[str]:
+    """The rules that may decide for requests to `host`, most likely first: the rule of exactly that
+    name, else every wildcard rule that matches it. Empty: the default rule decides."""
+    names = [name for name in rule_names if name != DEFAULT_HOST]
+    wanted = host.strip().lower().rstrip(".")
+    exact = [name for name in names if name.strip().lower().rstrip(".") == wanted]
+    return exact[:1] or [name for name in names if name_matches(name, host)]
+
+
+def rule_for_host(rule_names: Iterable[str], host: str) -> str:
+    """The rule that decides for requests to `host`, see rules_for_host; the default rule if none."""
+    return next(iter(rules_for_host(rule_names, host)), DEFAULT_HOST)
 
 
 def _sha256(text: str) -> str:

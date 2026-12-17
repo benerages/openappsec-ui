@@ -16,7 +16,7 @@ from fastapi.responses import RedirectResponse, Response
 from ..adopt import adopt
 from ..config import Settings
 from ..csrf import verify_csrf
-from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError
+from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError, rule_for_host
 from ..proxy_hosts import ManualConfig, access_choices, certificates, covers_host_config, nginx_name_matches, sign_ins
 from .common import in_thread, policy_file, render, render_async, ui_host
 from .display import learning
@@ -102,7 +102,7 @@ def _rows(nginx: list[Site], rules) -> list[Site]:
     for site in nginx:
         split: dict[str, list[str]] = {}  # rule -> the names it decides for
         for n in site.names:
-            rule = by_host.get(n.lower()) or next((r for r in rules if nginx_name_matches(r.host, n)), default)
+            rule = by_host.get(rule_for_host([r.host for r in rules], n).lower(), default)
             split.setdefault(rule.host if rule else "", []).append(n)
         for host, names in split.items():
             row = replace(site, name=names[0], names=names, open={}, seen=set())

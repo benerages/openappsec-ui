@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from .events import Event
-from .policy import DEFAULT_HOST, PolicyException
+from .policy import DEFAULT_HOST, PolicyException, rules_for_host
 
 # skip: only the matched parameters are not inspected (the whole request without a parameter
 # condition); accept: the whole request passes once every condition matches, also an attack in
@@ -286,14 +286,17 @@ def allows_whole_request(exc: PolicyException) -> bool:
     return exc.action == "accept" and any(key in PARAM_KEYS for key in exc.conditions)
 
 
-def blocks_ui(exc: PolicyException, ui_host: str) -> bool:
+def blocks_ui(exc: PolicyException, ui_host: str, rule_names: Iterable[str] | None = None) -> bool:
     """A Drop exception that could also hit this UI's own requests: attached to the default
-    rule or to the UI's rule, without a host condition that leaves the UI's host out. Saving
-    it could lock the UI out of the page that would undo it."""
+    rule or to the rule that decides for the UI's host (its own, or a wildcard rule such as
+    *.example.com, see policy.rules_for_host), without a host condition that leaves the UI's host
+    out. Saving it could lock the UI out of the page that would undo it. Without `rule_names` (the
+    rules of the policy), every attached rule that stands for the UI's host counts."""
     if exc.action != "drop" or not ui_host:
         return False
     exc = as_applied(exc)
-    if DEFAULT_HOST not in exc.hosts and ui_host not in exc.hosts:
+    deciding = rules_for_host(exc.hosts if rule_names is None else rule_names, ui_host)
+    if DEFAULT_HOST not in exc.hosts and not set(deciding) & set(exc.hosts):
         return False
     patterns = exc.conditions.get("hostName")
     if not patterns:

@@ -1451,3 +1451,13 @@ def test_only_an_allow_is_said_to_let_attacks_through(client, policy):
     assert "One exception applies to more requests than it says" in html and "may let attacks through" not in html
     policy.write_text(policy.read_text().replace("action: drop", "action: accept"))
     assert "may let attacks through" in client.get("/exceptions").text
+
+
+def test_drop_on_a_wildcard_rule_that_covers_the_ui_is_refused(client, policy):
+    """The UI runs at appsec.example.com, which has no rule of its own: *.example.com decides for it."""
+    policy.write_text(policy.read_text().replace('    - host: "app.example.com"', '    - host: "*.example.com"', 1))
+    eid = add_event(client, host="*.example.com", http_host="blog.example.com")
+    before = policy.read_text()
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "drop", "sha256": sha(policy)})
+    assert r.status_code == 400 and "would also block this UI" in r.text
+    assert policy.read_text() == before

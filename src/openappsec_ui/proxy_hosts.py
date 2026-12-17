@@ -32,6 +32,7 @@ from . import access_lists
 from .config import Settings
 from .nginx_syntax import _TOKEN, ParseError, Statement, marks_default, parse
 from .nginx_version import VERSION_FILE
+from .policy import name_matches
 from .sign_in import SERVICES, SignIn, directives as sign_in_directives, labelled, sign_in_choices, slug
 from .site_text import Found, SiteText, expanded, normalize_custom_config, without
 
@@ -850,25 +851,8 @@ def _display_text(value: str) -> str:
 
 
 def nginx_name_matches(pattern: str, host: str) -> bool:
-    """Match a plain or wildcard nginx server_name against `host` using nginx wildcard rules:
-    exact match, leading dot (.example.com), leading wildcard (*.example.com, any subdomain depth),
-    and trailing wildcard (example.*)."""
-    pattern = pattern.strip().lower().rstrip(".")
-    host = host.strip().lower().rstrip(".")
-    if not pattern or not host or pattern == "_":
-        return False
-    if pattern == host:
-        return True
-    if pattern.startswith("*."):
-        suffix = pattern[2:]
-        return bool(suffix) and host.endswith("." + suffix)
-    if pattern.startswith("."):
-        suffix = pattern[1:]
-        return bool(suffix) and (host == suffix or host.endswith("." + suffix))
-    if pattern.endswith(".*"):
-        prefix = pattern[:-2]
-        return bool(prefix) and host.startswith(prefix + ".")
-    return False
+    """Match a plain or wildcard nginx server_name against `host`, see policy.name_matches."""
+    return name_matches(pattern, host)
 
 
 def regex_server_names(text: str) -> list[str]:
