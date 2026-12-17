@@ -134,14 +134,15 @@ async def tuning_page(request: Request, host: str = "") -> Response:
 @router.get("/tuning/logs")
 async def tuning_logs(request: Request, host: str = "", id: str = "") -> Response:
     host, _hosts, _err = await _pick_host(request, host)
-    rows, error = [], ""
+    rows, cut, error = [], False, ""
     try:
-        rows = await request.app.state.tuning.logs(host, id)
+        logs = await request.app.state.tuning.logs(host, id)
+        rows, cut = logs.rows, logs.cut
     except TuningUnavailable as exc:
         error = f"Tuning service unreachable: {exc}"
     columns = list(rows[0].keys()) if rows else []
     return await render_async(request, "tuning_logs.html", {
-        "host": host, "id": id, "rows": rows, "columns": columns, "error": error,
+        "host": host, "id": id, "rows": rows, "columns": columns, "error": error, "cut": cut,
     })
 
 

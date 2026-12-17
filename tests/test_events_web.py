@@ -145,6 +145,16 @@ def test_ban_column(make_client):
     assert 'title="banned by CrowdSec"' in html and 'title="not banned"' in html
 
 
+def test_ban_errors_are_explained(make_client):
+    c = make_client(crowdsec_lapi_url="http://lapi.example.com:8080", crowdsec_bouncer_key="k")
+    c.app.state.crowdsec = CrowdSecClient(c.app.state.settings, transport=httpx.MockTransport(
+        lambda r: httpx.Response(401)))
+    add(c, ev(path="/a", source_ip="198.51.100.9"))
+    html = c.get("/events?view=list").text
+    assert "CrowdSec could not say whether some addresses are banned" in html
+    assert "check CROWDSEC_BOUNCER_KEY" in html
+
+
 def test_no_ban_column_without_crowdsec(client):
     add(client, ev())
     assert "banned" not in client.get("/events").text

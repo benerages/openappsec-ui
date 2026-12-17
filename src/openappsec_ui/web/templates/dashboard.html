@@ -61,7 +61,7 @@
           <span class="track"><span class="fill" style="width: {{ r.pct }}%"></span></span><span class="n">{{ r.count }}</span>
         {% endfor %}
         </div>
-        {% if banned_of or bans_unknown %}<p class="muted small-text">CrowdSec: {% if banned_of %}{{ banned }} of the top {{ banned_of }} banned{% if bans_unknown %}, {{ bans_unknown }} unknown{% endif %}{% else %}ban state unknown{% endif %}.</p>{% endif %}
+        {% if banned_of or bans_unknown %}<p class="muted small-text">CrowdSec: {% if banned_of %}{{ banned }} of the top {{ banned_of }} banned{% if bans_unknown %}, {{ bans_unknown }} unknown{% endif %}{% else %}ban state unknown{% endif %}{% if crowdsec_error %} ({{ crowdsec_error }}){% endif %}.</p>{% endif %}
       </div>
       {% else %}<p class="muted">No flagged requests in this period.</p>{% endif %}
     </section>

@@ -7,6 +7,7 @@
 {% if error %}
 <div class="note error" role="alert">{{ error }}</div>
 {% elif rows %}
+{% if cut %}<div class="note warn">The tuning service has more requests for this suggestion; the first {{ rows|length }} are shown.</div>{% endif %}
 <div class="list scroll">
 <table>
   <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>

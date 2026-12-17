@@ -151,9 +151,36 @@ def test_logs_csv(settings):
         seen["id"] = request.url.params.get("id")
         return httpx.Response(200, text=csv_text, headers={"content-type": "text/csv"})
 
-    rows = run(client_for(settings, handler).logs("Any", "a"))
-    assert rows == [{"time": "2026-12-13T21:44:34Z", "sourceip": "192.0.2.7", "url": "/login.php"}]
+    logs = run(client_for(settings, handler).logs("Any", "a"))
+    assert logs.rows == [{"time": "2026-12-13T21:44:34Z", "sourceip": "192.0.2.7", "url": "/login.php"}]
+    assert not logs.cut
     assert seen["id"] == "a"
+
+
+def test_logs_are_cut_after_max_rows_and_bytes(settings, monkeypatch):
+    from openappsec_ui import tuning
+
+    many = "time,url\r\n" + "".join(f"t{i},/p{i}\r\n" for i in range(tuning.MAX_LOG_ROWS + 5))
+    logs = run(client_for(settings, lambda r: httpx.Response(200, text=many)).logs("Any", "a"))
+    assert len(logs.rows) == tuning.MAX_LOG_ROWS and logs.cut
+    monkeypatch.setattr(tuning, "MAX_LOG_BYTES", 40)
+    logs = run(client_for(settings, lambda r: httpx.Response(200, text=many)).logs("Any", "a"))
+    assert logs.cut and logs.rows == [{"time": f"t{i}", "url": f"/p{i}"} for i in range(len(logs.rows))]
+    assert 0 < len(logs.rows) < 10
+
+
+def test_one_http_client_for_all_requests(settings):
+    c = client_for(settings, lambda r: httpx.Response(404))
+
+    async def twice():
+        await c.stats("Any")
+        first = c._client
+        await c.stats("Any")
+        assert c._client is first
+        await c.aclose()
+        assert c._client is None
+
+    run(twice())
 
 
 @pytest.mark.parametrize("handler", [
@@ -220,6 +247,16 @@ def test_tuning_logs_page(client, policy):
     r = client.get("/tuning/logs?host=app.example.com&id=a")
     assert r.status_code == 200
     assert "192.0.2.7" in r.text and "sourceip" in r.text
+    assert "has more requests" not in r.text
+
+
+def test_tuning_logs_page_says_when_the_list_was_cut(client, policy):
+    from openappsec_ui import tuning
+
+    many = "url\r\n" + "".join(f"/p{i}\r\n" for i in range(tuning.MAX_LOG_ROWS + 1))
+    with_tuning(client, lambda r: httpx.Response(200, text=many))
+    r = client.get("/tuning/logs?host=app.example.com&id=a")
+    assert f"the first {tuning.MAX_LOG_ROWS} are shown" in r.text
 
 
 def test_decide_requires_csrf(client, policy):

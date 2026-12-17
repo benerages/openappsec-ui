@@ -138,8 +138,8 @@
 
 {% if nginx %}<p class="muted" id="nginx-version">Running: {{ nginx.name }}.
   {% if not nginx.comparable %}The UI does not check for updates of this build.
-  {% elif nginx.checked %}{% if not nginx.updates %}No newer version. {% endif %}Last checked {{ nginx.checked|epochtime }}{% if nginx.failed %}; nginx.org did not answer the latest check{% endif %}.
-  {% elif nginx.failed %}The UI could not reach nginx.org to check for a newer version.{% endif %}</p>{% endif %}
+  {% elif nginx.checked %}{% if not nginx.updates %}No newer version. {% endif %}Last checked {{ nginx.checked|epochtime }}{% if nginx.failed %}; the latest check failed: {{ nginx.error }}{% endif %}.
+  {% elif nginx.failed %}The UI could not check nginx.org for a newer version: {{ nginx.error }}.{% endif %}</p>{% endif %}
 <details class="more">
   <summary>{{ 'About this list' if enabled else 'Add and edit nginx sites here' }}</summary>
   <div class="advanced-body">

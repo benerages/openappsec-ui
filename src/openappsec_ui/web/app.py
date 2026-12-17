@@ -168,6 +168,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await app.state.tuning.aclose()
+            await app.state.crowdsec.aclose()
             store.close()
 
     app = FastAPI(title="openappsec-ui", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
