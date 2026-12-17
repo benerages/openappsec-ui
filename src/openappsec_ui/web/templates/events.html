@@ -22,7 +22,7 @@
   {% endif %}
 </div>
 
-{% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. The agent loads it within about a minute.</div>{% endif %}
+{% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. {{ load_hint }}</div>{% endif %}
 
 <form class="filters" method="get" action="/events">
   {% if view == 'list' %}<input type="hidden" name="view" value="list">{% endif %}

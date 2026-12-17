@@ -73,3 +73,17 @@ def test_agent_line_says_which_request_and_what_happened(client):
     html = client.get("/agent").text
     assert "Web Request: <code>/search</code>" in html and "app.example.com, SQL Injection" in html
     assert html.count('<span class="v blocked">blocked</span>') == 1 and rows(html) == 2
+
+
+def test_a_page_behind_the_last_shows_the_last(client):
+    line(client, 1, 10)
+    html = client.get("/agent?page=999").text
+    assert rows(html) == 1 and "Newer" not in html
+    assert client.get(f"/agent?page={10**30}").status_code in (200, 400)
+
+
+def test_empty_filter_is_not_reported_as_a_silent_agent(client):
+    client.app.state.store.set_state("ingest_status", "connected")
+    line(client, 1, 10)
+    html = client.get("/agent?kind=security").text
+    assert "No lines of this kind" in html and "once the log stream is connected" not in html

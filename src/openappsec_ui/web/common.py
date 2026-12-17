@@ -62,6 +62,9 @@ def asset(name: str) -> str:
 
 
 CONFIRM_TIMEOUT_SECONDS = 90  # the agent checks the file every 30 s; loads took up to 42 s
+# what the pages promise about a policy change, from the same numbers
+LOAD_HINT = (f"The agent usually loads it within 30 to {CONFIRM_TIMEOUT_SECONDS} seconds; "
+             "the policy status in the menu says when it has.")
 
 
 def policy_status(store, now: datetime | None = None) -> dict[str, str]:
@@ -82,9 +85,11 @@ def make_templates(tz: str) -> Jinja2Templates:
     templates.env.filters["agenttime"] = lambda value: fmt_agent_time(value, tz)
     templates.env.filters["epochtime"] = lambda value: datetime.fromtimestamp(value, ZoneInfo(tz)).strftime(
         "%d.%m.%Y %H:%M")
+    templates.env.filters["localtime"] = lambda value: value.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y %H:%M:%S")
     templates.env.filters["short_path"] = short_path
     templates.env.filters["attack_types"] = attack_types
     templates.env.globals["asset"] = asset
+    templates.env.globals["load_hint"] = LOAD_HINT
     return templates
 
 

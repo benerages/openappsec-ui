@@ -7,17 +7,16 @@
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
 <p>Each change made here first saves a copy of the policy file. Restoring a copy replaces the
-current file; the current file is saved as a new copy first. The last 30 copies are kept.</p>
+current file; the current file is saved as a new copy first. The last {{ keep }} copies are kept.</p>
 
 {% if backups %}
 <div class="list scroll">
 <table class="tb">
   <thead><tr><th>Saved</th><th>File</th><th></th></tr></thead>
   <tbody>
-  {% for name in backups %}
-  {% set stamp = name[18:] %}
+  {% for name, saved in backups %}
   <tr>
-    <td class="wide"><strong>{{ stamp[6:8] }}.{{ stamp[4:6] }}.{{ stamp[0:4] }} {{ stamp[9:11] }}:{{ stamp[11:13] }}:{{ stamp[13:15] }} UTC</strong></td>
+    <td class="wide"><strong>{% if saved %}{{ saved|localtime }}{% else %}–{% endif %}</strong></td>
     <td class="wide"><code>{{ name }}</code></td>
     <td class="num">
       <form method="post" action="/settings/backups/restore" data-confirm="Restore {{ name }}? The current policy is replaced.">

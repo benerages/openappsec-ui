@@ -181,7 +181,7 @@ def test_detail_404(client):
 
 def test_events_page_shows_saved_notice(client):
     html = client.get("/events?saved=ui-x").text
-    assert "Exception ui-x saved. The agent loads it within about a minute." in html
+    assert "Exception ui-x saved. The agent usually loads it within 30 to 90 seconds" in html
 
 
 def test_event_links_carry_back(client):
@@ -423,3 +423,9 @@ def test_older_requests_without_a_finding_do_not_count_as_older_events(client):
     add(client, ev(path="/recent"), ev(path="/fine", minutes_ago=60 * 24 * 12, **HARMLESS))
     assert older_link(client.get("/events").text) is None
     assert older_link(client.get("/events?harmless=1").text)
+
+
+def test_extreme_dates_and_pages_do_not_fail(client):
+    assert client.get("/events?from=0001-01-01&to=9999-12-31").status_code == 200
+    assert client.get("/events?view=list&page=999999999999").status_code == 200
+    assert client.get("/agent?page=999999999999").status_code == 200

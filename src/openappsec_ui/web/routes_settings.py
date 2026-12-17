@@ -12,7 +12,7 @@ from ..access_changes import behind
 from ..access import effective_allow, is_allowed, normalize_network
 from ..access_lists import read_lists
 from ..csrf import verify_csrf
-from ..policy import PolicyConflict, PolicyInvalid, PolicyWriteError
+from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render, serialized
 from .routes_access import admin_entries, sync_followers
 from .routes_hosts import CONFLICT, mark_written, write_error
@@ -120,7 +120,8 @@ def _backups_page(request: Request, message: str = "", status_code: int = 200) -
         sha256 = pf.sha256()
     except OSError as exc:
         sha256, message = "", message or f"Policy file could not be read: {exc}"
-    return render(request, "backups.html", {"backups": pf.backups(), "sha256": sha256,
+    backups = [(name, pf.backup_time(name)) for name in pf.backups()]
+    return render(request, "backups.html", {"backups": backups, "keep": KEEP_BACKUPS, "sha256": sha256,
                                             "message": message},
                   status_code=status_code)
 

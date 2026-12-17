@@ -619,6 +619,14 @@ class PolicyFile:
 
         return sorted(names, key=key, reverse=True)
 
+    @staticmethod
+    def backup_time(name: str) -> datetime | None:
+        """When a backup was saved (UTC), from its name; see _backup."""
+        try:
+            return datetime.strptime(name[len(_BACKUP_PREFIX):][:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+        except ValueError:
+            return None
+
     def restore(self, name: str, expected_sha256: str) -> str:
         if not _BACKUP_RE.match(name) or name not in self.backups():
             raise PolicyInvalid(f"unknown backup '{name}'")
