@@ -23,7 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 # httpx2 is the successor of httpx by the Pydantic team (https://github.com/pydantic/httpx2). Starlette's
 # TestClient uses it and warns without it. Only the tests need it; it is not part of the image.
-dev = ["pytest>=8", "httpx2>=2.18", "ruff>=0.15", "mypy>=1.15"]
+dev = ["pytest>=8", "httpx2>=2.18", "ruff>=0.15"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

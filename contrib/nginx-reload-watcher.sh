@@ -53,7 +53,7 @@ reload_timeout=${WATCH_RELOAD_TIMEOUT:-15}  # seconds; the UI waits 45 for the w
 nginx_processes() {
     set +f
     for status in "$proc"/[0-9]*/status; do
-        name= parent= title=
+        name='' parent='' title=''
         { while read -r key value; do
             case $key in
                 Name:) name=$value; [ "$name" = nginx ] || break ;;
@@ -151,6 +151,7 @@ read_own() {
 # Paths are listed in one form, without // and /./. One with .. could lead out of the copy, also as a
 # pattern that matches it (.*, .?, .[.]; a leading dot is only matched by a dot). One with a quote, backslash or control character could not be written back safely: status 3, and the
 # path is all that is listed.
+# shellcheck disable=SC2016 # an awk program: its $ belong to awk
 copy_program='
 function flush(   path) {
     if (word == "") return
