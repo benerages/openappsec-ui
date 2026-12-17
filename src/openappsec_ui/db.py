@@ -2,51 +2,101 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from .events import Event
-from .timefmt import to_agent_ts
+from .timefmt import normalize_ts, to_agent_ts
 
-_EVENT_COLUMNS = [f.name for f in fields(Event)]
+log = logging.getLogger(__name__)
 
-_SCHEMA = f"""
-CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    docker_ts TEXT NOT NULL,
-    line_hash TEXT NOT NULL UNIQUE,
-    {", ".join(f"{c} TEXT NOT NULL DEFAULT ''" for c in _EVENT_COLUMNS)}
-);
-CREATE INDEX IF NOT EXISTS events_time ON events(event_time);
-CREATE INDEX IF NOT EXISTS events_host ON events(host, event_time);
-CREATE INDEX IF NOT EXISTS events_group ON events(host, path, incident_type, matched_parameter, event_time);
-CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, start TEXT NOT NULL, end TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    docker_ts TEXT NOT NULL,
-    line_hash TEXT NOT NULL UNIQUE,
-    log_time TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    name TEXT NOT NULL DEFAULT '',
-    severity TEXT NOT NULL DEFAULT '',
-    raw TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS agent_log_time ON agent_log(log_time);
-CREATE TABLE IF NOT EXISTS traffic (
-    hour TEXT NOT NULL,
-    site TEXT NOT NULL,
-    ip TEXT NOT NULL,
-    requests INTEGER NOT NULL,
-    c4xx INTEGER NOT NULL,
-    c5xx INTEGER NOT NULL,
-    PRIMARY KEY (hour, site, ip)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS admin_allow (pos INTEGER PRIMARY KEY, network TEXT NOT NULL, label TEXT NOT NULL);
-"""
+# The columns of the events table that hold an Event, in the order of its fields. Written out, not
+# derived from the dataclass: a new field needs a migration step (see _MIGRATIONS), and a test
+# checks that both agree.
+_EVENT_COLUMNS = ("ref_id", "event_time", "host", "http_host", "method", "path", "query", "source_ip",
+                  "incident_type", "severity", "action", "confidence", "matched_location", "matched_parameter",
+                  "matched_sample", "raw", "override")
+
+# What 0.1 to 0.14 created with CREATE ... IF NOT EXISTS; 0.6 added the override column by hand.
+_BASELINE = (
+    f"""CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        docker_ts TEXT NOT NULL,
+        line_hash TEXT NOT NULL UNIQUE,
+        {", ".join(f"{c} TEXT NOT NULL DEFAULT ''" for c in _EVENT_COLUMNS)})""",
+    "CREATE INDEX IF NOT EXISTS events_time ON events(event_time)",
+    "CREATE INDEX IF NOT EXISTS events_host ON events(host, event_time)",
+    "CREATE INDEX IF NOT EXISTS events_group ON events(host, path, incident_type, matched_parameter, event_time)",
+    "CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, start TEXT NOT NULL, end TEXT NOT NULL)",
+    """CREATE TABLE IF NOT EXISTS agent_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        docker_ts TEXT NOT NULL,
+        line_hash TEXT NOT NULL UNIQUE,
+        log_time TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        severity TEXT NOT NULL DEFAULT '',
+        raw TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS agent_log_time ON agent_log(log_time)",
+    """CREATE TABLE IF NOT EXISTS traffic (
+        hour TEXT NOT NULL,
+        site TEXT NOT NULL,
+        ip TEXT NOT NULL,
+        requests INTEGER NOT NULL,
+        c4xx INTEGER NOT NULL,
+        c5xx INTEGER NOT NULL,
+        PRIMARY KEY (hour, site, ip)
+    ) WITHOUT ROWID""",
+    "CREATE TABLE IF NOT EXISTS admin_allow (pos INTEGER PRIMARY KEY, network TEXT NOT NULL, label TEXT NOT NULL)",
+)
+
+# an event time in the agent's format, as the retention compares it
+_AGENT_TIME_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*"
+
+
+def _baseline(db: sqlite3.Connection) -> None:
+    """Version 1: the schema of 0.14, for a new database and for one an earlier version created."""
+    for statement in _BASELINE:
+        db.execute(statement)
+    if "override" not in {r[1] for r in db.execute("PRAGMA table_info(events)")}:
+        db.execute("ALTER TABLE events ADD COLUMN override TEXT NOT NULL DEFAULT ''")
+
+
+def _indexes_and_unique_admin_list(db: sqlite3.Connection) -> None:
+    """Version 2: indexes for the source address filter and the agent log's kind filter; an
+    address is in the admin list once (the first entry of a duplicate stays)."""
+    db.execute("CREATE INDEX IF NOT EXISTS events_source ON events(source_ip, event_time)")
+    db.execute("CREATE INDEX IF NOT EXISTS agent_log_kind ON agent_log(kind, log_time)")
+    db.execute("DELETE FROM admin_allow WHERE pos NOT IN (SELECT min(pos) FROM admin_allow GROUP BY network)")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS admin_allow_network ON admin_allow(network)")
+
+
+def _normalize_event_times(db: sqlite3.Connection) -> None:
+    """Version 3: event times the agent wrote in another format, or not at all, take the time
+    Docker logged the line at, so the retention removes them in time."""
+    db.create_function("normalize_ts", 1, normalize_ts, deterministic=True)
+    db.execute(f"UPDATE events SET event_time = normalize_ts(docker_ts) "
+               f"WHERE event_time NOT GLOB '{_AGENT_TIME_GLOB}' AND normalize_ts(docker_ts) != ''")
+
+
+# Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
+# changed; a new one is appended.
+_MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
+    _baseline,
+    _indexes_and_unique_admin_list,
+    _normalize_event_times,
+)
+SCHEMA_VERSION = len(_MIGRATIONS)
+
+
+class NewerDatabase(RuntimeError):
+    """The database was written by a newer version, which may store things this one does not know."""
 
 
 @dataclass
@@ -160,24 +210,51 @@ def _top(counts: dict[str, int], n: int = 5) -> list[tuple[str, int]]:
     return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
 
 
+PURGE_BATCH = 5000
+
+
 class Store:
     def __init__(self, path: str) -> None:
         self._lock = threading.Lock()
+        self._path = path
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.executescript(_SCHEMA)
-        self._migrate()
+        try:
+            self._migrate()
+            self._fill_override()
+        except BaseException:
+            self._db.close()
+            raise
 
     def _migrate(self) -> None:
-        """The override column (0.6) is filled from the stored lines, in one transaction with the
-        column. Rows written since the last start without it (an interrupted start, or an older
-        version run on this database) are filled at the next start."""
+        """Run the steps the database has not had yet, each in its own transaction with the version
+        it reaches, so an interrupted start continues where it stopped."""
+        while True:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                version = self._db.execute("PRAGMA user_version").fetchone()[0]
+                if version > SCHEMA_VERSION:
+                    raise NewerDatabase(
+                        f"The database {self._path} has schema version {version}; this version of openappsec-ui "
+                        f"knows versions up to {SCHEMA_VERSION}. A newer version wrote it: run that one again, "
+                        "or restore a copy of the database from before the update (see README, Backups).")
+                if version == SCHEMA_VERSION:
+                    self._db.execute("COMMIT")
+                    return
+                _MIGRATIONS[version](self._db)
+                self._db.execute(f"PRAGMA user_version = {version + 1}")
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
+            log.info("database schema is now at version %d", version + 1)
+
+    def _fill_override(self) -> None:
+        """The override column (0.6) is filled from the stored lines. Rows written without it (an
+        older version run on this database) are filled at the next start."""
         self._db.execute("BEGIN IMMEDIATE")
         try:
-            columns = {r[1] for r in self._db.execute("PRAGMA table_info(events)")}
-            if "override" not in columns:
-                self._db.execute("ALTER TABLE events ADD COLUMN override TEXT NOT NULL DEFAULT ''")
             row = self._db.execute("SELECT value FROM state WHERE key = 'override_checked_id'").fetchone()
             checked = int(row[0]) if row and row[0].isdigit() else 0
             self._db.execute(
@@ -404,10 +481,46 @@ class Store:
         rows = self._q("SELECT max(docker_ts) FROM events")
         return rows[0][0]
 
+    def _purge(self, sql: str, cutoff: str) -> int:
+        """Delete in batches of PURGE_BATCH rows (sql deletes at most that many), releasing the
+        lock between them, so a large purge never holds up reading or the log follower for long."""
+        removed = 0
+        while True:
+            with self._lock:
+                count = self._db.execute(sql, (cutoff, PURGE_BATCH)).rowcount
+            removed += count
+            if count < PURGE_BATCH:
+                return removed
+
     def purge_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        return self._purge("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE event_time < ? LIMIT ?)",
+                           cutoff)
+
+    def ingest(self, agent_lines: list[tuple[str, str, str, str, str, str, str]],
+               events: list[tuple[str, str, Event]], state: dict[str, str]) -> None:
+        """Store what the log follower read from one chunk in one transaction: agent lines (docker_ts,
+        line_hash, log_time, kind, name, severity, raw), events (docker_ts, line_hash, event) and its
+        read position in `state`. Either all of it is stored or nothing, so the position never moves
+        past lines that were not stored. Lines stored before are ignored by their hash."""
+        cols = ["docker_ts", "line_hash", *_EVENT_COLUMNS]
         with self._lock:
-            return self._db.execute("DELETE FROM events WHERE event_time < ?", (cutoff,)).rowcount
+            self._db.execute("BEGIN")
+            try:
+                self._db.executemany(
+                    "INSERT OR IGNORE INTO agent_log (docker_ts, line_hash, log_time, kind, name, severity, raw) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)", agent_lines)
+                self._db.executemany(
+                    f"INSERT OR IGNORE INTO events ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                    [(docker_ts, line_hash, *(getattr(e, c) for c in _EVENT_COLUMNS))
+                     for docker_ts, line_hash, e in events])
+                self._db.executemany(
+                    "INSERT INTO state (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", list(state.items()))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
 
     # agent log
     def insert_agent_line(self, docker_ts: str, line_hash: str, log_time: str, kind: str, name: str,
@@ -434,8 +547,8 @@ class Store:
 
     def purge_agent_log_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
-        with self._lock:
-            return self._db.execute("DELETE FROM agent_log WHERE log_time < ?", (cutoff,)).rowcount
+        return self._purge("DELETE FROM agent_log WHERE id IN (SELECT id FROM agent_log WHERE log_time < ? LIMIT ?)",
+                           cutoff)
 
     # state
     def set_state(self, key: str, value: str) -> None:
@@ -444,6 +557,23 @@ class Store:
                 "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value),
             )
+
+    def check_health(self) -> None:
+        """Read and write the database once; raises if it cannot."""
+        with self._lock:
+            self._db.execute("SELECT 1").fetchone()
+            self._db.execute(
+                "INSERT INTO state (key, value) VALUES ('health_checked_at', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (to_agent_ts(datetime.now(UTC)),))
+
+    def snapshot(self, target: str) -> None:
+        """Write a consistent copy of the database to `target` (which must not exist). A connection
+        of its own reads it, so the copy does not hold the lock: with WAL, writing goes on meanwhile."""
+        source = sqlite3.connect(self._path, isolation_level=None)
+        try:
+            source.execute("VACUUM INTO ?", (target,))
+        finally:
+            source.close()
 
     def get_state(self, key: str) -> str | None:
         rows = self._q("SELECT value FROM state WHERE key = ?", (key,))
@@ -506,22 +636,11 @@ class Store:
     _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic WHERE hour >= ? GROUP BY hour"
     _TRAFFIC_BY_SITE = "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic WHERE hour >= ? GROUP BY site"
 
-    def traffic_totals(self, since: datetime) -> tuple[int, int]:
-        """(requests, distinct source addresses) from the hour of `since` on."""
-        row = self._q(self._TRAFFIC_TOTALS, (self._hour(since),))[0]
-        return row[0], row[1]
-
-    def traffic_by_hour(self, since: datetime) -> dict[str, int]:
-        return {r[0]: r[1] for r in self._q(self._TRAFFIC_BY_HOUR, (self._hour(since),))}
-
-    def traffic_by_site(self, since: datetime) -> dict[str, tuple[int, int, int]]:
-        """Site -> (requests, 4xx, 5xx)."""
-        return {r[0]: (r[1], r[2], r[3]) for r in self._q(self._TRAFFIC_BY_SITE, (self._hour(since),))}
-
     def traffic_summary(self, since: datetime) -> tuple[tuple[int, int], dict[str, int],
                                                        dict[str, tuple[int, int, int]]]:
-        """traffic_totals, traffic_by_hour and traffic_by_site read under one lock, so the
-        headline and its breakdown never see different states of the table."""
+        """From the hour of `since` on: (requests, distinct source addresses), requests per hour,
+        and (requests, 4xx, 5xx) per site. Read under one lock, so the headline and its breakdown
+        never see different states of the table."""
         params = (self._hour(since),)
         with self._lock:
             totals = self._db.execute(self._TRAFFIC_TOTALS, params).fetchone()
@@ -532,8 +651,8 @@ class Store:
 
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = self._hour((now or datetime.now(UTC)) - timedelta(days=days))
-        with self._lock:
-            return self._db.execute("DELETE FROM traffic WHERE hour < ?", (cutoff,)).rowcount
+        return self._purge("DELETE FROM traffic WHERE (hour, site, ip) IN "
+                           "(SELECT hour, site, ip FROM traffic WHERE hour < ? LIMIT ?)", cutoff)
 
     # gaps
     def add_gap(self, start: str, end: str) -> None:
@@ -553,9 +672,12 @@ class Store:
             self._db.execute("BEGIN")
             try:
                 self._db.execute("DELETE FROM admin_allow")
+                unique: dict[str, str] = {}
+                for network, label in items:
+                    unique.setdefault(network, label)  # an address is listed once; the first entry wins
                 self._db.executemany(
                     "INSERT INTO admin_allow (pos, network, label) VALUES (?, ?, ?)",
-                    [(i, n, label) for i, (n, label) in enumerate(items)],
+                    [(i, n, label) for i, (n, label) in enumerate(unique.items())],
                 )
                 self._db.execute("COMMIT")
             except Exception:

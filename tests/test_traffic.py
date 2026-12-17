@@ -78,9 +78,9 @@ def test_counts_lines_per_site_hour_and_address(follower, logs):
     (logs / "access.log").write_text(line())
     (logs / "a.example.com.error.log").write_text("error\n")
     follower.poll_once()
-    assert follower.store.traffic_by_site(SINCE) == {"a.example.com": (3, 1, 1), "b.example.com": (1, 0, 0)}
-    assert follower.store.traffic_by_hour(SINCE) == {"2026-12-14T08": 3, "2026-12-14T10": 1}
-    assert follower.store.traffic_totals(SINCE) == (4, 2)
+    assert follower.store.traffic_summary(SINCE)[2] == {"a.example.com": (3, 1, 1), "b.example.com": (1, 0, 0)}
+    assert follower.store.traffic_summary(SINCE)[1] == {"2026-12-14T08": 3, "2026-12-14T10": 1}
+    assert follower.store.traffic_summary(SINCE)[0] == (4, 2)
 
 
 def test_second_poll_reads_only_new_lines(follower, logs):
@@ -91,7 +91,7 @@ def test_second_poll_reads_only_new_lines(follower, logs):
     with log.open("a") as fh:
         fh.write(line())
     follower.poll_once()
-    assert follower.store.traffic_totals(SINCE)[0] == 2
+    assert follower.store.traffic_summary(SINCE)[0][0] == 2
 
 
 def test_partial_line_waits_for_its_end(follower, logs):
@@ -99,11 +99,11 @@ def test_partial_line_waits_for_its_end(follower, logs):
     full = line()
     log.write_text(line() + full[:20])
     follower.poll_once()
-    assert follower.store.traffic_totals(SINCE)[0] == 1
+    assert follower.store.traffic_summary(SINCE)[0][0] == 1
     with log.open("a") as fh:
         fh.write(full[20:])
     follower.poll_once()
-    assert follower.store.traffic_totals(SINCE)[0] == 2
+    assert follower.store.traffic_summary(SINCE)[0][0] == 2
 
 
 def test_truncated_or_replaced_file_starts_again(follower, logs):
@@ -112,18 +112,18 @@ def test_truncated_or_replaced_file_starts_again(follower, logs):
     follower.poll_once()
     log.write_text(line())  # truncated: shorter than the read position
     follower.poll_once()
-    assert follower.store.traffic_totals(SINCE)[0] == 4
+    assert follower.store.traffic_summary(SINCE)[0][0] == 4
     os.rename(log, logs / "old")
     log.write_text(line() + line() + line() + line())  # rotated: a new file, longer than before
     follower.poll_once()
-    assert follower.store.traffic_totals(SINCE)[0] == 8
+    assert follower.store.traffic_summary(SINCE)[0][0] == 8
 
 
 def test_lines_older_than_retention_and_garbage_are_skipped(follower, logs):
     (logs / "a.example.com.access.log").write_text(
         line(when="01/Jan/2026:00:00:00 +0000") + "garbage\n" + line())
     follower.poll_once()
-    assert follower.store.traffic_totals(SINCE)[0] == 1
+    assert follower.store.traffic_summary(SINCE)[0][0] == 1
 
 
 def test_restart_does_not_count_twice(follower, logs, tmp_path):
@@ -131,7 +131,7 @@ def test_restart_does_not_count_twice(follower, logs, tmp_path):
     follower.poll_once()
     again = AccessLogFollower(follower.settings, follower.store, now=lambda: NOW)
     again.poll_once()
-    assert follower.store.traffic_totals(SINCE)[0] == 2
+    assert follower.store.traffic_summary(SINCE)[0][0] == 2
 
 
 def test_large_file_is_read_in_chunks(follower, logs, monkeypatch):
@@ -142,7 +142,7 @@ def test_large_file_is_read_in_chunks(follower, logs, monkeypatch):
     assert follower.poll_once() is True  # more to read
     while follower.poll_once():
         pass
-    assert follower.store.traffic_totals(SINCE)[0] == 5
+    assert follower.store.traffic_summary(SINCE)[0][0] == 5
 
 
 def test_missing_directory_is_reported(tmp_path):
@@ -180,7 +180,7 @@ def test_truncated_file_that_grew_again_starts_over(follower, logs):
         fh.truncate(0)
         fh.write(line(ip="192.0.2.2") * 3)
     follower.poll_once()
-    assert follower.store.traffic_totals(SINCE) == (5, 2)
+    assert follower.store.traffic_summary(SINCE)[0] == (5, 2)
 
 
 def test_copytruncate_during_a_read_is_noticed(follower, logs, monkeypatch):
@@ -217,7 +217,7 @@ def test_copytruncate_during_a_read_is_noticed(follower, logs, monkeypatch):
     follower.poll_once()
     monkeypatch.undo()
     follower.poll_once()
-    assert follower.store.traffic_totals(SINCE) == (5, 2)  # the new file is read from its start
+    assert follower.store.traffic_summary(SINCE)[0] == (5, 2)  # the new file is read from its start
 
 
 def test_failed_database_write_is_reported(follower, logs, monkeypatch):
@@ -279,7 +279,7 @@ def test_copytruncate_between_start_and_lines_is_not_counted_twice(follower, log
     monkeypatch.undo()
     while follower.poll_once():
         pass
-    assert follower.store.traffic_totals(SINCE) == (6, 2)  # 2 old lines, the 4 new ones once
+    assert follower.store.traffic_summary(SINCE)[0] == (6, 2)  # 2 old lines, the 4 new ones once
 
 
 def test_counting_error_is_kept_when_the_status_cannot_be_stored(follower, logs, monkeypatch):
