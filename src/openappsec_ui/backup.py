@@ -7,12 +7,15 @@ The newest `keep` copies stay. They lie on the same volume as the data: copy the
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
 from datetime import UTC, datetime, timedelta
 
 from .db import Store
+
+log = logging.getLogger(__name__)
 
 DIRECTORY = "backups"
 DATABASE = "openappsec-ui.db"
@@ -41,9 +44,14 @@ def due(directory: str, now: datetime | None = None) -> bool:
 
 
 def _sync(path: str) -> None:
+    """Some file systems cannot sync a directory; the copy is still written, only less safely."""
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
+    except OSError as exc:
+        if not os.path.isdir(path):
+            raise
+        log.debug("cannot sync the directory %s: %s", path, exc)
     finally:
         os.close(fd)
 

@@ -37,8 +37,9 @@ def _back(request: Request) -> str:
     """The page the request came from, if it is one of this UI; else the overview."""
     referer = request.headers.get("referer", "")
     base = request.app.state.settings.base_url
-    if referer.startswith(base + "/") and referer[len(base):] != request.url.path:
-        return referer[len(base):]
+    path = referer[len(base):]
+    if referer.startswith(base + "/") and not path.startswith(("//", "/\\")) and path != request.url.path:
+        return path
     return "/"
 
 

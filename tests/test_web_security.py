@@ -60,6 +60,16 @@ def test_unknown_page_gets_an_error_page_in_the_layout(client):
     assert "Back" in r.text
 
 
+@pytest.mark.parametrize("referer, back", [
+    ("/settings", "/settings"),
+    ("//evil.example/x", "/"),  # same start as the UI, but a link to another site
+    ("/\\evil.example/x", "/"),
+])
+def test_the_back_link_stays_in_the_ui(client, referer, back):
+    r = client.get("/no-such-page", headers={"Referer": BASE_URL + referer})
+    assert f'href="{back}"' in r.text
+
+
 def test_csrf_failure_gets_an_html_page(client):
     client.get("/settings")
     r = client.post("/settings/admin", data={"network": "198.51.100.1", "csrf": "wrong"},

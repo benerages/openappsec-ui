@@ -1568,3 +1568,17 @@ def test_nothing_is_written_with_too_little_time_left_to_confirm(settings):
     ok, output = asyncio.run(late())
     assert not ok and "nothing was written" in output and reloader.calls == 0
     assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
+
+
+def test_a_record_moved_aside_by_another_caller_meanwhile_counts_as_gone(settings, monkeypatch):
+    """A page and the settle loop may both find the same unreadable record; only one can move it."""
+    files = ProxyHostFiles(settings)
+    Path(files.pending).write_text('{"host": ')
+    real = os.replace
+
+    def first_moved_by_someone_else(src, dst):
+        real(src, dst + ".other")
+        raise FileNotFoundError(src)
+
+    monkeypatch.setattr(os, "replace", first_moved_by_someone_else)
+    assert files.unsettled() is None

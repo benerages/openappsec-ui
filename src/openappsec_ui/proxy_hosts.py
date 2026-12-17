@@ -1401,7 +1401,10 @@ class ProxyHostFiles:
                                   f"{INVALID_PENDING_PREFIX}-{secrets.token_hex(6)}.json")
         log.error("the rollback record of an unfinished nginx change cannot be used, %s; moving it to %s",
                   reason, quarantine)
-        os.replace(self.pending, quarantine)
+        try:
+            os.replace(self.pending, quarantine)
+        except FileNotFoundError:
+            pass  # another caller (a page, the settle loop) moved it aside at the same time
 
     def unsettled(self) -> str | None:
         """The host or file of a change that is recorded and not confirmed."""
