@@ -20,11 +20,13 @@ import re
 import secrets
 import ssl
 import stat
-import regex
+import time
 from collections.abc import Callable, Collection, Iterator, Sequence
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, fields, replace
 from functools import partial
 
+import regex
 from jinja2 import meta as jinja_meta
 from jinja2.sandbox import SandboxedEnvironment
 
@@ -1448,6 +1450,29 @@ class ProxyHostFiles:
                    if name.endswith(".conf") and name != MAP_FILE)
 
 
+# A change asked for by a page waits for the watcher up to four times (settle, test, reload, settle).
+# All of it must end within the time the proxy in front of the UI waits for an answer (nginx: 60 s by
+# default; deploy/ sets proxy_read_timeout higher), or the user would see a gateway error and not know
+# what became of the change. What is left over when the time is up is done by the settle loop.
+CHANGE_SECONDS = 50.0
+_change_deadline: ContextVar[float | None] = ContextVar("nginx_change_deadline", default=None)
+
+
+@contextlib.contextmanager
+def time_limit(seconds: float = CHANGE_SECONDS) -> Iterator[None]:
+    """Every wait for the watcher inside ends `seconds` from now at the latest."""
+    token = _change_deadline.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _change_deadline.reset(token)
+
+
+def _time_left() -> float | None:
+    deadline = _change_deadline.get()
+    return None if deadline is None else deadline - time.monotonic()
+
+
 class Reloader:
     """Asks the watcher in the nginx container to test and reload, and waits for its answer."""
 
@@ -1465,8 +1490,9 @@ class Reloader:
     async def _answer(self, token: str, file: str = REQUEST_FILE) -> tuple[str, str] | None:
         """(status, output), or None when the watcher does not answer in time."""
         request, result = os.path.join(self.dir, file), os.path.join(self.dir, RESULT_FILE)
-        waited = 0.0
-        while waited < self.timeout:
+        waited, left = 0.0, _time_left()
+        limit = self.timeout if left is None else min(self.timeout, left)
+        while waited < limit:
             await asyncio.sleep(self.interval)
             waited += self.interval
             answer = await asyncio.to_thread(_read_text, result)
@@ -1480,6 +1506,10 @@ class Reloader:
         return None
 
     def _silent(self) -> str:
+        left = _time_left()
+        if left is not None and left <= self.interval:
+            return (f"nginx has not confirmed this within the {CHANGE_SECONDS:g} seconds a page waits. What is "
+                    "not confirmed is undone in the background, and the nginx page shows when that is done.")
         return (f"No answer from the reload watcher in the nginx container within {self.timeout:g} seconds. "
                 "Check that contrib/nginx-reload-watcher.sh runs there and watches this directory.")
 

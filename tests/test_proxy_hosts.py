@@ -1498,3 +1498,24 @@ def test_manual_access_reads_files_of_the_access_directory(settings, tmp_path):
     assert parse_manual_config(site.format("listen.conf"), "a.conf", True, s).access == "Public"
     assert parse_manual_config(site.format("lan.conf"), "a.conf", True, s).access == "lan"
     assert parse_manual_config(site.format("login.conf"), "a.conf", True, s).access == "Own rules"
+
+
+def test_all_waits_of_a_change_end_within_the_time_a_page_has(settings):
+    """A silent watcher must not keep a page waiting 45 seconds per step: within time_limit, every wait
+    ends at the deadline, and the answer says that the background finishes the job."""
+    import time as clock
+
+    from openappsec_ui.proxy_hosts import CHANGE_SECONDS, Reloader, time_limit
+
+    assert CHANGE_SECONDS < 60  # nginx's default proxy_read_timeout in front of the UI
+    reloader = Reloader(settings.proxy_conf_dir, timeout=45.0, interval=0.05)
+    started = clock.monotonic()
+
+    async def two_steps():
+        with time_limit(0.3):
+            return await reloader.reload(), await reloader.reload()
+
+    (first_ok, _first), (second_ok, second) = asyncio.run(two_steps())
+    assert first_ok is None and second_ok is None and clock.monotonic() - started < 5
+    assert "within the 50 seconds a page waits" in second and "undone in the background" in second
+

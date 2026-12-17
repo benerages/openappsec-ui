@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request
 
 from ..access_changes import LockoutRisk
 from ..errors import ChangeRefused
-from ..proxy_hosts import ProxyHostChanged, ProxyHostFiles
+from ..proxy_hosts import ProxyHostChanged, ProxyHostFiles, time_limit
 from .common import in_thread
 
 log = logging.getLogger(__name__)
@@ -63,7 +63,8 @@ async def attempt(files: ProxyHostFiles, change: Awaitable[tuple[bool, str]], *,
     (ChangeRefused) are shown as such; any other error is logged and reported as one. `failed`: what
     to say when nginx did not take it, instead of whether the change was undone (for a plain reload)."""
     try:
-        ok, output = await change
+        with time_limit():  # an answer before the proxy in front gives up
+            ok, output = await change
     except LockoutRisk as exc:
         return Outcome(400, risk=str(exc))
     except ProxyHostChanged as exc:
