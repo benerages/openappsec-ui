@@ -9,8 +9,9 @@ from dataclasses import dataclass, field
 from fastapi import HTTPException, Request
 
 from ..access_changes import LockoutRisk
+from ..app_state import state
 from ..errors import ChangeRefused
-from ..proxy_hosts import ProxyHostChanged, ProxyHostFiles, time_limit
+from ..proxy_hosts import ProxyHostChanged, ProxyHostFiles, Watcher, time_limit
 from ..threads import in_thread
 
 log = logging.getLogger(__name__)
@@ -44,6 +45,14 @@ def required_files(request: Request) -> ProxyHostFiles:
     if files is None:
         raise HTTPException(404, "nginx hosts are not set up.")
     return files
+
+
+def required_reloader(request: Request) -> Watcher:
+    """The watcher of the nginx container; there is one whenever there are proxy files."""
+    reloader = state(request).reloader
+    if reloader is None:
+        raise HTTPException(404, "nginx hosts are not set up.")
+    return reloader
 
 
 async def not_applied(files: ProxyHostFiles) -> str:

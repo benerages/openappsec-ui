@@ -207,7 +207,7 @@ class SessionGenerations:
     it was issued at; signing out raises the count and so ends every session of that user."""
 
     def __init__(self) -> None:
-        self._store = None
+        self._store: Store | None = None
         self._cache: dict[str, int] = {}
         self._lock = threading.Lock()
 

@@ -162,7 +162,9 @@ class TuningClient:
 STATS_PARALLEL = 4  # statistics requests at a time, so a long rule list does not flood the tuning service
 
 
-async def stats_by_rule(tuning: TuningClient, rules: list[str], seconds: float) -> dict[str, dict | None | Exception]:
+async def stats_by_rule(
+    tuning: TuningClient, rules: list[str], seconds: float
+) -> dict[str, dict | None | BaseException]:
     """Learning statistics per rule; an exception for a rule without an answer in time."""
     limit = asyncio.Semaphore(STATS_PARALLEL)
 

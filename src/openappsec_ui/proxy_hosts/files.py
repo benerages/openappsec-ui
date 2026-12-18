@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from ..config import Settings
 from ..errors import ChangeRefused
-from ..textfiles import EXACT, read_exact, read_lenient, read_regular
+from ..textfiles import ENCODING, ERRORS, read_exact, read_lenient, read_regular
 from .model import (
     HOST_RE,
     INVALID_PENDING_PREFIX,
@@ -193,7 +193,7 @@ class ProxyHostFiles:
         tmp = f"{path}.tmp-{secrets.token_hex(4)}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
         try:
-            with os.fdopen(fd, "w", **EXACT) as fh:
+            with os.fdopen(fd, "w", encoding=ENCODING, errors=ERRORS, newline="") as fh:
                 fh.write(text)
                 fh.flush()
                 os.fsync(fh.fileno())  # a crash of the host must not leave an empty or cut file

@@ -5,6 +5,7 @@ which app.js shows."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from http import HTTPStatus
 
 from fastapi import FastAPI
@@ -48,7 +49,7 @@ def _text(status: int, message: str) -> Response:
     return PlainTextResponse(message, status_code=status)
 
 
-async def error_page(request: Request, status: int, message: str, headers: dict[str, str] | None = None) -> Response:
+async def error_page(request: Request, status: int, message: str, headers: Mapping[str, str] | None = None) -> Response:
     if "hx-request" in request.headers:
         response = _text(status, message)
     else:

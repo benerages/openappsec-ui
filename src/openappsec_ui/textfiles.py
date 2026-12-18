@@ -6,8 +6,9 @@ from __future__ import annotations
 import os
 import stat
 
-EXACT = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}
-"""Bytes that are not UTF-8 and the line endings survive a read and a write unchanged."""
+ENCODING, ERRORS = "utf-8", "surrogateescape"
+"""With these and newline="", bytes that are not UTF-8 and the line endings survive a read and a
+write unchanged."""
 
 
 def read_file(path: str, max_size: int | None = None) -> str | None:
@@ -38,7 +39,7 @@ def read_regular(path: str, *, strict: bool = False) -> str | None:
     if not stat.S_ISREG(st.st_mode):
         return None
     try:
-        with open(path, **EXACT) as fh:
+        with open(path, encoding=ENCODING, errors=ERRORS, newline="") as fh:
             return fh.read()
     except FileNotFoundError:
         return None
@@ -51,7 +52,7 @@ def read_regular(path: str, *, strict: bool = False) -> str | None:
 def read_exact(path: str) -> str | None:
     """The exact text of a file, also through a link; None if it is missing."""
     try:
-        with open(path, **EXACT) as fh:
+        with open(path, encoding=ENCODING, errors=ERRORS, newline="") as fh:
             return fh.read()
     except FileNotFoundError:
         return None

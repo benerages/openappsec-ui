@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import secrets
+from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -40,7 +41,7 @@ from ..proxy_hosts import (
 from ..textfiles import read_file
 from ..threads import in_thread
 from .common import render_async, ui_host
-from .nginx_changes import TESTED, attempt, proxy_files, required_files
+from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
 from .sites_view import DONE, manual_covers_ui, sites_page
 
 router = APIRouter()
@@ -248,7 +249,7 @@ async def _save(
     request: Request, h: ProxyHost, editing: bool, picked: bool, test: bool, version: str = "", confirmed: bool = False
 ) -> Response:
     files, settings = required_files(request), state(request).settings
-    again = {"version": version, "picked": picked}  # what an error page hands back to the form
+    again: dict[str, Any] = {"version": version, "picked": picked}  # what an error page hands back to the form
     existing = await in_thread(files.get, h.host)
     if editing:
         if existing is None:
@@ -277,7 +278,7 @@ async def _save(
         files,
         apply_change(
             files,
-            state(request).reloader,
+            required_reloader(request),
             h.host,
             text,
             new=not editing,
@@ -350,7 +351,7 @@ async def delete(
         raise HTTPException(404, NO_HOST)
     if host == ui_host(request):
         return await sites_page(request, 400, error=f"{host} serves this UI and cannot be removed from here.")
-    return await _removed(request, host, apply_change(files, state(request).reloader, host, None, expected=version))
+    return await _removed(request, host, apply_change(files, required_reloader(request), host, None, expected=version))
 
 
 async def _removed(request: Request, name: str, change) -> Response:
@@ -458,7 +459,7 @@ async def manual_edit(
         files,
         apply_manual_change(
             files,
-            state(request).reloader,
+            required_reloader(request),
             name,
             normalized,
             expected=version,
@@ -491,7 +492,7 @@ async def manual_delete(
         name,
         apply_manual_change(
             required_files(request),
-            state(request).reloader,
+            required_reloader(request),
             name,
             None,
             expected=version,
@@ -558,7 +559,7 @@ async def move(
     files = required_files(request)
     result = await attempt(
         files,
-        apply_adoption(files, state(request).reloader, name, version, test_only=test == "1"),
+        apply_adoption(files, required_reloader(request), name, version, test_only=test == "1"),
         test=test == "1",
         refused="Not moved",
     )
@@ -577,7 +578,7 @@ async def manual_reload(request: Request, csrf: str | None = Form(None)) -> Resp
     files = required_files(request)
     result = await attempt(
         files,
-        reload_nginx(files, state(request).reloader),
+        reload_nginx(files, required_reloader(request)),
         refused="Reload refused",
         failed="nginx did not reload the configuration.",
     )

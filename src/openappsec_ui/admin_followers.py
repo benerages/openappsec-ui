@@ -30,12 +30,12 @@ def override_active(app: FastAPI) -> bool:
 async def sync_followers(app: FastAPI) -> None:
     """Bring the lists that follow the admin list up to date and remember what went wrong."""
     state = app_state(app)
-    files = state.proxy_files
-    if files is None or not files.access_dir:
+    files, reloader = state.proxy_files, state.reloader
+    if files is None or reloader is None or not files.access_dir:
         return
     async with state.follow_lock:  # one after the other, so the last one sees the newest admin list
         try:
-            failed = await follow_admins(files, state.reloader, lambda: admin_entries(app))
+            failed = await follow_admins(files, reloader, lambda: admin_entries(app))
         except Exception:  # a background job; it is tried again
             log.exception("updating the access lists that follow the admin list failed")
             return

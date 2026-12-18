@@ -58,3 +58,11 @@ ignorelist = ["id"]  # route and path parameter names
 [tool.ruff.lint.per-file-ignores]
 # Tests look at internals on purpose.
 "tests/**" = ["SLF001"]
+
+[tool.mypy]
+# Not strict yet: unannotated functions are checked, but nothing has to be annotated.
+python_version = "3.13"
+mypy_path = "src"
+packages = ["openappsec_ui"]
+check_untyped_defs = true
+ignore_missing_imports = true

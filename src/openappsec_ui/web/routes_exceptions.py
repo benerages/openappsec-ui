@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -373,7 +374,7 @@ def create(
     ev = stored_event(request, event)
     if action == AUTO:
         action = default_action(ev, fields)
-    kept = {
+    kept: dict[str, Any] = {
         "fields": fields,
         "action": action,
         "comment": comment,
@@ -619,7 +620,7 @@ def edit_save(
         "paramValue": cond_paramValue,
         "sourceIp": cond_sourceIp,
     }
-    kept = {"action": action, "comment": comment, "texts": texts}
+    kept: dict[str, Any] = {"action": action, "comment": comment, "texts": texts}
     try:
         if current_sha != sha256:
             # the checks below read this version; the write must not apply them to another one

@@ -18,7 +18,7 @@ from ..csrf import verify_csrf
 from ..proxy_hosts import ProxyHostChanged
 from ..threads import in_thread
 from .common import render_async, ui_host
-from .nginx_changes import TESTED, attempt, proxy_files, required_files
+from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -218,7 +218,7 @@ async def _save(
         files,
         apply_access_change(
             files,
-            state(request).reloader,
+            required_reloader(request),
             name,
             access,
             new=item is None,
@@ -258,7 +258,7 @@ async def delete(
     files = required_files(request)
     result = await attempt(
         files,
-        apply_access_change(files, state(request).reloader, name, None, expected=version, ui_host=ui_host(request)),
+        apply_access_change(files, required_reloader(request), name, None, expected=version, ui_host=ui_host(request)),
         refused="Not removed",
     )
     if not result.ok:

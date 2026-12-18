@@ -24,7 +24,8 @@ _PLAIN_NAME = re.compile(r"[a-z0-9.*_-]+")
 def server_names(text: str) -> list[str]:
     """The names the server blocks of a file answer to (a template may use more than the host);
     regular expressions are left out, nginx does not report clashes between them and names."""
-    names, directive = [], []
+    names: list[str] = []
+    directive: list[str] = []
     for m in TOKEN.finditer(text):
         if m["mark"]:
             if directive[:1] == ["server_name"]:
@@ -37,7 +38,8 @@ def server_names(text: str) -> list[str]:
 
 def directives(text: str) -> list[list[str]]:
     """Simple directives (keyword + arguments) in an nginx config, comments stripped."""
-    result, current = [], []
+    result: list[list[str]] = []
+    current: list[str] = []
     for m in TOKEN.finditer(text):
         if m["mark"]:
             if m["mark"] == ";" and current:

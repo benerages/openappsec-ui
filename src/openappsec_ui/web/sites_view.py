@@ -81,7 +81,8 @@ class Site:
         if not sites:
             return ["/events?" + urlencode({**params, **rule})]
         base = "/events?" + urlencode({**params, **({} if self.kind else rule)})
-        found, names = [], 0
+        found: list[str] = []
+        names = 0
         for site in sites:
             part = ("" if base.endswith("?") else "&") + urlencode({"site": site})
             if not found or names == SITES_MAX or len(found[-1]) + len(part) > URL_MAX:
