@@ -26,7 +26,8 @@ async def sites(request: Request) -> Response:
     return await sites_page(request, done=DONE.get(q.get("done", ""), ""), done_host=q.get("host", ""))
 
 
-@router.post("/hosts/mode")
+@router.post("/rules/mode")
+@router.post("/hosts/mode")  # the old address, for pages loaded before an update
 async def set_mode(
     request: Request, host: str = Form(""), mode: str = Form(""), sha256: str = Form(""), csrf: str | None = Form(None)
 ) -> Response:

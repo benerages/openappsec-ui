@@ -88,7 +88,7 @@ def test_the_page_works_without_the_policy(sclient, policy):
     policy.write_text("policies: [unclosed\n")
     r = sclient.get("/sites")
     assert r.status_code == 200 and "Policy file could not be read" in r.text
-    assert 'data-manual="git.conf"' in r.text and "/hosts/mode" not in r.text
+    assert 'data-manual="git.conf"' in r.text and "/rules/mode" not in r.text
 
 
 def test_old_addresses_lead_here(client, policy):
