@@ -197,7 +197,7 @@ async def apply_access_change(
         else:
             old = await in_thread(read_file, path)
             current = access_lists.parse(name, old) if old is not None else None
-            if current is None:
+            if old is None or current is None:
                 raise ProxyHostChanged(f"{filename} was removed or is no longer an access list")
             if expected is not None and file_version(old) != expected:
                 raise ProxyHostChanged(f"{filename} was changed since this page was opened")

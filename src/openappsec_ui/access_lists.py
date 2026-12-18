@@ -171,8 +171,12 @@ def read_lists(directory: str) -> list[tuple[AccessList, str]]:
         return []
     found = []
     for filename in filenames:
-        text = read_file(os.path.join(directory, filename)) if _FILE_RE.fullmatch(filename) else None
-        access = parse(filename[: -len(".conf")], text) if text is not None else None
+        if not _FILE_RE.fullmatch(filename):
+            continue
+        text = read_file(os.path.join(directory, filename))
+        if text is None:
+            continue
+        access = parse(filename[: -len(".conf")], text)
         if access is not None:
             found.append((access, text))
     return found

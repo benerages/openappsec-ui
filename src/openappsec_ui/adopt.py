@@ -184,9 +184,9 @@ def adopt(
         top = parse(text)
     except ParseError as exc:
         raise NotAdoptable(str(exc)) from None
-    if len(top) != 1 or top[0].words != ["server"] or top[0].body is None:
+    server = top[0] if len(top) == 1 else None
+    if server is None or server.words != ["server"] or server.body is None:
         raise NotAdoptable("the form holds files with exactly one server block and nothing beside it")
-    server = top[0]
     if any(s.values[0] == "listen" and marks_default(s.values) for s in server.children):
         raise NotAdoptable("it is a default server")
 
@@ -212,6 +212,7 @@ def adopt(
     if len(locations) != 1:
         raise NotAdoptable("the form needs exactly one block “location /”")
     location = locations[0]
+    assert location.body is not None  # only blocks were taken
     upstream = _one(location.children, "proxy_pass", "location /")
     if not UPSTREAM_RE.fullmatch(upstream.values[1]):
         raise NotAdoptable(f"the form cannot hold the upstream {upstream.values[1]}")

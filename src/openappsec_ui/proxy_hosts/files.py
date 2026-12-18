@@ -101,7 +101,9 @@ class ProxyHostFiles:
 
     def entry(self, host: str) -> tuple[ProxyHost, str] | None:
         text = self.read_raw(host) if HOST_RE.fullmatch(host) else None
-        h = parse_host_file(text, host) if text is not None else None
+        if text is None:
+            return None
+        h = parse_host_file(text, host)
         return (h, file_version(text)) if h is not None else None
 
     def get(self, host: str) -> ProxyHost | None:

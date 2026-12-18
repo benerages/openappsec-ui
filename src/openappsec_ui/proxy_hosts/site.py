@@ -8,6 +8,7 @@ import logging
 import re
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
+from typing import Any
 
 from jinja2.sandbox import SandboxedEnvironment
 
@@ -168,7 +169,7 @@ class ProxyHost:
         max_body: str = "",
         custom_location: str = "",
         custom_server: str = "",
-        **switches: str | bool,
+        **switches: Any,  # the other fields by name, each with its own type
     ) -> ProxyHost:
         return cls(
             host.strip().lower().rstrip("."),
@@ -319,7 +320,8 @@ def lifted(h: ProxyHost, settings: Settings) -> ProxyHost:
         if site.unreadable or len(found) != 1 or found[0].file or found[0].values != [directive, "off"]:
             continue
         text = h.custom_location
-        h = replace(h, custom_location=without(text, 0, len(text), [found[0].statement]), **{name: False})
+        switch: dict[str, Any] = {name: False}
+        h = replace(h, custom_location=without(text, 0, len(text), [found[0].statement]), **switch)
     return h
 
 

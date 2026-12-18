@@ -228,7 +228,8 @@ def _keep(exclude) -> str:
 
 
 def _where(f: EventFilter) -> tuple[str, list]:
-    where, params = [], []
+    where: list[str] = []
+    params: list[str | int] = []
     if f.since:
         where.append("event_time >= ?")
         params.append(to_agent_ts(f.since))

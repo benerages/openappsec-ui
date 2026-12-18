@@ -133,12 +133,12 @@ def _is_block(value: Any) -> bool:
 Slot = tuple[dict, Any, int]
 
 
-def _key_slot(mapping: CommentedMap, key: Any) -> Slot:
+def _key_slot(mapping: CommentedMap, key: Any) -> Slot | None:
     value = mapping[key]
     return _tail_slot(value) if _is_block(value) else (mapping.ca.items, key, 2)
 
 
-def _item_slot(seq: CommentedSeq, index: int) -> Slot:
+def _item_slot(seq: CommentedSeq, index: int) -> Slot | None:
     value = seq[index]
     return _tail_slot(value) if _is_block(value) else (seq.ca.items, index, 0)
 
@@ -158,9 +158,9 @@ def _take_rest(slot: Slot | None) -> tuple[str, Any]:
         return "", None
     items, key, idx = slot
     entry = items.get(key)
-    token = entry[idx] if entry and len(entry) > idx else None
-    if token is None:
+    if not entry or len(entry) <= idx or entry[idx] is None:
         return "", None
+    token = entry[idx]
     value = token.value
     cut = value.find("\n")
     own, rest = (value, "") if cut < 0 else (value[: cut + 1], value[cut + 1 :])
@@ -328,7 +328,7 @@ def _guess_indent(text: str) -> tuple[int, int, int]:
             mapping = indent - base
         if mapping is not None and offset is not None:
             break
-    if offset is None:
+    if offset is None or sequence is None:  # both are found together
         offset, sequence = 2, 4
     return mapping or 2, max(sequence, offset + 2), offset
 
@@ -371,7 +371,7 @@ class PolicyFile:
     @staticmethod
     def _policies(doc: CommentedMap) -> CommentedMap:
         policies = doc.get("policies")
-        if not isinstance(policies, dict):
+        if not isinstance(policies, CommentedMap):  # a round-trip load makes every mapping one
             raise PolicyInvalid("policy has no 'policies' section")
         return policies
 
@@ -380,10 +380,10 @@ class PolicyFile:
         policies = cls._policies(doc)
         rules: list[tuple[str, CommentedMap]] = []
         default = policies.get("default")
-        if isinstance(default, dict):
+        if isinstance(default, CommentedMap):
             rules.append((DEFAULT_HOST, default))
         for rule in policies.get("specific-rules") or []:
-            if isinstance(rule, dict) and rule.get("host"):
+            if isinstance(rule, CommentedMap) and rule.get("host"):
                 rules.append((str(rule["host"]), rule))
         return rules
 
@@ -582,7 +582,7 @@ class PolicyFile:
     @staticmethod
     def _find_exception(doc: CommentedMap, name: str) -> CommentedMap:
         for item in doc.get("exceptions") or []:
-            if isinstance(item, dict) and str(item.get("name")) == name:
+            if isinstance(item, CommentedMap) and str(item.get("name")) == name:
                 return item
         raise PolicyInvalid(f"no exception named '{name}'")
 

@@ -138,19 +138,20 @@ async def apply_change(
         if reason := await blocked(files, reloader, test_only):
             return False, reason
         old = await in_thread(files.read_raw, host)
-        managed = old is not None and parse_host_file(old, host) is not None
+        current = parse_host_file(old, host) if old is not None else None
         if new and old is not None:
             raise ChangeRefused(
                 f"{host} already exists"
-                if managed
+                if current is not None
                 else f"{host}.conf exists in the proxy host directory and was not written by openappsec-ui"
             )
-        if not new and not managed:
-            raise ProxyHostChanged(f"{host} was removed or replaced in the meantime")
-        if not new and expected is not None and file_version(old) != expected:
-            raise ProxyHostChanged(f"{host} was changed since this page was opened")
+        if not new:
+            if old is None or current is None:
+                raise ProxyHostChanged(f"{host} was removed or replaced in the meantime")
+            if expected is not None and file_version(old) != expected:
+                raise ProxyHostChanged(f"{host} was changed since this page was opened")
         if guard is not None:
-            await in_thread(guard, parse_host_file(old, host) if managed else None)
+            await in_thread(guard, current)
         changes = [FileChange(files.dir, f"{host}.conf", old, text)]
         if text is not None:
             changes = [*files.map_change(), *changes]

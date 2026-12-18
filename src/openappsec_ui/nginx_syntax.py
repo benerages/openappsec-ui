@@ -46,6 +46,7 @@ def parse(text: str) -> list[Statement]:
             if current is not None or not stack:
                 raise ParseError("its braces do not match")
             block = stack.pop()
+            assert block.body is not None  # set when its "{" was read
             block.end, block.body = m.end(), (block.body[0], m.start())
             continue
         if current is None:
