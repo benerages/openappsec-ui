@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import chart, group_meta, learn %}
+{% from "_macros.html" import chart, group_meta, learn, wide_note %}
 {% block title %}Overview{% endblock %}
 {% block content %}
 <div class="head">
@@ -10,6 +10,7 @@
 </div>
 
 {% if policy_error %}<div class="note warn">The policy could not be read, so the mode of each site and what waits for a decision are not shown: {{ policy_error }}</div>{% endif %}
+{{ wide_note(wide) }}
 {% if traffic_error %}<div class="note warn">{{ traffic_error }}</div>{% endif %}
 
 <section class="hero" aria-labelledby="hero">

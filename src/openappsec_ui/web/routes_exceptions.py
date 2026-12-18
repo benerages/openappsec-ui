@@ -13,6 +13,7 @@ from fastapi.responses import RedirectResponse, Response
 from ..csrf import verify_csrf
 from ..events import Event
 from ..exception_builder import (
+    ACTION_LABELS,
     FIELDS,
     OFFERED_ACTIONS,
     PARAM_KEYS,
@@ -25,8 +26,13 @@ from ..exception_builder import (
     covering,
     default_action,
     default_condition_text,
+    fewer_values_hint,
+    field_names,
     for_action,
     matches,
+    overlooked_fields,
+    overlooked_values,
+    reaching,
     suggest_param_patterns,
     suggest_url_patterns,
     validate_conditions,
@@ -39,12 +45,6 @@ from .routes_hosts import CONFLICT, mark_written, write_error
 router = APIRouter()
 
 PRESELECTED = ("hostName", "url", "paramName")
-ACTION_LABELS = {
-    "skip": "Skip inspection",
-    "accept": "Allow",
-    "suppressLog": "Stop logging only",
-    "drop": "Drop",
-}
 ACTION_EFFECTS = {
     "accept": "the whole request passes, also an attack in another parameter",
     "suppressLog": "the request is no longer logged; whether the request is blocked does not change",
@@ -97,6 +97,25 @@ def _avoidable_note(request: Request, exc: PolicyException, saving: str = "Open 
     except ValueError:
         return f"{AVOIDABLE} {AVOIDABLE_PATTERN}"
     return f"{AVOIDABLE} {AVOIDABLE_PATTERN if avoidable(replace(exc, action=action, conditions=fixed)) else saving}"
+
+
+def overlooked_note(exc: PolicyException, on_its_page: bool = False) -> str:
+    """A warning for an exception that the agent reads differently from how it is written."""
+    label = ACTION_LABELS.get(exc.action, exc.action)
+    edit = "" if on_its_page else " Edit it to fix that."
+    instead = " Or choose Skip inspection, which checks everything." if exc.action == "accept" else ""
+    if ignored := overlooked_fields(exc):
+        return (f"With the effect {label} the agent checks only two fields and ignores {field_names(ignored)}, so this "
+                f"applies to more requests than it says.{edit} Leave out a field.{instead}")
+    if lost := overlooked_values(exc):
+        return (f"With the effect {label} the agent reads only the first two values of {field_names(lost)} and ignores "
+                f"the rest.{edit} {fewer_values_hint(lost)}{instead}")
+    return ""
+
+
+def too_wide(exceptions: list[PolicyException]) -> list[PolicyException]:
+    """The exceptions in use that apply to more requests than they say."""
+    return [e for e in exceptions if e.hosts and overlooked_fields(e)]
 
 
 def sentence(exc: PolicyException) -> dict:
@@ -281,15 +300,17 @@ def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
         snapshot = policy_file(request).read()
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
         budget = MatchBudget()
-        existing, incomplete = covering_details(event, snapshot.exceptions, budget), budget.incomplete
+        existing = covering_details(event, snapshot.exceptions, budget)
+        by_mistake = reaching(event, snapshot.exceptions, budget)
+        incomplete = budget.incomplete
     except Exception as exc:  # noqa: BLE001 - show the event and the reason
-        sha256, hosts, existing, incomplete, policy_error = "", [], [], False, str(exc)
+        sha256, hosts, existing, by_mistake, incomplete, policy_error = "", [], [], [], False, str(exc)
     rows = [{"key": key, "label": label, "text": default_condition_text(event, key), "checked": key in PRESELECTED}
             for key, label in QUICK_FIELDS if default_condition_text(event, key)]
     params = [("event", str(event.id)), *([("n", str(n))] if n else []), ("back", back)]
     return {
         "event": event, "n": n, "back": back, "sha256": sha256, "existing": existing, "rows": rows,
-        "incomplete": incomplete, "policy_error": policy_error, "patterns": len(_suggestions(request, event)),
+        "by_mistake": by_mistake, "incomplete": incomplete, "policy_error": policy_error, "patterns": len(_suggestions(request, event)),
         "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
         "wildcard_rule": event.host if event.host in hosts and "*" in event.host else "",
         "full_url": "/exceptions/new?" + urlencode(params),
@@ -365,7 +386,7 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
         snapshot = policy_file(request).read()
     except Exception as exc:  # noqa: BLE001
         return render(request, "exceptions.html", {"exceptions": [], "sha256": "", "host": host, "hosts": [],
-                                                   "labels": ACTION_LABELS, "updated": "", "broad": set(),
+                                                   "labels": ACTION_LABELS, "updated": "", "broad": set(), "wide": [],
                                                    "message": message or f"Policy file could not be read: {exc}"},
                       status_code=status_code)
     hosts = [r.host for r in snapshot.rules]
@@ -375,6 +396,7 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
         "labels": ACTION_LABELS, "message": message, "updated": updated,
         "avoidable": {e.name: note for e in items if (note := _avoidable_note(request, e))},
         "broad": {e.name for e in items if allows_whole_request(e)},
+        "overlooked": {e.name: note for e in items if (note := overlooked_note(e))}, "wide": too_wide(items),
     }, status_code=status_code)
 
 
@@ -443,7 +465,7 @@ def _edit_form(request: Request, exc: PolicyException, sha256: str, *, action: s
         "choices": EDIT_ACTION_CHOICES, "broad": allows_whole_request(exc),
         "avoidable": _avoidable_note(request, exc, "Save it to fix that.", action, texts),
         "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
-        "extra": extra, "multiline": _multiline(exc), "message": message,
+        "extra": extra, "multiline": _multiline(exc), "message": message, "overlooked": overlooked_note(exc, on_its_page=True),
     }, status_code=status_code)
 
 
@@ -459,7 +481,7 @@ def _check_edit(request: Request, exc: PolicyException, action: str,
     if multiline:
         raise ValueError(f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
                          "change it in the policy file")
-    cleaned = for_action(action, validate_conditions(conditions), before=exc.action)
+    cleaned = for_action(action, validate_conditions(conditions, action), before=exc.action)
     check_ui_reachable(request, replace(exc, action=action, conditions=cleaned))
     return cleaned
 

@@ -9,7 +9,10 @@
 </div>
 {% endif %}
 {% if pane.incomplete %}<div class="note warn">Not every exception was checked against this event: a pattern takes too long to match.</div>{% endif %}
-{% if pane.existing %}<details class="quick"><summary>Add another exception</summary>{% endif %}
+{% if pane.by_mistake %}<div class="note warn">{% for name in pane.by_mistake %}<a href="/exceptions/edit?name={{ name|urlencode }}">{{ name }}</a>{{ ', ' if not loop.last }}{% endfor %} also {{ 'applies' if pane.by_mistake|length == 1 else 'apply' }} to this request, although not all fields match: the agent checks only two of them. Edit {{ 'it' if pane.by_mistake|length == 1 else 'them' }} to fix that.</div>{% endif %}
+{% if e.harmless %}<p class="muted">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well. The agent logs such a request when an exception applies to it.</p>{% endif %}
+{% set folded = pane.existing or e.harmless %}
+{% if folded %}<details class="quick"><summary>{{ 'Add another exception' if pane.existing else 'Create an exception anyway' }}</summary>{% endif %}
 <form class="quick" method="post" action="/exceptions">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="event" value="{{ e.id }}">
@@ -35,5 +38,5 @@
     <a class="button quiet" href="{{ pane.full_url }}">More options</a>
   </div>
 </form>
-{% if pane.existing %}</details>{% endif %}
+{% if folded %}</details>{% endif %}
 {% endif %}

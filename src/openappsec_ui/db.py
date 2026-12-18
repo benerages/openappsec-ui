@@ -68,6 +68,7 @@ class EventFilter:
     param: str | None = None  # matched parameter, same rule
     incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
     host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
+    flagged_only: bool = False  # without the requests in which the agent found nothing (Event.harmless)
     sites: tuple[str, ...] | None = None  # any of these request host names, exact; for events without one, their rule
 
 
@@ -103,6 +104,11 @@ _AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
 _GROUP_KEY = "host, path, incident_type, matched_parameter"
 
 
+# Event.harmless in SQL
+_HARMLESS = ("(incident_type = '' AND matched_location = '' AND matched_parameter = '' AND matched_sample = '' "
+             "AND action = 'Detect' AND severity = 'Info' AND override IN ('Accept', 'None'))")
+
+
 def _keep(exclude) -> str:
     """SQL leaving out the groups in temp.excluded_groups; {t} names the table with the key."""
     if not exclude:
@@ -132,6 +138,8 @@ def _where(f: EventFilter) -> tuple[str, list]:
     if f.sites is not None:
         where.append(f"coalesce(nullif(http_host, ''), host) IN ({', '.join('?' * len(f.sites))})")
         params.extend(f.sites)
+    if f.flagged_only:
+        where.append(f"NOT {_HARMLESS}")
     if f.incident:
         where.append("instr(lower(incident_type), lower(?)) > 0")
         params.append(f.incident)
@@ -236,6 +244,11 @@ class Store:
             [*params, per_page, (page - 1) * per_page],
         )
         return [self._row(r) for r in rows], total
+
+    def count_harmless(self, f: EventFilter) -> int:
+        """How many of the matching events are requests in which the agent found nothing."""
+        clause, params = _where(replace(f, flagged_only=False))
+        return self._q(f"SELECT count(*) FROM events {clause or 'WHERE 1'} AND {_HARMLESS}", params)[0][0]
 
     def oldest_event(self, f: EventFilter, before: datetime) -> str | None:
         """The time of the oldest matching event before this one. Events without a valid time do not count."""
@@ -438,12 +451,12 @@ class Store:
 
     def dashboard_events(self, since: datetime) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
-        Accept or Ignore). Detected only: the rest."""
-        rows = self._q("""
+        Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count."""
+        rows = self._q(f"""
             SELECT coalesce(nullif(http_host, ''), host) AS site, source_ip, substr(event_time, 1, 13) AS hour,
                    action = 'Prevent' AS blocked, override IN ('Accept', 'Ignore') AS by_exception, host,
                    count(*) AS n
-            FROM events WHERE event_time >= ?
+            FROM events WHERE event_time >= ? AND NOT {_HARMLESS}
             GROUP BY 1, 2, 3, 4, 5, 6""", (to_agent_ts(since),))
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}

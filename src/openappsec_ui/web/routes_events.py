@@ -85,6 +85,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "severity": q.get("severity", "") if q.get("severity", "") in SEVERITIES else "",
         "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
     }
+    if q.get("harmless") == "1":
+        filters["harmless"] = "1"  # also the requests in which the agent found nothing
     view = "list" if q.get("view") == "list" else "groups"
     if q.get("open") in ("1", "0"):
         filters["open"] = q["open"]  # kept in every link, so the grouped view gets it back
@@ -102,6 +104,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
         severity=filters["severity"], action=ACTIONS.get(filters["action"], ""),
         path=exact["path"], param=exact["param"], incident_exact=exact["itype"], host_exact=exact["asset"],
+        flagged_only="harmless" not in filters,
         sites=tuple(exact["site"]) if exact["site"] else None)
     per_page = PER_PAGE
     events, groups = [], []
@@ -120,6 +123,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
         counts["all"] = sum(counts.values())
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
+
+    harmless = await in_thread(store.count_harmless, event_filter) if event_filter.flagged_only else 0
 
     # older events are one click away: from the day of the oldest one that matches the filters
     pages = max(1, -(-total // per_page))
@@ -236,6 +241,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "list_url": url([("view", "list"), *base, *narrowed]),
         "clear_url": url([*view_param, *base]),
         "total": total,
+        "harmless": harmless,
+        # the list with them is the one of all groups: an exception matches them, so they are not open
+        "harmless_url": url([*view_param, *[(k, v) for k, v in base if k not in ("harmless", "open")],
+                             *([("harmless", "1")] if harmless else []), *narrowed]),
         "page": page,
         "pages": pages,
         "older_url": days_url(older_from) if older_from else "",

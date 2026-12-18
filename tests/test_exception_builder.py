@@ -60,16 +60,16 @@ def test_fields_order_and_labels():
 
 
 def test_build_selected_only(ev):
-    x = build_exception(ev, {"hostName", "url", "paramName"}, "accept", "FP search", NOW)
+    x = build_exception(ev, {"hostName", "url", "paramName"}, "skip", "FP search", NOW)
     assert set(x.conditions) == {"hostName", "url", "paramName"}
     assert x.hosts == ["app.example.com"]
-    assert x.action == "accept"
+    assert x.action == "skip"
     assert x.comment == "FP search"
 
 
 def test_regex_keys_escaped(ev):
     keys = {k for k, _l, _g in FIELDS}
-    x = build_exception(ev, keys, "accept", "", NOW)
+    x = build_exception(ev, keys, "skip", "", NOW)
     for k in REGEX_KEYS:
         v = _value(ev, k)
         assert x.conditions[k] == ["^" + regex_literal(v) + "$"]
@@ -194,7 +194,7 @@ def _exc(conditions, hosts=("app.example.com",)):
 
 def test_matches_built_exception(ev):
     keys = {k for k, _l, _g in FIELDS}
-    x = build_exception(ev, keys, "accept", "", NOW)
+    x = build_exception(ev, keys, "skip", "", NOW)
     assert matches(ev, x)
     assert covering(ev, [x]) == [x.name]
 
@@ -566,3 +566,87 @@ def test_an_event_without_a_host_name_is_not_covered_by_a_host_condition(ev):
     for pattern in (r"^app\.example\.com$", ".*"):
         exc = PolicyException("x", "accept", "", {"hostName": [pattern]}, [event.host])
         assert not matches(event, exc)
+
+
+# --- the agent reads only two fields and two values of a field, except for skip ----------------
+THREE = {"hostName": [r"^app\.example\.com$"], "url": [r"^/search\.php$"], "sourceIp": ["192.0.2.7"]}
+
+
+@pytest.mark.parametrize("action", ["accept", "drop", "suppressLog"])
+def test_more_than_two_fields_are_refused(ev, action):
+    with pytest.raises(ValueError, match="checks only two fields and would ignore URL"):
+        build_exception(ev, set(THREE), action, "", NOW)
+    assert len(build_exception(ev, {"hostName", "url"}, action, "", NOW).conditions) == 2
+    assert len(build_exception(ev, set(THREE), "skip", "", NOW).conditions) == 3
+
+
+@pytest.mark.parametrize("action", ["accept", "drop", "suppressLog"])
+def test_more_than_two_values_are_refused(ev, action):
+    three = {"url": ["^/a$", "^/b$", "^/c$"]}
+    with pytest.raises(ValueError, match=r"first two values of URL"):
+        build_exception(ev, {"url"}, action, "", NOW, overrides=three)
+    assert build_exception(ev, {"url"}, "skip", "", NOW, overrides=three).conditions == three
+    assert build_exception(ev, {"url"}, action, "", NOW, overrides={"url": ["^/a$", "^/b$"]}).conditions
+
+
+def test_what_the_agent_overlooks():
+    from openappsec_ui.exception_builder import as_applied, overlooked_fields, overlooked_values
+
+    exc = PolicyException(name="x", action="accept", comment="", conditions=THREE, hosts=["Any"])
+    assert overlooked_fields(exc) == ["url"]  # it takes them in its own order, not in the file's
+    assert as_applied(exc).conditions == {k: THREE[k] for k in ("hostName", "sourceIp")}
+    assert overlooked_fields(replace(exc, action="skip")) == []
+    assert as_applied(replace(exc, action="skip")).conditions == THREE
+    both = replace(exc, conditions={"url": ["a", "b", "c", "d"], "countryCode": ["CH"], "paramName": ["q"]})
+    assert overlooked_fields(both) == ["url"] and overlooked_values(both) == {}  # not read at all
+    many = replace(exc, conditions={"url": ["a", "b", "c", "d"]})
+    assert overlooked_fields(many) == [] and overlooked_values(many) == {"url": ["c", "d"]}
+
+
+def test_coverage_follows_what_is_written_and_what_the_agent_reads(ev):
+    from openappsec_ui.exception_builder import reaching
+
+    wide = PolicyException(name="wide", action="accept", comment="", conditions=THREE, hosts=["app.example.com"])
+    other = replace(ev, path="/other")
+    assert matches(ev, wide) and not matches(other, wide)  # let through by mistake: stays open
+    assert reaching(other, [wide]) == ["wide"] and reaching(ev, [wide]) == []
+    assert reaching(other, [replace(wide, action="skip")]) == []
+    third = {"url": ["^/a$", "^/b$", r"^/search\.php$"]}
+    assert not matches(ev, replace(wide, conditions=third))
+    assert matches(ev, replace(wide, conditions=third, action="skip"))
+
+
+def test_a_block_whose_host_condition_is_overlooked_could_hit_this_ui():
+    from openappsec_ui.exception_builder import blocks_ui
+
+    exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={
+        "countryCode": ["CH"], "countryName": ["Switzerland"], "hostName": ["^shop$"]})
+    assert blocks_ui(exc, "appsec.example.com")
+
+
+def test_default_action_with_three_fields_is_skip(ev):
+    plain = replace(ev, matched_parameter="", matched_sample="")
+    assert default_action(plain, ["hostName", "url"]) == "accept"
+    assert default_action(plain, ["hostName", "url", "paramName"]) == "accept"  # this event has none
+    assert default_action(plain, ["hostName", "url", "sourceIp"]) == "skip"
+
+
+def test_reaching_reports_only_what_is_certain(ev):
+    from openappsec_ui.exception_builder import MatchBudget, reaching
+
+    wide = PolicyException(name="wide", action="accept", comment="", conditions=THREE, hosts=["app.example.com"])
+    slow = replace(ev, path="/" + "a" * 60 + "!")
+    assert reaching(slow, [replace(wide, conditions={**THREE, "url": ["^/(a|aa)+$"]})], MatchBudget(10)) == []
+    assert reaching(replace(ev, path="/other"), [wide], MatchBudget(0)) == []
+    unknown = {"hostName": THREE["hostName"], "paramName": ["^id$"], "sourceIdentifier": ["somebody"]}
+    assert reaching(ev, [replace(wide, conditions=unknown)]) == []  # the UI cannot tell whether that matches
+    assert reaching(replace(ev, path="/other"), [replace(wide, conditions={**unknown, "url": THREE["url"]})]) == ["wide"]
+
+
+def test_the_advice_fits_the_field(ev):
+    many = ["192.0.2.1", "192.0.2.2", "192.0.2.3"]
+    with pytest.raises(ValueError, match="Use a network") as err:
+        build_exception(ev, {"sourceIp"}, "drop", "", NOW, overrides={"sourceIp": many})
+    assert "patterns as one" not in str(err.value)
+    with pytest.raises(ValueError, match=r"patterns as one.*Use a network"):
+        build_exception(ev, {"sourceIp", "url"}, "drop", "", NOW, overrides={"sourceIp": many, "url": ["a", "b", "c"]})

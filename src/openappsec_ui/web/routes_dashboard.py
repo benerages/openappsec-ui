@@ -14,10 +14,11 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from ..policy import DEFAULT_HOST, MODES
+from ..policy import DEFAULT_HOST, MODES, PolicyException
 from .common import in_thread, policy_file, render_async
 from .display import learning
 from .open_events import open_summary
+from .routes_exceptions import too_wide
 from .routes_sites import stats_by_rule
 
 log = logging.getLogger(__name__)
@@ -218,9 +219,12 @@ async def dashboard(request: Request) -> Response:
         bans = dict(zip(ips, await asyncio.gather(*(crowdsec.is_banned(ip) for ip in ips)), strict=True))
 
     modes: dict[str, str] = {}  # rule -> mode as in the policy
+    wide: list[PolicyException] = []  # exceptions that apply to more requests than they say
     policy_error = ""
     try:
-        modes = {rule.host: rule.mode for rule in (await in_thread(policy_file(request).read)).rules}
+        policy = await in_thread(policy_file(request).read)
+        modes = {rule.host: rule.mode for rule in policy.rules}
+        wide = too_wide(policy.exceptions)
     except Exception as exc:  # noqa: BLE001 - the page works without the policy
         policy_error = str(exc)
     waiting = await open_summary(request, bs.since)
@@ -290,6 +294,7 @@ async def dashboard(request: Request) -> Response:
         "flagged_chart": bar_chart(flagged_values, tuple(label for _k, label, _c in VERDICTS), bs.labels, "flagged"),
         "table": table,
         "policy_error": policy_error,
+        "wide": wide,
         "compact": compact,
         "plural": plural,
     })

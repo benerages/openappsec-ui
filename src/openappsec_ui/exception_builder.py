@@ -15,7 +15,7 @@ import time
 
 import regex
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from .events import Event
@@ -25,6 +25,12 @@ from .policy import DEFAULT_HOST, PolicyException
 # condition); accept: the whole request passes once every condition matches, also an attack in
 # another parameter; drop: every matching request is blocked. See docs/agent-behavior.md.
 OFFERED_ACTIONS = ("skip", "accept", "suppressLog", "drop")
+ACTION_LABELS = {
+    "skip": "Skip inspection",
+    "accept": "Allow",
+    "suppressLog": "Stop logging only",
+    "drop": "Drop",
+}
 PARAM_KEYS: frozenset[str] = frozenset({"paramName", "paramValue"})
 
 FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
@@ -36,6 +42,14 @@ FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
 ]
 
 REGEX_KEYS: frozenset[str] = frozenset({"hostName", "url", "paramName", "paramValue"})
+
+# With these effects the agent reads only the first two fields of an exception, in its own order, and
+# the first two values of a field. It drops the rest without a word, so a third field makes the
+# exception apply to more requests than it says. Skip reads everything. See docs/agent-behavior.md.
+LIMITED_ACTIONS = frozenset({"accept", "suppressLog", "drop"})
+AGENT_READS = 2
+AGENT_ORDER = ("countryCode", "countryName", "hostName", "paramName", "paramValue", "protectionName",
+               "sourceIdentifier", "sourceIp", "url")
 
 _META = set("\\.^$|?*+()[]{}")
 _LINE_ESCAPES = {
@@ -153,6 +167,61 @@ def avoidable(exc: PolicyException) -> bool:
     return exc.action == "drop" and not all(map(_names_every_spelling, exc.conditions.get("hostName", [])))
 
 
+def overlooked_fields(exc: PolicyException) -> list[str]:
+    """The conditions the agent ignores: the exception applies whether they match or not."""
+    if exc.action not in LIMITED_ACTIONS:
+        return []
+    keys = [k for k in AGENT_ORDER if exc.conditions.get(k)]
+    return keys[AGENT_READS:]
+
+
+def overlooked_values(exc: PolicyException) -> dict[str, list[str]]:
+    """Values the agent ignores in the conditions it does read: the exception does not apply to them."""
+    if exc.action not in LIMITED_ACTIONS:
+        return {}
+    ignored = overlooked_fields(exc)
+    return {key: values[AGENT_READS:] for key, values in exc.conditions.items()
+            if len(values) > AGENT_READS and key not in ignored}
+
+
+def as_applied(exc: PolicyException) -> PolicyException:
+    """The exception with only what the agent reads of it."""
+    if exc.action not in LIMITED_ACTIONS:
+        return exc
+    ignored = overlooked_fields(exc)
+    return replace(exc, conditions={key: values[:AGENT_READS] for key, values in exc.conditions.items()
+                                    if key not in ignored})
+
+
+def field_names(keys: Iterable[str]) -> str:
+    labels = {key: label for key, label, _getter in FIELDS}
+    names = [labels.get(key, key) for key in keys]
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def fewer_values_hint(keys: Collection[str]) -> str:
+    """How to write more than two values so that the agent reads them."""
+    hints = ["Write several patterns as one, for example ^/(a|b|c)$."] if set(keys) & REGEX_KEYS else []
+    if "sourceIp" in keys:
+        hints.append("Use a network that contains the addresses.")
+    return " ".join(hints)
+
+
+def _check_agent_reads_all(action: str, conditions: dict[str, list[str]]) -> None:
+    """Refuse what the agent would read differently from how it is written."""
+    exc = PolicyException(name="", action=action, comment="", conditions=conditions, hosts=[])
+    label = ACTION_LABELS.get(action, action)
+    instead = " Or choose Skip inspection, which checks all of them." if action == "accept" else ""
+    if ignored := overlooked_fields(exc):
+        raise ValueError(
+            f"With the effect {label} the agent checks only two fields and would ignore {field_names(ignored)}, so the "
+            "exception would apply to more requests than it says. Leave out a field; Host is not needed if the "
+            f"exception is attached to the site's own rule.{instead}")
+    if lost := overlooked_values(exc):
+        raise ValueError(f"With the effect {label} the agent reads only the first two values of {field_names(lost)} "
+                         f"and would ignore the rest. {fewer_values_hint(lost)}{instead}")
+
+
 def build_exception(
     e: Event, selected: set[str], action: str, comment: str, now: datetime, *,
     taken: Collection[str] = (),
@@ -185,7 +254,7 @@ def build_exception(
             value = "^" + regex_literal(value) + "$"
         raw_conditions[key] = [value]
 
-    conditions = for_action(action, validate_conditions(raw_conditions)) if raw_conditions else {}
+    conditions = for_action(action, validate_conditions(raw_conditions, action)) if raw_conditions else {}
 
     prefix = f"ui-{now:%Y%m%d-%H%M%S}-"
     name = prefix + _slug(e.incident_type, _NAME_MAX - len(prefix))
@@ -205,10 +274,10 @@ def build_exception(
 
 def default_action(e: Event, selected: Collection[str]) -> str:
     """Skip when the exception names the event's parameter or its value, so only that
-    parameter goes uninspected; Allow otherwise, since there is no parameter to skip."""
-    names_parameter = ("paramName" in selected and e.matched_parameter) or \
-        ("paramValue" in selected and e.matched_sample)
-    return "skip" if names_parameter else "accept"
+    parameter goes uninspected; Allow otherwise, since there is no parameter to skip. With more
+    fields than the agent reads for Allow also Skip, which lets the same requests through."""
+    used = {key for key, _label, getter in FIELDS if key in selected and getter(e)}
+    return "skip" if used & PARAM_KEYS or len(used) > AGENT_READS else "accept"
 
 
 def allows_whole_request(exc: PolicyException) -> bool:
@@ -223,6 +292,7 @@ def blocks_ui(exc: PolicyException, ui_host: str) -> bool:
     it could lock the UI out of the page that would undo it."""
     if exc.action != "drop" or not ui_host:
         return False
+    exc = as_applied(exc)
     if DEFAULT_HOST not in exc.hosts and ui_host not in exc.hosts:
         return False
     patterns = exc.conditions.get("hostName")
@@ -240,12 +310,12 @@ def blocks_ui(exc: PolicyException, ui_host: str) -> bool:
     return False
 
 
-def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]]:
+def validate_conditions(conditions: dict[str, list[str]], action: str = "") -> dict[str, list[str]]:
     """Conditions entered by hand, cleaned up: blank values and empty keys dropped, addresses
     trimmed; regular expressions are kept as entered.
 
     Raises ValueError for unknown keys, invalid addresses, regular expressions that do not
-    compile, and when no value is left. Python's re is only a sanity check: the agent uses
+    compile, when no value is left, and for more than the agent reads with this action. Python's re is only a sanity check: the agent uses
     its own regex engine.
     """
     known = [key for key, _label, _getter in FIELDS]
@@ -271,6 +341,7 @@ def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]
             cleaned[key] = values
     if not cleaned:
         raise ValueError("Enter at least one value.")
+    _check_agent_reads_all(action, cleaned)
     return cleaned
 
 
@@ -329,7 +400,8 @@ def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> b
 
 
 def matches(e: Event, exc: PolicyException, budget: MatchBudget | None = None) -> bool:
-    """Whether the agent would apply the exception to this event, as far as the UI can tell.
+    """Whether the exception is meant for this event and the agent would apply it, as far as the
+    UI can tell. For events the agent applies it to by mistake, see reaching.
 
     The exception must be attached to the event's rule or to the default rule, and every
     condition must match (any of its values). Conditions on keys the UI does not know, and
@@ -342,7 +414,10 @@ def matches(e: Event, exc: PolicyException, budget: MatchBudget | None = None) -
         return False
     budget = budget or MatchBudget()
     getters = {key: getter for key, _label, getter in FIELDS}
+    lost = overlooked_values(exc)
     for key, patterns in exc.conditions.items():
+        if key in lost:
+            patterns = patterns[:AGENT_READS]
         getter = getters.get(key)
         if getter is None:
             return False
@@ -365,6 +440,23 @@ def covering(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudge
         if matches(e, exc, budget):
             names.append(exc.name)
     return names
+
+
+def reaching(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudget | None = None) -> list[str]:
+    """Names of the exceptions the agent applies to this event although a condition it ignores
+    does not match. A condition that could not be decided, or on a field the UI does not know, does
+    not count."""
+    budget = budget or MatchBudget()
+    getters = {key: getter for key, _label, getter in FIELDS}
+
+    def misses(key: str, patterns: list[str]) -> bool:
+        check = MatchBudget(budget.remaining())  # of its own, to see whether this one was decided
+        matched = any(_value_matches(key, p, getters[key](e), check) for p in patterns)
+        return not matched and not check.incomplete
+
+    return [exc.name for exc in exceptions
+            if (ignored := [key for key in overlooked_fields(exc) if key in getters])
+            and matches(e, as_applied(exc), budget) and any(misses(key, exc.conditions[key]) for key in ignored)]
 
 
 @dataclass(frozen=True)

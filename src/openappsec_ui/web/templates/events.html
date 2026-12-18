@@ -32,6 +32,7 @@
   {% if exact.asset is not none %}<input type="hidden" name="asset" value="{{ exact.asset }}">{% endif %}
   {% for site in exact.site or [] %}<input type="hidden" name="site" value="{{ site }}">{% endfor %}
   {% if filters.open %}<input type="hidden" name="open" value="{{ filters.open }}">{% endif %}
+  {% if filters.harmless %}<input type="hidden" name="harmless" value="1">{% endif %}
   <div class="row">
   <label>Site rule
     <select name="host">
@@ -93,6 +94,9 @@
 {% else %}
 <p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. {{ period() }} <a href="{{ list_url }}">Single events</a></p>
 {% endif %}
+
+{% if harmless %}<p class="muted">{{ harmless }} more request{{ '' if harmless == 1 else 's' }} matched an exception, but the agent found nothing in {{ 'it' if harmless == 1 else 'them' }}. <a href="{{ harmless_url }}">Show them too</a></p>
+{% elif filters.harmless %}<p class="muted">With the requests in which the agent found nothing. <a href="{{ harmless_url }}">Leave them out</a></p>{% endif %}
 
 {% if groups %}
 <div class="events">
