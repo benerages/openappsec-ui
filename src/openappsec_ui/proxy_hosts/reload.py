@@ -11,6 +11,7 @@ import secrets
 import time
 from collections.abc import Iterator, Sequence
 from contextvars import ContextVar
+from typing import Protocol
 
 from ..nginx_version import VERSION_FILE
 from ..threads import in_thread
@@ -47,6 +48,18 @@ def time_limit(seconds: float = CHANGE_SECONDS) -> Iterator[None]:
 def time_left() -> float | None:
     deadline = _change_deadline.get()
     return None if deadline is None else deadline - time.monotonic()
+
+
+class Watcher(Protocol):
+    """What a change needs from the reload watcher: Reloader, and the stand-ins of the tests."""
+
+    async def request(self, names: Sequence[str] = ()) -> str: ...
+
+    async def reload(self, names: Sequence[str] = ()) -> tuple[bool | None, str]: ...
+
+    async def check(
+        self, files: ProxyHostFiles, changes: Sequence[FileChange], names: Sequence[str] = ()
+    ) -> tuple[bool | None, str]: ...
 
 
 class Reloader:

@@ -26,6 +26,7 @@ from .proxy_hosts import (
     ProxyHost,
     ProxyHostChanged,
     ProxyHostFiles,
+    Watcher,
     access_choices,
     apply_changes,
     blocked,
@@ -246,7 +247,7 @@ def adopt(
 
 
 async def apply_adoption(
-    files: ProxyHostFiles, reloader, filename: str, expected: str, test_only: bool = False
+    files: ProxyHostFiles, reloader: Watcher, filename: str, expected: str, test_only: bool = False
 ) -> tuple[bool, str]:
     """Replace an existing file by the form's file for the same site, in one change (see apply_changes)."""
     async with files.lock:

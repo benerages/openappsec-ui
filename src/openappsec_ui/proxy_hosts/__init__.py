@@ -49,7 +49,7 @@ from .model import (
     sign_ins,
     template_custom_support,
 )
-from .reload import CHANGE_SECONDS, CHECK_FILE, MIN_SECONDS_TO_APPLY, REQUEST_FILE, Reloader, time_limit
+from .reload import CHANGE_SECONDS, CHECK_FILE, MIN_SECONDS_TO_APPLY, REQUEST_FILE, Reloader, Watcher, time_limit
 from .site import ProxyHost, lifted, parse_host_file, render, written
 from .text import (
     covers_host_config,
@@ -77,6 +77,7 @@ __all__ = [
     "NOT_TESTED",
     "REQUEST_FILE",
     "UPSTREAM_RE",
+    "Watcher",
     "Access",
     "Certificate",
     "ClientCA",

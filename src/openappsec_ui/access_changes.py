@@ -19,6 +19,7 @@ from .proxy_hosts import (
     FileChange,
     ProxyHostChanged,
     ProxyHostFiles,
+    Watcher,
     apply_changes,
     blocked,
     covers_host_config,
@@ -164,7 +165,7 @@ def list_item(files: ProxyHostFiles, name: str, ui_host: str) -> ListItem | None
 
 async def apply_access_change(
     files: ProxyHostFiles,
-    reloader,
+    reloader: Watcher,
     name: str,
     access: AccessList | None,
     *,
@@ -239,7 +240,7 @@ def behind(directory: str, admins: Sequence[tuple[str, str]]) -> list[tuple[Acce
 
 
 async def follow_admins(
-    files: ProxyHostFiles, reloader, admins_now: Callable[[], Sequence[tuple[str, str]]]
+    files: ProxyHostFiles, reloader: Watcher, admins_now: Callable[[], Sequence[tuple[str, str]]]
 ) -> dict[str, str]:
     """Bring the lists that follow the admin list up to date; {name: what went wrong}. An empty admin
     list is not taken over, it would deny everyone. The admin list is asked for again after the test,

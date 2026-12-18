@@ -12,14 +12,14 @@ from ..errors import ChangeRefused
 from ..threads import in_thread
 from .files import FileChange, ProxyHostChanged, ProxyHostFiles
 from .model import file_version
-from .reload import MIN_SECONDS_TO_APPLY, time_left
+from .reload import MIN_SECONDS_TO_APPLY, Watcher, time_left
 from .site import ProxyHost, parse_host_file
 from .text import covers_host_config, has_default_server, server_names
 
 log = logging.getLogger(__name__)
 
 
-async def settle(files: ProxyHostFiles, reloader) -> tuple[bool | None, str]:
+async def settle(files: ProxyHostFiles, reloader: Watcher) -> tuple[bool | None, str]:
     """Undo a change that was not confirmed, and have nginx load the files from before it. The
     record is removed only when the watcher confirms. It answers requests one after the other, so
     then no earlier request is still at work. To be called with files.lock held.
@@ -42,7 +42,7 @@ NOT_TESTED = (
 )
 
 
-async def blocked(files: ProxyHostFiles, reloader, test_only: bool) -> str | None:
+async def blocked(files: ProxyHostFiles, reloader: Watcher, test_only: bool) -> str | None:
     """Why no change can be made now, None if nothing is in the way. A test changes nothing, so it
     does not undo an unfinished change either, it waits for that."""
     if test_only:
@@ -63,7 +63,7 @@ def _with_clashes(output: str, names: Sequence[str]) -> str:
 
 async def apply_changes(
     files: ProxyHostFiles,
-    reloader,
+    reloader: Watcher,
     label: str,
     changes: Sequence[FileChange],
     names: Sequence[str] = (),
@@ -120,7 +120,7 @@ async def apply_changes(
 
 async def apply_change(
     files: ProxyHostFiles,
-    reloader,
+    reloader: Watcher,
     host: str,
     text: str | None,
     new: bool = False,
@@ -159,7 +159,7 @@ async def apply_change(
 
 async def apply_manual_change(
     files: ProxyHostFiles,
-    reloader,
+    reloader: Watcher,
     filename: str,
     text: str | None,
     *,
@@ -202,7 +202,7 @@ async def apply_manual_change(
         )
 
 
-async def reload_nginx(files: ProxyHostFiles, reloader) -> tuple[bool, str]:
+async def reload_nginx(files: ProxyHostFiles, reloader: Watcher) -> tuple[bool, str]:
     """Ask the watcher in the nginx container to run nginx -t and reload nginx."""
     async with files.lock:
         settled, output = await settle(files, reloader)
