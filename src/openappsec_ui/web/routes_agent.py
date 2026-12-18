@@ -14,6 +14,7 @@ from .common import in_thread, render_async
 router = APIRouter()
 
 PER_PAGE = 100
+MAX_PAGE = 100_000
 KINDS = {"security": "Security event", "system": "System event", "text": "Text"}
 SHORT_KINDS = {"security": "Security", "system": "System", "text": "Text"}
 
@@ -51,10 +52,16 @@ def _status(store) -> dict:
 @router.get("/agent")
 async def agent_page(request: Request, kind: str = "", page: int = 1) -> Response:
     kind = kind if kind in KINDS else ""
-    page = max(page, 1)
+    page = min(max(page, 1), MAX_PAGE)
     store = request.app.state.store
     lines, total = await in_thread(store.query_agent_log, kind, page, PER_PAGE)
+    pages = max(1, -(-total // PER_PAGE))
+    if page > pages:  # a page behind the last one: show the last one
+        page = pages
+        lines, total = await in_thread(store.query_agent_log, kind, page, PER_PAGE)
     status = await in_thread(_status, store)
+    days = request.app.state.settings.agent_log_retention_days
+    gaps = await in_thread(store.gaps, datetime.now(UTC) - timedelta(days=days))
 
     def page_url(n: int) -> str:
         params = {"kind": kind} if kind else {}
@@ -65,11 +72,12 @@ async def agent_page(request: Request, kind: str = "", page: int = 1) -> Respons
         "lines": [(line, _pretty(line.raw), _summary(line.raw)) for line in lines],
         "total": total,
         "page": page,
-        "pages": max(1, -(-total // PER_PAGE)),
+        "pages": pages,
         "prev_url": page_url(page - 1) if page > 1 else "",
         "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
         "kind": kind,
         "kinds": KINDS,
         "short_kinds": SHORT_KINDS,
         "status": status,
+        "gaps": gaps,
     })

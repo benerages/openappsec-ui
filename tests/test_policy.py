@@ -5,7 +5,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from ruamel.yaml import YAML
+from ruamel.yaml import YAML, YAMLError
 
 from openappsec_ui.policy import MODES, PolicyConflict, PolicyException, PolicyFile, PolicyInvalid
 
@@ -21,8 +21,8 @@ def pf(tmp_path):
 
 
 def changed_lines(old: str, new: str) -> list[str]:
-    return [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
-            if l[:1] in "+-" and l[:3] not in ("+++", "---")]
+    return [line for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+            if line[:1] in "+-" and line[:3] not in ("+++", "---")]
 
 
 def exc(name="ui-test", action="accept", **conditions):
@@ -81,7 +81,7 @@ def test_add_and_remove_exception(pf):
     assert {r.host: r.exceptions for r in s.rules}["shop.example.com"] == ["ui-test"]
     new = Path(pf.path).read_text()
     # only additions, and the comment before the next rule stays in place
-    assert all(l.startswith("+") for l in changed_lines(old, new))
+    assert all(line.startswith("+") for line in changed_lines(old, new))
     lines = new.splitlines()
     i = lines.index("      exceptions: [ui-test]")
     assert lines[i - 1] == "      custom-response: appsec-default-web-user-response"
@@ -168,7 +168,7 @@ def test_sha256_matches_read_and_works_on_broken_yaml(pf):
     assert pf.sha256() == pf.read().sha256
     with open(pf.path, "a", encoding="utf-8") as fh:
         fh.write("broken: [unclosed\n")
-    with pytest.raises(Exception):
+    with pytest.raises(YAMLError):
         pf.read()
     assert len(pf.sha256()) == 64
 
@@ -336,3 +336,44 @@ def test_update_does_not_change_a_list_shared_by_alias(pf):
     pf.update_exception("second", "accept", "", {"url": ["^/other$"]}, pf.read().sha256)
     conditions = {e.name: e.conditions for e in pf.read().exceptions}
     assert conditions == {"first": {"url": ["^/new$", "^/keep$"]}, "second": {"url": ["^/other$"]}}
+
+
+def test_new_exception_keeps_a_single_name_written_without_a_list(pf):
+    """`exceptions: manual-1` (one name, no list) is read as a list of one; adding an exception must
+    keep it in force instead of replacing it."""
+    text = Path(pf.path).read_text().replace(
+        "      custom-response: appsec-default-web-user-response\n\n    # --- internal",
+        "      custom-response: appsec-default-web-user-response\n      exceptions: manual-1\n\n    # --- internal")
+    text += "\nexceptions:\n  - name: manual-1\n    action: skip\n    sourceIp: 192.0.2.5\n"
+    Path(pf.path).write_text(text)
+    assert pf.read().exceptions[0].hosts == ["shop.example.com"]
+    pf.add_exception("shop.example.com", exc(), pf.read().sha256)
+    hosts = {e.name: e.hosts for e in pf.read().exceptions}
+    assert hosts == {"manual-1": ["shop.example.com"], "ui-test": ["shop.example.com"]}
+    assert "    # --- internal" in Path(pf.path).read_text()
+
+
+def test_read_parses_the_file_again_only_when_it_changed(tmp_path, monkeypatch):
+    import shutil
+    from pathlib import Path
+
+    from openappsec_ui.policy import PolicyFile
+
+    path = tmp_path / "local_policy.yaml"
+    shutil.copy(Path(__file__).parent / "fixtures" / "local_policy.yaml", path)
+    pf = PolicyFile(str(path), str(tmp_path / "backups"))
+    parsed = []
+    original = PolicyFile.load_document
+
+    def counting(self, text=None):
+        parsed.append(1)
+        return original(self, text)
+
+    monkeypatch.setattr(PolicyFile, "load_document", counting)
+    first = pf.read()
+    second = PolicyFile(str(path), str(tmp_path / "backups")).read()
+    assert len(parsed) == 1 and first == second
+    first.exceptions.clear()  # each caller has its own copy
+    assert pf.read().exceptions == second.exceptions
+    path.write_text(path.read_text() + "\n# changed\n")
+    assert pf.read().sha256 != second.sha256 and len(parsed) == 2

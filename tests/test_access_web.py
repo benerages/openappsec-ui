@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from conftest import ChecksPass, csrf_post
-from openappsec_ui.access_lists import parse
 from openappsec_ui.access_changes import follow_admins
+from openappsec_ui.access_lists import parse
 from openappsec_ui.proxy_hosts import FileChange, file_version, parse_host_file
 from openappsec_ui.web.routes_access import sync_followers
 
@@ -462,3 +462,16 @@ def test_http3_in_the_form(make_client, dirs):
     assert save(http3="on").status_code == 303 and "listen 443 quic;" in path.read_text()
     assert "HTTP/3" in c.get("/sites").text
     assert save(http3="x").status_code == 400
+
+
+def test_admin_allow_override_never_reaches_the_lists_that_follow_the_admin_list(c, dirs):
+    from dataclasses import replace
+
+    path = dirs / "snippets" / "lan.conf"
+    assert csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1")).status_code == 303
+    before = path.read_text()
+    c.app.state.settings = replace(c.app.state.settings, admin_allow_override=("0.0.0.0/0",))
+    asyncio.run(sync_followers(c.app))  # as the loop does
+    assert path.read_text() == before and "0.0.0.0/0" not in before
+    assert "keep following the stored list" in c.get("/nginx/access").text
+    assert "keep following the" in c.get("/settings").text

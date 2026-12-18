@@ -12,14 +12,14 @@ import functools
 import ipaddress
 import re
 import time
-
-import regex
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+import regex
+
 from .events import Event
-from .policy import DEFAULT_HOST, PolicyException
+from .policy import DEFAULT_HOST, PolicyException, rules_for_host
 
 # skip: only the matched parameters are not inspected (the whole request without a parameter
 # condition); accept: the whole request passes once every condition matches, also an attack in
@@ -286,14 +286,17 @@ def allows_whole_request(exc: PolicyException) -> bool:
     return exc.action == "accept" and any(key in PARAM_KEYS for key in exc.conditions)
 
 
-def blocks_ui(exc: PolicyException, ui_host: str) -> bool:
+def blocks_ui(exc: PolicyException, ui_host: str, rule_names: Iterable[str] | None = None) -> bool:
     """A Drop exception that could also hit this UI's own requests: attached to the default
-    rule or to the UI's rule, without a host condition that leaves the UI's host out. Saving
-    it could lock the UI out of the page that would undo it."""
+    rule or to the rule that decides for the UI's host (its own, or a wildcard rule such as
+    *.example.com, see policy.rules_for_host), without a host condition that leaves the UI's host
+    out. Saving it could lock the UI out of the page that would undo it. Without `rule_names` (the
+    rules of the policy), every attached rule that stands for the UI's host counts."""
     if exc.action != "drop" or not ui_host:
         return False
     exc = as_applied(exc)
-    if DEFAULT_HOST not in exc.hosts and ui_host not in exc.hosts:
+    deciding = rules_for_host(exc.hosts if rule_names is None else rule_names, ui_host)
+    if DEFAULT_HOST not in exc.hosts and not set(deciding) & set(exc.hosts):
         return False
     patterns = exc.conditions.get("hostName")
     if not patterns:
@@ -315,8 +318,9 @@ def validate_conditions(conditions: dict[str, list[str]], action: str = "") -> d
     trimmed; regular expressions are kept as entered.
 
     Raises ValueError for unknown keys, invalid addresses, regular expressions that do not
-    compile, when no value is left, and for more than the agent reads with this action. Python's re is only a sanity check: the agent uses
-    its own regex engine.
+    compile, when no value is left, and for more than the agent reads with this action. Patterns are
+    compiled with the `regex` module that also matches them against events (see _compiled); it is only a
+    sanity check, the agent uses its own regex engine.
     """
     known = [key for key, _label, _getter in FIELDS]
     unknown = sorted(set(conditions) - set(known))
@@ -333,9 +337,9 @@ def validate_conditions(conditions: dict[str, list[str]], action: str = "") -> d
                 except ValueError:
                     raise ValueError(f"not an IP address or network: {value}") from None
             elif key in REGEX_KEYS:
-                try:
-                    re.compile(value)
-                except re.error as err:
+                try:  # with the module that matches events too: a pattern it cannot read would cover none
+                    regex.compile(value)
+                except (regex.error, ValueError) as err:
                     raise ValueError(f"not a valid regular expression: {value} ({err})") from None
         if values:
             cleaned[key] = values
@@ -603,13 +607,13 @@ def suggest_url_patterns(
         if len(segs := p.split("/")[1:]) == len(target_segs) and segs[0] == target_segs[0]
     ]
     if len(same_depth) >= 2:
-        diff_1 = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs)) <= 1]
+        diff_1 = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs, strict=True)) <= 1]
         cand = _build_segment_suggestion(e, target_segs, diff_1, all_paths)
         if cand is not None:
             candidates.append(cand)
         max_diff = max(1, len(target_segs) // 2)
         if max_diff > 1:
-            diff_multi = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs)) <= max_diff]
+            diff_multi = [item for item in same_depth if sum(a != b for a, b in zip(item[2], target_segs, strict=True)) <= max_diff]
             if len(diff_multi) > len(diff_1):
                 cand = _build_segment_suggestion(e, target_segs, diff_multi, all_paths)
                 if cand is not None:

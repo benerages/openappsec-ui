@@ -27,7 +27,7 @@
   has not confirmed yet that it loaded the previous configuration, so it may run something else than the list below
   says. The UI keeps trying and makes no other change until then. Check that the reload watcher runs in the nginx
   container and that <code>nginx -t</code> passes there.</div>{% endif %}
-{% if invalid_pending %}<div class="note warn">An unfinished rollback record pointed to a directory that is no longer configured and was moved to <code>proxy-pending.invalid*.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
+{% if invalid_pending %}<div class="note warn">The rollback record of an unfinished change could not be used (it was cut short, or it pointed to a directory that is no longer configured) and was moved to <code>proxy-pending.invalid*.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
 {% for u in (nginx.updates if nginx else []) %}
 <div class="note warn" role="status" data-update="{{ u.version }}">{% if u.branch %}<strong>The {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch has moved on: nginx {{ u.version }} is available</strong>. You run {{ nginx.running }}. Fixes normally go to the new branch only, so plan the change.{% else %}<strong>nginx {{ u.version }} is available</strong>. You run {{ nginx.running }}.{% endif %}
@@ -138,12 +138,12 @@
 
 {% if nginx %}<p class="muted" id="nginx-version">Running: {{ nginx.name }}.
   {% if not nginx.comparable %}The UI does not check for updates of this build.
-  {% elif nginx.checked %}{% if not nginx.updates %}No newer version. {% endif %}Last checked {{ nginx.checked|epochtime }}{% if nginx.failed %}; nginx.org did not answer the latest check{% endif %}.
-  {% elif nginx.failed %}The UI could not reach nginx.org to check for a newer version.{% endif %}</p>{% endif %}
+  {% elif nginx.checked %}{% if not nginx.updates %}No newer version. {% endif %}Last checked {{ nginx.checked|epochtime }}{% if nginx.failed %}; the latest check failed: {{ nginx.error }}{% endif %}.
+  {% elif nginx.failed %}The UI could not check nginx.org for a newer version: {{ nginx.error }}.{% endif %}</p>{% endif %}
 <details class="more">
   <summary>{{ 'About this list' if enabled else 'Add and edit nginx sites here' }}</summary>
   <div class="advanced-body">
-  <p>Modes with “learn” feed the tuning service. Changes are written to the policy file and picked up by the agent within about 30 seconds.</p>
+  <p>Modes with “learn” feed the tuning service. Changes are written to the policy file. {{ load_hint }}</p>
   {% if enabled %}
   <p>New sites log to <code>&lt;host&gt;.access.log</code>, so the overview counts their requests. Requests to them are inspected by the default rule until the policy file has a rule for them.</p>
   {% if not extra_dir %}<p>To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>PROXY_EXTRA_CONF_DIR</code>.</p>{% endif %}

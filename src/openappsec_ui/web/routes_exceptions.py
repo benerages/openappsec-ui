@@ -38,7 +38,7 @@ from ..exception_builder import (
     validate_conditions,
 )
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
-from .common import policy_file, render
+from .common import policy_file, render, ui_host
 from .display import readable
 from .routes_hosts import CONFLICT, mark_written, write_error
 
@@ -124,7 +124,7 @@ def sentence(exc: PolicyException) -> dict:
     cond = exc.conditions
     skips_parameter = exc.action == "skip" and any(key in PARAM_KEYS for key in cond)
     verb = {"skip": "Skip" if skips_parameter else "Skip inspection", "accept": "Allow",
-            "suppressLog": "Stop logging", "drop": "Block"}.get(exc.action, exc.action)
+            "suppressLog": "Stop logging only", "drop": "Drop"}.get(exc.action, exc.action)
     known = {key for key, _label, _getter in FIELDS}
     sites = _quoted(cond.get("hostName", []))
     limited = DEFAULT_HOST not in exc.hosts and [s["text"] for s in sites] != exc.hosts
@@ -175,14 +175,13 @@ def stored_event(request: Request, event_id: int) -> Event:
     return event
 
 
-def ui_host(request: Request) -> str:
-    return urlsplit(request.app.state.settings.base_url).hostname or ""
-
-
-def check_ui_reachable(request: Request, exc: PolicyException) -> None:
-    """Refuse a Drop that could also block this UI, and with it the way to undo it."""
+def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[str] | None = None) -> None:
+    """Refuse a Drop that could also block this UI, and with it the way to undo it. `rule_names`: the
+    rules of the policy, read here if not given."""
     host = ui_host(request)
-    if blocks_ui(exc, host):
+    if rule_names is None and exc.action == "drop" and host:
+        rule_names = [rule.host for rule in policy_file(request).read().rules]
+    if blocks_ui(exc, host, rule_names):
         raise ValueError(f"a Drop exception here would also block this UI ({host}). Attach it to a host's own "
                          f"rule, or keep a Host condition that leaves {host} out.")
 
@@ -220,10 +219,12 @@ async def _cond_texts(request: Request) -> dict[str, str | None]:
 
 def _suggestions(request: Request, event: Event) -> list[ConditionSuggestion]:
     store = request.app.state.store
-    paths = store.similar_paths(event.host, event.http_host, event.matched_parameter, event.incident_type)
+    paths = store.similar_paths(event.host, event.http_host, event.matched_parameter, event.incident_type,
+                                event_time=event.event_time)
     suggestions = suggest_url_patterns(event, paths)
     if event.matched_parameter and event.path:
-        params = store.similar_parameters(event.host, event.http_host, event.path, event.incident_type)
+        params = store.similar_parameters(event.host, event.http_host, event.path, event.incident_type,
+                                          event_time=event.event_time)
         suggestions.extend(suggest_param_patterns(event, params))
     return suggestions
 
@@ -249,7 +250,7 @@ def _build(request: Request, event: Event, fields: list[str], action: str, comme
     hosts = [rule.host for rule in snapshot.rules]
     if exc.hosts[0] not in hosts:
         exc = replace(exc, hosts=[DEFAULT_HOST])
-    check_ui_reachable(request, exc)
+    check_ui_reachable(request, exc, hosts)
     return exc
 
 
@@ -310,7 +311,9 @@ def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
     params = [("event", str(event.id)), *([("n", str(n))] if n else []), ("back", back)]
     return {
         "event": event, "n": n, "back": back, "sha256": sha256, "existing": existing, "rows": rows,
-        "by_mistake": by_mistake, "incomplete": incomplete, "policy_error": policy_error, "patterns": len(_suggestions(request, event)),
+        "by_mistake": by_mistake, "incomplete": incomplete, "policy_error": policy_error,
+        # only whether to hint at the full form, which works the patterns out
+        "patterns": request.app.state.store.has_similar(event),
         "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
         "wildcard_rule": event.host if event.host in hosts and "*" in event.host else "",
         "full_url": "/exceptions/new?" + urlencode(params),

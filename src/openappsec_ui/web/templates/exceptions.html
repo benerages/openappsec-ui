@@ -16,7 +16,7 @@
 </div>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
-{% if updated %}<div class="note ok" role="status">Exception {{ updated }} updated. The agent loads it within about a minute.</div>{% endif %}
+{% if updated %}<div class="note ok" role="status">Exception {{ updated }} updated. {{ load_hint }}</div>{% endif %}
 {{ wide_note(wide) }}
 
 {% if exceptions %}

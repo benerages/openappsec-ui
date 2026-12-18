@@ -297,3 +297,29 @@ def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatc
         ev(path="/a", host="Any", http_host="x.example.net", minutes_ago=9))
     html = sclient.get("/sites").text
     assert "1 open" in row(html, 'data-manual="git.conf"') and "none open" not in html
+
+
+def test_learning_statistics_are_asked_a_few_at_a_time(client):
+    import asyncio
+
+    from openappsec_ui.web import routes_sites
+
+    running, most = 0, 0
+
+    class Slow:
+        async def stats(self, rule):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            await asyncio.sleep(0.01)
+            running -= 1
+            return {}
+
+    class Request:
+        class app:  # noqa: N801 - stands in for request.app
+            class state:  # noqa: N801
+                tuning = Slow()
+
+    rules = [f"r{i}.example.com" for i in range(10)]
+    results = asyncio.run(routes_sites.stats_by_rule(Request, rules, 5))
+    assert results == {r: {} for r in rules} and most == routes_sites.STATS_PARALLEL

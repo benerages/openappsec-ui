@@ -6,11 +6,13 @@ import copy
 import difflib
 import hashlib
 import io
+import itertools
 import logging
 import os
 import re
 import tempfile
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -70,6 +72,42 @@ class PolicySnapshot:
     sha256: str
     rules: list[HostRule]
     exceptions: list[PolicyException]
+
+
+def name_matches(pattern: str, host: str) -> bool:
+    """Whether a host name of nginx's server_name or of a policy rule stands for `host`: the same name,
+    a leading dot (.example.com), a leading wildcard (*.example.com, any depth below) or a trailing one
+    (example.*). Regular expressions are not handled here."""
+    pattern = pattern.strip().lower().rstrip(".")
+    host = host.strip().lower().rstrip(".")
+    if not pattern or not host or pattern == "_":
+        return False
+    if pattern == host:
+        return True
+    if pattern.startswith("*."):
+        suffix = pattern[2:]
+        return bool(suffix) and host.endswith("." + suffix)
+    if pattern.startswith("."):
+        suffix = pattern[1:]
+        return bool(suffix) and (host == suffix or host.endswith("." + suffix))
+    if pattern.endswith(".*"):
+        prefix = pattern[:-2]
+        return bool(prefix) and host.startswith(prefix + ".")
+    return False
+
+
+def rules_for_host(rule_names: Iterable[str], host: str) -> list[str]:
+    """The rules that may decide for requests to `host`, most likely first: the rule of exactly that
+    name, else every wildcard rule that matches it. Empty: the default rule decides."""
+    names = [name for name in rule_names if name != DEFAULT_HOST]
+    wanted = host.strip().lower().rstrip(".")
+    exact = [name for name in names if name.strip().lower().rstrip(".") == wanted]
+    return exact[:1] or [name for name in names if name_matches(name, host)]
+
+
+def rule_for_host(rule_names: Iterable[str], host: str) -> str:
+    """The rule that decides for requests to `host`, see rules_for_host; the default rule if none."""
+    return next(iter(rules_for_host(rule_names, host)), DEFAULT_HOST)
 
 
 def _sha256(text: str) -> str:
@@ -251,6 +289,8 @@ def _flow_seq(values: list[str]) -> CommentedSeq:
     return seq
 
 
+_SNAPSHOTS: dict[str, PolicySnapshot] = {}  # the last snapshot read of each file, see PolicyFile.read
+_SNAPSHOTS_GUARD = threading.Lock()
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 
@@ -270,7 +310,7 @@ def _guess_indent(text: str) -> tuple[int, int, int]:
     mapping = sequence = offset = None
     lines = [line.rstrip("\r") for line in text.split("\n")]
     lines = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
-    for current, following in zip(lines, lines[1:]):
+    for current, following in itertools.pairwise(lines):
         match = _BLOCK_KEY_RE.match(current)
         if not match:
             continue
@@ -360,8 +400,17 @@ class PolicyFile:
         return PolicySnapshot(sha256=sha, rules=rules, exceptions=exceptions)
 
     def read(self) -> PolicySnapshot:
+        """What the policy says now. The file is read every time, but parsed again only when its
+        content changed: most pages read it, and it rarely changes. Each caller gets its own copy."""
         text = self._text()
-        return self._snapshot(self.load_document(text), _sha256(text))
+        sha = _sha256(text)
+        with _SNAPSHOTS_GUARD:
+            cached = _SNAPSHOTS.get(self.path)
+        if cached is None or cached.sha256 != sha:
+            cached = self._snapshot(self.load_document(text), sha)
+            with _SNAPSHOTS_GUARD:
+                _SNAPSHOTS[self.path] = cached
+        return copy.deepcopy(cached)
 
     # --- validation ----------------------------------------------------------------------
     def _validate(self, text: str) -> None:
@@ -497,6 +546,8 @@ class PolicyFile:
                 rule["exceptions"] = _flow_seq([*refs, exc.name])
             elif isinstance(refs, list):
                 refs.append(exc.name)
+            elif refs is not None and "exceptions" in rule:  # a single name: it stays in force
+                _replace_value(rule, "exceptions", _flow_seq([str(refs), exc.name]))
             else:
                 _append_key(rule, "exceptions", _flow_seq([exc.name]))
 
@@ -618,6 +669,14 @@ class PolicyFile:
             return stamp, int(counter) if counter else 0
 
         return sorted(names, key=key, reverse=True)
+
+    @staticmethod
+    def backup_time(name: str) -> datetime | None:
+        """When a backup was saved (UTC), from its name; see _backup."""
+        try:
+            return datetime.strptime(name[len(_BACKUP_PREFIX):][:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+        except ValueError:
+            return None
 
     def restore(self, name: str, expected_sha256: str) -> str:
         if not _BACKUP_RE.match(name) or name not in self.backups():

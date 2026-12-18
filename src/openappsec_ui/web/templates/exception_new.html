@@ -78,7 +78,7 @@ Edit that exception instead of adding another, unless you need a different one. 
 
   <div class="actions">
     <button type="submit">Save exception</button>
-    <button type="button" class="quiet" hx-post="/exceptions/preview" hx-include="#exception-form" hx-target="#preview">Preview change</button>
+    <button type="button" class="quiet" hx-post="/exceptions/preview" hx-include="#exception-form" hx-target="#preview" hx-disabled-elt="this">Preview change</button>
   </div>
 </form>
 

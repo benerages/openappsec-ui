@@ -5,22 +5,22 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import re
 import secrets
 import string
 import tempfile
-import logging
 import threading
 from collections.abc import Callable
 
 import bcrypt
 
-from .auth import BCRYPT_PREFIXES, AuthError
+from .auth import BCRYPT_MAX_BYTES, AuthError, parse_htpasswd, usable
 
 BCRYPT_ROUNDS = 12
 MIN_PASSWORD_LENGTH = 12
-MAX_PASSWORD_BYTES = 72  # bcrypt uses only the first 72 bytes
+MAX_PASSWORD_BYTES = BCRYPT_MAX_BYTES  # bcrypt uses only the first 72 bytes
 log = logging.getLogger(__name__)
 SPECIALS = "!#%+-=?@_~"  # no quotes, $, : or spaces: safe to copy from a log into a shell
 _NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,32}")
@@ -130,21 +130,8 @@ class UserFile:
 
     @staticmethod
     def _parse(data: bytes) -> dict[str, str]:
-        """Every name once, also ones the login cannot use (they are kept on rewrite). A name
-        listed twice resolves as the login does: its last bcrypt entry wins over any other."""
-        users: dict[str, str] = {}
-        for line in data.decode("utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            user, sep, hashed = line.partition(":")
-            if not (sep and user and hashed):
-                continue
-            known = users.get(user, "")
-            if known.startswith(BCRYPT_PREFIXES) and not hashed.startswith(BCRYPT_PREFIXES):
-                continue
-            users[user] = hashed
-        return users
+        """Every name once, also ones the login cannot use (they are kept on rewrite)."""
+        return parse_htpasswd(data.decode("utf-8"))
 
     def _write(self, users: dict[str, str]) -> bool:
         """Replace the file; True if the change is also safe from a host crash."""
@@ -165,11 +152,6 @@ class UserFile:
             log.warning("user file saved, but its directory could not be synced: %s", exc)
             return False
         return True
-
-    def names(self) -> list[str]:
-        """Users who can sign in (bcrypt entries), in file order."""
-        with self._lock:
-            return [user for user, hashed in self._read().items() if hashed.startswith(BCRYPT_PREFIXES)]
 
     @staticmethod
     def _check_password(password: str) -> None:
@@ -223,17 +205,13 @@ class UserFile:
             return hashlib.sha256(fh.read()).hexdigest()[:16]
 
     def snapshot(self) -> tuple[list[str], str]:
-        """names() and version() of one and the same read of the file."""
+        """The users who can sign in (bcrypt entries), in file order, and a version that identifies
+        them as they are now, for changes made from a page loaded earlier; from one read of the file."""
         with self._lock:
             with open(self.path, "rb") as fh:
                 data = fh.read()
-        names = [user for user, hashed in self._parse(data).items() if hashed.startswith(BCRYPT_PREFIXES)]
+        names = list(usable(self._parse(data)))
         return names, hashlib.sha256(data).hexdigest()[:16]
-
-    def version(self) -> str:
-        """Identifies the users as they are now, for changes made from a page loaded earlier."""
-        with self._lock:
-            return self._version()
 
     def remove(self, user: str, version: str | None = None) -> bool:
         """Remove `user`; with `version`, only if nothing changed since it was taken, so a
@@ -243,7 +221,8 @@ class UserFile:
                 raise UsersChanged("The users were changed in the meantime; check the list and try again.")
             users = self._read()
             self._known(users, user)
-            if len(users) == 1:
+            # only entries the login can use count: another kind of entry signs nobody in
+            if set(usable(users)) <= {user}:
                 raise UserError("The last user cannot be removed.")
             del users[user]
             return self._write(users)

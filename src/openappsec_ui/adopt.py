@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 from .access_changes import include_matches, site_texts, snippet_files
 from .config import Settings
+from .errors import ChangeRefused
 from .nginx_syntax import ParseError, Statement, marks_default, parse
 from .proxy_hosts import (
     BODY_RE,
@@ -40,7 +41,7 @@ from .proxy_hosts import (
 from .site_text import normalize_custom_config, without
 
 
-class NotAdoptable(ValueError):
+class NotAdoptable(ChangeRefused):
     """Why the form cannot hold a file."""
 
 
@@ -230,7 +231,7 @@ async def apply_adoption(files: ProxyHostFiles, reloader, filename: str, expecte
             raise PermissionError(f"{filename} is read-only")
         mode = await _in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode))
         if not mode & stat.S_IROTH:
-            raise ValueError(f"not everyone may read {filename}, so it may hold secrets; the files of the form are "
+            raise ChangeRefused(f"not everyone may read {filename}, so it may hold secrets; the files of the form are "
                              "readable for everyone")
         h = await _in_thread(adopt, old, files.settings)
         h.rev = secrets.token_hex(8)
@@ -241,7 +242,7 @@ async def apply_adoption(files: ProxyHostFiles, reloader, filename: str, expecte
         else:
             taken = await _in_thread(files.read_raw, h.host)
             if taken is not None:
-                raise ValueError(f"{h.host} already exists" if parse_host_file(taken, h.host) else
+                raise ChangeRefused(f"{h.host} already exists" if parse_host_file(taken, h.host) else
                                  f"{target} exists in the proxy host directory already")
             changes = [FileChange(files.dir, target, None, text), FileChange(files.extra_dir, filename, old, None, mode)]
 

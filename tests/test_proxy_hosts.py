@@ -170,7 +170,7 @@ def test_files_lists_only_managed_hosts(settings):
     Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
     Path(settings.proxy_conf_dir, "hand.example.com.conf").write_text("server { }\n")
     Path(settings.proxy_conf_dir, MAP_FILE).write_text("map {}\n")
-    assert [h.host for h in files.list()] == ["app.example.com"]
+    assert [h.host for h, _version in files.entries()] == ["app.example.com"]
     assert files.get("app.example.com") == host() and files.get("hand.example.com") is None
 
 
@@ -220,7 +220,7 @@ def test_delete(settings):
     files = ProxyHostFiles(settings)
     Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(render(host(), settings))
     ok, _out = asyncio.run(apply_change(files, FakeReloader(), "app.example.com", None))
-    assert ok and files.list() == []
+    assert ok and [h for h, _version in files.entries()] == []
 
 
 # --- reloader and watcher ------------------------------------------------------------------------
@@ -362,7 +362,7 @@ def test_template_errors_become_value_errors(settings, tmp_path):
 def test_marker_must_name_its_own_file(settings):
     Path(settings.proxy_conf_dir, "a.example.com.conf").write_text(render(host(host="b.example.com"), settings))
     files = ProxyHostFiles(settings)
-    assert files.list() == [] and files.get("a.example.com") is None and files.get("b.example.com") is None
+    assert [h for h, _version in files.entries()] == [] and files.get("a.example.com") is None and files.get("b.example.com") is None
     bad = render(host(), settings).replace('"websockets": true', '"websockets": "yes"')
     Path(settings.proxy_conf_dir, "app.example.com.conf").write_text(bad)
     assert files.get("app.example.com") is None
@@ -615,7 +615,7 @@ def test_undoing_puts_back_the_exact_bytes(settings):
 def test_files_by_hand_need_not_be_utf8(settings):
     files = ProxyHostFiles(settings)
     Path(settings.proxy_conf_dir, "hand.example.com.conf").write_bytes(b"# caf\xe9\nserver { }\n")
-    assert files.list() == [] and files.get("hand.example.com") is None
+    assert [h for h, _version in files.entries()] == [] and files.get("hand.example.com") is None
 
 
 def test_undoing_keeps_the_map_while_another_file_needs_it(settings):
@@ -1399,3 +1399,186 @@ def test_the_site_answers_to_its_own_name_only(settings, http3, names, served):
     text = render(host(http3=http3), replace(settings, proxy_http3=True))
     pattern = re.search(r'!~\* "([^"]+)"', text)[1]
     assert bool(re.search(pattern, names, re.IGNORECASE)) == served
+
+
+def test_an_access_choice_that_is_gone_is_never_rendered_as_public(settings, tmp_path):
+    """An access list removed between the check of the form and the rendering of the file: the
+    file must not come out without access rules."""
+    lists = tmp_path / "access"
+    lists.mkdir()
+    (lists / "lan-only.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")
+    s = replace(settings, proxy_access_dir=str(lists), proxy_access_path="/etc/nginx/access")
+    h = host(access="file:lan-only")
+    assert validate(h, s) == [] and "include /etc/nginx/access/lan-only.conf;" in render(h, s)
+    (lists / "lan-only.conf").unlink()
+    with pytest.raises(ValueError, match="not offered"):
+        render(h, s)
+    assert "allow" not in render(host(access="public"), s)
+
+
+def test_a_server_name_python_cannot_check_counts_as_serving_the_ui(settings, tmp_path, monkeypatch):
+    """nginx reads regular expressions with PCRE. One that Python cannot compile, or that takes too
+    long, must not let a change through that could lock the UI out."""
+    from openappsec_ui import proxy_hosts
+    from openappsec_ui.proxy_hosts import apply_manual_change, covers_host_config
+
+    bad = "server {\n    server_name ~^(?<x>ui\\.example\\.com$;\n}\n"  # does not compile
+    assert covers_host_config(bad, "ui.example.com")
+    slow = "server {\n    server_name ~^(a+)+$;\n}\n"
+
+    def too_long(*_args, **_kwargs):
+        raise TimeoutError("regex timed out")
+
+    monkeypatch.setattr(proxy_hosts.regex, "search", too_long)
+    assert covers_host_config(slow, "ui.example.com")
+    monkeypatch.undo()
+
+    extra = tmp_path / "conf.d"
+    extra.mkdir()
+    (extra / "rx.conf").write_text(bad)
+    files = ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(extra)))
+    with pytest.raises(ValueError, match="serves this UI"):
+        asyncio.run(apply_manual_change(files, FakeReloader(), "rx.conf", None, ui_host="ui.example.com"))
+    assert (extra / "rx.conf").exists()
+
+
+def test_x_forwarded_for_holds_only_the_address_nginx_sees(settings):
+    """This nginx is the first one on the way from the internet: a value the client sends in
+    X-Forwarded-For must not reach the application."""
+    text = render(host(), settings)
+    assert "proxy_set_header X-Forwarded-For   $remote_addr;" in text
+    assert "$proxy_add_x_forwarded_for" not in text
+
+
+def test_python_still_has_the_function_that_reads_certificate_names():
+    """certificates() uses a private function of Python's ssl module. If a new Python drops it, the
+    pages keep working without names; this test makes CI say so before a release."""
+    import ssl
+    assert callable(getattr(ssl._ssl, "_test_decode_cert", None)), \
+        "ssl._ssl._test_decode_cert is gone: certificates() no longer finds the names of certificates"
+
+
+def test_without_that_function_certificates_have_no_names(settings, monkeypatch):
+    import ssl
+    monkeypatch.delattr(ssl._ssl, "_test_decode_cert")
+    assert {c.name: c.names for c in certificates(settings)} == {"other": [], "wild": []}
+
+
+@pytest.mark.parametrize("location, server, expected", [
+    ("include /etc/nginx/snippets/lan-only.conf;", "", "LAN only"),
+    ("", "include /etc/nginx/snippets/lan-only.conf;", "LAN only"),  # for the whole server block
+    ("", "", "Public"),
+    ("deny all;", "", "Own rules"),
+    ("", "location /admin { deny all; }", "Own rules"),  # / stays public: not "Restricted"
+    ("", "location /admin { include /etc/nginx/snippets/lan-only.conf; }", "Own rules"),
+    ("auth_basic \"x\";", "", "Own rules"),
+    ("auth_basic off;", "", "Public"),
+    ("allow 192.0.2.1;", "", "Own rules"),  # without deny all
+    ("include /etc/nginx/snippets/lan-only.conf;\nsatisfy any;", "", "Own rules"),
+    ("include /etc/nginx/snippets/lan-only.conf;", "include /etc/nginx/snippets/admin.conf;", "Own rules"),
+    ("include /etc/nginx/other/unknown.conf;", "", "Own rules"),  # the UI cannot read it
+    # another location takes some requests, and the list in location / does not count for them
+    ("include /etc/nginx/snippets/lan-only.conf;", "location /api/ { proxy_pass http://127.0.0.1:3003; }",
+     "Own rules"),
+    ("", "include /etc/nginx/snippets/lan-only.conf;\n    location /api/ { proxy_pass http://127.0.0.1:1; }",
+     "LAN only"),  # for the whole server block, so for every location
+])
+def test_manual_access_is_only_what_the_structure_says_for_sure(settings, location, server, expected):
+    from openappsec_ui.proxy_hosts import parse_manual_config
+    s = replace(settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin.conf")
+    text = (f"server {{\n    server_name a.example.com;\n    {server}\n    location / {{\n        {location}\n"
+            "        proxy_pass http://127.0.0.1:3003;\n    }\n}\n")
+    assert parse_manual_config(text, "a.conf", True, s).access == expected
+
+
+def test_a_list_in_one_of_two_server_blocks_that_pass_requests_on_is_not_the_access(settings):
+    from openappsec_ui.proxy_hosts import parse_manual_config
+    s = replace(settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf")
+    block = ("server {{\n    server_name {};\n    location / {{\n        {}\n"
+             "        proxy_pass http://127.0.0.1:3003;\n    }}\n}}\n")
+    two = block.format("a.example.com", "include /etc/nginx/snippets/lan-only.conf;") + block.format("b.example.com", "")
+    assert parse_manual_config(two, "a.conf", True, s).access == "Own rules"
+    redirect = "server {\n    listen 80;\n    server_name a.example.com;\n    return 301 https://$host$request_uri;\n}\n"
+    one = block.format("a.example.com", "include /etc/nginx/snippets/lan-only.conf;") + redirect
+    assert parse_manual_config(one, "a.conf", True, s).access == "LAN only"
+
+
+def test_manual_access_reads_files_of_the_access_directory(settings, tmp_path):
+    from openappsec_ui.proxy_hosts import parse_manual_config
+    snippets = tmp_path / "snippets"
+    snippets.mkdir()
+    (snippets / "listen.conf").write_text("listen 443 ssl;\n")
+    (snippets / "lan.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")  # an access list
+    (snippets / "login.conf").write_text('auth_basic "Sign in";\nauth_basic_user_file /etc/nginx/htpasswd;\n')
+    s = replace(settings, proxy_access_dir=str(snippets), proxy_access_path="/etc/nginx/snippets")
+    site = "server {{\n    include /etc/nginx/snippets/{};\n    location / {{ proxy_pass http://127.0.0.1:1; }}\n}}\n"
+    assert parse_manual_config(site.format("listen.conf"), "a.conf", True, s).access == "Public"
+    assert parse_manual_config(site.format("lan.conf"), "a.conf", True, s).access == "lan"
+    assert parse_manual_config(site.format("login.conf"), "a.conf", True, s).access == "Own rules"
+
+
+def test_all_waits_of_a_change_end_within_the_time_a_page_has(settings):
+    """A silent watcher must not keep a page waiting 45 seconds per step: within time_limit, every wait
+    ends at the deadline, and the answer says that the background finishes the job."""
+    import time as clock
+
+    from openappsec_ui.proxy_hosts import CHANGE_SECONDS, Reloader, time_limit
+
+    assert CHANGE_SECONDS < 60  # nginx's default proxy_read_timeout in front of the UI
+    reloader = Reloader(settings.proxy_conf_dir, timeout=45.0, interval=0.05)
+    started = clock.monotonic()
+
+    async def two_steps():
+        with time_limit(0.3):
+            return await reloader.reload(), await reloader.reload()
+
+    (first_ok, _first), (second_ok, second) = asyncio.run(two_steps())
+    assert first_ok is None and second_ok is None and clock.monotonic() - started < 5
+    assert "within the 50 seconds a page waits" in second and "undone in the background" in second
+
+
+
+def test_a_reload_request_stays_when_the_page_runs_out_of_time(settings):
+    """The watcher then still loads the files as they are; only a watcher that does not answer within
+    its own time gets its request taken back."""
+    from openappsec_ui.proxy_hosts import REQUEST_FILE, Reloader, time_limit
+
+    request = Path(settings.proxy_conf_dir, REQUEST_FILE)
+    reloader = Reloader(settings.proxy_conf_dir, timeout=0.2, interval=0.05)
+
+    async def out_of_page_time():
+        with time_limit(0.1):
+            return await reloader.reload()
+
+    assert asyncio.run(out_of_page_time())[0] is None and request.exists()
+    request.unlink()
+    assert asyncio.run(reloader.reload())[0] is None and not request.exists()
+
+
+def test_nothing_is_written_with_too_little_time_left_to_confirm(settings):
+    from openappsec_ui.proxy_hosts import MIN_SECONDS_TO_APPLY, time_limit
+
+    files = ProxyHostFiles(settings)
+    reloader = FakeReloader()
+
+    async def late():
+        with time_limit(MIN_SECONDS_TO_APPLY - 1):
+            return await apply_change(files, reloader, "app.example.com", render(host(), settings), new=True)
+
+    ok, output = asyncio.run(late())
+    assert not ok and "nothing was written" in output and reloader.calls == 0
+    assert not Path(settings.proxy_conf_dir, "app.example.com.conf").exists()
+
+
+def test_a_record_moved_aside_by_another_caller_meanwhile_counts_as_gone(settings, monkeypatch):
+    """A page and the settle loop may both find the same unreadable record; only one can move it."""
+    files = ProxyHostFiles(settings)
+    Path(files.pending).write_text('{"host": ')
+    real = os.replace
+
+    def first_moved_by_someone_else(src, dst):
+        real(src, dst + ".other")
+        raise FileNotFoundError(src)
+
+    monkeypatch.setattr(os, "replace", first_moved_by_someone_else)
+    assert files.unsettled() is None

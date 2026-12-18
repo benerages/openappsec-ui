@@ -77,3 +77,25 @@ def test_nginx_log_dir():
 def test_nginx_log_dir_root_is_kept():
     s = Settings.from_env({"BASE_URL": "https://a.example.com", "NGINX_LOG_DIR": "/"})
     assert s.nginx_log_dir == "/"
+
+
+def test_backup_keep_days():
+    from openappsec_ui.config import Settings
+
+    env = {"BASE_URL": "https://appsec.example.com"}
+    assert Settings.from_env(env).backup_keep_days == 3
+    assert Settings.from_env({**env, "BACKUP_KEEP_DAYS": "0"}).backup_keep_days == 0
+    with pytest.raises(ValueError, match="BACKUP_KEEP_DAYS"):
+        Settings.from_env({**env, "BACKUP_KEEP_DAYS": "-1"})
+
+
+@pytest.mark.parametrize("name", ["ADMIN_ALLOW", "ADMIN_ALLOW_OVERRIDE", "TRUSTED_PROXIES"])
+def test_invalid_network_entries_stop_the_start(name):
+    with pytest.raises(ValueError, match=f"{name} .*192.0.2.300.*nope"):
+        Settings.from_env({"BASE_URL": "https://a.example.com", name: "192.0.2.1, 192.0.2.300, nope"})
+
+
+def test_unknown_time_zone_stops_the_start():
+    with pytest.raises(ValueError, match="TZ"):
+        Settings.from_env({"BASE_URL": "https://a.example.com", "TZ": "Europe/Nowhere"})
+    assert Settings.from_env({"BASE_URL": "https://a.example.com", "TZ": "UTC"}).tz == "UTC"

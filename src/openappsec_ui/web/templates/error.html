@@ -1,0 +1,8 @@
+{% extends "base.html" if signed_in else "_plain.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+<div class="note error" role="alert">{{ message }}</div>
+{% if status == 401 %}<p><a class="button" href="{{ login }}">Sign in again</a></p>{% endif %}
+<p><a href="{{ back }}">Back</a>{% if back != '/' %} · <a href="/">Overview</a>{% endif %}</p>
+{% endblock %}

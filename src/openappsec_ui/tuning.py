@@ -5,6 +5,9 @@ from __future__ import annotations
 import csv
 import io
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
@@ -14,17 +17,49 @@ from .config import Settings
 
 DECISIONS = ("benign", "malicious", "dismiss")
 TIMEOUT_SECONDS = 10.0
+MAX_LOG_ROWS = 500  # requests behind a suggestion shown at most
+MAX_LOG_BYTES = 4 * 1024 * 1024
 
 
 class TuningUnavailable(Exception):
     """The tuning service could not be reached or gave an unusable answer."""
 
 
+@dataclass
+class TuningLogs:
+    rows: list[dict[str, str]]
+    cut: bool  # the service had more than MAX_LOG_ROWS rows or MAX_LOG_BYTES
+
+
+@contextmanager
+def _unavailable() -> Iterator[None]:
+    """Turn a failed request into TuningUnavailable."""
+    try:
+        yield
+    except httpx.TimeoutException as exc:
+        raise TuningUnavailable(f"no answer within {TIMEOUT_SECONDS:g} s") from exc
+    except httpx.HTTPError as exc:
+        raise TuningUnavailable(str(exc) or exc.__class__.__name__) from exc
+
+
 class TuningClient:
+    """One HTTP client for all requests, so connections are reused; aclose() ends it."""
+
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._base = settings.tuning_url.rstrip("/")
         self._tenant = settings.tuning_tenant
         self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+
+    def _http(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
 
     def _url(self, asset: str, suffix: str) -> str:
         return f"{self._base}/api/v2/assets/{quote(asset, safe='')}/{suffix}"
@@ -37,13 +72,8 @@ class TuningClient:
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response | None:
         """Send a request; None for 404, TuningUnavailable for anything unusable."""
-        try:
-            async with httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client:
-                response = await client.request(method, url, headers=self._headers(), **kwargs)
-        except httpx.TimeoutException as exc:
-            raise TuningUnavailable("no answer within 10 s") from exc
-        except httpx.HTTPError as exc:
-            raise TuningUnavailable(str(exc) or exc.__class__.__name__) from exc
+        with _unavailable():
+            response = await self._http().request(method, url, headers=self._headers(), **kwargs)
         if response.status_code == 404:
             return None
         if not response.is_success:
@@ -88,14 +118,36 @@ class TuningClient:
     async def reviewed(self, asset: str) -> list[dict]:
         return await self._list(asset, "tuning/review")
 
-    async def logs(self, asset: str, tuning_id: str) -> list[dict[str, str]]:
-        response = await self._request("GET", self._url(asset, "logs"), params={"id": tuning_id})
-        if response is None:
-            return []
+    async def logs(self, asset: str, tuning_id: str) -> TuningLogs:
+        """The requests behind a suggestion (CSV), at most MAX_LOG_ROWS of them, read as a stream of
+        at most MAX_LOG_BYTES."""
+        body, cut, encoding = bytearray(), False, "utf-8"
+        with _unavailable():
+            async with self._http().stream("GET", self._url(asset, "logs"), headers=self._headers(),
+                                           params={"id": tuning_id}) as response:
+                if response.status_code == 404:
+                    return TuningLogs([], False)
+                if not response.is_success:
+                    text = (await response.aread())[:200].decode("utf-8", "replace").strip()
+                    raise TuningUnavailable(f"HTTP {response.status_code}{': ' + text if text else ''}")
+                encoding = response.encoding or encoding
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_LOG_BYTES:
+                        cut = True
+                        del body[MAX_LOG_BYTES:]
+                        del body[body.rfind(b"\n") + 1:]  # no half line
+                        break
+        rows: list[dict[str, str]] = []
         try:
-            return list(csv.DictReader(io.StringIO(response.text)))
+            for row in csv.DictReader(io.StringIO(body.decode(encoding, "replace"))):
+                if len(rows) == MAX_LOG_ROWS:
+                    cut = True
+                    break
+                rows.append(row)
         except csv.Error as exc:
             raise TuningUnavailable(f"logs are not readable CSV: {exc}") from exc
+        return TuningLogs(rows, cut)
 
     async def decide(self, asset: str, event: dict, decision: str) -> None:
         if decision not in DECISIONS:

@@ -1,5 +1,5 @@
-import os
 import json
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from openappsec_ui.auth import SESSION_COOKIE
 from openappsec_ui.config import Settings
+from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
 from openappsec_ui.tuning import TuningClient
 from openappsec_ui.users import hash_password
 
@@ -80,7 +81,7 @@ def csrf_post(client, url, data=None, **kwargs):
     """POST like a browser on BASE_URL: fetch a CSRF token first, send Origin."""
     client.get("/settings")
     data = dict(data or {})
-    data["csrf"] = client.cookies.get("csrf")
+    data["csrf"] = client.cookies.get(CSRF_COOKIE)
     headers = {"Origin": BASE_URL, **kwargs.pop("headers", {})}
     return client.post(url, data=data, headers=headers, follow_redirects=False, **kwargs)
 

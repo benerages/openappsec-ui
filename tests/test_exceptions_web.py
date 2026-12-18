@@ -1,7 +1,7 @@
 import hashlib
+import re
 from datetime import UTC, datetime, timedelta
 from html import unescape as html_unescape
-import re
 
 import pytest
 
@@ -85,7 +85,7 @@ def test_create_writes_policy_and_attaches_to_host(client, policy):
     assert r.status_code == 303 and r.headers["location"].startswith("/events?saved=ui-")
     text = policy.read_text()
     name = re.search(r"- name: (ui-\d{8}-\d{6}-sql-injection)", text).group(1)
-    assert f'- host: "app.example.com"\n      mode: detect-learn' in text
+    assert '- host: "app.example.com"\n      mode: detect-learn' in text
     assert f"exceptions: [{name}]" in text
     assert "      - ^app\\.example\\.com$" in text
     assert "      - ^/search\\.php$" in text
@@ -312,7 +312,7 @@ def test_edit_saves_regex(client, policy):
     assert "      - ^/api/containers/[0-9a-f]+/logs/stream$\n" in text
     assert "paramName" not in text.split(f"name: {name}")[1]
     html = client.get(r.headers["location"]).text
-    assert f"Exception {name} updated. The agent loads it within about a minute." in html
+    assert f"Exception {name} updated. The agent usually loads it within 30 to 90 seconds" in html
 
 
 def test_edit_bad_regex_400_keeps_input(client, policy):
@@ -481,8 +481,8 @@ def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch)
 
 def test_marker_and_warning_name_action_and_scope(client, policy):
     eid = add_event(client)
-    name = _save(client, eid)
-    text = policy.read_text().replace(f"    action: accept\n", "    action: suppressLog\n", 1)
+    _save(client, eid)
+    text = policy.read_text().replace("    action: accept\n", "    action: suppressLog\n", 1)
     policy.write_text(text)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "✓ Stop logging only" in html
@@ -1451,3 +1451,21 @@ def test_only_an_allow_is_said_to_let_attacks_through(client, policy):
     assert "One exception applies to more requests than it says" in html and "may let attacks through" not in html
     policy.write_text(policy.read_text().replace("action: drop", "action: accept"))
     assert "may let attacks through" in client.get("/exceptions").text
+
+
+def test_drop_on_a_wildcard_rule_that_covers_the_ui_is_refused(client, policy):
+    """The UI runs at appsec.example.com, which has no rule of its own: *.example.com decides for it."""
+    policy.write_text(policy.read_text().replace('    - host: "app.example.com"', '    - host: "*.example.com"', 1))
+    eid = add_event(client, host="*.example.com", http_host="blog.example.com")
+    before = policy.read_text()
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "drop", "sha256": sha(policy)})
+    assert r.status_code == 400 and "would also block this UI" in r.text
+    assert policy.read_text() == before
+
+
+def test_a_drop_exception_is_listed_as_drop():
+    from openappsec_ui.policy import PolicyException
+    from openappsec_ui.web.routes_exceptions import sentence
+
+    exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={"sourceIp": ["192.0.2.1"]})
+    assert sentence(exc)["verb"] == "Drop"

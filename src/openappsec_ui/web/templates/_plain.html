@@ -1,0 +1,13 @@
+{# A page without the menu: for visitors who are not signed in. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{% include "_head.html" %}
+<title>{% block title %}openappsec-ui{% endblock %} · openappsec-ui</title>
+</head>
+<body>
+<main class="alone" id="main">
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

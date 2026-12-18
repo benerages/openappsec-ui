@@ -12,6 +12,7 @@ from fnmatch import fnmatchcase
 
 from . import access_lists
 from .access_lists import AccessList
+from .errors import ChangeRefused
 from .nginx_syntax import ParseError, Statement, parse
 from .proxy_hosts import (
     MAP_FILE,
@@ -30,7 +31,7 @@ from .site_text import MAX_SNIPPET
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
-class LockoutRisk(ValueError):
+class LockoutRisk(ChangeRefused):
     """The change denies the client, and the UI does not see its own site among the users of the list."""
 
 
@@ -165,11 +166,11 @@ async def apply_access_change(files: ProxyHostFiles, reloader, name: str, access
             return False, reason
         filename = f"{name}.conf"
         if filename == MAP_FILE:
-            raise ValueError(f"{name} is a name the UI uses itself")
+            raise ChangeRefused(f"{name} is a name the UI uses itself")
         path = os.path.join(files.access_dir, filename)
         if new:
             if await _in_thread(os.path.lexists, path):
-                raise ValueError(f"{filename} already exists in the directory of the access lists")
+                raise ChangeRefused(f"{filename} already exists in the directory of the access lists")
             old, mode, current = None, 0o644, None
         else:
             old = await _in_thread(access_lists.read_file, path)
@@ -183,10 +184,10 @@ async def apply_access_change(files: ProxyHostFiles, reloader, name: str, access
             mode = await _in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode) or 0o644)
         used = await _in_thread(usage, files, name, ui_host)
         if access is None and used.files:
-            raise ValueError(f"{name} is still used by {', '.join(used.files)}")
+            raise ChangeRefused(f"{name} is still used by {', '.join(used.files)}")
         if access is not None and client is not None and not access_lists.allows(access, client):
             if used.by_ui:
-                raise ValueError(f"this would lock you out: the site of this UI uses {name}, and your address "
+                raise ChangeRefused(f"this would lock you out: the site of this UI uses {name}, and your address "
                                  f"{client} would no longer be allowed")
             if current is not None and access_lists.allows(current, client) and not confirmed:
                 raise LockoutRisk(f"Your address {client} would no longer be allowed by {name}. The UI does not "

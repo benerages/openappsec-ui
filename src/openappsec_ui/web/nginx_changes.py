@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
 
 from fastapi import HTTPException, Request
 
 from ..access_changes import LockoutRisk
-from ..proxy_hosts import ProxyHostChanged, ProxyHostFiles
+from ..errors import ChangeRefused
+from ..proxy_hosts import ProxyHostChanged, ProxyHostFiles, time_limit
 from .common import in_thread
+
+log = logging.getLogger(__name__)
 
 CHANGED = "{}. Nothing was changed: open it again from the list to work on its current version."
 TESTED = "nginx accepts this configuration. Nothing was changed yet."
@@ -54,22 +58,30 @@ async def not_applied(files: ProxyHostFiles) -> str:
 
 
 async def attempt(files: ProxyHostFiles, change: Awaitable[tuple[bool, str]], *, test: bool = False,
-                  refused: str = "Not saved") -> Outcome:
-    """Run a change and put every way it can end into words."""
+                  refused: str = "Not saved", failed: str = "") -> Outcome:
+    """Run a change and put every way it can end into words. Only refusals the user can act on
+    (ChangeRefused) are shown as such; any other error is logged and reported as one. `failed`: what
+    to say when nginx did not take it, instead of whether the change was undone (for a plain reload)."""
     try:
-        ok, output = await change
+        with time_limit():  # an answer before the proxy in front gives up
+            ok, output = await change
     except LockoutRisk as exc:
         return Outcome(400, risk=str(exc))
     except ProxyHostChanged as exc:
         return Outcome(409, [CHANGED.format(exc)])
     except PermissionError as exc:
-        return Outcome(403, [f"{exc}. {await not_applied(files)}"])
-    except ValueError as exc:
+        return Outcome(403, [f"{exc}. {failed or await not_applied(files)}"])
+    except ChangeRefused as exc:
         return Outcome(400, [f"{refused}: {exc}."])
     except OSError as exc:
-        return Outcome(500, [f"{exc}. {await not_applied(files)}"])
+        return Outcome(500, [f"{exc}. {failed or await not_applied(files)}"])
+    except Exception:
+        log.exception("an nginx change failed")
+        return Outcome(500, [f"An unexpected error occurred, see the log of the UI. {failed or await not_applied(files)}"])
     if ok:
         return Outcome(output=output)
+    if failed:
+        return Outcome(502, [failed], output)
     if test:
         return Outcome(502, ["The test failed. Nothing was changed."], output)
     return Outcome(502, [await not_applied(files)], output)

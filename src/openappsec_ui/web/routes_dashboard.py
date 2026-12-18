@@ -79,9 +79,9 @@ def buckets(now: datetime, range_key: str, tz: str) -> Buckets:
     if unit == "hour":
         labels = [s.strftime("%H:%M") for s in starts]
     elif unit == "6h":
-        labels = [s.strftime("%-d %b %H:00") for s in starts]
+        labels = [s.strftime("%-d.%-m. %H:00") for s in starts]  # numeric like the other dates
     else:
-        labels = [s.strftime("%-d %b") for s in starts]
+        labels = [s.strftime("%-d.%-m.") for s in starts]
     return Buckets(starts, labels, of_hour, first)
 
 
@@ -279,6 +279,7 @@ async def dashboard(request: Request) -> Response:
         "banned": sum(1 for b in bans.values() if b),
         "banned_of": sum(1 for b in bans.values() if b is not None),
         "bans_unknown": sum(1 for b in bans.values() if b is None),
+        "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
         "waiting": waiting,
         "waiting_shown": waiting.groups[:WAITING_SHOWN],
         "group_url": group_url,

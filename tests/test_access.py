@@ -3,6 +3,7 @@ import ipaddress
 import pytest
 
 from openappsec_ui.access import client_ip, effective_allow, is_allowed, normalize_network
+from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
 from openappsec_ui.db import Store
 
 
@@ -56,8 +57,10 @@ def test_cidr_and_v6():
     assert not is_allowed(ipaddress.ip_address("2001:db8:98::4"), nets)
 
 
-def test_invalid_entries_ignored():
-    assert is_allowed(ipaddress.ip_address("192.0.2.1"), ["garbage", "192.0.2.1"])
+def test_invalid_entry_is_not_skipped_silently():
+    # the lists are checked at start and when stored; one that slipped through is an error
+    with pytest.raises(ValueError):
+        is_allowed(ipaddress.ip_address("192.0.2.1"), ["garbage", "192.0.2.1"])
 
 
 def test_normalize_network():
@@ -98,7 +101,7 @@ def test_forbidden_page(make_client):
     r = c.get("/")
     assert r.status_code == 403
     assert "Access denied for 198.51.100.9" in r.text
-    assert "csrf" not in r.cookies
+    assert CSRF_COOKIE not in r.cookies
 
 
 def test_static_and_healthz_open(make_client):

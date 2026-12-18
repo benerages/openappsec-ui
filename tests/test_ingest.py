@@ -8,7 +8,7 @@ import pytest
 
 from openappsec_ui.config import Settings
 from openappsec_ui.db import EventFilter, Store
-from openappsec_ui.ingest import LogFollower, decode_stream, split_ts
+from openappsec_ui.ingest import LogFollower, StreamDecoder, split_ts
 
 WEB = json.dumps({"eventAudience": "Security", "eventName": "Web Request", "eventTime": "2026-12-13T21:44:34.718",
                   "eventData": {"assetId": "app.example.com", "securityAction": "Prevent"}})
@@ -50,14 +50,21 @@ class FakeDocker:
         return httpx.Response(404, json={"message": "no such container"})
 
 
+def decode(chunks, tty):
+    decoder = StreamDecoder(tty)
+    return [line for chunk in chunks for line in decoder.feed(chunk)]
+
+
 def test_decode_multiplex_across_chunks():
     data = frame(b"line one\nline two\n") + frame(b"tail", 2) + frame(b"ed\n")
     chunks = [data[:5], data[5:13], data[13:30], data[30:]]
-    assert list(decode_stream(chunks, tty=False)) == ["line one", "line two", "tailed"]
+    assert decode(chunks, tty=False) == ["line one", "line two", "tailed"]
+    assert decode([data[i:i + 1] for i in range(len(data))], tty=False) == ["line one", "line two", "tailed"]
+    assert decode([data + frame(b"no newline yet")], tty=False) == ["line one", "line two", "tailed"]
 
 
 def test_decode_tty_raw():
-    assert list(decode_stream([b"a\nb", b"c\n"], tty=True)) == ["a", "bc"]
+    assert decode([b"a\nb", b"c\n"], tty=True) == ["a", "bc"]
 
 
 def test_split_ts():
@@ -136,11 +143,32 @@ def test_unexpected_error_marks_disconnected(store, monkeypatch):
     def broken(*args, **kwargs):
         raise sqlite3.OperationalError("database or disk is full")
 
-    monkeypatch.setattr(store, "insert_event", broken)
+    monkeypatch.setattr(store, "ingest", broken)
     docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
     status = store.get_state("ingest_status")
     assert status.startswith("disconnected") and "disk is full" in status
+
+
+def test_a_failed_stream_also_ends_the_container_check(store, monkeypatch):
+    """The check uses the HTTP client of the stream: it must not outlive it."""
+    import sqlite3
+    ended = []
+
+    async def watch(self, client, container_id):
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            ended.append(client.is_closed)
+
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(LogFollower, "_watch", watch)
+    monkeypatch.setattr(store, "ingest", broken)
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    assert ended == [False]  # cancelled while the client was still open
 
 
 def test_unexpected_inspect_body_marks_disconnected(store):
@@ -202,13 +230,13 @@ def test_store_writes_run_off_the_event_loop(store, monkeypatch):
     import threading
 
     threads = set()
-    original = store.insert_event
+    original = store.ingest
 
     def recording(*args, **kwargs):
         threads.add(threading.get_ident())
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(store, "insert_event", recording)
+    monkeypatch.setattr(store, "ingest", recording)
     docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
     loop_thread = threading.get_ident()
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
@@ -350,14 +378,129 @@ def test_no_event_table_scan_after_backfill(store, monkeypatch):
     assert calls == []
 
 
-def test_agent_log_error_does_not_stop_events(store, monkeypatch):
+def test_a_storage_error_keeps_the_lines_for_the_next_connection(store, monkeypatch):
+    """Nothing of a chunk is stored when storing fails, and the read position stays, so the next
+    connection reads the same lines again instead of losing them."""
     import sqlite3
 
-    def broken(*args):
-        raise sqlite3.OperationalError("disk I/O error")
+    original = store.ingest
+    calls = []
 
-    monkeypatch.setattr(store, "insert_agent_line", broken)
-    LogFollower(settings(), store)._handle_lines([f"2026-12-13T21:44:34.800000000Z {WEB}",
-                                                 f"2026-12-13T21:44:35.000000000Z {LOADED}"])
-    assert store.query_events(EventFilter(None, None))[1] == 1
+    def failing_once(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("disk I/O error")
+        return original(*args)
+
+    monkeypatch.setattr(store, "ingest", failing_once)
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}",
+                                      f"2026-12-13T21:44:35.000000000Z {LOADED}"))
+    follower = LogFollower(settings(), store, transport=httpx.MockTransport(docker))
+    asyncio.run(follower.run_once())
+    assert "disk I/O error" in store.get_state("ingest_status")
+    assert store.get_state("last_docker_ts") is None
+    assert store.query_agent_log()[1] == 0 and store.query_events(EventFilter(None, None))[1] == 0
+    asyncio.run(follower.run_once())
+    logs_requests = [r for r in docker.requests if r.url.path.endswith("/logs")]
+    assert logs_requests[1].url.params["since"] == "0"
+    assert store.query_agent_log()[1] == 2 and store.query_events(EventFilter(None, None))[1] == 1
     assert store.get_state("policy_loaded_at") == "2026-12-13T21:43:40.075"
+
+
+def test_event_times_are_stored_in_the_agent_format(store):
+    odd = json.loads(WEB)
+    odd["eventTime"] = "2026-12-13T21:44:34.718123Z"
+    none = json.loads(WEB2)
+    del none["eventTime"]
+    follower = LogFollower(settings(), store)
+    follower._handle_lines([f"2026-12-13T21:44:34.800000000Z {json.dumps(odd)}",
+                            f"2026-12-13T21:45:00.250000000Z {json.dumps(none)}"])
+    times = sorted(e.event_time for e in store.query_events(EventFilter(None, None))[0])
+    assert times == ["2026-12-13T21:44:34.718", "2026-12-13T21:45:00.250"]
+
+
+class EndlessStream(httpx.AsyncByteStream):
+    """Delivers some bytes, then nothing, as a connection that died without being closed."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    async def __aiter__(self):
+        yield self.body
+        await asyncio.Event().wait()
+
+
+def _quiet_docker(ids):
+    """The agent's logs stay open without new lines; each inspect answers the next id."""
+    ids = iter(ids)
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if request.url.path.endswith("/logs"):
+            return httpx.Response(200, stream=EndlessStream(log_body(f"2026-12-13T21:44:34.800000000Z {WEB}")))
+        current = next(ids)
+        if current is None:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={"Id": current, "Created": "2026-12-13T21:40:00Z", "Config": {}})
+
+    return handler, requests
+
+
+def test_a_replaced_agent_ends_a_quiet_stream(store, monkeypatch):
+    from openappsec_ui import ingest
+
+    monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
+    handler, _ = _quiet_docker(["cid1", "cid1", "cid2"])
+    asyncio.run(asyncio.wait_for(
+        LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
+    assert store.get_state("ingest_status") == "disconnected: the agent container was replaced"
+    assert store.query_events(EventFilter(None, None))[1] == 1
+
+
+def test_a_failed_check_ends_a_quiet_stream(store, monkeypatch):
+    from openappsec_ui import ingest
+
+    monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
+    handler, _ = _quiet_docker(["cid1", None])
+    asyncio.run(asyncio.wait_for(
+        LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
+    status = store.get_state("ingest_status")
+    assert status.startswith("disconnected: checking the agent failed") and "refused" in status
+
+
+def test_the_agent_counts_as_seen_only_after_a_check(store, monkeypatch):
+    """last_seen_at moves on with each successful check; a database error in between does not end
+    the checks."""
+    import sqlite3
+
+    from openappsec_ui import ingest
+
+    monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
+    handler, requests = _quiet_docker(["cid1"] * 6 + ["cid2"])
+    seen = []
+    original = store.set_state
+
+    def recording(key, value):
+        if key == "last_seen_at":
+            seen.append(value)
+            if len(seen) == 2:
+                raise sqlite3.OperationalError("database is locked")
+        return original(key, value)
+
+    monkeypatch.setattr(store, "set_state", recording)
+    asyncio.run(asyncio.wait_for(
+        LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
+    inspects = [r for r in requests if r.url.path.endswith("/json")]
+    assert len(inspects) == 7
+    assert len(seen) == 1 + 5  # on connecting, then after each of the checks that found the same container
+
+
+def test_the_docker_connection_sends_keepalives():
+    import socket
+
+    from openappsec_ui.ingest import keepalive_transport
+
+    transport = keepalive_transport()
+    options = transport._pool._socket_options
+    assert (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1) in options

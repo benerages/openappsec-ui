@@ -37,7 +37,7 @@ ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
 
 DETAIL_FIELDS = [
     ("event_time", "Time"),
-    ("host", "Rule (asset)"),
+    ("host", "Rule"),
     ("http_host", "Host header"),
     ("method", "Method"),
     ("path", "Path"),
@@ -54,11 +54,16 @@ DETAIL_FIELDS = [
 ]
 
 
+FIRST_DAY, LAST_DAY = date(2000, 1, 1), date(9998, 12, 31)  # days outside cannot be converted to UTC
+MAX_PAGE = 100_000
+
+
 def _day(value: str, fallback: date) -> date:
     try:
-        return date.fromisoformat(value)
+        day = date.fromisoformat(value)
     except ValueError:
         return fallback
+    return min(max(day, FIRST_DAY), LAST_DAY)
 
 
 def action_label(action: str) -> str:
@@ -99,7 +104,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     if filters["host"]:
         exact["asset"] = None  # a host picked in the filter form wins over "events without a rule"
     store = request.app.state.store
-    page = max(page, 1)
+    page = min(max(page, 1), MAX_PAGE)
     event_filter = EventFilter(
         since=since, until=until, host=filters["host"], source_ip=filters["ip"], incident=filters["type"],
         severity=filters["severity"], action=ACTIONS.get(filters["action"], ""),
@@ -259,6 +264,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "severities": SEVERITIES,
         "gaps": gaps,
         "show_bans": crowdsec.configured and view == "list",
+        "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
         "bans": bans,
         "action_label": action_label,
     })

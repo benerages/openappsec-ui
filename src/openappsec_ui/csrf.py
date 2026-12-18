@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 
-COOKIE = "csrf"
+COOKIE = "__Host-csrf"  # see auth.SESSION_COOKIE for the prefix
 HEADER = "x-csrf-token"
 
 

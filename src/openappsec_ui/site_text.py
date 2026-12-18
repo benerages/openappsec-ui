@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 
 from .config import Settings
+from .errors import ChangeRefused
 from .nginx_syntax import ParseError, Statement, parse
 
 MAX_SNIPPET = 1024 * 1024  # bytes; no configuration is larger
@@ -144,13 +145,13 @@ class SiteText:
                 if not any(unwanted(f.statement) for f in found):
                     continue
                 if any(f.values[0] in ACCESS_RULES for f in found) or _has(ACCESS_RULES, parse(inner)):
-                    raise ValueError(f"{s.values[1]} sets this option and also has access rules, so the UI does not "
+                    raise ChangeRefused(f"{s.values[1]} sets this option and also has access rules, so the UI does not "
                                      "copy its lines into the site; take the directive out of that file")
                 text = _replaced(text, s, inner)
             if text == before:
                 break
         else:
-            raise ValueError("the files this site includes are nested too deeply to take the directive out of them")
+            raise ChangeRefused("the files this site includes are nested too deeply to take the directive out of them")
         removed = [s for s in parse(text) if s.body is None and unwanted(s)]
         return without(text, 0, len(text), removed) if removed else text
 

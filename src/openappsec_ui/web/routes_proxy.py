@@ -15,6 +15,7 @@ from ..access_lists import AccessList
 from ..adopt import adopt, apply_adoption, load_order_matters
 from ..config import Settings
 from ..csrf import verify_csrf
+from ..errors import ChangeRefused
 from ..proxy_hosts import (
     ManualConfig,
     ProxyHost,
@@ -26,7 +27,6 @@ from ..proxy_hosts import (
     covers,
     covers_host_config,
     lifted,
-    nginx_name_matches,
     normalize_manual_config,
     reload_nginx,
     render,
@@ -84,7 +84,7 @@ def _keeps_client(h: ProxyHost, settings: Settings, client: IPAddress, confirmed
         rules = _access_of(h.access, settings)
         if rules is not None:
             if not access_lists.allows(rules, client):
-                raise ValueError(f"this would lock you out: {h.host} serves this UI, and your address {client} is "
+                raise ChangeRefused(f"this would lock you out: {h.host} serves this UI, and your address {client} is "
                                  "not allowed by the chosen access")
         elif not confirmed and (current is None or current.access != h.access):
             raise LockoutRisk(f"{h.host} serves this UI, and the UI cannot read the rules of the chosen access. If "
@@ -159,7 +159,9 @@ async def new_form(request: Request) -> Response:
     if proxy_files(request) is None:
         return RedirectResponse("/sites", status_code=303)
     ctx = await in_thread(_context, request)
-    return await _form(request, ProxyHost(host="", upstream="", cert="", access=ctx["accesses"][0].key), editing=False)
+    # HSTS is on unless turned off: every site the form writes answers on HTTPS
+    return await _form(request, ProxyHost(host="", upstream="", cert="", access=ctx["accesses"][0].key, hsts="on"),
+                       editing=False)
 
 
 @router.get("/nginx/edit")
@@ -391,17 +393,12 @@ async def move(request: Request, name: str = Form(""), version: str = Form(""), 
 async def manual_reload(request: Request, csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     files = required_files(request)
-    try:
-        ok, output = await reload_nginx(files, request.app.state.reloader)
-    except ValueError as exc:
-        return await sites_page(request, 400, error=f"Reload refused: {exc}.")
-    except OSError as exc:
-        ok, output = False, str(exc)
-    if not ok:
-        return await sites_page(request, 502, error="nginx did not reload the configuration.", nginx_output=output)
-    if "[warn]" in output:
-        return await sites_page(request, done=DONE["reloaded"], done_host="",
-                           nginx_output="\n".join(line for line in output.splitlines() if "[warn]" in line))
+    result = await attempt(files, reload_nginx(files, request.app.state.reloader), refused="Reload refused",
+                           failed="nginx did not reload the configuration.")
+    if not result.ok:
+        return await sites_page(request, result.status, error=result.errors[0], nginx_output=result.output)
+    if result.warnings:
+        return await sites_page(request, done=DONE["reloaded"], done_host="", nginx_output=result.warnings)
     return RedirectResponse("/sites?" + urlencode({"done": "reloaded"}), status_code=303)
 
 

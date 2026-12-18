@@ -1,0 +1,3 @@
+# The build backend of this package (pyproject.toml [build-system]), installed with its hashes so that
+# pip install --no-build-isolation does not fetch an unpinned one.
+setuptools>=77

@@ -6,7 +6,9 @@ this installation is sent."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -17,6 +19,8 @@ import httpx
 
 from .access_lists import read_file
 from .config import Settings
+
+log = logging.getLogger(__name__)
 
 VERSION_FILE = ".nginx-version"
 DOWNLOAD_PAGE = "https://nginx.org/en/download.html"
@@ -75,7 +79,11 @@ class UpdateCheck:
         self._dir = settings.proxy_conf_dir if settings.nginx_update_check else ""
         self._transport = transport
         self._tried: float | None = None
-        self.failed = False  # the last attempt
+        self.error = ""  # why the last attempt failed, "" if it worked
+
+    @property
+    def failed(self) -> bool:
+        return bool(self.error)
 
     @property
     def enabled(self) -> bool:
@@ -101,23 +109,29 @@ class UpdateCheck:
     async def fetch(self, store) -> None:
         """Read the download page and keep what it names. Without an answer, the last one stays."""
         self._tried = time.monotonic()
-        self.failed = True
+        error = await self._read(store)
+        self.error = error
+        if error:
+            log.warning("checking nginx.org for new releases: %s", error)
+
+    async def _read(self, store) -> str:
         body = b""
         try:
             async with (httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client,
                         client.stream("GET", DOWNLOAD_PAGE, headers={"User-Agent": "openappsec-ui"}) as response):
                 if response.status_code != 200:
-                    return
+                    return f"HTTP {response.status_code}"
                 async for chunk in response.aiter_bytes():
                     body += chunk
                     if len(body) > MAX_PAGE:
-                        return
-        except httpx.HTTPError:
-            return
+                        return "the page is larger than expected"
+        except httpx.HTTPError as exc:
+            return f"{exc.__class__.__name__}: {exc}" if str(exc) else exc.__class__.__name__
         found = releases(body.decode("utf-8", "replace"))
-        if found:
-            store.set_state(STATE, json.dumps({"checked": time.time(), "releases": found}))
-            self.failed = False
+        if not found:
+            return "the page names no releases"
+        await asyncio.to_thread(store.set_state, STATE, json.dumps({"checked": time.time(), "releases": found}))
+        return ""
 
     def status(self, store) -> dict | None:
         """For the page: None if the watcher does not say what runs."""
@@ -126,5 +140,5 @@ class UpdateCheck:
             return None
         checked, available = self._stored(store)
         return {"running": dotted(current) if current else name, "name": name.replace("/", " ", 1), "comparable": current is not None,
-                "checked": checked, "failed": self.failed,
+                "checked": checked, "failed": self.failed, "error": self.error,
                 "updates": updates(current, available) if current else []}

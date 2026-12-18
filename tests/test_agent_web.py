@@ -73,3 +73,30 @@ def test_agent_line_says_which_request_and_what_happened(client):
     html = client.get("/agent").text
     assert "Web Request: <code>/search</code>" in html and "app.example.com, SQL Injection" in html
     assert html.count('<span class="v blocked">blocked</span>') == 1 and rows(html) == 2
+
+
+def test_agent_page_lists_the_gaps(client):
+    store = client.app.state.store
+    start = to_agent_ts(datetime.now(UTC) - timedelta(hours=3))
+    end = to_agent_ts(datetime.now(UTC) - timedelta(hours=2))
+    store.add_gap(start, end)
+    store.add_gap("2020-01-01T00:00:00.000", "2020-01-01T01:00:00.000")  # older than the agent log is kept
+    line(client, 1, 5)
+    html = client.get("/agent").text
+    assert html.count("Gap in reading the agent's log") == 1
+    assert "the periods the UI could not read are listed above" in html
+    assert "Every line the agent writes is kept" not in html
+
+
+def test_a_page_behind_the_last_shows_the_last(client):
+    line(client, 1, 10)
+    html = client.get("/agent?page=999").text
+    assert rows(html) == 1 and "Newer" not in html
+    assert client.get(f"/agent?page={10**30}").status_code in (200, 400)
+
+
+def test_empty_filter_is_not_reported_as_a_silent_agent(client):
+    client.app.state.store.set_state("ingest_status", "connected")
+    line(client, 1, 10)
+    html = client.get("/agent?kind=security").text
+    assert "No lines of this kind" in html and "once the log stream is connected" not in html

@@ -6,18 +6,18 @@ from datetime import datetime
 import pytest
 
 from openappsec_ui.events import Event
-from openappsec_ui.policy import PolicyException
 from openappsec_ui.exception_builder import (
     FIELDS,
     REGEX_KEYS,
     allows_whole_request,
     build_exception,
-    default_action,
     covering,
+    default_action,
     matches,
     regex_literal,
     validate_conditions,
 )
+from openappsec_ui.policy import PolicyException
 
 NOW = datetime(2026, 12, 14, 9, 12, 0)
 
@@ -650,3 +650,41 @@ def test_the_advice_fits_the_field(ev):
     assert "patterns as one" not in str(err.value)
     with pytest.raises(ValueError, match=r"patterns as one.*Use a network"):
         build_exception(ev, {"sourceIp", "url"}, "drop", "", NOW, overrides={"sourceIp": many, "url": ["a", "b", "c"]})
+
+
+def test_patterns_are_checked_by_the_module_that_matches_them():
+    """A pattern is accepted exactly when the engine that marks covered events can read it."""
+    from openappsec_ui import exception_builder
+    from openappsec_ui.exception_builder import validate_conditions
+    assert validate_conditions({"url": [r"^/\p{L}+$"]}) == {"url": [r"^/\p{L}+$"]}  # Python's re refuses \p
+    assert exception_builder._compiled(r"^/\p{L}+$") is not None
+    with pytest.raises(ValueError, match=r"not a valid regular expression: \^\(/bad\$"):
+        validate_conditions({"url": ["^(/bad$"]})
+
+
+def test_a_drop_on_the_wildcard_rule_that_decides_for_the_ui_blocks_it():
+    from openappsec_ui.exception_builder import blocks_ui
+    from openappsec_ui.policy import PolicyException
+
+    def exc(hosts, **conditions):
+        return PolicyException("x", "drop", "", conditions or {"url": ["^/a$"]}, hosts)
+
+    ui = "ui.example.com"
+    rules = ["Any", "*.example.com", "app.example.com"]
+    assert blocks_ui(exc(["*.example.com"]), ui, rules)
+    assert blocks_ui(exc(["*.example.com"]), ui)  # rules not known: every rule that stands for the UI
+    assert not blocks_ui(exc(["*.example.com"], hostName=["^app\\.example\\.com$"]), ui, rules)
+    assert not blocks_ui(exc(["*.example.org"]), ui, [*rules, "*.example.org"])
+    # the UI's own rule decides, not the wildcard rule
+    assert not blocks_ui(exc(["*.example.com"]), ui, [*rules, "UI.example.com"])
+    assert blocks_ui(exc(["UI.example.com"]), ui, [*rules, "UI.example.com"])
+
+
+def test_the_rule_that_decides_for_a_host():
+    from openappsec_ui.policy import rule_for_host, rules_for_host
+    rules = ["Any", "*.example.com", ".example.com", "app.example.com", "shop.*"]
+    assert rule_for_host(rules, "app.example.com") == "app.example.com"
+    assert rules_for_host(rules, "ui.example.com") == ["*.example.com", ".example.com"]
+    assert rule_for_host(rules, "ui.example.com") == "*.example.com"
+    assert rule_for_host(rules, "shop.example.org") == "shop.*"
+    assert rule_for_host(rules, "example.org") == "Any"

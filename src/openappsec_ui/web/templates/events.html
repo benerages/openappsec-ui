@@ -22,7 +22,7 @@
   {% endif %}
 </div>
 
-{% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. The agent loads it within about a minute.</div>{% endif %}
+{% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. {{ load_hint }}</div>{% endif %}
 
 <form class="filters" method="get" action="/events">
   {% if view == 'list' %}<input type="hidden" name="view" value="list">{% endif %}
@@ -34,7 +34,7 @@
   {% if filters.open %}<input type="hidden" name="open" value="{{ filters.open }}">{% endif %}
   {% if filters.harmless %}<input type="hidden" name="harmless" value="1">{% endif %}
   <div class="row">
-  <label>Site rule
+  <label>Rule
     <select name="host">
       <option value="">All</option>
       {% for h in hosts %}<option value="{{ h }}"{% if h == filters.host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}</option>{% endfor %}
@@ -73,6 +73,8 @@
 {% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and all groups are shown{% endif %}: {{ policy_unread }}</div>{% endif %}
 {% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
 
+{% if show_bans and crowdsec_error %}<div class="note warn">CrowdSec could not say whether some addresses are banned: {{ crowdsec_error }}</div>{% endif %}
+
 {% for start, end in gaps %}
 <div class="note warn">Gap in event collection {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>
 {% endfor %}
@@ -104,7 +106,7 @@
 {% for s in sections %}
 <section class="host-section">
   <h2 class="host-head">{{ s.label }} <span class="muted">{{ s.group_count }} group{{ '' if s.group_count == 1 else 's' }}, {{ s.event_count }} event{{ '' if s.event_count == 1 else 's' }}</span>
-    <a href="{{ s.events_url }}">All events of this host</a></h2>
+    <a href="{{ s.events_url }}">All events of this rule</a></h2>
   <div class="list">
   {% for g in s.groups %}
   {% set names = covered.get(g.latest_id, []) %}

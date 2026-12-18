@@ -145,6 +145,8 @@ This does not update NGINX: its image is built on your server, see [The nginx im
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
+The database has a schema version. On start the UI brings an older database up to date, step by step, and refuses to start with a database a newer version has written: to go back to an older version, restore a copy of the database from before the update (see [Backups](#backups)). Versions before 0.15 do not check the schema version and work with a database of 0.15.
+
 If the UI edits your nginx sites, update the script in the nginx container too: take `contrib/nginx-reload-watcher.sh` from the same release, replace the old one and restart the nginx container, before you work with the new UI. From 0.11 on the UI needs a script that can test a change; with an older one it refuses every nginx change and says so, and nothing else is affected.
 
 From 0.4 on the UI always asks for a login and keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file; to manage them on the Account page instead, see [Users and passwords](#users-and-passwords). An installation without `AUTH_FILE` had no login so far: after the update, read the first user from the log with `docker compose logs openappsec-ui | grep -A4 "first start"`.
@@ -398,14 +400,14 @@ docker compose exec openappsec-ui sh -c 'n=0; for f in /certs/live/*/privkey*.pe
 
 `0 key files checked` means it found none: the path is different, or the two directories are still closed to the UI's user.
 
-The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the overview counts the site), the access rule, the usual proxy headers and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
+The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <PROXY_LOG_DIR>/<host>.access.log combined` (so the overview counts the site), the access rule, the usual proxy headers (`X-Forwarded-For` holds the client address alone, as nginx sees it: a value the client sends is replaced, so an application that reads the first entry cannot be told another address; sites written by earlier versions get this with their next save) and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
 
 If your server blocks look different (own `listen` snippets, security headers), give the UI your own template with `PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key`, `redirect_http`, `websockets`, `max_body`, `custom_location`, `custom_server`, `http3` (true or false), and for the options below `server_options` (directives for the HTTPS `server` block), `location_options` (for `location /`) and `host_header` (the value for `proxy_set_header Host`). If a host uses an option and your template lacks the variable it needs, the form says so and does not save. Keep `proxy_set_header` lines in `location /`, and `add_header`, `proxy_hide_header`, `error_page` and `auth_request_set` in the `server` block: nginx drops those of the `server` block for a `location` that has one of its own, which could turn off an option. The standard fields are checked against strict patterns (`PROXY_CERT_PATH` and `PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are inspected by open-appsec's default rule; add a rule for them to the policy if they need their own mode.
 
 **Options for a site:** in the form, for new sites and for those [moved there from a file](#moved-sites).
 
 - *HTTP/3*: see [below](#http3).
-- *HTTPS only (HSTS)*: for this site for two years, or with all subdomains and for the browsers' preload list. Browsers remember it, so turning it off here does not take it back.
+- *HTTPS only (HSTS)*: for this site for two years (the default for a new site), or with all subdomains and for the browsers' preload list; "Off" leaves it out. Browsers remember it, so turning it off here does not take it back.
 - *Show inside other pages* (`X-Frame-Options`) and *Ask search engines not to list this site* (`X-Robots-Tag`). The UI's header replaces one the application sends.
 - *Send the host name of the upstream*: for an application that answers only to its own name; it gets the site's name in `X-Forwarded-Host`.
 - *No request buffering*, *no response buffering*: for large uploads and live output. open-appsec still inspects request bodies.
@@ -485,6 +487,7 @@ Existing files are edited as text, with their comments. Notes:
 - Editing requires UID 10001 to have write access to both the directory and the file; saved files are replaced atomically (becoming owned by UID 10001, keeping the file mode, with Unix LF line endings).
 - Symlinks in `PROXY_EXTRA_CONF_DIR` (such as a `sites-enabled` layout) are listed as read-only (`symlink`) and never read or overwritten.
 - Files serving the UI's own host or defining `default_server` cannot be removed from the UI, and edits that remove the UI's host are refused.
+- The Access column names an access list only when the file includes exactly that one, in `location /` or for the whole server block, and has no other access rules. It says *Public* only when the file has no access rules and includes no file the UI cannot read (only files in `PROXY_ACCESS_DIR` are read). Anything else is *Own rules*: check the file.
 
 <a id="moved-sites"></a>
 **Moving a site to the form:** "Move to form" shows the existing file and the new one side by side. The new file has exactly the same directives in the same blocks. The form then holds the host name, upstream, certificate, access list, body limit and buffering; everything else (listeners, headers, log files, further locations, includes the UI does not know) stays as it was written, in the fields for custom directives, and `PROXY_TEMPLATE` is not used for such a host. The UI moves one site at a time, and only when you confirm it. It refuses, and says why, if the form cannot hold a file: more than one server block or host name, a default server, a certificate outside `PROXY_CERT_PATH`, or access rules that are not one of the access lists. nginx answers a name it does not know with the first server block it loads, unless one is marked `default_server`; moving a file can change which one is first, so the page warns if it does not see such a mark for every address and port of the site.
@@ -524,17 +527,18 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | Variable | Default | Meaning |
 |---|---|---|
 | `BASE_URL` | (required) | Public URL of the UI, e.g. `https://appsec.example.com`. Forms are only accepted from this origin. |
-| `ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Seeded into the settings on first start, then managed on the settings page. |
-| `ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list. Use it to regain access. |
+| `ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Seeded into the settings on first start, then managed on the settings page. An entry that is not an address or network stops the start, as in `ADMIN_ALLOW_OVERRIDE` and `TRUSTED_PROXIES`. |
+| `ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list for the UI. Use it to regain access. nginx access lists that follow the admin list keep following the stored list. |
 | `TRUSTED_PROXIES` | empty | Addresses or networks of reverse proxies whose `X-Real-IP` header is trusted. |
 | `POLICY_PATH` | `/ext/appsec/local_policy.yaml` | Policy file. |
 | `AGENT_CONTAINER` | `openappsec-agent` | Name of the agent container whose logs are read. |
 | `DOCKER_HOST` | `tcp://socket-proxy:2375` | Docker socket proxy. |
 | `TUNING_URL` | `http://appsec-tuning-svc` | Tuning service. |
 | `TUNING_TENANT` | empty | Sent as `X-Tenant-Id` when set. |
-| `DATA_DIR` | `/data` | Database, policy backups, session key and the built-in users (`htpasswd`). |
+| `DATA_DIR` | `/data` | Database, its daily copies (`backups`), policy backups, session key and the built-in users (`htpasswd`). |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |
+| `BACKUP_KEEP_DAYS` | `3` | How many daily copies of the database and the built-in users are kept in `DATA_DIR/backups`, see [Backups](#backups). `0` turns them off. |
 | `AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `DATA_DIR/htpasswd`. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
@@ -597,21 +601,55 @@ Going back to a version before 0.4: with `AUTH_FILE` set, nothing changes; keep 
 
 The UI keeps its session key in `DATA_DIR/session.key`.
 
+### Backups
+
+Once a day the UI copies its database and, when it keeps its own users (no `AUTH_FILE`), `htpasswd` into `DATA_DIR/backups/<time in UTC>/`, and keeps the newest `BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. Policy changes are backed up separately, before each change, in `DATA_DIR/policy-backups`.
+
+The copies lie on the same volume as the data, so they do not help when the volume is lost. Copy `backups/` somewhere else as well, for example with your host's backup or snapshots of the volume.
+
+To restore a copy, stop the UI, put the files back and start it again. Take the newest copy from before the problem:
+
+```sh
+docker compose stop openappsec-ui &&
+  docker compose run --rm --no-deps --entrypoint sh openappsec-ui -c '
+    set -e
+    ls /data/backups
+    copy=/data/backups/2026-12-14T030000Z    # the one to restore
+    rm -f /data/openappsec-ui.db-wal /data/openappsec-ui.db-shm
+    cp "$copy/openappsec-ui.db" /data/openappsec-ui.db
+    if [ -f "$copy/htpasswd" ]; then cp "$copy/htpasswd" /data/htpasswd; fi
+    chmod 600 /data/openappsec-ui.db /data/htpasswd 2>/dev/null || true' &&
+  docker compose up -d --wait openappsec-ui
+```
+
+Then sign in and check the events, the admin list on the Settings page and the users on the Account page. Events and agent lines logged after the copy are read again from the agent's log as far as Docker still keeps it.
+
 ## Security
 
 - Access is limited to the admin list, checked by the app on every request; requests from other addresses get 403. A change that would remove the address you are using is refused. Restricting the reverse proxy to your admin network as well is recommended.
-- The UI asks for a user name and password on its own login page, which password managers can fill. Passwords are stored as bcrypt hashes; the first password is random and appears only in the container log. Sessions last 12 hours; changing a password ends that user's other sessions. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes. If the user file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
+- The UI asks for a user name and password on its own login page, which password managers can fill. Passwords are stored as bcrypt hashes; the first password is random and appears only in the container log. Sessions last 12 hours; signing out ends all sessions of that user, and changing a password ends that user's other sessions. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes; after 5 failed sign-ins for one user name, from any addresses, that name is locked for 5 minutes as well. If the user file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
 - Every form uses a CSRF token and is accepted only from `BASE_URL`.
 - The UI only reads from Docker, through the socket proxy. It never gets the Docker socket itself.
+- Run the UI as exactly one process (one container, one uvicorn worker, as the image does). Nginx changes, the login limit and the background jobs live in that process; a second one would run them twice.
+- The image installs only the dependency versions and hashes in `requirements.txt`, on a base image pinned by digest.
 - The tuning service has no authentication of its own. Keep it on an internal network.
 - Event data is escaped everywhere it is shown.
 
 ## Development
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
+python3.13 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements-dev.txt -r requirements-build.txt
+.venv/bin/pip install --no-deps --no-build-isolation -e .
+.venv/bin/ruff check src tests
 .venv/bin/pytest
+```
+
+`requirements.txt` (image) and `requirements-dev.txt` (tests) pin every dependency with its hashes, `requirements-build.txt` the build backend (setuptools), so that the package is built without fetching anything unpinned. After a change to the dependencies in `pyproject.toml`, compile the first two again with Python 3.13 and pip-tools (`requirements-build.txt` comes from `requirements-build.in` the same way):
+
+```sh
+pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url -o requirements.txt pyproject.toml
+pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url --extra dev -o requirements-dev.txt pyproject.toml
 ```
 
 [dev/README.md](dev/README.md) describes a local stack with an agent, NGINX and a test backend to run the UI against.

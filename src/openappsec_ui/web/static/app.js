@@ -128,13 +128,98 @@ document.addEventListener("change", function (event) {
   }
 });
 
-// Forms with data-confirm ask before they are sent.
+// Forms with data-confirm ask before they are sent. A form that is sent cannot be sent again
+// until the answer is there: a double click would otherwise save once and then show the error of
+// the second request ("changed in the meantime", "already in the list").
 document.addEventListener("submit", function (event) {
   var form = event.target;
   if (form.dataset && form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
     event.preventDefault();
+    return;
   }
+  if (event.defaultPrevented || form.dataset.sending) {
+    if (form.dataset.sending) {
+      event.preventDefault();
+    }
+    return;
+  }
+  // a disabled button is not sent with the form: keep the one that was clicked as a hidden field
+  var clicked = event.submitter;
+  if (clicked && clicked.name) {
+    var carry = document.createElement("input");
+    carry.type = "hidden";
+    carry.name = clicked.name;
+    carry.value = clicked.value;
+    carry.dataset.submitter = "1";
+    form.appendChild(carry);
+  }
+  form.dataset.sending = "1";
+  form.setAttribute("aria-busy", "true");
+  form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]').forEach(function (button) {
+    if (!button.disabled) {
+      button.disabled = true;
+      button.dataset.locked = "1";
+    }
+  });
 });
+// Coming back to a page from the browser's cache: its forms can be sent again.
+window.addEventListener("pageshow", function () {
+  document.querySelectorAll("form[data-sending]").forEach(function (form) {
+    delete form.dataset.sending;
+    form.removeAttribute("aria-busy");
+    form.querySelectorAll("input[data-submitter]").forEach(function (input) { input.remove(); });
+    form.querySelectorAll("[data-locked]").forEach(function (button) {
+      button.disabled = false;
+      delete button.dataset.locked;
+    });
+  });
+});
+
+// A part of a page that cannot be loaded says so, instead of staying as it was.
+document.addEventListener("htmx:responseError", showRequestError);
+document.addEventListener("htmx:sendError", showRequestError);
+function showRequestError(event) {
+  var target = event.detail.target;
+  if (!target || target.id === "pane") {
+    return; // the pane opens the group's own page instead, see openPage
+  }
+  var xhr = event.detail.xhr;
+  var status = xhr ? xhr.status : 0;
+  if (target.id === "open-count") {
+    document.querySelectorAll("[data-open-count]").forEach(function (badge) {
+      badge.textContent = "?";
+      badge.title = "Not known: the count could not be loaded";
+    });
+    return;
+  }
+  var text = status ? (xhr.responseText || xhr.statusText || "").trim().slice(0, 300) : "";
+  var message = document.createElement("div");
+  message.className = "note error";
+  message.setAttribute("role", "alert");
+  message.textContent = status
+    ? "The request failed (" + status + ")" + (text && text.charAt(0) !== "<" ? ": " + text : ".") + " "
+    : "The server could not be reached. Check the connection and try again. ";
+  if (status === 401) {
+    var link = document.createElement("a");
+    link.href = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+    link.textContent = "Sign in again";
+    message.appendChild(link);
+  }
+  var place = target.id === "policy-status" || target.tagName === "SPAN" ? null : target;
+  if (place) {
+    place.replaceChildren(message);
+  } else {
+    var main = document.getElementById("main");
+    var old = main && main.querySelector(":scope > .note[data-request-error]");
+    if (old) {
+      old.remove();
+    }
+    message.dataset.requestError = "1";
+    if (main) {
+      main.prepend(message);
+    }
+  }
+}
 
 // A preview shows one set of inputs: clear it as soon as the exception form changes.
 // Editing an unchecked condition checks its field automatically.
@@ -171,16 +256,11 @@ document.addEventListener("click", function (event) {
   var key = button.dataset.applyField;
   var value = button.dataset.applyValue || "";
   var field = form.querySelector('textarea[name="cond_' + key + '"]');
-  var box = form.querySelector('input[name="fields"][value="' + key + '"]');
   if (field) {
     field.value = value;
     field.rows = Math.max(value.split("\n").length, 1);
     field.focus();
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  if (box && !box.disabled && !box.checked) {
-    box.checked = true;
-    box.dispatchEvent(new Event("change", { bubbles: true }));
+    field.dispatchEvent(new Event("input", { bubbles: true })); // checks the field's box, see above
   }
 });
 

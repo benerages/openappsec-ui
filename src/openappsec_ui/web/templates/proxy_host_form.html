@@ -163,7 +163,7 @@
   <div class="actions">
     <button type="submit">{{ 'Save and reload nginx' if editing else 'Add and reload nginx' }}</button>
     <button type="submit" class="quiet" name="test" value="1">Test only</button>
-    <button type="button" class="quiet" hx-post="/nginx/preview" hx-include="#proxy-form" hx-target="#preview">Preview configuration</button>
+    <button type="button" class="quiet" hx-post="/nginx/preview" hx-include="#proxy-form" hx-target="#preview" hx-disabled-elt="this">Preview configuration</button>
     <a href="/sites">Cancel</a>
   </div>
 </form>

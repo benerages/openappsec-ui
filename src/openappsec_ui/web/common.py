@@ -6,24 +6,23 @@ import asyncio
 import functools
 import hashlib
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
-
 from starlette.responses import Response
 
+from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..csrf import csrf_token, set_csrf_cookie
 from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
 from ..timefmt import fmt_agent_time, parse_agent_time
 from .display import attack_types, short_path
-
-T = TypeVar("T")
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
@@ -61,6 +60,9 @@ def asset(name: str) -> str:
 
 
 CONFIRM_TIMEOUT_SECONDS = 90  # the agent checks the file every 30 s; loads took up to 42 s
+# what the pages promise about a policy change, from the same numbers
+LOAD_HINT = (f"The agent usually loads it within 30 to {CONFIRM_TIMEOUT_SECONDS} seconds; "
+             "the policy status in the menu says when it has.")
 
 
 def policy_status(store, now: datetime | None = None) -> dict[str, str]:
@@ -81,9 +83,11 @@ def make_templates(tz: str) -> Jinja2Templates:
     templates.env.filters["agenttime"] = lambda value: fmt_agent_time(value, tz)
     templates.env.filters["epochtime"] = lambda value: datetime.fromtimestamp(value, ZoneInfo(tz)).strftime(
         "%d.%m.%Y %H:%M")
+    templates.env.filters["localtime"] = lambda value: value.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y %H:%M:%S")
     templates.env.filters["short_path"] = short_path
     templates.env.filters["attack_types"] = attack_types
     templates.env.globals["asset"] = asset
+    templates.env.globals["load_hint"] = LOAD_HINT
     return templates
 
 
@@ -115,7 +119,7 @@ def render(request: Request, name: str, context: dict[str, Any] | None = None,
     return response
 
 
-async def in_thread(func: Callable[..., T], /, *args: Any) -> T:
+async def in_thread[T](func: Callable[..., T], /, *args: Any) -> T:
     """Run blocking file or database work in a worker thread (for async routes)."""
     return await asyncio.to_thread(func, *args)
 
@@ -146,6 +150,28 @@ def policy_exceptions(request: Request) -> tuple[list[PolicyException] | None, s
         return policy_file(request).read().exceptions, ""
     except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
         return None, str(exc)
+
+
+def set_session_cookie(response: Response, token: str) -> None:
+    """The session cookie, with the same attributes wherever it is set."""
+    response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, secure=True,
+                        samesite="strict", path="/")
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+
+
+def serialized(lock: Callable[[], AbstractContextManager[Any]]) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Run a (sync) route under the lock that `lock()` returns: read, check and write form one step
+    although the routes run in a thread pool. The lock is looked up on each call."""
+    def decorate[T](route: Callable[..., T]) -> Callable[..., T]:
+        @functools.wraps(route)
+        def wrapper(*args: Any, **kwargs: Any) -> T:
+            with lock():
+                return route(*args, **kwargs)
+        return wrapper
+    return decorate
 
 
 def ui_host(request: Request) -> str:

@@ -6,12 +6,14 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from .errors import ChangeRefused
+
 # nginx configuration as nginx splits it: comments, quoted words, the marks ; { } and other words
 _TOKEN = re.compile(r"""#[^\n]*|"(?P<dq>(?:\\.|[^"\\])*)"|'(?P<sq>(?:\\.|[^'\\])*)'|(?P<mark>[;{}])"""
                     r"""|(?P<word>(?:\\.|\$\{[^}]*\}|[^\s;{\\])+)""", re.DOTALL)
 
 
-class ParseError(ValueError):
+class ParseError(ChangeRefused):
     """Why a text has no such structure."""
 
 

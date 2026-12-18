@@ -92,9 +92,10 @@ def test_token_expires(htpasswd, key):
 
 def test_token_tampered(htpasswd, key):
     auth = make(htpasswd, key)
-    user, expiry, fp, mac = auth.issue("admin", auth.check_password("admin", "secret-pw")).split(".")
-    assert auth.verify(".".join(["Ym9i", expiry, fp, mac])) is None
-    assert auth.verify(".".join([user, str(int(expiry) + 999), fp, mac])) is None
+    user, expiry, fp, generation, mac = auth.issue("admin", auth.check_password("admin", "secret-pw")).split(".")
+    assert auth.verify(".".join(["Ym9i", expiry, fp, generation, mac])) is None
+    assert auth.verify(".".join([user, str(int(expiry) + 999), fp, generation, mac])) is None
+    assert auth.verify(".".join([user, expiry, fp, "7", mac])) is None
     assert auth.verify("garbage") is None
     assert auth.verify("") is None
 
@@ -128,35 +129,102 @@ def test_reload_missing_file_fails_closed(htpasswd, key):
     assert auth.verify(token) is None
 
 
+def fail(limiter, ip, user="admin"):
+    assert limiter.begin(ip, user)
+    limiter.fail(ip, user)
+
+
 def test_limiter_locks_after_five_failures():
     clock = Clock()
     limiter = LoginLimiter(now=clock)
-    for _ in range(4):
-        limiter.fail("192.0.2.1")
-    assert not limiter.locked("192.0.2.1")
-    limiter.fail("192.0.2.1")
-    assert limiter.locked("192.0.2.1")
-    assert not limiter.locked("192.0.2.2")
+    for n in range(4):
+        fail(limiter, "192.0.2.1", f"user{n}")
+    fail(limiter, "192.0.2.1", "other")
+    assert not limiter.begin("192.0.2.1", "someone")  # the address is locked, for every name
+    assert limiter.begin("192.0.2.2", "someone")
     clock.t += 301
-    assert not limiter.locked("192.0.2.1")
+    assert limiter.begin("192.0.2.1", "someone")
+
+
+def test_limiter_counts_per_user_name_across_addresses():
+    limiter = LoginLimiter(now=Clock())
+    for n in range(5):
+        fail(limiter, f"192.0.2.{n}", "admin")
+    assert not limiter.begin("192.0.2.99", "admin")  # guessing from many addresses does not help
+    assert limiter.begin("192.0.2.99", "other")
+
+
+def test_limiter_counts_unknown_names_too():
+    limiter = LoginLimiter(now=Clock())
+    for n in range(5):
+        fail(limiter, f"192.0.2.{n}", "no-such-user")
+    assert not limiter.begin("192.0.2.99", "no-such-user")
 
 
 def test_limiter_window():
     clock = Clock()
     limiter = LoginLimiter(now=clock)
     for _ in range(5):
-        limiter.fail("192.0.2.1")
+        fail(limiter, "192.0.2.1")
         clock.t += 80
-    assert not limiter.locked("192.0.2.1")
+    assert limiter.begin("192.0.2.1", "admin")
 
 
-def test_limiter_success_clears():
+def test_limiter_reserves_attempts_running_at_the_same_time():
+    limiter = LoginLimiter(now=Clock())
+    assert all(limiter.begin("192.0.2.1", "admin") for _ in range(5))
+    assert not limiter.begin("192.0.2.1", "admin")  # five checks are still running
+    limiter.fail("192.0.2.1", "admin")
+    assert not limiter.begin("192.0.2.1", "admin")
+
+
+def test_limiter_success_clears_the_account_only():
     limiter = LoginLimiter(now=Clock())
     for _ in range(4):
-        limiter.fail("192.0.2.1")
-    limiter.success("192.0.2.1")
-    limiter.fail("192.0.2.1")
-    assert not limiter.locked("192.0.2.1")
+        fail(limiter, "192.0.2.1", "victim")
+    assert limiter.begin("192.0.2.1", "me")
+    limiter.success("192.0.2.1", "me")  # signing in to one's own account
+    assert limiter.begin("192.0.2.1", "victim")
+    limiter.fail("192.0.2.1", "victim")
+    assert not limiter.begin("192.0.2.1", "victim")  # the address was not reset
+    assert not limiter.begin("192.0.2.1", "me")
+
+
+def test_limiter_success_clears_the_accounts_failures():
+    limiter = LoginLimiter(now=Clock())
+    for n in range(4):
+        fail(limiter, f"192.0.2.{n}", "admin")
+    assert limiter.begin("192.0.2.50", "admin")
+    limiter.success("192.0.2.50", "admin")
+    for n in range(4):
+        fail(limiter, f"198.51.100.{n}", "admin")
+    assert limiter.begin("192.0.2.51", "admin")
+
+
+def test_sign_out_ends_every_session_of_the_user(htpasswd, key):
+    auth = make(htpasswd, key)
+    fingerprint = auth.check_password("admin", "secret-pw")
+    first, second = auth.issue("admin", fingerprint), auth.issue("admin", fingerprint)
+    auth.sign_out("admin")
+    assert auth.verify(first) is None
+    assert auth.verify(second) is None
+    assert auth.verify(auth.issue("admin", fingerprint)) == "admin"
+
+
+def test_sign_outs_are_kept_in_the_store(htpasswd, key, tmp_path):
+    from openappsec_ui.db import Store
+
+    store = Store(str(tmp_path / "s.db"))
+    try:
+        auth = make(htpasswd, key)
+        auth.sessions.attach(store)
+        token = auth.issue("admin", auth.check_password("admin", "secret-pw"))
+        auth.sign_out("admin")
+        restarted = make(htpasswd, key)
+        restarted.sessions.attach(store)
+        assert restarted.verify(token) is None
+    finally:
+        store.close()
 
 
 def test_unknown_user_checked_against_a_real_hash(htpasswd, key, monkeypatch):

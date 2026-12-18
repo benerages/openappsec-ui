@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from conftest import ChecksPass, csrf_post, pending_from_0_10
-from openappsec_ui.proxy_hosts import REQUEST_FILE, file_version, parse_host_file
+from openappsec_ui.proxy_hosts import file_version, parse_host_file
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
 
@@ -556,3 +556,65 @@ def test_a_sign_in_that_is_gone_is_kept_until_the_user_decides(sign_in_client, m
 def test_no_choice_without_the_setting(pclient):
     html = pclient.get("/nginx/new").text
     assert 'name="sign_in"' not in html and 'name="client_ca"' not in html
+
+
+@pytest.mark.parametrize("record", ['{"host": "app.exa', "", '{"host": "x", "files": [1]}', "[]", '{"host": 1}'])
+def test_a_rollback_record_cut_short_is_moved_aside(pclient, conf, record):
+    """A crash of the host while a change was recorded can leave the record unreadable: it is moved
+    aside and reported, and later changes work."""
+    files = pclient.app.state.proxy_files
+    Path(files.pending).write_text(record)
+    html = pclient.get("/sites").text
+    assert "could not be used" in html and "proxy-pending.invalid*.json" in html
+    assert not Path(files.pending).exists()
+    r = csrf_post(pclient, "/nginx", form())
+    assert r.status_code == 303 and (conf / "app.example.com.conf").exists()
+
+
+def test_files_are_synced_before_they_replace_the_old_ones(pclient, conf, monkeypatch):
+    import os
+    synced = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real(fd)))
+    assert csrf_post(pclient, "/nginx", form()).status_code == 303
+    assert len(synced) >= 4  # the record and the host file, each with its directory
+
+
+def test_a_new_site_has_hsts_unless_turned_off(pclient, conf):
+    html = pclient.get("/nginx/new").text
+    assert '<option value="on" selected>This site, for two years</option>' in html
+    assert csrf_post(pclient, "/nginx", form(hsts="on")).status_code == 303
+    assert 'Strict-Transport-Security "max-age=63072000" always;' in (conf / "app.example.com.conf").read_text()
+    assert csrf_post(pclient, "/nginx", form(host="b.example.com", hsts="")).status_code == 303
+    assert "Strict-Transport-Security" not in (conf / "b.example.com.conf").read_text()  # a deliberate choice
+
+
+def test_a_program_error_during_a_change_is_not_shown_as_a_refusal(pclient, monkeypatch, caplog):
+    """A ValueError from a bug or a broken file is an error of the UI, not a reason the user can act on."""
+    from openappsec_ui.web import routes_proxy
+
+    async def broken(*_args, **_kwargs):
+        raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    monkeypatch.setattr(routes_proxy, "apply_change", broken)
+    r = csrf_post(pclient, "/nginx", form())
+    assert r.status_code == 500 and "Not saved" not in r.text and "unexpected error" in r.text
+    assert "an nginx change failed" in caplog.text
+
+
+def test_a_refusal_during_a_change_is_shown_as_such(pclient, monkeypatch):
+    from openappsec_ui.errors import ChangeRefused
+    from openappsec_ui.web import routes_proxy
+
+    async def refused(*_args, **_kwargs):
+        raise ChangeRefused("app.example.com already exists")
+
+    monkeypatch.setattr(routes_proxy, "apply_change", refused)
+    r = csrf_post(pclient, "/nginx", form())
+    assert r.status_code == 400 and "Not saved: app.example.com already exists." in r.text
+
+
+def test_a_reload_with_warnings_shows_only_them(pclient):
+    pclient.app.state.reloader = FakeReloader(True, "nginx: [warn] the \"http2\" directive\nnginx: syntax is ok")
+    r = csrf_post(pclient, "/nginx/reload", {})
+    assert r.status_code == 200 and "[warn] the" in r.text and "syntax is ok" not in r.text

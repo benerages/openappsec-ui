@@ -1,9 +1,9 @@
-from datetime import UTC, datetime, timedelta
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from openappsec_ui.db import EventFilter, Store
+from openappsec_ui.db import SCHEMA_VERSION, EventFilter, Store
 from openappsec_ui.events import Event
 
 
@@ -333,10 +333,10 @@ def test_add_traffic_increments_and_writes_state(store):
                        ("2026-12-14T09", "b.example.com", "192.0.2.2"): (5, 0, 0)}, {"accesslog:a": "1:200"})
     assert store.get_state("accesslog:a") == "1:200"
     since = datetime(2026, 12, 14, 0, tzinfo=UTC)
-    assert store.traffic_totals(since) == (10, 2)
-    assert store.traffic_by_hour(since) == {"2026-12-14T08": 5, "2026-12-14T09": 5}
-    assert store.traffic_by_site(since) == {"a.example.com": (5, 1, 1), "b.example.com": (5, 0, 0)}
-    assert store.traffic_totals(datetime(2026, 12, 14, 9, tzinfo=UTC)) == (5, 1)
+    assert store.traffic_summary(since)[0] == (10, 2)
+    assert store.traffic_summary(since)[1] == {"2026-12-14T08": 5, "2026-12-14T09": 5}
+    assert store.traffic_summary(since)[2] == {"a.example.com": (5, 1, 1), "b.example.com": (5, 0, 0)}
+    assert store.traffic_summary(datetime(2026, 12, 14, 9, tzinfo=UTC))[0] == (5, 1)
 
 
 def test_add_traffic_is_one_transaction(store, monkeypatch):
@@ -345,20 +345,20 @@ def test_add_traffic_is_one_transaction(store, monkeypatch):
         store.add_traffic({("2026-12-14T08", "a.example.com", "192.0.2.1"): (1, 0, 0)},
                           {"accesslog:a": object()})  # the state write fails
     assert store.get_state("accesslog:a") == "1:100"
-    assert store.traffic_totals(datetime(2026, 12, 1, tzinfo=UTC)) == (0, 0)
+    assert store.traffic_summary(datetime(2026, 12, 1, tzinfo=UTC))[0] == (0, 0)
 
 
 def test_purge_traffic(store):
     store.add_traffic({("2026-11-01T08", "a.example.com", "192.0.2.1"): (1, 0, 0),
                        ("2026-12-14T08", "a.example.com", "192.0.2.1"): (1, 0, 0)}, {})
     assert store.purge_traffic_older_than(30, now=datetime(2026, 12, 15, tzinfo=UTC)) == 1
-    assert store.traffic_totals(datetime(2026, 1, 1, tzinfo=UTC)) == (1, 1)
+    assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC))[0] == (1, 1)
 
 
 # --- dashboard aggregates ------------------------------------------------------------------------
 def dev(t, site="a.example.com", ip="192.0.2.7", sev="Critical", action="Detect", override="None", rule=None):
-    from dataclasses import replace
     import json
+    from dataclasses import replace
 
     raw = json.dumps({"eventData": {"waapOverride": override}})
     return replace(ev(host=rule or site, t=t, ip=ip, action=action, sev=sev), http_host=site, raw=raw,
@@ -397,6 +397,7 @@ def test_override_column_added_and_filled_for_old_databases(tmp_path):
     store.insert_event("t", "h", ev())
     store._db.execute("UPDATE events SET raw = ?", (json.dumps({"eventData": {"waapOverride": "Accept"}}),))
     store._db.execute("ALTER TABLE events DROP COLUMN override")
+    store._db.execute("PRAGMA user_version = 0")  # versions before 0.15 do not set it
     store.close()
     store = Store(path)
     assert store.get_events([1])[1].override == "Accept"
@@ -441,7 +442,7 @@ def test_full_database_keeps_its_error(store):
     with pytest.raises(sqlite3.OperationalError, match="full"):
         store.add_traffic(counts, {"accesslog:a": "1:100"})
     assert not store._db.in_transaction
-    assert store.traffic_totals(datetime(2026, 1, 1, tzinfo=UTC)) == (0, 0)
+    assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC))[0] == (0, 0)
 
 
 def test_failed_commit_leaves_no_open_transaction(store):
@@ -464,7 +465,7 @@ def test_failed_commit_leaves_no_open_transaction(store):
         store.add_traffic({("2026-12-14T08", "a.example.com", "192.0.2.1"): (1, 0, 0)}, {"accesslog:a": "1:1"})
     store._db = real
     assert not real.in_transaction
-    assert store.traffic_totals(datetime(2026, 1, 1, tzinfo=UTC)) == (0, 0)
+    assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC))[0] == (0, 0)
 
 
 def test_traffic_summary_reads_all_aggregates_under_one_lock(store):
@@ -515,3 +516,178 @@ def test_requests_without_a_finding_can_be_left_out(store):
     assert store.count_harmless(EventFilter(None, None, path="/attack")) == 0
     assert store.query_groups(flagged)[1] == 8
     assert store.dashboard_events(datetime(2026, 12, 1, tzinfo=UTC)).totals["events"] == 8
+
+
+def test_event_columns_match_the_event_fields():
+    from dataclasses import fields
+
+    from openappsec_ui.db import _EVENT_COLUMNS
+
+    assert list(_EVENT_COLUMNS) == [f.name for f in fields(Event)]
+
+
+OLD_SCHEMA = """
+CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, docker_ts TEXT NOT NULL, line_hash TEXT NOT NULL UNIQUE,
+    ref_id TEXT NOT NULL DEFAULT '', event_time TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '',
+    http_host TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '',
+    query TEXT NOT NULL DEFAULT '', source_ip TEXT NOT NULL DEFAULT '', incident_type TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '', confidence TEXT NOT NULL DEFAULT '',
+    matched_location TEXT NOT NULL DEFAULT '', matched_parameter TEXT NOT NULL DEFAULT '',
+    matched_sample TEXT NOT NULL DEFAULT '', raw TEXT NOT NULL DEFAULT '');
+CREATE INDEX events_time ON events(event_time);
+CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, start TEXT NOT NULL, end TEXT NOT NULL);
+CREATE TABLE admin_allow (pos INTEGER PRIMARY KEY, network TEXT NOT NULL, label TEXT NOT NULL);
+INSERT INTO admin_allow VALUES (0, '192.0.2.0/24', 'office'), (1, '198.51.100.7/32', 'home'),
+                               (2, '192.0.2.0/24', 'again');
+INSERT INTO events (docker_ts, line_hash, event_time, host, raw)
+    VALUES ('2026-12-13T10:00:00.123456789Z', 'h1', '2026-12-13T10:00:00.000', 'a.example.com',
+            '{"eventData": {"waapOverride": "Accept"}}'),
+           ('2026-12-13T11:00:00.5Z', 'h2', '', 'a.example.com', '{}'),
+           ('2026-12-13T12:00:00Z', 'h3', 'Sun Dec 13 12:00:00 2026', 'a.example.com', '{}');
+"""
+
+
+def _old_database(path):
+    db = sqlite3.connect(path)
+    db.executescript(OLD_SCHEMA)
+    db.close()
+
+
+def test_a_database_of_an_older_version_is_migrated_without_losing_data(tmp_path):
+    path = str(tmp_path / "old.db")
+    _old_database(path)
+    store = Store(path)
+    assert store._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    events = store.get_events([1, 2, 3])
+    assert events[1].override == "Accept"  # the column was added and filled from the stored line
+    assert events[1].event_time == "2026-12-13T10:00:00.000"
+    # times the agent did not write in its format take Docker's time, so the retention sees them
+    assert events[2].event_time == "2026-12-13T11:00:00.500"
+    assert events[3].event_time == "2026-12-13T12:00:00.000"
+    assert store.admin_list() == [("192.0.2.0/24", "office"), ("198.51.100.7/32", "home")]
+    indexes = {r[1] for r in store._db.execute("SELECT * FROM sqlite_master WHERE type = 'index'")}
+    assert {"events_source", "agent_log_kind", "admin_allow_network", "events_group"} <= indexes
+    store.close()
+    store = Store(path)  # a second start changes nothing
+    assert store.get_events([2])[2].event_time == "2026-12-13T11:00:00.500"
+    store.close()
+
+
+def test_a_new_database_gets_the_current_version(store):
+    assert store._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_a_database_of_a_newer_version_is_refused(tmp_path):
+    from openappsec_ui.db import NewerDatabase
+
+    path = str(tmp_path / "new.db")
+    Store(path).close()
+    db = sqlite3.connect(path)
+    db.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    db.close()
+    with pytest.raises(NewerDatabase, match="newer version"):
+        Store(path)
+
+
+def test_a_failed_step_leaves_the_version_and_the_data(tmp_path, monkeypatch):
+    import openappsec_ui.db as db_module
+
+    path = str(tmp_path / "old.db")
+    _old_database(path)
+
+    def broken(db):
+        db.execute("DELETE FROM admin_allow")
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(db_module, "_MIGRATIONS", (db_module._baseline, broken, db_module._normalize_event_times))
+    with pytest.raises(sqlite3.OperationalError):
+        Store(path)
+    db = sqlite3.connect(path)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 1  # the first step stays done
+    assert db.execute("SELECT count(*) FROM admin_allow").fetchone()[0] == 3
+    db.close()
+
+
+def test_the_admin_list_keeps_an_address_once(store):
+    store.replace_admin_list([("192.0.2.0/24", "a"), ("198.51.100.7/32", "b"), ("192.0.2.0/24", "c")])
+    assert store.admin_list() == [("192.0.2.0/24", "a"), ("198.51.100.7/32", "b")]
+
+
+def test_purge_removes_in_batches(store, monkeypatch):
+    import openappsec_ui.db as db_module
+
+    monkeypatch.setattr(db_module, "PURGE_BATCH", 2)
+    for i in range(5):
+        store.insert_event("t", f"h{i}", ev(t=f"2026-01-0{i + 1}T10:00:00.000"))
+    store.insert_event("t", "new", ev(t="2026-12-13T10:00:00.000"))
+    for i in range(5):
+        store.insert_agent_line("t", f"a{i}", f"2026-01-0{i + 1}T10:00:00.000", "text", "", "", "x")
+    store.add_traffic({(f"2026-01-0{i + 1}T10", "a.example.com", "192.0.2.1"): (1, 0, 0) for i in range(5)}, {})
+    now = datetime(2026, 12, 14, tzinfo=UTC)
+    assert store.purge_older_than(30, now=now) == 5
+    assert store.purge_agent_log_older_than(30, now=now) == 5
+    assert store.purge_traffic_older_than(30, now=now) == 5
+    assert store.query_events(EventFilter(since=None, until=None))[1] == 1
+
+
+def test_ingest_stores_a_chunk_in_one_transaction(store):
+    store.ingest([("t1", "a1", "2026-12-13T10:00:00.000", "text", "", "", "x")],
+                 [("t1", "e1", ev())], {"last_docker_ts": "t1"})
+    assert store.get_state("last_docker_ts") == "t1"
+    assert store.query_agent_log()[1] == 1
+    with pytest.raises(sqlite3.ProgrammingError):  # an unusable value fails the whole chunk
+        store.ingest([("t2", "a2", "2026-12-13T11:00:00.000", "text", "", "", "y")],
+                     [("t2", "e2", ev(host=object()))], {"last_docker_ts": "t2"})
+    assert not store._db.in_transaction
+    assert store.get_state("last_docker_ts") == "t1"
+    assert store.query_agent_log()[1] == 1
+
+
+def test_health_check_and_snapshot(store, tmp_path):
+    store.check_health()
+    assert store.get_state("health_checked_at")
+    store.insert_event("t", "h", ev())
+    target = tmp_path / "copy.db"
+    store.snapshot(str(target))
+    copy = Store(str(target))
+    assert copy.query_events(EventFilter(since=None, until=None))[1] == 1
+    copy.close()
+
+
+def test_health_check_writes_at_most_every_few_seconds(store, monkeypatch):
+    """/healthz needs no sign-in, so many requests must not become many writes."""
+    import openappsec_ui.db as db
+    clock = [1000.0]
+    monkeypatch.setattr(db.time, "monotonic", lambda: clock[0])
+    store.check_health()
+    first = store.get_state("health_checked_at")
+    store.set_state("health_checked_at", "marker")
+    clock[0] += db.HEALTH_WRITE_SECONDS - 1
+    store.check_health()
+    assert store.get_state("health_checked_at") == "marker" and first
+    clock[0] += 1
+    store.check_health()
+    assert store.get_state("health_checked_at") != "marker"
+
+
+def test_similar_requests_are_looked_for_around_the_event(store):
+    from dataclasses import replace
+
+    base = replace(ev(t="2026-12-13T10:00:00.000"), path="/api/one", matched_parameter="id")
+    store.insert_event("t", "h1", base)
+    assert not store.has_similar(base)
+    store.insert_event("t", "h2", replace(base, path="/api/old", event_time="2026-10-01T10:00:00.000"))
+    assert not store.has_similar(base)  # more than 30 days before the event
+    assert [p for p, _n in store.similar_paths(base.host, base.http_host, "id", "", event_time=base.event_time)] \
+        == ["/api/one"]
+    store.insert_event("t", "h3", replace(base, path="/api/two", event_time="2026-12-01T10:00:00.000"))
+    assert store.has_similar(base)
+    other_param = replace(base, matched_parameter="name", path="/api/one", event_time="2026-12-12T10:00:00.000")
+    lone = replace(base, path="/api/lone", host="b.example.com", http_host="b.example.com")
+    store.insert_event("t", "h4", lone)
+    assert not store.has_similar(lone)
+    store.insert_event("t", "h5", replace(other_param, host="b.example.com", http_host="b.example.com",
+                                          path="/api/lone"))
+    assert store.has_similar(lone)  # another parameter on the same path
