@@ -152,7 +152,7 @@ def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str
         chart.xlabels.append({"x": round(LEFT + band * (i + 0.5), 1), "label": labels[i]})
     for i, row in enumerate(values):
         x = LEFT + band * i + (band - w) / 2
-        base = TOP + plot_h
+        base: float = TOP + plot_h  # the top of the segment below
         segments = []
         drawn = [(k, v) for k, v in enumerate(row) if v > 0]
         for pos, (k, v) in enumerate(drawn):
@@ -272,10 +272,10 @@ async def dashboard(request: Request) -> Response:
     stats = await stats_by_rule(
         state(request).tuning, sorted({s["rule"] for s in sites if s["rule"] in modes}), STATS_SECONDS
     )
-    for site in sites:
-        answer = stats.get(site["rule"])
-        site["learning_error"] = isinstance(answer, BaseException)
-        site["learning"] = None if site["learning_error"] else learning(answer)
+    for entry in sites:
+        answer = stats.get(entry["rule"])
+        entry["learning_error"] = isinstance(answer, BaseException)
+        entry["learning"] = None if isinstance(answer, BaseException) else learning(answer)
 
     def group_url(g) -> str:
         back = events_url(("open", "1"))

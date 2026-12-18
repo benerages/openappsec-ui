@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from fastapi import HTTPException, Request
 
 from ..app_state import state
+from ..db import StoredEvent
 from ..events import Event
 from ..exception_builder import (
     ACTION_LABELS,
@@ -78,7 +79,7 @@ def back_param(back: str) -> str:
     return quote(back, safe="")
 
 
-def stored_event(request: Request, event_id: int) -> Event:
+def stored_event(request: Request, event_id: int) -> StoredEvent:
     event = state(request).store.get_event(event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -91,7 +92,7 @@ QUICK_FIELDS = (("hostName", "Site"), ("url", "Path"), ("paramName", "Parameter"
 AUTO = "auto"  # the short form sends no effect: it follows from the checked fields
 
 
-def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
+def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
     """What the event pane shows: the event, the exceptions that cover it and a short form for a
     new one. Everything the short form leaves out is on the full form (More options)."""
     policy_error = ""

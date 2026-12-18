@@ -52,28 +52,26 @@ def _page(
     )
 
 
-def _authorize(
-    request: Request, csrf: str | None, current: str, as_user: str
-) -> tuple[UserFile | None, Response | None]:
+def _authorize(request: Request, csrf: str | None, current: str, as_user: str) -> UserFile | Response:
     """The user file if the change may go ahead, else the page to answer with."""
     verify_csrf(request, csrf)
     users: UserFile | None = state(request).users
     if users is None:
-        return None, _page(request, EXTERNAL, 409)
+        return _page(request, EXTERNAL, 409)
     auth = state(request).auth
     # checked again under the lock: the account may have been replaced since the sign-in check
     if auth.verify(request.cookies.get(SESSION_COOKIE, "")) != request.state.user:
         raise HTTPException(401, SIGN_IN_AGAIN)
     if as_user != request.state.user:  # a form left open from before another sign-in
-        return None, _page(request, OTHER_ACCOUNT, 409)
+        return _page(request, OTHER_ACCOUNT, 409)
     ip, user = str(request.state.client_ip), request.state.user
     if not auth.limiter.begin(ip, user):
-        return None, _page(request, LOCKED, 429)
+        return _page(request, LOCKED, 429)
     if auth.check_password(user, current) is None:
         auth.limiter.fail(ip, user)
-        return None, _page(request, WRONG_CURRENT, 400)
+        return _page(request, WRONG_CURRENT, 400)
     auth.limiter.success(ip, user)
-    return users, None
+    return users
 
 
 def _done(request: Request, what: str, durable: bool, user: str | None = None, password: str | None = None) -> Response:
@@ -102,9 +100,9 @@ def change_password(
     confirm: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
-    users, refused = _authorize(request, csrf, current, as_user)
-    if refused:
-        return refused
+    users = _authorize(request, csrf, current, as_user)
+    if isinstance(users, Response):
+        return users
     if new != confirm:
         return _page(request, MISMATCH, 400)
     user = request.state.user
@@ -124,9 +122,9 @@ def change_name(
     name: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
-    users, refused = _authorize(request, csrf, current, as_user)
-    if refused:
-        return refused
+    users = _authorize(request, csrf, current, as_user)
+    if isinstance(users, Response):
+        return users
     name = name.strip()
     try:
         durable = users.rename(request.state.user, name, current)
@@ -146,9 +144,9 @@ def add_user(
     confirm: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
-    users, refused = _authorize(request, csrf, current, as_user)
-    if refused:
-        return refused
+    users = _authorize(request, csrf, current, as_user)
+    if isinstance(users, Response):
+        return users
     if new != confirm:
         return _page(request, MISMATCH, 400)
     try:
@@ -168,9 +166,9 @@ def remove_user(
     version: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
-    users, refused = _authorize(request, csrf, current, as_user)
-    if refused:
-        return refused
+    users = _authorize(request, csrf, current, as_user)
+    if isinstance(users, Response):
+        return users
     if name == request.state.user:
         return _page(request, SELF, 400)
     try:

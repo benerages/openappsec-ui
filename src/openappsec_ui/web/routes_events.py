@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -93,15 +94,17 @@ async def events_page(request: Request, page: int = 1) -> Response:
     segment = {"1": "open", "0": "covered"}.get(filters.get("open", ""), "all") if view != "list" else "all"
     only_open = segment == "open"
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
-    exact = {
-        "path": q.get("path"),
-        "param": q.get("param"),
-        "itype": q.get("itype"),
-        "asset": q.get("asset"),
-        "site": q.getlist("site")[:SITES_MAX] or None,
-    }  # several for a server block with several names
+    path, param, itype, asset = q.get("path"), q.get("param"), q.get("itype"), q.get("asset")
+    sites = q.getlist("site")[:SITES_MAX] or None  # several for a server block with several names
     if filters["host"]:
-        exact["asset"] = None  # a host picked in the filter form wins over "events without a rule"
+        asset = None  # a host picked in the filter form wins over "events without a rule"
+    exact: dict[str, str | list[str] | None] = {
+        "path": path,
+        "param": param,
+        "itype": itype,
+        "asset": asset,
+        "site": sites,
+    }
     store = request.app.state.store
     page = min(max(page, 1), MAX_PAGE)
     event_filter = EventFilter(
@@ -112,12 +115,12 @@ async def events_page(request: Request, page: int = 1) -> Response:
         incident=filters["type"],
         severity=filters["severity"],
         action=ACTIONS.get(filters["action"], ""),
-        path=exact["path"],
-        param=exact["param"],
-        incident_exact=exact["itype"],
-        host_exact=exact["asset"],
+        path=path,
+        param=param,
+        incident_exact=itype,
+        host_exact=asset,
         flagged_only="harmless" not in filters,
-        sites=tuple(exact["site"]) if exact["site"] else None,
+        sites=tuple(sites) if sites else None,
     )
     per_page = PER_PAGE
     events, groups = [], []
@@ -171,7 +174,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     base = [(k, v) for k, v in filters.items() if v]
     narrowed = [(k, v) for k, v in exact.items() if v is not None]
 
-    def url(params: list[tuple[str, str]]) -> str:
+    def url(params: list[tuple[str, str | list[str]]]) -> str:
         return "/events?" + urlencode(params, doseq=True) if params else "/events"
 
     view_param = [("view", "list")] if view == "list" else []
@@ -188,7 +191,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         place = [("page", str(follow))] if start and view == "list" and follow > 1 else []
         return url([*view_param, *days, *others, *narrowed, *place])
 
-    site = [("site", exact["site"])] if exact["site"] is not None else []
+    site = [("site", sites)] if sites is not None else []
 
     def host_events_url(host: str) -> str:
         """Single events of one host (rule), with the other filters kept."""
@@ -212,7 +215,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             ]
         )
 
-    sections = []
+    sections: list[dict[str, Any]] = []
     if groups:
         if totals is None:
             totals = await in_thread(store.host_totals, event_filter)
