@@ -16,6 +16,8 @@ from collections.abc import Callable
 
 import bcrypt
 
+from .db import Store
+
 log = logging.getLogger(__name__)
 
 # __Host-: the browser takes the cookie only from this host, over HTTPS, for the whole site; a
@@ -110,8 +112,13 @@ class LoginLimiter:
 
     MAX_KEYS = 10_000  # beyond this, keys without recent failures are dropped
 
-    def __init__(self, now: Callable[[], float] = time.monotonic, max_failures: int = 5,
-                 window: float = 300, lockout: float = 300) -> None:
+    def __init__(
+        self,
+        now: Callable[[], float] = time.monotonic,
+        max_failures: int = 5,
+        window: float = 300,
+        lockout: float = 300,
+    ) -> None:
         self._now = now
         self.max_failures, self.window, self.lockout = max_failures, window, lockout
         self._failures: dict[tuple[str, str], list[float]] = {}
@@ -155,8 +162,10 @@ class LoginLimiter:
             self._prune(now)
             keys = self._keys(ip, user)
             for key in keys:
-                if self._is_locked(key, now) or \
-                        len(self._recent(key, now)) + self._pending.get(key, 0) >= self.max_failures:
+                if (
+                    self._is_locked(key, now)
+                    or len(self._recent(key, now)) + self._pending.get(key, 0) >= self.max_failures
+                ):
                     return False
             for key in keys:
                 self._pending[key] = self._pending.get(key, 0) + 1
@@ -198,11 +207,11 @@ class SessionGenerations:
     it was issued at; signing out raises the count and so ends every session of that user."""
 
     def __init__(self) -> None:
-        self._store = None
+        self._store: Store | None = None
         self._cache: dict[str, int] = {}
         self._lock = threading.Lock()
 
-    def attach(self, store) -> None:
+    def attach(self, store: Store) -> None:
         with self._lock:
             self._store = store
             self._cache.clear()

@@ -5,9 +5,10 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-import stat
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+
+from .textfiles import read_file
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,60}")
 _FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
@@ -100,8 +101,9 @@ def _address(text: str) -> str:
     return value
 
 
-def from_rows(name: str, rows: Sequence[tuple[str, str, str]], default: str, description: str,
-              follows_admins: bool = False) -> tuple[AccessList, list[str]]:
+def from_rows(
+    name: str, rows: Sequence[tuple[str, str, str]], default: str, description: str, follows_admins: bool = False
+) -> tuple[AccessList, list[str]]:
     """The list a form describes, and what is wrong with it. Rows without address and note are skipped."""
     entries, errors, seen = [], [], set()
     for number, (action, address, note) in enumerate(rows, start=1):
@@ -117,8 +119,9 @@ def from_rows(name: str, rows: Sequence[tuple[str, str, str]], default: str, des
         try:
             address = _address(address)
         except ValueError:
-            errors.append(f"Row {number}: “{address}” is not an address or network, for example 192.0.2.7 or "
-                          "192.0.2.0/24.")
+            errors.append(
+                f"Row {number}: “{address}” is not an address or network, for example 192.0.2.7 or 192.0.2.0/24."
+            )
         if len(note) > MAX_NOTE:
             errors.append(f"Row {number}: the note has more than {MAX_NOTE} characters.")
         if address in seen:
@@ -158,17 +161,6 @@ def with_admins(access: AccessList, admins: Sequence[tuple[str, str]]) -> Access
     return replace(access, entries=entries, default="deny", follows_admins=True)
 
 
-def read_file(path: str) -> str | None:
-    """The text of a regular file, not of one a link points to; None if there is none to read."""
-    try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            return None
-        with open(path, encoding="utf-8", newline="") as fh:
-            return fh.read()
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
 def read_lists(directory: str) -> list[tuple[AccessList, str]]:
     """The access lists among the .conf files of a directory, each with its text."""
     if not directory:
@@ -179,8 +171,12 @@ def read_lists(directory: str) -> list[tuple[AccessList, str]]:
         return []
     found = []
     for filename in filenames:
-        text = read_file(os.path.join(directory, filename)) if _FILE_RE.fullmatch(filename) else None
-        access = parse(filename[: -len(".conf")], text) if text is not None else None
+        if not _FILE_RE.fullmatch(filename):
+            continue
+        text = read_file(os.path.join(directory, filename))
+        if text is None:
+            continue
+        access = parse(filename[: -len(".conf")], text)
         if access is not None:
             found.append((access, text))
     return found

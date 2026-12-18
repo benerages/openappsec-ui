@@ -74,11 +74,11 @@ class CrowdSecClient:
             self._limit = asyncio.Semaphore(PARALLEL)
         try:
             async with self._limit:
-                response = await self._http().get(f"{self._url}/v1/decisions", params={"ip": ip},
-                                                  headers={"X-Api-Key": self._key})
+                response = await self._http().get(
+                    f"{self._url}/v1/decisions", params={"ip": ip}, headers={"X-Api-Key": self._key}
+                )
             if response.status_code in (401, 403):
-                self._failed(f"the bouncer key was refused (HTTP {response.status_code}); "
-                             "check CROWDSEC_BOUNCER_KEY")
+                self._failed(f"the bouncer key was refused (HTTP {response.status_code}); check CROWDSEC_BOUNCER_KEY")
                 return None
             if response.status_code != 200:
                 self._failed(f"HTTP {response.status_code}")

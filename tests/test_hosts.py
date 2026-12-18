@@ -20,16 +20,33 @@ def with_tuning(client, handler):
 
 def stats_handler(request):
     if "app.example.com" in request.url.path:
-        return httpx.Response(200, json={"statistics": {"readinessDisplayName": "Kindergarten",
-                                                        "recommendationDisplayName": "Keep learning"}})
+        return httpx.Response(
+            200,
+            json={"statistics": {"readinessDisplayName": "Kindergarten", "recommendationDisplayName": "Keep learning"}},
+        )
     return httpx.Response(404)
 
 
 def event(host, action, minutes_ago=5):
     t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
-    return Event(ref_id="r", event_time=t, host=host, http_host=host, method="GET", path="/", query="",
-                 source_ip="192.0.2.7", incident_type="SQL Injection", severity="High", action=action,
-                 confidence="High", matched_location="", matched_parameter="", matched_sample="", raw="{}")
+    return Event(
+        ref_id="r",
+        event_time=t,
+        host=host,
+        http_host=host,
+        method="GET",
+        path="/",
+        query="",
+        source_ip="192.0.2.7",
+        incident_type="SQL Injection",
+        severity="High",
+        action=action,
+        confidence="High",
+        matched_location="",
+        matched_parameter="",
+        matched_sample="",
+        raw="{}",
+    )
 
 
 def row(html, host):
@@ -71,7 +88,7 @@ def test_hosts_counts_events(client, policy):
 
 def test_switch_mode_writes_policy(client, policy):
     with_tuning(client, stats_handler)
-    r = csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent-learn", "sha256": sha(policy)})
+    r = csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent-learn", "sha256": sha(policy)})
     assert r.status_code == 303 and r.headers["location"] == "/sites"
     text = policy.read_text()
     assert '- host: "shop.example.com"\n      mode: prevent-learn' in text
@@ -81,7 +98,7 @@ def test_switch_mode_writes_policy(client, policy):
 
 def test_switch_mode_default_rule(client, policy):
     with_tuning(client, stats_handler)
-    r = csrf_post(client, "/hosts/mode", {"host": "Any", "mode": "detect", "sha256": sha(policy)})
+    r = csrf_post(client, "/rules/mode", {"host": "Any", "mode": "detect", "sha256": sha(policy)})
     assert r.status_code == 303
     assert "  default:\n    mode: detect\n" in policy.read_text()
 
@@ -90,7 +107,7 @@ def test_switch_mode_conflict_message(client, policy):
     with_tuning(client, stats_handler)
     old = sha(policy)
     policy.write_text(policy.read_text() + "\n# edited by hand\n")
-    r = csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": old})
+    r = csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": old})
     assert r.status_code == 409
     assert "The policy was changed in the meantime. Reload the page." in r.text
     assert "mode: prevent\n" not in policy.read_text()
@@ -98,14 +115,17 @@ def test_switch_mode_conflict_message(client, policy):
 
 def test_switch_mode_invalid(client, policy):
     with_tuning(client, stats_handler)
-    r = csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "block-all", "sha256": sha(policy)})
+    r = csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "block-all", "sha256": sha(policy)})
     assert r.status_code == 400
     assert "block-all" in r.text
 
 
 def test_switch_mode_requires_csrf(client, policy):
-    r = client.post("/hosts/mode", data={"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)},
-                    headers={"Origin": "https://appsec.example.com"})
+    r = client.post(
+        "/rules/mode",
+        data={"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)},
+        headers={"Origin": "https://appsec.example.com"},
+    )
     assert r.status_code == 403
 
 
@@ -128,6 +148,7 @@ def test_hosts_page_without_policy(client):
 
 # --- policy status --------------------------------------------------------
 
+
 def _set(client, **values):
     for key, value in values.items():
         client.app.state.store.set_state(key, value)
@@ -135,8 +156,11 @@ def _set(client, **values):
 
 def test_status_waiting_then_loaded(client):
     now = datetime.now(UTC)
-    _set(client, policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
-         policy_written_at=to_agent_ts(now - timedelta(seconds=5)))
+    _set(
+        client,
+        policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
+        policy_written_at=to_agent_ts(now - timedelta(seconds=5)),
+    )
     r = client.get("/_status")
     assert "Waiting for agent" in r.text
     assert 'hx-trigger="every 3s"' in r.text
@@ -148,15 +172,21 @@ def test_status_waiting_then_loaded(client):
 
 def test_status_still_waiting_at_75_seconds(client):
     now = datetime.now(UTC)
-    _set(client, policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
-         policy_written_at=to_agent_ts(now - timedelta(seconds=75)))
+    _set(
+        client,
+        policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
+        policy_written_at=to_agent_ts(now - timedelta(seconds=75)),
+    )
     assert "Waiting for agent" in client.get("/_status").text
 
 
 def test_status_timeout_warning(client):
     now = datetime.now(UTC)
-    _set(client, policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
-         policy_written_at=to_agent_ts(now - timedelta(seconds=120)))
+    _set(
+        client,
+        policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
+        policy_written_at=to_agent_ts(now - timedelta(seconds=120)),
+    )
     r = client.get("/_status")
     assert "The agent has not confirmed the policy." in r.text
     assert "docker restart openappsec-agent" in r.text
@@ -171,10 +201,11 @@ def test_status_in_header(client):
 
 # --- backups --------------------------------------------------------------
 
+
 def test_restore_backup(client, policy):
     with_tuning(client, stats_handler)
     original = policy.read_text()
-    csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
+    csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
     assert policy.read_text() != original
     page = client.get("/settings/backups").text
     names = re.findall(r'name="name" value="(local_policy\.yaml\.[0-9-]+)"', page)
@@ -196,7 +227,7 @@ def test_write_error_shows_reason(client, policy):
     with_tuning(client, stats_handler)
     os.chmod(policy.parent, 0o555)
     try:
-        r = csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
+        r = csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
     finally:
         os.chmod(policy.parent, 0o755)
     assert r.status_code == 500
@@ -207,7 +238,7 @@ def test_write_error_shows_reason(client, policy):
 def test_same_mode_writes_nothing_and_keeps_status(client, policy):
     with_tuning(client, stats_handler)
     before = policy.read_bytes()
-    r = csrf_post(client, "/hosts/mode", {"host": "app.example.com", "mode": "detect-learn", "sha256": sha(policy)})
+    r = csrf_post(client, "/rules/mode", {"host": "app.example.com", "mode": "detect-learn", "sha256": sha(policy)})
     assert r.status_code == 303
     assert policy.read_bytes() == before
     assert client.app.state.store.get_state("policy_written_at") is None
@@ -216,7 +247,7 @@ def test_same_mode_writes_nothing_and_keeps_status(client, policy):
 
 def test_restoring_identical_content_keeps_status(client, policy):
     with_tuning(client, stats_handler)
-    csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
+    csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
     names = re.findall(r'name="name" value="(local_policy\.yaml\.[0-9-]+)"', client.get("/settings/backups").text)
     csrf_post(client, "/settings/backups/restore", {"name": names[0], "sha256": sha(policy)})
     store = client.app.state.store
@@ -256,7 +287,7 @@ def test_policy_io_runs_off_the_event_loop(client, policy, monkeypatch):
     client.get("/hosts")
     client.get("/events")
     client.get("/tuning")
-    csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
+    csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
     assert on_loop and not any(on_loop)
 
 
@@ -286,3 +317,10 @@ def test_dashboard_axis_labels_are_numeric():
     now = datetime(2026, 3, 5, 12, 30, tzinfo=UTC)
     labels = [label for key in RANGES for label in buckets(now, key, "Europe/Zurich").labels]
     assert "5.3." in labels and not any("Mar" in label for label in labels)
+
+
+def test_switch_mode_old_address_still_works(client, policy):
+    with_tuning(client, stats_handler)
+    r = csrf_post(client, "/hosts/mode", {"host": "shop.example.com", "mode": "prevent-learn", "sha256": sha(policy)})
+    assert r.status_code == 303 and r.headers["location"] == "/sites"
+    assert '- host: "shop.example.com"\n      mode: prevent-learn' in policy.read_text()

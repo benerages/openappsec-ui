@@ -10,11 +10,22 @@ from openappsec_ui.config import Settings
 from openappsec_ui.db import EventFilter, Store
 from openappsec_ui.ingest import LogFollower, StreamDecoder, split_ts
 
-WEB = json.dumps({"eventAudience": "Security", "eventName": "Web Request", "eventTime": "2026-12-13T21:44:34.718",
-                  "eventData": {"assetId": "app.example.com", "securityAction": "Prevent"}})
+WEB = json.dumps(
+    {
+        "eventAudience": "Security",
+        "eventName": "Web Request",
+        "eventTime": "2026-12-13T21:44:34.718",
+        "eventData": {"assetId": "app.example.com", "securityAction": "Prevent"},
+    }
+)
 WEB2 = WEB.replace("21:44:34.718", "21:45:00.000")
-LOADED = json.dumps({"eventAudience": "Security", "eventName": "Web AppSec Policy Loaded Successfully",
-                     "eventTime": "2026-12-13T21:43:40.075"})
+LOADED = json.dumps(
+    {
+        "eventAudience": "Security",
+        "eventName": "Web AppSec Policy Loaded Successfully",
+        "eventTime": "2026-12-13T21:43:40.075",
+    }
+)
 
 
 def frame(payload: bytes, stream: int = 1) -> bytes:
@@ -44,7 +55,9 @@ class FakeDocker:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if request.url.path == "/containers/openappsec-agent/json":
-            return httpx.Response(200, json={"Id": self.container_id, "Created": self.created, "Config": {"Tty": self.tty}})
+            return httpx.Response(
+                200, json={"Id": self.container_id, "Created": self.created, "Config": {"Tty": self.tty}}
+            )
         if request.url.path == f"/containers/{self.container_id}/logs":
             return httpx.Response(200, content=self.body)
         return httpx.Response(404, json={"message": "no such container"})
@@ -59,7 +72,7 @@ def test_decode_multiplex_across_chunks():
     data = frame(b"line one\nline two\n") + frame(b"tail", 2) + frame(b"ed\n")
     chunks = [data[:5], data[5:13], data[13:30], data[30:]]
     assert decode(chunks, tty=False) == ["line one", "line two", "tailed"]
-    assert decode([data[i:i + 1] for i in range(len(data))], tty=False) == ["line one", "line two", "tailed"]
+    assert decode([data[i : i + 1] for i in range(len(data))], tty=False) == ["line one", "line two", "tailed"]
     assert decode([data + frame(b"no newline yet")], tty=False) == ["line one", "line two", "tailed"]
 
 
@@ -68,7 +81,7 @@ def test_decode_tty_raw():
 
 
 def test_split_ts():
-    assert split_ts("2026-12-13T21:44:34.718000000Z {\"x\": 1}") == ("2026-12-13T21:44:34.718000000Z", '{"x": 1}')
+    assert split_ts('2026-12-13T21:44:34.718000000Z {"x": 1}') == ("2026-12-13T21:44:34.718000000Z", '{"x": 1}')
     assert split_ts("no-space") == ("", "no-space")
 
 
@@ -104,6 +117,7 @@ def test_switches_to_new_container(store):
     docker = FakeDocker(container_id="new", created="2026-12-13T21:40:00.123456789Z")
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
     from datetime import UTC, datetime
+
     assert store.gaps(datetime(2026, 12, 1, tzinfo=UTC)) == [("2026-12-13T21:30:00.000", "2026-12-13T21:40:00.123")]
     assert store.get_state("agent_container_id") == "new"
 
@@ -111,6 +125,7 @@ def test_switches_to_new_container(store):
 def test_no_gap_on_first_start(store):
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(FakeDocker())).run_once())
     from datetime import UTC, datetime
+
     assert store.gaps(datetime(2026, 1, 1, tzinfo=UTC)) == []
 
 
@@ -124,8 +139,9 @@ def test_follow_retries_when_proxy_down(store):
 
 def test_missing_container_sets_status(store):
     docker = FakeDocker()
-    follower = LogFollower(Settings(base_url="https://a.example.com", agent_container="nope"), store,
-                           transport=httpx.MockTransport(docker))
+    follower = LogFollower(
+        Settings(base_url="https://a.example.com", agent_container="nope"), store, transport=httpx.MockTransport(docker)
+    )
     asyncio.run(follower.run_once())
     assert store.get_state("ingest_status").startswith("disconnected")
 
@@ -153,6 +169,7 @@ def test_unexpected_error_marks_disconnected(store, monkeypatch):
 def test_a_failed_stream_also_ends_the_container_check(store, monkeypatch):
     """The check uses the HTTP client of the stream: it must not outlive it."""
     import sqlite3
+
     ended = []
 
     async def watch(self, client, container_id):
@@ -254,15 +271,16 @@ def test_ingest_stores_every_line(store):
     lines, total = store.query_agent_log()
     assert total == 3
     assert [(line.kind, line.log_time) for line in lines] == [
-        ("text", "2026-12-13T21:45:01.000"), ("security", "2026-12-13T21:44:34.800"),
-        ("system", "2026-12-13T21:43:40.100")]
+        ("text", "2026-12-13T21:45:01.000"),
+        ("security", "2026-12-13T21:44:34.800"),
+        ("system", "2026-12-13T21:43:40.100"),
+    ]
     assert lines[0].raw == "Check Point Nano Agent started"
     assert store.query_events(EventFilter(None, None))[1] == 1
 
 
 def test_agent_log_skips_lines_past_retention(store):
-    body = log_body("2026-11-01T10:00:00.000000000Z old text line",
-                    "2026-12-13T10:00:00.000000000Z new text line")
+    body = log_body("2026-11-01T10:00:00.000000000Z old text line", "2026-12-13T10:00:00.000000000Z new text line")
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(FakeDocker(body=body))).run_once())
     lines, total = store.query_agent_log()
     assert total == 1 and lines[0].raw == "new text line"
@@ -318,7 +336,10 @@ def test_interrupted_backfill_resumes_the_unread_history(store):
     history = log_body("2026-11-20T10:00:00.000000000Z old text line")
 
     def handler(request):
-        if request.url.path.endswith("/logs") and len([r for r in docker.requests if r.url.path.endswith("/logs")]) == 0:
+        if (
+            request.url.path.endswith("/logs")
+            and len([r for r in docker.requests if r.url.path.endswith("/logs")]) == 0
+        ):
             docker.requests.append(request)
             return httpx.Response(200, stream=BreakingStream(history))
         return docker(request)
@@ -328,8 +349,10 @@ def test_interrupted_backfill_resumes_the_unread_history(store):
     assert store.get_state("agent_log_backfilled") is None
     assert store.get_state("last_docker_ts") == "2026-12-13T21:45:01.000000000Z"
 
-    docker.body = log_body("2026-11-25T10:00:00.000000000Z later text line",
-                           "2026-12-13T21:45:01.000000000Z the line read before the upgrade")
+    docker.body = log_body(
+        "2026-11-25T10:00:00.000000000Z later text line",
+        "2026-12-13T21:45:01.000000000Z the line read before the upgrade",
+    )
     asyncio.run(follower.run_once())
     logs = [r for r in docker.requests if r.url.path.endswith("/logs")]
     expected = int(datetime(2026, 11, 20, 10, tzinfo=UTC).timestamp())
@@ -393,8 +416,9 @@ def test_a_storage_error_keeps_the_lines_for_the_next_connection(store, monkeypa
         return original(*args)
 
     monkeypatch.setattr(store, "ingest", failing_once)
-    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}",
-                                      f"2026-12-13T21:44:35.000000000Z {LOADED}"))
+    docker = FakeDocker(
+        body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}", f"2026-12-13T21:44:35.000000000Z {LOADED}")
+    )
     follower = LogFollower(settings(), store, transport=httpx.MockTransport(docker))
     asyncio.run(follower.run_once())
     assert "disk I/O error" in store.get_state("ingest_status")
@@ -413,8 +437,9 @@ def test_event_times_are_stored_in_the_agent_format(store):
     none = json.loads(WEB2)
     del none["eventTime"]
     follower = LogFollower(settings(), store)
-    follower._handle_lines([f"2026-12-13T21:44:34.800000000Z {json.dumps(odd)}",
-                            f"2026-12-13T21:45:00.250000000Z {json.dumps(none)}"])
+    follower._handle_lines(
+        [f"2026-12-13T21:44:34.800000000Z {json.dumps(odd)}", f"2026-12-13T21:45:00.250000000Z {json.dumps(none)}"]
+    )
     times = sorted(e.event_time for e in store.query_events(EventFilter(None, None))[0])
     assert times == ["2026-12-13T21:44:34.718", "2026-12-13T21:45:00.250"]
 
@@ -452,8 +477,7 @@ def test_a_replaced_agent_ends_a_quiet_stream(store, monkeypatch):
 
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, _ = _quiet_docker(["cid1", "cid1", "cid2"])
-    asyncio.run(asyncio.wait_for(
-        LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
+    asyncio.run(asyncio.wait_for(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
     assert store.get_state("ingest_status") == "disconnected: the agent container was replaced"
     assert store.query_events(EventFilter(None, None))[1] == 1
 
@@ -463,8 +487,7 @@ def test_a_failed_check_ends_a_quiet_stream(store, monkeypatch):
 
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, _ = _quiet_docker(["cid1", None])
-    asyncio.run(asyncio.wait_for(
-        LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
+    asyncio.run(asyncio.wait_for(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
     status = store.get_state("ingest_status")
     assert status.startswith("disconnected: checking the agent failed") and "refused" in status
 
@@ -489,8 +512,7 @@ def test_the_agent_counts_as_seen_only_after_a_check(store, monkeypatch):
         return original(key, value)
 
     monkeypatch.setattr(store, "set_state", recording)
-    asyncio.run(asyncio.wait_for(
-        LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
+    asyncio.run(asyncio.wait_for(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
     inspects = [r for r in requests if r.url.path.endswith("/json")]
     assert len(inspects) == 7
     assert len(seen) == 1 + 5  # on connecting, then after each of the checks that found the same container

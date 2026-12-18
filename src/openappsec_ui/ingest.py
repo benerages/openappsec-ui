@@ -15,6 +15,7 @@ import httpx
 from .config import Settings
 from .db import Store
 from .events import Event, PolicyLoaded, read_line
+from .threads import in_thread
 from .timefmt import normalize_ts, to_agent_ts
 
 log = logging.getLogger(__name__)
@@ -34,15 +35,16 @@ def _utcnow() -> datetime:
 
 def docker_base_url(docker_host: str) -> str:
     if docker_host.startswith("tcp://"):
-        return "http://" + docker_host[len("tcp://"):]
+        return "http://" + docker_host[len("tcp://") :]
     return docker_host
 
 
 def keepalive_transport() -> httpx.AsyncHTTPTransport:
     """A transport whose connections send TCP keepalives, where the platform offers them."""
     options = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)]
-    options += [(socket.IPPROTO_TCP, getattr(socket, name), value) for name, value in KEEPALIVE
-                if hasattr(socket, name)]
+    options += [
+        (socket.IPPROTO_TCP, getattr(socket, name), value) for name, value in KEEPALIVE if hasattr(socket, name)
+    ]
     return httpx.AsyncHTTPTransport(socket_options=options)
 
 
@@ -109,11 +111,8 @@ class LogFollower:
     def _now(self) -> str:
         return to_agent_ts(_utcnow())
 
-    async def _db(self, func, *args):
-        return await asyncio.to_thread(func, *args)
-
     async def _status(self, value: str) -> None:
-        await self._db(self.store.set_state, "ingest_status", value)
+        await in_thread(self.store.set_state, "ingest_status", value)
 
     def _handle_lines(self, lines: list[str]) -> None:
         """Store the lines and the read position in one transaction. If that fails, nothing of
@@ -176,7 +175,8 @@ class LogFollower:
         resume = self._resume_from()
         if self.store.get_state("agent_log_backfilled") is None and resume is not None:
             floor = (_utcnow() - timedelta(days=self.settings.agent_log_retention_days)).strftime(
-                "%Y-%m-%dT%H:%M:%S.%fZ")
+                "%Y-%m-%dT%H:%M:%S.%fZ"
+            )
             start = max(floor, self.store.get_state("agent_backfill_ts") or "")
             return min(resume, start)
         return resume
@@ -190,7 +190,7 @@ class LogFollower:
 
     async def _read(self, response: httpx.Response, decoder: StreamDecoder) -> None:
         async for chunk in response.aiter_bytes():
-            await self._db(self._take, decoder, chunk)
+            await in_thread(self._take, decoder, chunk)
 
     async def _watch(self, client: httpx.AsyncClient, container_id: str) -> str:
         """Check the agent container every HEARTBEAT_SECONDS while its logs are read, and note that it
@@ -199,8 +199,9 @@ class LogFollower:
         while True:
             await asyncio.sleep(HEARTBEAT_SECONDS)
             try:
-                response = await client.get(f"/containers/{self.settings.agent_container}/json",
-                                            timeout=INSPECT_TIMEOUT)
+                response = await client.get(
+                    f"/containers/{self.settings.agent_container}/json", timeout=INSPECT_TIMEOUT
+                )
                 if response.status_code != 200:
                     return f"container {self.settings.agent_container} not found (HTTP {response.status_code})"
                 current = response.json()["Id"]
@@ -209,7 +210,7 @@ class LogFollower:
             if current != container_id:
                 return "the agent container was replaced"
             try:
-                await self._db(self.store.set_state, "last_seen_at", self._now())
+                await in_thread(self.store.set_state, "last_seen_at", self._now())
             except Exception:
                 log.exception("could not record that the agent was seen")
 
@@ -217,28 +218,35 @@ class LogFollower:
         """Connect once and follow the logs until the stream ends or fails. Never raises."""
         try:
             async with httpx.AsyncClient(
-                base_url=docker_base_url(self.settings.docker_host), transport=self.transport or keepalive_transport(),
+                base_url=docker_base_url(self.settings.docker_host),
+                transport=self.transport or keepalive_transport(),
                 timeout=STREAM_TIMEOUT,
             ) as client:
-                inspect = await client.get(f"/containers/{self.settings.agent_container}/json",
-                                           timeout=INSPECT_TIMEOUT)
+                inspect = await client.get(f"/containers/{self.settings.agent_container}/json", timeout=INSPECT_TIMEOUT)
                 if inspect.status_code != 200:
-                    await self._status(f"disconnected: container {self.settings.agent_container} not found "
-                                       f"(HTTP {inspect.status_code})")
+                    await self._status(
+                        f"disconnected: container {self.settings.agent_container} not found "
+                        f"(HTTP {inspect.status_code})"
+                    )
                     return
                 info = inspect.json()
                 container_id = info["Id"]
                 tty = bool((info.get("Config") or {}).get("Tty"))
-                await self._db(self._note_container, info, container_id)
+                await in_thread(self._note_container, info, container_id)
 
-                params = {"stdout": "1", "stderr": "1", "follow": "1", "timestamps": "1",
-                          "since": since_param(await self._db(self._since))}
+                params = {
+                    "stdout": "1",
+                    "stderr": "1",
+                    "follow": "1",
+                    "timestamps": "1",
+                    "since": since_param(await in_thread(self._since)),
+                }
                 async with client.stream("GET", f"/containers/{container_id}/logs", params=params) as resp:
                     if resp.status_code != 200:
                         await self._status(f"disconnected: logs returned HTTP {resp.status_code}")
                         return
                     await self._status("connected")
-                    await self._db(self.store.set_state, "last_seen_at", self._now())
+                    await in_thread(self.store.set_state, "last_seen_at", self._now())
                     reader = asyncio.create_task(self._read(resp, StreamDecoder(tty)))
                     watch = asyncio.create_task(self._watch(client, container_id))
                     try:

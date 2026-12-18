@@ -1,0 +1,202 @@
+"""What the site form offers and the constants of the UI's nginx files: certificates, access
+choices, sign-ins, client certificate authorities and the names of the files the UI writes."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import re
+import ssl
+from dataclasses import dataclass, field
+
+from jinja2 import meta as jinja_meta
+from jinja2.sandbox import SandboxedEnvironment
+
+from .. import access_lists
+from ..config import Settings
+from ..sign_in import SignIn, labelled, sign_in_choices, slug
+
+log = logging.getLogger(__name__)
+
+
+MARKER = "# openappsec-ui proxy host "
+MARKER_CONT = "# openappsec-ui proxy host+ "
+NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the nginx page."
+# as versions before 0.11 wrote it: an unchanged file is recognised by its text
+_MAP_NOTE = "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the Proxy hosts page."
+MAP_FILE = "00-openappsec-ui.conf"
+MAP_VARIABLE = "$openappsec_ui_connection"
+MAP_TEXT = f"""{_MAP_NOTE}
+# Connection header for websockets, used by the proxy hosts in this directory.
+map $http_upgrade $openappsec_ui_connection {{
+    default upgrade;
+    ''      close;
+}}
+"""
+
+
+HOST_RE = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+UPSTREAM_RE = re.compile(
+    r"https?://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])"
+    r"(?::(?P<port>[0-9]{1,5}))?(?:/[A-Za-z0-9._~%/-]*)?"
+)
+BODY_RE = re.compile(r"[0-9]{1,6}[kmgKMG]?")
+CERT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+SNIPPET_RE = re.compile(r"/[A-Za-z0-9._/-]+")
+MANUAL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
+MAX_CUSTOM_LEN = 32768
+PENDING_FILE = "proxy-pending.json"  # in DATA_DIR: how to undo the change being applied
+INVALID_PENDING_PREFIX = "proxy-pending.invalid"
+
+PRIVATE_NETWORKS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1")
+
+
+HSTS = {"": "", "on": "max-age=63072000", "preload": "max-age=63072000; includeSubDomains; preload"}
+FRAME = ("", "SAMEORIGIN", "DENY")
+OFF = "off"  # for a host taken over from a file, where "" leaves what the file says: take it out
+
+
+@dataclass
+class Certificate:
+    name: str
+    names: list[str]
+
+
+@dataclass
+class Access:
+    key: str
+    label: str
+    lines: str  # nginx directives for the location, "" for none
+
+
+@dataclass
+class ManualConfig:
+    """An existing hand-written nginx .conf file in PROXY_EXTRA_CONF_DIR."""
+
+    filename: str
+    server_names: list[str]
+    upstreams: list[str]
+    cert: str
+    access: str
+    max_body: str
+    version: str
+    writable: bool
+    editable_encoding: bool = True
+    is_default_server: bool = False
+    is_symlink: bool = False
+    regex_names: list[str] = field(default_factory=list)
+
+
+def certificates(settings: Settings) -> list[Certificate]:
+    """Certificate directories (certbot's live/<name>/) with the host names they cover."""
+    root = settings.proxy_cert_dir
+    if not root:
+        return []
+    try:
+        entries = sorted(os.listdir(root))
+    except OSError:
+        return []
+    result = []
+    for name in entries:
+        chain = os.path.join(root, name, "fullchain.pem")
+        if not CERT_RE.fullmatch(name) or not os.path.isfile(chain):
+            continue
+        try:
+            names = _certificate_names(chain)
+        except (OSError, ssl.SSLError, ValueError):
+            names = []
+        result.append(Certificate(name, names))
+    return result
+
+
+def _certificate_names(path: str) -> list[str]:
+    """The DNS names a PEM certificate is for. Python has no public function for this; it decodes the
+    file with the one its own tests use (tests/test_proxy_hosts.py fails if a Python drops it).
+    Without it, certificates show no names and nothing is suggested, but the pages still work."""
+    decode = getattr(getattr(ssl, "_ssl", None), "_test_decode_cert", None)
+    if decode is None:
+        return []
+    return [value for kind, value in decode(path).get("subjectAltName", ()) if kind == "DNS"]
+
+
+def covers(names: list[str], host: str) -> bool:
+    for name in names:
+        name = name.lower()
+        if name == host:
+            return True
+        if name.startswith("*.") and "." in host and host.split(".", 1)[1] == name[2:]:
+            return True
+    return False
+
+
+@dataclass
+class ClientCA:
+    """An authority whose client certificates a site can ask for."""
+
+    key: str
+    label: str
+    path: str  # as nginx sees it
+
+
+def client_cas(settings: Settings) -> list[ClientCA]:
+    """PROXY_CLIENT_CA: "Label=/path/ca.pem; ..."."""
+    found: dict[str, ClientCA] = {}
+    for item, label, path in labelled(settings.proxy_client_ca):
+        key = slug(label)
+        if not key or key in found or not SNIPPET_RE.fullmatch(path):
+            log.warning("PROXY_CLIENT_CA: ignored %r (Label=/absolute/path.pem, unique labels)", item)
+            continue
+        found[key] = ClientCA(key, label, path)
+    return list(found.values())
+
+
+def sign_ins(settings: Settings) -> list[SignIn]:
+    return sign_in_choices(settings.proxy_sign_in)
+
+
+def access_choices(settings: Settings) -> list[Access]:
+    """PROXY_ACCESS ("Label=/path/snippet.conf; ...") or the built-in private networks, then the other
+    access lists in PROXY_ACCESS_DIR; Public last."""
+    choices: list[Access] = []
+    for item, label, path in labelled(settings.proxy_access):
+        key = slug(label) or "access"
+        if not label or not SNIPPET_RE.fullmatch(path) or key == "public" or key in {c.key for c in choices}:
+            log.warning("PROXY_ACCESS: ignored %r (Label=/absolute/path.conf, unique labels, not 'Public')", item)
+            continue
+        choices.append(Access(key, label, f"include {path};"))
+    if not choices:
+        lines = "\n".join([*(f"allow {net};" for net in PRIVATE_NETWORKS), "deny all;"])
+        choices.append(Access("private", "Private networks", lines))
+    known = {c.lines for c in choices}
+    for access, _text in access_lists.read_lists(settings.proxy_access_dir):
+        lines = f"include {settings.proxy_access_path}/{access.name}.conf;"
+        if lines not in known:
+            choices.append(Access(f"file:{access.name}", access.name, lines))
+    choices.append(Access("public", "Public", ""))
+    return choices
+
+
+def template_variables(settings: Settings) -> set[str] | None:
+    """The variables PROXY_TEMPLATE uses; None for the built-in template, which uses them all, and
+    for one that cannot be read."""
+    if not settings.proxy_template:
+        return None
+    try:
+        with open(settings.proxy_template, encoding="utf-8") as fh:
+            source = fh.read()
+        env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+        return jinja_meta.find_undeclared_variables(env.parse(source))
+    except Exception:  # noqa: BLE001 - let render() report unreadable/broken templates
+        return None
+
+
+def template_custom_support(settings: Settings) -> tuple[bool, bool]:
+    """Whether the active proxy host template references custom_location and custom_server."""
+    found = template_variables(settings)
+    return (True, True) if found is None else ("custom_location" in found, "custom_server" in found)
+
+
+def file_version(text: str) -> str:
+    """Identifies the content of a host file, so a change applies only to what its author saw."""
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()

@@ -1,4 +1,5 @@
 """Changes are tested in a copy of nginx's configuration before any file nginx reads is touched."""
+
 import asyncio
 import os
 import shutil
@@ -39,7 +40,8 @@ class Nginx:
             d.mkdir(parents=True)
         self.calls.write_text("")
         (self.etc / "nginx.conf").write_text(
-            f"http {{\n  include mime.types;\n  include {self.conf_d}/*.conf;\n  include {self.own}/*.conf;\n}}\n")
+            f"http {{\n  include mime.types;\n  include {self.conf_d}/*.conf;\n  include {self.own}/*.conf;\n}}\n"
+        )
         (self.etc / "mime.types").write_text("types { text/html html; }\n")
         (self.conf_d / "a.conf").write_text(f"server {{ include {self.snippets}/lan.conf; }}\n")
         (self.snippets / "lan.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")
@@ -47,12 +49,23 @@ class Nginx:
         fake = tmp_path / "bin" / "nginx"
         fake.write_text(NGINX.format(calls=self.calls, etc=self.etc))
         fake.chmod(0o755)
-        self.env = {**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}", "WATCH_INTERVAL": "0.05",
-                    "WATCH_TMP": str(self.tmp)}
-        self.files = ProxyHostFiles(Settings(
-            base_url="https://ui.example.com", data_dir=str(tmp_path / "data"), proxy_conf_dir=str(self.own),
-            proxy_extra_conf_dir=str(self.conf_d), proxy_extra_conf_path=str(self.conf_d),
-            proxy_access_dir=str(self.snippets), proxy_access_path=str(self.snippets)))
+        self.env = {
+            **os.environ,
+            "PATH": f"{tmp_path}/bin:{os.environ['PATH']}",
+            "WATCH_INTERVAL": "0.05",
+            "WATCH_TMP": str(self.tmp),
+        }
+        self.files = ProxyHostFiles(
+            Settings(
+                base_url="https://ui.example.com",
+                data_dir=str(tmp_path / "data"),
+                proxy_conf_dir=str(self.own),
+                proxy_extra_conf_dir=str(self.conf_d),
+                proxy_extra_conf_path=str(self.conf_d),
+                proxy_access_dir=str(self.snippets),
+                proxy_access_path=str(self.snippets),
+            )
+        )
 
     def run(self, call, script=WATCHER):
         version = self.own / ".nginx-version"
@@ -71,8 +84,11 @@ class Nginx:
         return self.run(lambda reloader: reloader.check(self.files, changes, names))
 
     def live(self):
-        return {str(p.relative_to(self.etc)): p.read_text() for p in self.etc.rglob("*")
-                if p.is_file() and p.name != ".nginx-version"}
+        return {
+            str(p.relative_to(self.etc)): p.read_text()
+            for p in self.etc.rglob("*")
+            if p.is_file() and p.name != ".nginx-version"
+        }
 
 
 @pytest.fixture
@@ -106,7 +122,8 @@ def test_a_refused_change_never_reaches_the_live_files(nginx):
 def test_removed_and_changed_files_are_seen_together(nginx):
     ok, output = nginx.check(
         FileChange(str(nginx.own), "a.example.com.conf", None, "server { moved; }\n"),
-        FileChange(str(nginx.conf_d), "a.conf", "x", None))
+        FileChange(str(nginx.conf_d), "a.conf", "x", None),
+    )
     assert ok is True and "moved" in output and "a.conf" not in output.replace("a.example.com.conf", "")
 
 
@@ -139,18 +156,21 @@ def test_a_file_is_found_through_links_to_it(nginx):
     available.mkdir()
     (available / "b.conf").write_text("b;\n")
     os.symlink(available / "b.conf", nginx.conf_d / "b.conf")
-    nginx.files = ProxyHostFiles(replace(nginx.files.settings, proxy_extra_conf_dir=str(available),
-                                         proxy_extra_conf_path=str(available)))
+    nginx.files = ProxyHostFiles(
+        replace(nginx.files.settings, proxy_extra_conf_dir=str(available), proxy_extra_conf_path=str(available))
+    )
     ok, output = nginx.check(FileChange(str(available), "b.conf", "b;\n", "new;\n"))
     assert ok is True and "== ./conf.d/b.conf\nnew;" in output
     ok, output = nginx.check(FileChange(str(available), "b.conf", "b;\n", None))
     assert ok is False and "conf.d/b.conf is a link to the file that would be removed" in output
-    nginx.files = ProxyHostFiles(replace(nginx.files.settings, proxy_extra_conf_dir=str(nginx.conf_d),
-                                         proxy_extra_conf_path=str(nginx.conf_d)))
+    nginx.files = ProxyHostFiles(
+        replace(nginx.files.settings, proxy_extra_conf_dir=str(nginx.conf_d), proxy_extra_conf_path=str(nginx.conf_d))
+    )
     ok, output = nginx.check(FileChange(str(nginx.conf_d), "b.conf", "b;\n", None))  # the link itself
     assert ok is True and "b.conf" not in output
-    nginx.files = ProxyHostFiles(replace(nginx.files.settings, proxy_extra_conf_dir=str(available),
-                                         proxy_extra_conf_path=str(available)))
+    nginx.files = ProxyHostFiles(
+        replace(nginx.files.settings, proxy_extra_conf_dir=str(available), proxy_extra_conf_path=str(available))
+    )
     (available / "c.conf").write_text("c;\n")
     assert "does not load" in nginx.check(FileChange(str(available), "c.conf", "c;\n", "new;\n"))[1]
 
@@ -182,17 +202,23 @@ def test_nothing_outside_of_the_http_block_is_tested(nginx):
     conf.write_text(f"# }} {{\ninclude {modules}/*.conf;\n" + conf.read_text())
 
     for path in (conf, modules / "a.conf", modules / "new.conf", nginx.snippets / "inner.conf"):
+
         async def ask(reloader, path=path):
             (nginx.own / ".reload-candidate.1").write_text("load_module /x.so;\n")
             return await reloader._answer(await reloader._ask(["", f"write any {path}"], CHECK_FILE), CHECK_FILE)
+
         status, output = nginx.run(ask)
-        assert status == "refused" and f"{path} is outside of the http" in output and "-t" not in nginx.calls.read_text()
+        assert (
+            status == "refused" and f"{path} is outside of the http" in output and "-t" not in nginx.calls.read_text()
+        )
         # also in a block that is not one of sites
         (nginx.own / ".reload-candidate.1").write_text("x;\n")
         if path == modules / "a.conf":
             before = conf.read_text()
-            conf.write_text(f"events {{ include {path}; }}\nstream {{ include {nginx.own}/*.conf; }}\n"
-                            + before.replace(f"include {modules}/*.conf;\n", ""))
+            conf.write_text(
+                f"events {{ include {path}; }}\nstream {{ include {nginx.own}/*.conf; }}\n"
+                + before.replace(f"include {modules}/*.conf;\n", "")
+            )
             assert "is outside of the http" in nginx.run(ask)[1]
             conf.write_text(before)
         # also if an earlier include of it is in the http block
@@ -218,8 +244,11 @@ def test_a_file_someone_edits_during_the_test_is_left_alone(nginx):
             (nginx.own / "n.conf").write_text("by hand;\n")
             return answer
 
-    for change in (FileChange(str(nginx.conf_d), "a.conf", old, "new;\n"), FileChange(str(nginx.conf_d), "a.conf", old, None),
-                   FileChange(str(nginx.own), "n.conf", None, "new;\n")):
+    for change in (
+        FileChange(str(nginx.conf_d), "a.conf", old, "new;\n"),
+        FileChange(str(nginx.conf_d), "a.conf", old, None),
+        FileChange(str(nginx.own), "n.conf", None, "new;\n"),
+    ):
         path.write_text(old)
         (nginx.own / "n.conf").unlink(missing_ok=True)
         with pytest.raises(ProxyHostChanged):
@@ -229,15 +258,20 @@ def test_a_file_someone_edits_during_the_test_is_left_alone(nginx):
 
 
 def test_includes_are_followed_as_nginx_reads_them(nginx):
-    text = ("# include /nowhere/in/a/comment.conf;\r\n"
-            'server {\r\n  add_header X "include /quoted;\n  } still quoted";\n'
-            "  set $a ${b}c; if ($x ~ a{2}) { }\n"
-            "  include 'snippets/lan.conf'; return 200 \"it\\\"s\"; include\n    snippets/*.conf;\n}")
+    text = (
+        "# include /nowhere/in/a/comment.conf;\r\n"
+        'server {\r\n  add_header X "include /quoted;\n  } still quoted";\n'
+        "  set $a ${b}c; if ($x ~ a{2}) { }\n"
+        '  include \'snippets/lan.conf\'; return 200 "it\\"s"; include\n    snippets/*.conf;\n}'
+    )
     ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, text))
     assert ok is True
     copied = output.split("== ./own/n.conf\n")[1].split("== ./")[0].rstrip("\n")
-    expected = text.replace("'snippets/lan.conf'", f'"{nginx.etc}/snippets/lan.conf"') \
-        .replace("    snippets/*.conf", f'    "{nginx.etc}/snippets/*.conf"').replace("\r", "")
+    expected = (
+        text.replace("'snippets/lan.conf'", f'"{nginx.etc}/snippets/lan.conf"')
+        .replace("    snippets/*.conf", f'    "{nginx.etc}/snippets/*.conf"')
+        .replace("\r", "")
+    )
     assert copied.replace("\r", "") == expected
     assert "== ./snippets/unused.conf" in output
 
@@ -262,8 +296,20 @@ def test_a_linked_candidate_is_not_read(nginx, tmp_path):
     assert status == "refused" and "could not be read" in output and "SECRET" not in output
 
 
-@pytest.mark.parametrize("line", ["write any /etc/../../x", "write any /x y", "write any", "run any /x",
-                                  "write maybe /x", "write unused /x", "write any /x$(id)", "write any //x", "remove loaded ../x"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "write any /etc/../../x",
+        "write any /x y",
+        "write any",
+        "run any /x",
+        "write maybe /x",
+        "write unused /x",
+        "write any /x$(id)",
+        "write any //x",
+        "remove loaded ../x",
+    ],
+)
 def test_invalid_lists_of_files_are_refused(nginx, line):
     async def ask(reloader):
         return await reloader._answer(await reloader._ask(["", line], CHECK_FILE), CHECK_FILE)
@@ -288,8 +334,10 @@ def test_an_unwritable_temporary_directory_is_reported(nginx):
 def test_an_older_watcher_never_gets_to_see_a_test(nginx, tmp_path):
     """It would take it for a request to reload nginx."""
     old = tmp_path / "old.sh"
-    old.write_text('while :; do if [ -f "$1/.reload-request" ]; then t=$(sed -n 1p "$1/.reload-request"); '
-                   'rm "$1/.reload-request"; printf "%s ok\\n" "$t" > "$1/.reload-result"; nginx -s reload; fi; sleep 0.05; done\n')
+    old.write_text(
+        'while :; do if [ -f "$1/.reload-request" ]; then t=$(sed -n 1p "$1/.reload-request"); '
+        'rm "$1/.reload-request"; printf "%s ok\\n" "$t" > "$1/.reload-result"; nginx -s reload; fi; sleep 0.05; done\n'
+    )
     change = FileChange(str(nginx.own), "n.conf", None, "x;\n")
     ok, output = nginx.run(lambda reloader: apply_changes(nginx.files, reloader, "n", [change]), script=old)
     assert ok is False and "older than this UI" in output and not (nginx.own / "n.conf").exists()
@@ -315,10 +363,15 @@ def test_an_include_never_leads_out_of_the_copy(nginx, tmp_path, ups):
     outside = tmp_path / "outside.conf"
     outside.write_text("keep this;\n")
     before = sorted(tmp_path.rglob("*"))
-    for path in ("../" * ups + str(outside).lstrip("/"), f"{nginx.etc}/" + "../" * ups + "etc/nginx.conf",
-                 f"'{nginx.etc}/..'", "snippets/../../outside.conf",
-                 f"{nginx.etc}/snippets/" + ".[.]/" * ups + str(outside).lstrip("/"), ".?/" * ups + "outside.conf",
-                 f"{nginx.etc}/" + ".*/" * ups + "x.conf"):
+    for path in (
+        "../" * ups + str(outside).lstrip("/"),
+        f"{nginx.etc}/" + "../" * ups + "etc/nginx.conf",
+        f"'{nginx.etc}/..'",
+        "snippets/../../outside.conf",
+        f"{nginx.etc}/snippets/" + ".[.]/" * ups + str(outside).lstrip("/"),
+        ".?/" * ups + "outside.conf",
+        f"{nginx.etc}/" + ".*/" * ups + "x.conf",
+    ):
         ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, f"include {path};\n"))
         assert ok is False and "cannot be tested safely" in output and "own/n.conf includes" in output
     assert outside.read_text() == "keep this;\n" and (nginx.etc / "nginx.conf").read_text()
@@ -342,8 +395,10 @@ def test_an_include_that_cannot_be_written_back_is_refused(nginx, path):
 
 def test_the_last_file_of_a_directory_is_gone_in_the_copy(nginx):
     (nginx.snippets / "unused.conf").unlink()
-    ok, output = nginx.check(FileChange(str(nginx.conf_d), "a.conf", "x", None),
-                             FileChange(str(nginx.own), "a.example.com.conf", None, "server { moved; }\n"))
+    ok, output = nginx.check(
+        FileChange(str(nginx.conf_d), "a.conf", "x", None),
+        FileChange(str(nginx.own), "a.example.com.conf", None, "server { moved; }\n"),
+    )
     assert ok is True and "moved" in output and "-> ./conf.d" not in output
     (nginx.own / "b.conf").write_text("include snippets/lan.conf;\n")
     (nginx.conf_d / "a.conf").unlink()
@@ -351,8 +406,16 @@ def test_the_last_file_of_a_directory_is_gone_in_the_copy(nginx):
     assert "-> ./snippets" not in output and "lan.conf\nallow" not in output
 
 
-@pytest.mark.parametrize("include", ["./snippets/lan.conf", "{etc}/snippets//lan.conf", "{etc}/././snippets/./lan.conf",
-                                     "{etc}/*/lan.conf", "{etc}/snippet?/l*.conf"])
+@pytest.mark.parametrize(
+    "include",
+    [
+        "./snippets/lan.conf",
+        "{etc}/snippets//lan.conf",
+        "{etc}/././snippets/./lan.conf",
+        "{etc}/*/lan.conf",
+        "{etc}/snippet?/l*.conf",
+    ],
+)
 def test_a_changed_file_is_found_however_it_is_included(nginx, include):
     (nginx.conf_d / "a.conf").write_text(f"include {include.format(etc=nginx.etc)};\n")
     ok, output = nginx.check(FileChange(str(nginx.snippets), "lan.conf", "x", "BROKEN\n"))
@@ -363,7 +426,9 @@ def test_a_new_file_below_a_pattern_for_directories(nginx):
     (nginx.etc / "nginx.conf").write_text(f"http {{ include {nginx.etc}/o*/*.conf; }}\n")
     ok, output = nginx.check(FileChange(str(nginx.own), "n.conf", None, "new;\n"))
     assert ok is True and "== ./own/n.conf" in output
-    (nginx.etc / "nginx.conf").write_text(f"http {{ include {nginx.etc}/mime*.conf; include {nginx.etc}/o*.conf; }}\n")  # * does not match a slash
+    (nginx.etc / "nginx.conf").write_text(
+        f"http {{ include {nginx.etc}/mime*.conf; include {nginx.etc}/o*.conf; }}\n"
+    )  # * does not match a slash
     assert "does not load" in nginx.check(FileChange(str(nginx.own), "n.conf", None, "new;\n"))[1]
 
 

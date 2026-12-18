@@ -15,14 +15,17 @@ from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
-ADDRESS_RE = re.compile(r"https?://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])"
-                        r"(?::[0-9]{1,5})?")
+ADDRESS_RE = re.compile(
+    r"https?://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])"
+    r"(?::[0-9]{1,5})?"
+)
 AUTH_LOCATION = "/.openappsec-ui/auth"
 
 
 @dataclass(frozen=True)
 class Service:
     """How a kind of service is asked and what it answers with."""
+
     check: str  # path that answers 2xx for somebody who may pass, else 401 or 403
     headers: tuple[tuple[str, str], ...]  # header for the application, header of the answer
     pages: str = ""  # path of the service's own pages, served under the site's name
@@ -37,12 +40,18 @@ SERVICES = {
     "authentik": Service(
         "/outpost.goauthentik.io/auth/nginx",
         tuple((f"X-authentik-{name}",) * 2 for name in ("username", "groups", "entitlements", "email", "name", "uid")),
-        pages="/outpost.goauthentik.io/", start="/outpost.goauthentik.io/start"),
+        pages="/outpost.goauthentik.io/",
+        start="/outpost.goauthentik.io/start",
+    ),
     "oauth2-proxy": Service(
         "/oauth2/auth",
-        tuple((f"X-Forwarded-{name}", f"X-Auth-Request-{name}") for name in
-              ("User", "Email", "Groups", "Preferred-Username")),
-        pages="/oauth2/", start="/oauth2/sign_in"),
+        tuple(
+            (f"X-Forwarded-{name}", f"X-Auth-Request-{name}")
+            for name in ("User", "Email", "Groups", "Preferred-Username")
+        ),
+        pages="/oauth2/",
+        start="/oauth2/sign_in",
+    ),
 }
 
 
@@ -73,8 +82,11 @@ def sign_in_choices(text: str) -> list[SignIn]:
         kind, _sep, address = value.partition(" ")
         kind, address, key = kind.lower(), address.strip().rstrip("/"), slug(label)
         if not key or key in found or kind not in SERVICES or not ADDRESS_RE.fullmatch(address):
-            log.warning("PROXY_SIGN_IN: ignored %r (Label=kind http://address:port, unique labels, kind one of %s)",
-                        item, ", ".join(SERVICES))
+            log.warning(
+                "PROXY_SIGN_IN: ignored %r (Label=kind http://address:port, unique labels, kind one of %s)",
+                item,
+                ", ".join(SERVICES),
+            )
             continue
         found[key] = SignIn(key, label, kind, address)
     return list(found.values())
@@ -92,6 +104,7 @@ def _variable(header: str) -> str:
 class Directives:
     """For the server block: ask, remember, blocks, headers. nginx does not inherit `error_page`,
     `remember`, `headers` and `about_user` into a location with such lines of its own."""
+
     ask: list[str]
     error_page: str
     remember: list[str]  # auth_request_set: what the service has answered
@@ -139,13 +152,22 @@ def directives(s: SignIn, host: str, access: str) -> Directives:
         remember.append("auth_request_set $openappsec_ui_cookie $upstream_http_set_cookie;")
         headers.append("add_header Set-Cookie $openappsec_ui_cookie;")  # a session the service has renewed
         go = [f"return 302 {service.start}?rd={url};"]
-    blocks = _block(f"location = {AUTH_LOCATION}", [
-        "internal;", "auth_request off;",
-        "client_max_body_size 0;",  # nginx checks it for the question too; the site's own limit still holds
-        "proxy_pass_request_body off;", 'proxy_set_header Content-Length     "";',
-        *about, f"proxy_pass {s.address}{service.check};"])
+    blocks = _block(
+        f"location = {AUTH_LOCATION}",
+        [
+            "internal;",
+            "auth_request off;",
+            "client_max_body_size 0;",  # nginx checks it for the question too; the site's own limit still holds
+            "proxy_pass_request_body off;",
+            'proxy_set_header Content-Length     "";',
+            *about,
+            f"proxy_pass {s.address}{service.check};",
+        ],
+    )
     blocks += _block("location @openappsec_ui_sign_in", go)
     if service.pages:
-        blocks += _block(f"location ^~ {service.pages}", [
-            *access.splitlines(), "auth_request off;", *about, f"proxy_pass {s.address};"])
+        blocks += _block(
+            f"location ^~ {service.pages}",
+            [*access.splitlines(), "auth_request off;", *about, f"proxy_pass {s.address};"],
+        )
     return Directives([f"auth_request {AUTH_LOCATION};", error_page], error_page, remember, blocks, headers, user)

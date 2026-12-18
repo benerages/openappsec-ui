@@ -15,6 +15,8 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import backup
 from ..access import AccessMiddleware
+from ..admin_followers import sync_followers
+from ..app_state import app_state, state
 from ..auth import Authenticator
 from ..config import Settings
 from ..crowdsec import CrowdSecClient
@@ -22,6 +24,7 @@ from ..db import Store
 from ..ingest import LogFollower
 from ..nginx_version import UpdateCheck
 from ..proxy_hosts import ProxyHostFiles, Reloader, settle
+from ..threads import in_thread
 from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
 from ..users import UserFile, ensure_user_file
@@ -33,10 +36,10 @@ from . import (
     routes_dashboard,
     routes_events,
     routes_exceptions,
-    routes_hosts,
     routes_proxy,
     routes_settings,
     routes_sites,
+    routes_status,
     routes_tuning,
 )
 from .common import STATIC_DIR, make_templates
@@ -57,8 +60,7 @@ def configure_logging() -> None:
     root = logging.getLogger()
     if root.handlers:
         return
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-                        stream=sys.stderr)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
@@ -71,21 +73,26 @@ def users_path(settings: Settings) -> str:
 def _announce(user: str, password: str) -> None:
     """Show the first credentials once, in the container log only."""
     rule = "=" * 62
-    print(f"{rule}\nopenappsec-ui: first start, a user for the login was created.\n"
-          f"  User name: {user}\n  Password:  {password}\n"
-          f"Change it under Account after signing in. This is shown once.\n{rule}",
-          file=sys.stderr, flush=True)
+    print(
+        f"{rule}\nopenappsec-ui: first start, a user for the login was created.\n"
+        f"  User name: {user}\n  Password:  {password}\n"
+        f"Change it under Account after signing in. This is shown once.\n{rule}",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 async def _purge_loop(store: Store, settings: Settings) -> None:
     # each purge on its own, so one that fails does not keep the others' data past its retention
-    purges = (("events", store.purge_older_than, settings.retention_days),
-              ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
-              ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days))
+    purges = (
+        ("events", store.purge_older_than, settings.retention_days),
+        ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
+        ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days),
+    )
     while True:
         for what, purge, days in purges:
             try:
-                removed = await asyncio.to_thread(purge, days)
+                removed = await in_thread(purge, days)
                 if removed:
                     log.info("purged %d old %s", removed, what)
             except Exception:  # keep the loop alive
@@ -99,9 +106,8 @@ async def _backup_loop(store: Store, settings: Settings) -> None:
     users = None if settings.auth_file else users_path(settings)
     while True:
         try:
-            if await asyncio.to_thread(backup.due, directory):
-                path = await asyncio.to_thread(backup.make_backup, store, users, directory,
-                                               settings.backup_keep_days)
+            if await in_thread(backup.due, directory):
+                path = await in_thread(backup.make_backup, store, users, directory, settings.backup_keep_days)
                 log.info("backed up the database to %s", path)
         except Exception:
             log.exception("backing up the database failed")
@@ -112,20 +118,21 @@ async def _settle_loop(app: FastAPI) -> None:
     """Undo a change the last run did not finish, or one nginx has not confirmed undoing yet, and
     keep asking until nginx runs what the files say. Then bring the access lists that follow the
     admin list up to date, if that failed when the admin list was changed."""
-    files, reloader = app.state.proxy_files, app.state.reloader
+    files, reloader = app_state(app).proxy_files, app_state(app).reloader
+    if files is None or reloader is None:  # started only with PROXY_CONF_DIR, which sets both
+        return
     while True:
         try:
-            if await asyncio.to_thread(files.unsettled) is not None:
+            if await in_thread(files.unsettled) is not None:
                 async with files.lock:
-                    host = await asyncio.to_thread(files.unsettled)  # it may have been settled meanwhile
+                    host = await in_thread(files.unsettled)  # it may have been settled meanwhile
                     ok, output = await settle(files, reloader)
                 if host is not None:
-                    log.warning("undoing an unfinished change of %s: %s", host,
-                                "done" if ok else output)
+                    log.warning("undoing an unfinished change of %s: %s", host, "done" if ok else output)
         except Exception:  # keep the loop alive
             log.exception("undoing an unfinished nginx change failed")
         else:
-            await routes_access.sync_followers(app)
+            await sync_followers(app)
         await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
 
 
@@ -133,7 +140,7 @@ async def _update_loop(check: UpdateCheck, store: Store) -> None:
     """Ask nginx.org for new releases when it is time, see UpdateCheck.due."""
     while True:
         try:
-            if await asyncio.to_thread(check.due, store):
+            if await in_thread(check.due, store):
                 await check.fetch(store)
         except Exception:  # keep the loop alive
             log.exception("checking for a newer nginx failed")
@@ -149,7 +156,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         os.makedirs(settings.data_dir, exist_ok=True)
         store = Store(os.path.join(settings.data_dir, "openappsec-ui.db"))
         app.state.store = store
-        app.state.auth.sessions.attach(store)  # sign-outs are kept there
+        app_state(app).auth.sessions.attach(store)  # sign-outs are kept there
         tasks: list[asyncio.Task] = []
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
@@ -159,10 +166,10 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             if settings.nginx_log_dir:
                 app.state.access_log_follower = AccessLogFollower(settings, store)
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
-            if app.state.proxy_files is not None:
+            if app_state(app).proxy_files is not None:
                 tasks.append(asyncio.create_task(_settle_loop(app)))
-            if app.state.nginx_updates.enabled:
-                tasks.append(asyncio.create_task(_update_loop(app.state.nginx_updates, store)))
+            if app_state(app).nginx_updates.enabled:
+                tasks.append(asyncio.create_task(_update_loop(app_state(app).nginx_updates, store)))
         try:
             yield
         finally:
@@ -171,8 +178,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
-            await app.state.tuning.aclose()
-            await app.state.crowdsec.aclose()
+            await app_state(app).tuning.aclose()
+            await app_state(app).crowdsec.aclose()
             store.close()
 
     app = FastAPI(title="openappsec-ui", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -195,12 +202,12 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.nginx_updates = UpdateCheck(settings)
     app.state.follow_lock = asyncio.Lock()
     app.state.open_lock = asyncio.Lock()
-    app.state.open_cache = {}  # see open_events.py
+    app.state.open_cache = {}  # see open_groups.py
     app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)
-    app.include_router(routes_hosts.router)
+    app.include_router(routes_status.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_access.router)
     app.include_router(routes_proxy.router)
@@ -214,7 +221,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     async def healthz(request: Request) -> PlainTextResponse:
         """Healthy when the database can be read and written."""
         try:
-            await asyncio.to_thread(request.app.state.store.check_health)
+            await in_thread(state(request).store.check_health)
         except Exception as exc:  # noqa: BLE001 - any failure means not healthy
             log.warning("health check: the database cannot be used: %s", exc)
             return PlainTextResponse("database unavailable", status_code=503)

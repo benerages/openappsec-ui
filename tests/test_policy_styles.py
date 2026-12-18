@@ -14,8 +14,11 @@ from openappsec_ui.policy import PolicyException, PolicyFile, PolicyWriteError
 
 
 def changed(old: str, new: str) -> list[str]:
-    return [line for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
-            if line[:1] in "+-" and line[:3] not in ("+++", "---")]
+    return [
+        line
+        for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+        if line[:1] in "+-" and line[:3] not in ("+++", "---")
+    ]
 
 
 def make(tmp_path, text: str, newline: str = "\n") -> PolicyFile:
@@ -77,8 +80,10 @@ def test_other_indent_styles_change_one_line(tmp_path, text):
     pf.set_mode("shop.example.com", "prevent", pf.read().sha256)
     lines = text.splitlines()
     mode_line = lines[next(i for i, line in enumerate(lines) if "shop.example.com" in line) + 1]
-    assert changed(text, Path(pf.path).read_text()) == ["-" + mode_line,
-                                                        "+" + mode_line.replace("detect-learn", "prevent")]
+    assert changed(text, Path(pf.path).read_text()) == [
+        "-" + mode_line,
+        "+" + mode_line.replace("detect-learn", "prevent"),
+    ]
 
 
 def test_crlf_is_kept(tmp_path):
@@ -140,8 +145,10 @@ def test_remove_last_exception_keeps_file_end_comment(tmp_path):
 
 
 def test_remove_middle_exception_keeps_heading_of_next(tmp_path):
-    text = COMMENTS.replace("# tail comment\n# second tail\n", "") + \
-        "\n  # --- generated ---\n  - name: keep-b\n    action: accept\n    url:\n      - ^/b$\n"
+    text = (
+        COMMENTS.replace("# tail comment\n# second tail\n", "")
+        + "\n  # --- generated ---\n  - name: keep-b\n    action: accept\n    url:\n      - ^/b$\n"
+    )
     pf = make(tmp_path, text)
     pf.remove_exception("keep-a", pf.read().sha256)
     new = Path(pf.path).read_text()
@@ -168,8 +175,10 @@ def test_concurrent_writers_do_not_lose_updates(tmp_path, monkeypatch):
         except policy_mod.PolicyConflict:
             results.append("conflict")
 
-    threads = [threading.Thread(target=run, args=(pf1, "app.example.com")),
-               threading.Thread(target=run, args=(pf2, "shop.example.com"))]
+    threads = [
+        threading.Thread(target=run, args=(pf1, "app.example.com")),
+        threading.Thread(target=run, args=(pf2, "shop.example.com")),
+    ]
     for t in threads:
         t.start()
     for t in threads:
@@ -235,8 +244,10 @@ def test_removing_reference_keeps_comment_before_next_reference(tmp_path):
     pf = make(tmp_path, BLOCK_REFS)
     pf.remove_exception("keep-a", pf.sha256())
     text = Path(pf.path).read_text()
-    assert "    exceptions:\n      # second group\n      - keep-b\n" in text or \
-           "    exceptions:\n    # second group\n      - keep-b\n" in text, text
+    assert (
+        "    exceptions:\n      # second group\n      - keep-b\n" in text
+        or "    exceptions:\n    # second group\n      - keep-b\n" in text
+    ), text
 
 
 SHARED_REFS = """\
@@ -257,8 +268,9 @@ exceptions:
 """
 
 
-@pytest.mark.parametrize("host,other", [("app.example.com", "shop.example.com"),
-                                        ("shop.example.com", "app.example.com")])
+@pytest.mark.parametrize(
+    "host,other", [("app.example.com", "shop.example.com"), ("shop.example.com", "app.example.com")]
+)
 def test_adding_exception_to_aliased_reference_list_leaves_other_host_alone(tmp_path, host, other):
     pf = make(tmp_path, SHARED_REFS)
     pf.add_exception(host, exc("ui-new"), pf.sha256())

@@ -1,5 +1,3 @@
-import json
-import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -30,9 +28,12 @@ def fast_bcrypt(monkeypatch):
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(base_url=BASE_URL, data_dir=str(tmp_path / "data"),
-                    policy_path=str(tmp_path / "policy" / "local_policy.yaml"),
-                    admin_allow=("192.0.2.0/24",))
+    return Settings(
+        base_url=BASE_URL,
+        data_dir=str(tmp_path / "data"),
+        policy_path=str(tmp_path / "policy" / "local_policy.yaml"),
+        admin_allow=("192.0.2.0/24",),
+    )
 
 
 def unreachable(request):
@@ -93,26 +94,3 @@ def policy(settings):
     path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(FIXTURES / "local_policy.yaml", path)
     return path
-
-
-class ChecksPass:
-    """Base for stand-ins of the Reloader: the test in the copy of the configuration passes."""
-
-    async def check(self, files, changes, names=()):
-        self.checked = list(changes)
-        return True, ""
-
-
-def pending_from_0_10(files, host, old, new, map_written, *, target_dir="", filename="", mode=0o644):
-    """The record of an unfinished change as versions before 0.11 wrote it."""
-    from openappsec_ui.proxy_hosts import file_version
-
-    record = {"host": host, "old": old, "written": file_version(new) if new is not None else None,
-              "map_written": map_written}
-    if target_dir:
-        record.update(dir=target_dir, filename=filename)
-    if mode != 0o644:
-        record["mode"] = mode
-    with open(files.pending, "w", encoding="utf-8") as fh:
-        json.dump(record, fh)
-    os.chmod(files.pending, 0o600)

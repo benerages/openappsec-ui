@@ -6,7 +6,6 @@ this installation is sent."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -17,8 +16,10 @@ from dataclasses import dataclass
 
 import httpx
 
-from .access_lists import read_file
 from .config import Settings
+from .db import Store
+from .textfiles import read_file
+from .threads import in_thread
 
 log = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ class UpdateCheck:
         return bool(self._dir)
 
     @staticmethod
-    def _stored(store) -> tuple[float, list[Version]]:
+    def _stored(store: Store) -> tuple[float, list[Version]]:
         """When the page was last read, and the releases it named."""
         try:
             data = json.loads(store.get_state(STATE) or "")
@@ -99,14 +100,14 @@ class UpdateCheck:
         except (ValueError, TypeError, KeyError):
             return 0.0, []
 
-    def due(self, store) -> bool:
+    def due(self, store: Store) -> bool:
         if not self.enabled or running(self._dir)[1] is None:
             return False
         if self._tried is not None and time.monotonic() - self._tried < RETRY_SECONDS:
             return False
         return not 0 <= time.time() - self._stored(store)[0] < CHECK_SECONDS
 
-    async def fetch(self, store) -> None:
+    async def fetch(self, store: Store) -> None:
         """Read the download page and keep what it names. Without an answer, the last one stays."""
         self._tried = time.monotonic()
         error = await self._read(store)
@@ -114,11 +115,13 @@ class UpdateCheck:
         if error:
             log.warning("checking nginx.org for new releases: %s", error)
 
-    async def _read(self, store) -> str:
+    async def _read(self, store: Store) -> str:
         body = b""
         try:
-            async with (httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client,
-                        client.stream("GET", DOWNLOAD_PAGE, headers={"User-Agent": "openappsec-ui"}) as response):
+            async with (
+                httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client,
+                client.stream("GET", DOWNLOAD_PAGE, headers={"User-Agent": "openappsec-ui"}) as response,
+            ):
                 if response.status_code != 200:
                     return f"HTTP {response.status_code}"
                 async for chunk in response.aiter_bytes():
@@ -130,15 +133,21 @@ class UpdateCheck:
         found = releases(body.decode("utf-8", "replace"))
         if not found:
             return "the page names no releases"
-        await asyncio.to_thread(store.set_state, STATE, json.dumps({"checked": time.time(), "releases": found}))
+        await in_thread(store.set_state, STATE, json.dumps({"checked": time.time(), "releases": found}))
         return ""
 
-    def status(self, store) -> dict | None:
+    def status(self, store: Store) -> dict | None:
         """For the page: None if the watcher does not say what runs."""
         name, current = running(self._dir) if self.enabled else ("", None)
         if not name:
             return None
         checked, available = self._stored(store)
-        return {"running": dotted(current) if current else name, "name": name.replace("/", " ", 1), "comparable": current is not None,
-                "checked": checked, "failed": self.failed, "error": self.error,
-                "updates": updates(current, available) if current else []}
+        return {
+            "running": dotted(current) if current else name,
+            "name": name.replace("/", " ", 1),
+            "comparable": current is not None,
+            "checked": checked,
+            "failed": self.failed,
+            "error": self.error,
+            "updates": updates(current, available) if current else [],
+        }

@@ -11,11 +11,12 @@ from starlette.background import BackgroundTask
 from ..access import effective_allow, is_allowed, normalize_network
 from ..access_changes import behind
 from ..access_lists import read_lists
+from ..admin_followers import admin_entries, sync_followers
+from ..app_state import state
 from ..csrf import verify_csrf
 from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render, serialized
-from .routes_access import admin_entries, sync_followers
-from .routes_hosts import CONFLICT, mark_written, write_error
+from .policy_writes import CONFLICT, mark_written, write_error
 
 router = APIRouter()
 
@@ -29,36 +30,43 @@ OVERRIDE = "ADMIN_ALLOW_OVERRIDE is active; the stored list cannot be changed he
 def _page(request: Request, message: str = "", status_code: int = 200, **form: str) -> Response:
     """The page; `form` gives back what a refused change entered: network and add_label for a new
     entry, edit (the entry being edited), new_network and label for a change."""
-    store = request.app.state.store
-    allowed, override = effective_allow(request.app.state.settings, store)
-    return render(request, "settings.html", {
-        "stored": store.admin_list(),
-        "override": override,
-        "override_list": allowed if override else [],
-        "message": message,
-        "form": {"network": "", "add_label": "", "edit": "", "new_network": "", "label": "", **form},
-        "followers": [a.name for a, _t in read_lists(request.app.state.settings.proxy_access_dir) if a.follows_admins],
-        "behind": [a.name for a, _t in behind(request.app.state.settings.proxy_access_dir, admin_entries(request.app))],
-    }, status_code=status_code)
+    store = state(request).store
+    allowed, override = effective_allow(state(request).settings, store)
+    return render(
+        request,
+        "settings.html",
+        {
+            "stored": store.admin_list(),
+            "override": override,
+            "override_list": allowed if override else [],
+            "message": message,
+            "form": {"network": "", "add_label": "", "edit": "", "new_network": "", "label": "", **form},
+            "followers": [a.name for a, _t in read_lists(state(request).settings.proxy_access_dir) if a.follows_admins],
+            "behind": [
+                a.name for a, _t in behind(state(request).settings.proxy_access_dir, admin_entries(request.app))
+            ],
+        },
+        status_code=status_code,
+    )
 
 
 def _save(request: Request, items: list[tuple[str, str]], **form: str) -> Response:
     """Store `items` unless the current client would lose access."""
-    if effective_allow(request.app.state.settings, request.app.state.store)[1]:
+    if effective_allow(state(request).settings, state(request).store)[1]:
         return _page(request, OVERRIDE, 409)
     ip = request.state.client_ip
     if not is_allowed(ip, [network for network, _label in items]):
         return _page(request, LOCKOUT.format(ip=ip), 400, **form)
-    request.app.state.store.replace_admin_list(items)
-    # after the answer: nginx access lists that follow this list (see routes_access.py)
+    state(request).store.replace_admin_list(items)
+    # after the answer: nginx access lists that follow this list (see admin_followers.py)
     return RedirectResponse("/settings", status_code=303, background=BackgroundTask(sync_followers, request.app))
 
 
 def _checked(request: Request, csrf: str | None) -> tuple[list[tuple[str, str]], Response | None]:
     verify_csrf(request, csrf)
-    if effective_allow(request.app.state.settings, request.app.state.store)[1]:
+    if effective_allow(state(request).settings, state(request).store)[1]:
         return [], _page(request, OVERRIDE, 409)
-    return request.app.state.store.admin_list(), None
+    return state(request).store.admin_list(), None
 
 
 @router.get("/settings")
@@ -68,8 +76,9 @@ def settings_page(request: Request) -> Response:
 
 @router.post("/settings/admin")
 @serialized(lambda: _ADMIN_LOCK)
-def add_entry(request: Request, network: str = Form(""), label: str = Form(""),
-              csrf: str | None = Form(None)) -> Response:
+def add_entry(
+    request: Request, network: str = Form(""), label: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
     items, refused = _checked(request, csrf)
     if refused:
         return refused
@@ -85,8 +94,13 @@ def add_entry(request: Request, network: str = Form(""), label: str = Form(""),
 
 @router.post("/settings/admin/update")
 @serialized(lambda: _ADMIN_LOCK)
-def update_entry(request: Request, network: str = Form(""), new_network: str = Form(""),
-                 label: str = Form(""), csrf: str | None = Form(None)) -> Response:
+def update_entry(
+    request: Request,
+    network: str = Form(""),
+    new_network: str = Form(""),
+    label: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
     items, refused = _checked(request, csrf)
     if refused:
         return refused
@@ -121,9 +135,12 @@ def _backups_page(request: Request, message: str = "", status_code: int = 200) -
     except OSError as exc:
         sha256, message = "", message or f"Policy file could not be read: {exc}"
     backups = [(name, pf.backup_time(name)) for name in pf.backups()]
-    return render(request, "backups.html", {"backups": backups, "keep": KEEP_BACKUPS, "sha256": sha256,
-                                            "message": message},
-                  status_code=status_code)
+    return render(
+        request,
+        "backups.html",
+        {"backups": backups, "keep": KEEP_BACKUPS, "sha256": sha256, "message": message},
+        status_code=status_code,
+    )
 
 
 @router.get("/settings/backups")
@@ -132,8 +149,9 @@ def backups_page(request: Request) -> Response:
 
 
 @router.post("/settings/backups/restore")
-def restore_backup(request: Request, name: str = Form(""), sha256: str = Form(""),
-                   csrf: str | None = Form(None)) -> Response:
+def restore_backup(
+    request: Request, name: str = Form(""), sha256: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
     verify_csrf(request, csrf)
     try:
         new_sha256 = policy_file(request).restore(name, sha256)

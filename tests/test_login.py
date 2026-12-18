@@ -2,30 +2,18 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-import bcrypt
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import BASE_URL
 from openappsec_ui.auth import SESSION_COOKIE, AuthError
 from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
-
-
-def write_htpasswd(path, user="admin", password="secret-pw"):
-    hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=4)).decode()
-    path.write_text(f"{user}:{hashed}\n")
-    return path
+from support import login, write_htpasswd
 
 
 @pytest.fixture
 def auth_client(make_client, tmp_path):
     return make_client(auth_file=str(write_htpasswd(tmp_path / "htpasswd")))
-
-
-def login(client, password="secret-pw", user="admin", next_url="/", headers=None):
-    client.get("/login")
-    data = {"username": user, "password": password, "next": next_url, "csrf": client.cookies.get(CSRF_COOKIE)}
-    return client.post("/login", data=data, headers=headers or {"Origin": BASE_URL}, follow_redirects=False)
 
 
 def test_first_start_creates_user_and_prints_credentials(make_client, settings, capsys):
@@ -111,8 +99,12 @@ def test_login_next_rejects_foreign(auth_client, target):
 def test_logout_clears_session(auth_client):
     login(auth_client)
     auth_client.get("/hosts")
-    r = auth_client.post("/logout", data={"csrf": auth_client.cookies.get(CSRF_COOKIE)},
-                         headers={"Origin": BASE_URL}, follow_redirects=False)
+    r = auth_client.post(
+        "/logout",
+        data={"csrf": auth_client.cookies.get(CSRF_COOKIE)},
+        headers={"Origin": BASE_URL},
+        follow_redirects=False,
+    )
     assert r.status_code == 303 and r.headers["location"] == "/login"
     auth_client.cookies.delete(SESSION_COOKIE)  # the client honours the expired cookie like a browser
     assert f"{SESSION_COOKIE}=" in r.headers["set-cookie"]
@@ -122,8 +114,12 @@ def test_logout_clears_session(auth_client):
 def test_logout_ends_the_session_on_the_server(auth_client):
     login(auth_client)
     copy = auth_client.cookies.get(SESSION_COOKIE)
-    auth_client.post("/logout", data={"csrf": auth_client.cookies.get(CSRF_COOKIE)},
-                     headers={"Origin": BASE_URL}, follow_redirects=False)
+    auth_client.post(
+        "/logout",
+        data={"csrf": auth_client.cookies.get(CSRF_COOKIE)},
+        headers={"Origin": BASE_URL},
+        follow_redirects=False,
+    )
     auth_client.cookies.set(SESSION_COOKIE, copy, domain="appsec.example.com")  # a copy taken before
     assert auth_client.get("/hosts", follow_redirects=False).status_code == 303
     assert login(auth_client).status_code == 303  # signing in again works
@@ -153,8 +149,12 @@ def test_allowlist_checked_before_login(make_client, tmp_path):
 
 def test_login_requires_csrf(auth_client):
     auth_client.get("/login")
-    r = auth_client.post("/login", data={"username": "admin", "password": "secret-pw"},
-                         headers={"Origin": BASE_URL}, follow_redirects=False)
+    r = auth_client.post(
+        "/login",
+        data={"username": "admin", "password": "secret-pw"},
+        headers={"Origin": BASE_URL},
+        follow_redirects=False,
+    )
     assert r.status_code == 403
 
 
@@ -186,10 +186,20 @@ def test_non_ascii_session_cookie_redirects_to_login(auth_client):
     async def send(message):
         sent.append(message)
 
-    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "https",
-             "path": "/hosts", "raw_path": b"/hosts", "query_string": b"", "root_path": "",
-             "headers": [(b"host", b"appsec.example.com"), (b"cookie", b"session=a.b.c.\xe9")],
-             "client": ("192.0.2.10", 50000), "server": ("appsec.example.com", 443)}
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "https",
+        "path": "/hosts",
+        "raw_path": b"/hosts",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"appsec.example.com"), (b"cookie", b"session=a.b.c.\xe9")],
+        "client": ("192.0.2.10", 50000),
+        "server": ("appsec.example.com", 443),
+    }
     asyncio.run(auth_client.app(scope, receive, send))
     assert sent[0]["status"] == 303
 

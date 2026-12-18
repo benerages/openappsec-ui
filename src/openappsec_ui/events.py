@@ -36,8 +36,12 @@ class Event:
         them. With Ignore it had found something, and an exception made it skip that. Only what looks
         exactly like the events measured counts, the rest stays in the lists. _HARMLESS in db.py is
         the same in SQL."""
-        return (not (self.incident_type or self.matched_location or self.matched_parameter or self.matched_sample)
-                and self.action == "Detect" and self.severity == "Info" and self.override in ("Accept", "None"))
+        return (
+            not (self.incident_type or self.matched_location or self.matched_parameter or self.matched_sample)
+            and self.action == "Detect"
+            and self.severity == "Info"
+            and self.override in ("Accept", "None")
+        )
 
 
 @dataclass

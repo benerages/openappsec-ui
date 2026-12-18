@@ -9,8 +9,11 @@ from dataclasses import dataclass, field
 from .errors import ChangeRefused
 
 # nginx configuration as nginx splits it: comments, quoted words, the marks ; { } and other words
-_TOKEN = re.compile(r"""#[^\n]*|"(?P<dq>(?:\\.|[^"\\])*)"|'(?P<sq>(?:\\.|[^'\\])*)'|(?P<mark>[;{}])"""
-                    r"""|(?P<word>(?:\\.|\$\{[^}]*\}|[^\s;{\\])+)""", re.DOTALL)
+TOKEN = re.compile(
+    r"""#[^\n]*|"(?P<dq>(?:\\.|[^"\\])*)"|'(?P<sq>(?:\\.|[^'\\])*)'|(?P<mark>[;{}])"""
+    r"""|(?P<word>(?:\\.|\$\{[^}]*\}|[^\s;{\\])+)""",
+    re.DOTALL,
+)
 
 
 class ParseError(ChangeRefused):
@@ -31,7 +34,7 @@ def parse(text: str) -> list[Statement]:
     top: list[Statement] = []
     stack: list[Statement] = []
     current: Statement | None = None
-    for m in _TOKEN.finditer(text):
+    for m in TOKEN.finditer(text):
         if m["mark"] is None:
             if m.lastgroup:
                 if current is None:
@@ -43,6 +46,7 @@ def parse(text: str) -> list[Statement]:
             if current is not None or not stack:
                 raise ParseError("its braces do not match")
             block = stack.pop()
+            assert block.body is not None  # set when its "{" was read
             block.end, block.body = m.end(), (block.body[0], m.start())
             continue
         if current is None:

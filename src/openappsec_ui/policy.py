@@ -12,7 +12,7 @@ import os
 import re
 import tempfile
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -133,12 +133,12 @@ def _is_block(value: Any) -> bool:
 Slot = tuple[dict, Any, int]
 
 
-def _key_slot(mapping: CommentedMap, key: Any) -> Slot:
+def _key_slot(mapping: CommentedMap, key: Any) -> Slot | None:
     value = mapping[key]
     return _tail_slot(value) if _is_block(value) else (mapping.ca.items, key, 2)
 
 
-def _item_slot(seq: CommentedSeq, index: int) -> Slot:
+def _item_slot(seq: CommentedSeq, index: int) -> Slot | None:
     value = seq[index]
     return _tail_slot(value) if _is_block(value) else (seq.ca.items, index, 0)
 
@@ -158,12 +158,12 @@ def _take_rest(slot: Slot | None) -> tuple[str, Any]:
         return "", None
     items, key, idx = slot
     entry = items.get(key)
-    token = entry[idx] if entry and len(entry) > idx else None
-    if token is None:
+    if not entry or len(entry) <= idx or entry[idx] is None:
         return "", None
+    token = entry[idx]
     value = token.value
     cut = value.find("\n")
-    own, rest = (value, "") if cut < 0 else (value[: cut + 1], value[cut + 1:])
+    own, rest = (value, "") if cut < 0 else (value[: cut + 1], value[cut + 1 :])
     if own.strip():
         token.value = own
     else:
@@ -206,8 +206,10 @@ def _put_before_first(node: CommentedMap | CommentedSeq, rest: str, *, strip_bla
         rest = rest.lstrip("\n")
     if not rest:
         return
-    lines = [CommentToken(line.lstrip(" "), CommentMark(len(line) - len(line.lstrip(" "))), None)
-             for line in rest.splitlines(keepends=True)]
+    lines = [
+        CommentToken(line.lstrip(" "), CommentMark(len(line) - len(line.lstrip(" "))), None)
+        for line in rest.splitlines(keepends=True)
+    ]
     before = node.ca.comment[1] if node.ca.comment and len(node.ca.comment) > 1 and node.ca.comment[1] else []
     node.ca.comment = [node.ca.comment[0] if node.ca.comment else None, [*before, *lines]]
 
@@ -272,7 +274,7 @@ def _edit_seq(seq: CommentedSeq, values: list[str]) -> None:
             seq[i1 + offset] = values[j1 + offset]
         for index in range(i2 - 1, i1 + common - 1, -1):
             _seq_delete(seq, index)  # never empties the list: `values` is not empty
-        for offset, value in enumerate(values[j1 + common:j2]):
+        for offset, value in enumerate(values[j1 + common : j2]):
             index = i1 + common + offset
             if index == len(seq):
                 # comment lines after the old last item follow the new last item
@@ -319,14 +321,14 @@ def _guess_indent(text: str) -> tuple[int, int, int]:
         stripped = following.lstrip(" ")
         if stripped.startswith("- ") or stripped == "-":
             if offset is None and indent >= base:
-                after = following[indent + 1:]
+                after = following[indent + 1 :]
                 offset = indent - base
                 sequence = offset + 1 + (len(after) - len(after.lstrip(" ")))
         elif indent > base and mapping is None:
             mapping = indent - base
         if mapping is not None and offset is not None:
             break
-    if offset is None:
+    if offset is None or sequence is None:  # both are found together
         offset, sequence = 2, 4
     return mapping or 2, max(sequence, offset + 2), offset
 
@@ -369,7 +371,7 @@ class PolicyFile:
     @staticmethod
     def _policies(doc: CommentedMap) -> CommentedMap:
         policies = doc.get("policies")
-        if not isinstance(policies, dict):
+        if not isinstance(policies, CommentedMap):  # a round-trip load makes every mapping one
             raise PolicyInvalid("policy has no 'policies' section")
         return policies
 
@@ -378,16 +380,18 @@ class PolicyFile:
         policies = cls._policies(doc)
         rules: list[tuple[str, CommentedMap]] = []
         default = policies.get("default")
-        if isinstance(default, dict):
+        if isinstance(default, CommentedMap):
             rules.append((DEFAULT_HOST, default))
         for rule in policies.get("specific-rules") or []:
-            if isinstance(rule, dict) and rule.get("host"):
+            if isinstance(rule, CommentedMap) and rule.get("host"):
                 rules.append((str(rule["host"]), rule))
         return rules
 
     @classmethod
     def _snapshot(cls, doc: CommentedMap, sha: str) -> PolicySnapshot:
-        rules = [HostRule(host, str(m.get("mode", "")), _as_list(m.get("exceptions"))) for host, m in cls._rule_maps(doc)]
+        rules = [
+            HostRule(host, str(m.get("mode", "")), _as_list(m.get("exceptions"))) for host, m in cls._rule_maps(doc)
+        ]
         exceptions = []
         for item in doc.get("exceptions") or []:
             if not isinstance(item, dict) or not item.get("name"):
@@ -395,8 +399,11 @@ class PolicyFile:
             name = str(item["name"])
             conditions = {str(k): _as_list(v) for k, v in item.items() if k not in _EXCEPTION_FIELDS}
             hosts = [r.host for r in rules if name in r.exceptions]
-            exceptions.append(PolicyException(name, str(item.get("action", "")), str(item.get("comment", "") or ""),
-                                              conditions, hosts))
+            exceptions.append(
+                PolicyException(
+                    name, str(item.get("action", "")), str(item.get("comment", "") or ""), conditions, hosts
+                )
+            )
         return PolicySnapshot(sha256=sha, rules=rules, exceptions=exceptions)
 
     def read(self) -> PolicySnapshot:
@@ -474,7 +481,7 @@ class PolicyFile:
         self._prune_backups()
         return _sha256(new_text)
 
-    def _change(self, expected_sha256: str, mutate) -> str:
+    def _change(self, expected_sha256: str, mutate: Callable[[CommentedMap], object]) -> str:
         with self._lock:
             old_text = self._text()
             if _sha256(old_text) != expected_sha256:
@@ -566,13 +573,16 @@ class PolicyFile:
         mutate(doc)
         new_text = self.render(doc)
         self._validate(new_text)
-        return "\n".join(difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
-                                               "local_policy.yaml", "local_policy.yaml", n=2, lineterm=""))
+        return "\n".join(
+            difflib.unified_diff(
+                old_text.splitlines(), new_text.splitlines(), "local_policy.yaml", "local_policy.yaml", n=2, lineterm=""
+            )
+        )
 
     @staticmethod
     def _find_exception(doc: CommentedMap, name: str) -> CommentedMap:
         for item in doc.get("exceptions") or []:
-            if isinstance(item, dict) and str(item.get("name")) == name:
+            if isinstance(item, CommentedMap) and str(item.get("name")) == name:
                 return item
         raise PolicyInvalid(f"no exception named '{name}'")
 
@@ -619,8 +629,9 @@ class PolicyFile:
 
         return mutate
 
-    def update_exception(self, name: str, action: str, comment: str, conditions: dict[str, list[str]],
-                         expected_sha256: str) -> str:
+    def update_exception(
+        self, name: str, action: str, comment: str, conditions: dict[str, list[str]], expected_sha256: str
+    ) -> str:
         """Change an exception in place: same position, name and host references."""
         return self._change(expected_sha256, self._update_mutation(name, action, comment, conditions))
 
@@ -631,8 +642,10 @@ class PolicyFile:
     def remove_exception(self, name: str, expected_sha256: str) -> str:
         def mutate(doc: CommentedMap) -> None:
             items = doc.get("exceptions")
-            index = next((i for i, item in enumerate(items or [])
-                          if isinstance(item, dict) and str(item.get("name")) == name), None)
+            index = next(
+                (i for i, item in enumerate(items or []) if isinstance(item, dict) and str(item.get("name")) == name),
+                None,
+            )
             if index is None:
                 raise PolicyInvalid(f"no exception named '{name}'")
             leftover = _seq_delete(items, index) if isinstance(items, CommentedSeq) else ("", None)
@@ -664,7 +677,7 @@ class PolicyFile:
         names = [n for n in os.listdir(self.backup_dir) if _BACKUP_RE.match(n)]
 
         def key(name: str) -> tuple[str, int]:
-            suffix = name[len(_BACKUP_PREFIX):]  # YYYYmmdd-HHMMSS[-n]
+            suffix = name[len(_BACKUP_PREFIX) :]  # YYYYmmdd-HHMMSS[-n]
             stamp, counter = suffix[:15], suffix[16:]
             return stamp, int(counter) if counter else 0
 
@@ -674,7 +687,7 @@ class PolicyFile:
     def backup_time(name: str) -> datetime | None:
         """When a backup was saved (UTC), from its name; see _backup."""
         try:
-            return datetime.strptime(name[len(_BACKUP_PREFIX):][:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+            return datetime.strptime(name[len(_BACKUP_PREFIX) :][:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
         except ValueError:
             return None
 

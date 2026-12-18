@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from openappsec_ui.tuning import TuningClient
-from test_events_web import add, ev
+from support import add, ev
 
 VHOST = "server {{\n    listen 443 ssl;\n    server_name {names};\n    location / {{ proxy_pass http://127.0.0.1:3003; }}\n}}\n"
 
@@ -21,8 +21,12 @@ def sclient(make_client, policy, tmp_path):
     for name, names in (("app", "app.example.com"), ("git", "git.example.org"), ("wild", "*.example.net")):
         (extra / f"{name}.conf").write_text(VHOST.format(names=names))
     c = make_client(proxy_conf_dir=str(conf), proxy_extra_conf_dir=str(extra))
-    c.app.state.tuning = TuningClient(c.app.state.settings, transport=httpx.MockTransport(
-        lambda r: httpx.Response(200, json={"statistics": {"readinessDisplayName": "Primary School"}})))
+    c.app.state.tuning = TuningClient(
+        c.app.state.settings,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, json={"statistics": {"readinessDisplayName": "Primary School"}})
+        ),
+    )
     return c
 
 
@@ -49,9 +53,14 @@ def test_a_site_without_a_rule_shows_the_default_one(sclient):
 
 
 def test_open_events_are_counted_for_the_right_row(sclient):
-    add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"),
-        ev(path="/c", host="Any", http_host="x.example.net"), ev(path="/d", host="Any", http_host="y.example.net"),
-        ev(path="/e", host="Any", http_host="192.0.2.1"))
+    add(
+        sclient,
+        ev(path="/a"),
+        ev(path="/b", host="Any", http_host="git.example.org"),
+        ev(path="/c", host="Any", http_host="x.example.net"),
+        ev(path="/d", host="Any", http_host="y.example.net"),
+        ev(path="/e", host="Any", http_host="192.0.2.1"),
+    )
     html = sclient.get("/sites").text
     assert "1 open" in row(html, 'data-manual="app.conf"') and "1 open" in row(html, 'data-manual="git.conf"')
     assert "2 open" in row(html, 'data-manual="wild.conf"')
@@ -61,8 +70,13 @@ def test_open_events_are_counted_for_the_right_row(sclient):
 
 
 def test_every_open_link_lists_the_events(sclient):
-    add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"),
-        ev(path="/c", host="Any", http_host="x.example.net"), ev(path="/d", host="Any", http_host="y.example.net"))
+    add(
+        sclient,
+        ev(path="/a"),
+        ev(path="/b", host="Any", http_host="git.example.org"),
+        ev(path="/c", host="Any", http_host="x.example.net"),
+        ev(path="/d", host="Any", http_host="y.example.net"),
+    )
     html = sclient.get("/sites").text.replace("&amp;", "&")
     links = re.findall(r'href="(/events\?open=1&[^"]+)"', html)
     assert len(links) == 3
@@ -74,7 +88,7 @@ def test_the_page_works_without_the_policy(sclient, policy):
     policy.write_text("policies: [unclosed\n")
     r = sclient.get("/sites")
     assert r.status_code == 200 and "Policy file could not be read" in r.text
-    assert 'data-manual="git.conf"' in r.text and "/hosts/mode" not in r.text
+    assert 'data-manual="git.conf"' in r.text and "/rules/mode" not in r.text
 
 
 def test_old_addresses_lead_here(client, policy):
@@ -94,27 +108,29 @@ def test_menu_number_follows_events_and_policy(client, policy):
     add(client, ev(path="/a"), ev(path="/b"))
     assert count(client) == "2"
     rule = '    - host: "app.example.com"\n'
-    policy.write_text(policy.read_text().replace(rule, rule + "      exceptions: [a]\n", 1)
-                      + "\nexceptions:\n  - name: a\n    action: accept\n    url:\n      - ^/a$\n")
+    policy.write_text(
+        policy.read_text().replace(rule, rule + "      exceptions: [a]\n", 1)
+        + "\nexceptions:\n  - name: a\n    action: accept\n    url:\n      - ^/a$\n"
+    )
     assert count(client) == "1"
 
 
 def test_menu_number_is_counted_once_per_state(client, policy, monkeypatch):
-    from openappsec_ui.web import open_events
+    from openappsec_ui import open_groups
 
     calls = []
-    real = open_events.scan_groups
+    real = open_groups.scan_groups
 
     async def scan(*args):
-        calls.append(1)
+        calls.append(args[3])  # the check before, if only new events are checked
         return await real(*args)
 
-    monkeypatch.setattr(open_events, "scan_groups", scan)
+    monkeypatch.setattr(open_groups, "scan_groups", scan)
     add(client, ev(path="/a"))
     assert [count(client), count(client), client.get("/sites").status_code] == ["1", "1", 200]
-    assert len(calls) == 1
+    assert calls == [None]
     client.app.state.store.insert_event("later", "later", replace(ev(path="/z"), ref_id="z"))
-    assert count(client) == "2" and len(calls) == 2
+    assert count(client) == "2" and len(calls) == 2 and calls[1] is not None
 
 
 def test_menu_number_without_the_policy(client):
@@ -126,8 +142,14 @@ def test_menu_number_without_the_policy(client):
 def test_every_static_file_is_served_under_its_own_version(client, policy):
     html = client.get("/sites").text
     urls = set(re.findall(r'(?:href|src)="(/static/[^"]+)"', html))
-    assert {u.split("?")[0] for u in urls} == {"/static/style.css", "/static/app.js", "/static/htmx.min.js",
-                                               "/static/theme.js", "/static/logo.svg", "/static/touch-icon.png"}
+    assert {u.split("?")[0] for u in urls} == {
+        "/static/style.css",
+        "/static/app.js",
+        "/static/htmx.min.js",
+        "/static/theme.js",
+        "/static/logo.svg",
+        "/static/touch-icon.png",
+    }
     for url in urls:
         assert "?v=" in url and client.get(url).status_code == 200, url
     css = client.get("/static/style.css").text
@@ -137,8 +159,13 @@ def test_every_static_file_is_served_under_its_own_version(client, policy):
 
 
 def test_one_menu_item_is_current(client, policy):
-    for path, label in (("/", "Overview"), ("/events", "Events"), ("/tuning", "Sites"), ("/nginx/access", "Sites"),
-                        ("/settings/backups", "Settings")):
+    for path, label in (
+        ("/", "Overview"),
+        ("/events", "Events"),
+        ("/tuning", "Sites"),
+        ("/nginx/access", "Sites"),
+        ("/settings/backups", "Settings"),
+    ):
         html = client.get(path).text
         side = html.split('<nav aria-label="Main">')[1].split("</nav>")[0]
         current = re.findall(r'<a [^>]*aria-current="page">(.*?)</a>', side, re.S)
@@ -153,34 +180,36 @@ def test_menu_number_follows_the_removal_of_old_events(client, policy):
 
 
 def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatch):
-    from openappsec_ui.web import open_events, routes_events
+    from openappsec_ui import open_groups
 
     add(client, ev(path="/a"))
-    real, calls = routes_events.scan_groups, []
+    real, calls = open_groups.scan_groups, []
 
     async def scan(*args):
-        calls.append(1)
+        calls.append(args[3])
         result = await real(*args)
         result.incomplete = len(calls) == 1
         return result
 
     now = [1000.0]
-    monkeypatch.setattr(open_events, "scan_groups", scan)
-    monkeypatch.setattr(open_events, "monotonic", lambda: now[0])
+    monkeypatch.setattr(open_groups, "scan_groups", scan)
+    monkeypatch.setattr(open_groups, "monotonic", lambda: now[0])
     count(client)
     count(client)
     assert len(calls) == 1  # a slow pattern does not cost its time again on every page
-    now[0] += open_events.INCOMPLETE_SECONDS + 1
+    client.app.state.store.insert_event("later", "later", replace(ev(path="/z"), ref_id="z"))
+    assert count(client) == "2" and len(calls) == 2 and calls[1] is not None  # only the new group
+    now[0] += open_groups.INCOMPLETE_SECONDS + 1
     count(client)
-    assert len(calls) == 2
-    now[0] += 10 * open_events.INCOMPLETE_SECONDS
+    assert len(calls) == 3 and calls[2] is None  # everything again, as the first check was incomplete
+    now[0] += 10 * open_groups.INCOMPLETE_SECONDS
     count(client)
-    assert len(calls) == 2  # a complete one stays
+    assert len(calls) == 3  # a complete one stays
 
 
 @pytest.mark.parametrize("name", ["_", r"~^(a|b)\.example\.com$", ".example.com"])
 def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
-    from openappsec_ui.web.routes_sites import Site
+    from openappsec_ui.web.sites_view import Site
 
     site = Site(name=name, names=[name], kind="file", rule="Any", events=5)
     assert site.links(view="list") == ["/events?view=list&host=Any"]
@@ -193,7 +222,7 @@ def test_names_that_do_not_fit_in_one_address_are_split(names):
     from urllib.parse import parse_qs, urlsplit
 
     from openappsec_ui.web.routes_events import SITES_MAX
-    from openappsec_ui.web.routes_sites import URL_MAX, Site
+    from openappsec_ui.web.sites_view import URL_MAX, Site
 
     site = Site(name="_", names=["_"], kind="file", rule="Any", seen=set(names))
     links = site.links(view="list")
@@ -210,12 +239,12 @@ def test_every_part_of_a_long_list_is_linked(sclient):
 
 
 def test_none_open_is_only_said_when_everything_was_checked(sclient, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"))
     assert "none open" in row(sclient.get("/sites").text, 'data-host="shop.example.com"')
     sclient.app.state.open_cache.clear()
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     assert "none open" not in sclient.get("/sites").text
 
 
@@ -245,8 +274,13 @@ def test_a_file_whose_names_have_different_rules_is_a_row_per_rule(mixed):
 
 
 def test_events_of_a_file_with_several_names_are_linked_by_name(mixed):
-    add(mixed, ev(path="/a"), ev(path="/b", host="shop.example.com", http_host="shop.example.com"),
-        ev(path="/c", host="Any", http_host="www.example.com"), ev(path="/x", host="Any", http_host="git.example.org"))
+    add(
+        mixed,
+        ev(path="/a"),
+        ev(path="/b", host="shop.example.com", http_host="shop.example.com"),
+        ev(path="/c", host="Any", http_host="www.example.com"),
+        ev(path="/x", host="Any", http_host="git.example.org"),
+    )
     rows = rows_of(mixed.get("/sites").text, "app.conf")
     for name, row_html in rows.items():
         assert "1 open" in row_html and f"open=1&amp;site={name}" in row_html, name
@@ -267,8 +301,12 @@ def test_a_wildcard_rule_among_the_names_is_confirmed_by_its_name(sclient, polic
 
 
 def test_the_wildcard_row_lists_exactly_its_events(sclient):
-    add(sclient, ev(path="/c", host="Any", http_host="x.example.net"), ev(path="/d", host="Any", http_host="y.example.net"),
-        ev(path="/e", host="Any", http_host="192.0.2.1"))
+    add(
+        sclient,
+        ev(path="/c", host="Any", http_host="x.example.net"),
+        ev(path="/d", host="Any", http_host="y.example.net"),
+        ev(path="/e", host="Any", http_host="192.0.2.1"),
+    )
     wild = re.search(r'data-manual="wild.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
     link = re.search(r'href="(/events\?open=1[^"]+)"', wild).group(1).replace("&amp;", "&")
     html = sclient.get(link).text
@@ -290,11 +328,14 @@ def test_the_page_works_without_the_events(sclient, monkeypatch):
 
 
 def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
-    monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
-    add(sclient, ev(path="/a", host="Any", http_host="git.example.org"),
-        ev(path="/a", host="Any", http_host="x.example.net", minutes_ago=9))
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
+    add(
+        sclient,
+        ev(path="/a", host="Any", http_host="git.example.org"),
+        ev(path="/a", host="Any", http_host="x.example.net", minutes_ago=9),
+    )
     html = sclient.get("/sites").text
     assert "1 open" in row(html, 'data-manual="git.conf"') and "none open" not in html
 
@@ -302,7 +343,7 @@ def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatc
 def test_learning_statistics_are_asked_a_few_at_a_time(client):
     import asyncio
 
-    from openappsec_ui.web import routes_sites
+    from openappsec_ui import tuning
 
     running, most = 0, 0
 
@@ -315,11 +356,6 @@ def test_learning_statistics_are_asked_a_few_at_a_time(client):
             running -= 1
             return {}
 
-    class Request:
-        class app:  # noqa: N801 - stands in for request.app
-            class state:  # noqa: N801
-                tuning = Slow()
-
     rules = [f"r{i}.example.com" for i in range(10)]
-    results = asyncio.run(routes_sites.stats_by_rule(Request, rules, 5))
-    assert results == {r: {} for r in rules} and most == routes_sites.STATS_PARALLEL
+    results = asyncio.run(tuning.stats_by_rule(Slow(), rules, 5))
+    assert results == {r: {} for r in rules} and most == tuning.STATS_PARALLEL

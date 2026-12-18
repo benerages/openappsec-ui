@@ -56,8 +56,10 @@ def username_problem(name: str) -> str | None:
 
 def password_problem(password: str) -> str | None:
     if len(password) < MIN_PASSWORD_LENGTH or all(c.isalnum() for c in password):
-        return (f"A password needs at least {MIN_PASSWORD_LENGTH} characters, "
-                "at least one of them neither a letter nor a digit.")
+        return (
+            f"A password needs at least {MIN_PASSWORD_LENGTH} characters, "
+            "at least one of them neither a letter nor a digit."
+        )
     if len(password.encode()) > MAX_PASSWORD_BYTES:
         return f"A password can have at most {MAX_PASSWORD_BYTES} bytes."
     return None
@@ -186,7 +188,9 @@ class UserFile:
             if new in users:
                 raise UserError(f"The user {new} already exists.")
             hashed = hash_password(password)
-            return self._write({new if user == old else user: hashed if user == old else h for user, h in users.items()})
+            return self._write(
+                {new if user == old else user: hashed if user == old else h for user, h in users.items()}
+            )
 
     def add(self, user: str, password: str) -> bool:
         problem = username_problem(user)

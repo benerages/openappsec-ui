@@ -18,7 +18,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install --require-hashes -r requirements-dev.txt -r requirements-build.txt && pip install --no-deps --no-build-isolation -e .
-      - run: ruff check src tests
+      - run: ruff check src tests && ruff format --check src tests
+      - run: mypy src
       - name: shellcheck
         run: >-
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt

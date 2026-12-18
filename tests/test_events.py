@@ -40,7 +40,9 @@ def test_missing_fields():
 
 
 def test_host_falls_back_to_http_host():
-    e = parse_line('{"eventAudience": "Security", "eventName": "Web Request", "eventData": {"httpHostName": "b.example.com"}}')
+    e = parse_line(
+        '{"eventAudience": "Security", "eventName": "Web Request", "eventData": {"httpHostName": "b.example.com"}}'
+    )
     assert e.host == "b.example.com"
 
 
@@ -52,7 +54,9 @@ def test_non_security_and_odd_shapes():
 
 
 def test_non_string_values_become_strings():
-    e = parse_line('{"eventAudience": "Security", "eventName": "Web Request", "eventData": {"matchedSample": 5, "sourceIP": null}}')
+    e = parse_line(
+        '{"eventAudience": "Security", "eventName": "Web Request", "eventData": {"matchedSample": 5, "sourceIP": null}}'
+    )
     assert e.matched_sample == "5" and e.source_ip == ""
 
 
@@ -62,11 +66,15 @@ def test_classify_web_request():
 
 
 def test_classify_policy_loaded_system():
-    line = json.dumps({"eventAudience": "Security", "eventName": "Web AppSec Policy Loaded Successfully",
-                       "eventSeverity": "Info"})
+    line = json.dumps(
+        {"eventAudience": "Security", "eventName": "Web AppSec Policy Loaded Successfully", "eventSeverity": "Info"}
+    )
     assert classify_line(line) == ("system", "Web AppSec Policy Loaded Successfully", "Info")
     assert classify_line(json.dumps({"eventName": "Check Point Nano-service started"})) == (
-        "system", "Check Point Nano-service started", "")
+        "system",
+        "Check Point Nano-service started",
+        "",
+    )
 
 
 def test_classify_text():
@@ -81,6 +89,11 @@ def test_classify_json_non_object_text():
 def test_parse_keeps_the_override():
     import json
 
-    line = json.dumps({"eventAudience": "Security", "eventName": "Web Request",
-                       "eventData": {"waapOverride": "Ignore", "httpHostName": "a.example.com"}})
+    line = json.dumps(
+        {
+            "eventAudience": "Security",
+            "eventName": "Web Request",
+            "eventData": {"waapOverride": "Ignore", "httpHostName": "a.example.com"},
+        }
+    )
     assert parse_line(line).override == "Ignore"

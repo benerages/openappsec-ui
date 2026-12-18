@@ -9,34 +9,7 @@ import pytest
 from openappsec_ui.crowdsec import CrowdSecClient
 from openappsec_ui.events import Event
 from openappsec_ui.timefmt import to_agent_ts
-
-
-def ev(minutes_ago=5, **kw):
-    t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
-    base = dict(ref_id="r-1", event_time=t, host="app.example.com", http_host="app.example.com", method="GET",
-                path="/search", query="id=1", source_ip="192.0.2.7", incident_type="SQL Injection",
-                severity="Critical", action="Prevent", confidence="Very High", matched_location="url parameter",
-                matched_parameter="id", matched_sample="1' or 1=1--", raw="")
-    base.update(kw)
-    if not base["raw"]:
-        base["raw"] = json.dumps({"eventName": "Web Request", "eventData": {"httpUriPath": base["path"]}})
-    return Event(**base)
-
-
-def add(client, *events):
-    store = client.app.state.store
-    ids = []
-    for i, e in enumerate(events):
-        store.insert_event(f"ts{i}{e.ref_id}{e.path}", f"h{i}{e.ref_id}{e.path}", e)
-    for e in store.query_events(_all(), per_page=500)[0]:
-        ids.append(e.id)
-    return ids
-
-
-def _all():
-    from openappsec_ui.db import EventFilter
-
-    return EventFilter(since=None, until=None)
+from support import add, ev
 
 
 def rows(html):
@@ -44,10 +17,19 @@ def rows(html):
 
 
 def test_list_filters_and_labels(client):
-    add(client,
+    add(
+        client,
         ev(path="/blocked"),
-        ev(path="/detected", action="Detect", severity="High", source_ip="198.51.100.9",
-           host="shop.example.com", http_host="shop.example.com", incident_type="Cross Site Scripting"))
+        ev(
+            path="/detected",
+            action="Detect",
+            severity="High",
+            source_ip="198.51.100.9",
+            host="shop.example.com",
+            http_host="shop.example.com",
+            incident_type="Cross Site Scripting",
+        ),
+    )
     html = client.get("/events?view=list").text
     assert rows(html) == 2
     assert ">blocked<" in html and ">detected<" in html
@@ -74,8 +56,12 @@ def older_link(html):
 
 def test_a_click_shows_the_older_events(client):
     assert older_link(client.get("/events").text) is None
-    add(client, ev(path="/recent", minutes_ago=60), ev(path="/old", minutes_ago=60 * 24 * 12),
-        ev(path="/oldest", minutes_ago=60 * 24 * 60, host="shop.example.com", http_host="shop.example.com"))
+    add(
+        client,
+        ev(path="/recent", minutes_ago=60),
+        ev(path="/old", minutes_ago=60 * 24 * 12),
+        ev(path="/oldest", minutes_ago=60 * 24 * 60, host="shop.example.com", http_host="shop.example.com"),
+    )
     for address in ("/events", "/events?open=1", "/events?view=list"):
         html = client.get(address).text
         assert "last 7 days" in html and "/old" not in html
@@ -136,9 +122,16 @@ def test_gap_row_shown(client):
 
 def test_ban_column(make_client):
     c = make_client(crowdsec_lapi_url="http://lapi.example.com:8080", crowdsec_bouncer_key="k")
-    c.app.state.crowdsec = CrowdSecClient(c.app.state.settings, transport=httpx.MockTransport(
-        lambda r: httpx.Response(200, json=[{"type": "ban"}]) if r.url.params["ip"] == "198.51.100.9"
-        else httpx.Response(200, text="null")))
+    c.app.state.crowdsec = CrowdSecClient(
+        c.app.state.settings,
+        transport=httpx.MockTransport(
+            lambda r: (
+                httpx.Response(200, json=[{"type": "ban"}])
+                if r.url.params["ip"] == "198.51.100.9"
+                else httpx.Response(200, text="null")
+            )
+        ),
+    )
     add(c, ev(path="/a", source_ip="198.51.100.9"), ev(path="/b", source_ip="192.0.2.7"))
     html = c.get("/events?view=list").text
     assert 'title="banned by CrowdSec"' in html and 'title="not banned"' in html
@@ -146,8 +139,9 @@ def test_ban_column(make_client):
 
 def test_ban_errors_are_explained(make_client):
     c = make_client(crowdsec_lapi_url="http://lapi.example.com:8080", crowdsec_bouncer_key="k")
-    c.app.state.crowdsec = CrowdSecClient(c.app.state.settings, transport=httpx.MockTransport(
-        lambda r: httpx.Response(401)))
+    c.app.state.crowdsec = CrowdSecClient(
+        c.app.state.settings, transport=httpx.MockTransport(lambda r: httpx.Response(401))
+    )
     add(c, ev(path="/a", source_ip="198.51.100.9"))
     html = c.get("/events?view=list").text
     assert "CrowdSec could not say whether some addresses are banned" in html
@@ -167,8 +161,13 @@ def test_list_escapes(client):
 
 
 def test_detail_escapes_payload(client, policy):
-    ids = add(client, ev(matched_sample="<script>alert(1)</script>",
-                         raw=json.dumps({"eventData": {"matchedSample": "<script>alert(1)</script>"}})))
+    ids = add(
+        client,
+        ev(
+            matched_sample="<script>alert(1)</script>",
+            raw=json.dumps({"eventData": {"matchedSample": "<script>alert(1)</script>"}}),
+        ),
+    )
     html = client.get(f"/events/{ids[0]}").text
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
@@ -176,9 +175,27 @@ def test_detail_escapes_payload(client, policy):
 
 
 def test_detail_missing_fields(client):
-    ids = add(client, Event(ref_id="", event_time="", host="", http_host="", method="", path="", query="",
-                            source_ip="", incident_type="", severity="", action="", confidence="",
-                            matched_location="", matched_parameter="", matched_sample="", raw="not json"))
+    ids = add(
+        client,
+        Event(
+            ref_id="",
+            event_time="",
+            host="",
+            http_host="",
+            method="",
+            path="",
+            query="",
+            source_ip="",
+            incident_type="",
+            severity="",
+            action="",
+            confidence="",
+            matched_location="",
+            matched_parameter="",
+            matched_sample="",
+            raw="not json",
+        ),
+    )
     r = client.get(f"/events/{ids[0]}")
     assert r.status_code == 200
     assert "not json" in r.text
@@ -215,8 +232,13 @@ def groups(html):
 
 
 def test_events_grouped_by_default(client):
-    add(client, ev(minutes_ago=3, source_ip="192.0.2.7"), ev(minutes_ago=2, source_ip="192.0.2.8"),
-        ev(minutes_ago=1, source_ip="192.0.2.7"), ev(path="/other"))
+    add(
+        client,
+        ev(minutes_ago=3, source_ip="192.0.2.7"),
+        ev(minutes_ago=2, source_ip="192.0.2.8"),
+        ev(minutes_ago=1, source_ip="192.0.2.7"),
+        ev(path="/other"),
+    )
     html = client.get("/events").text
     assert groups(html) == 2 and rows(html) == 0
     assert 'title="Show these 3 events">3×</a>' in html
@@ -230,8 +252,12 @@ def test_events_list_view(client):
 
 
 def test_group_show_events_link_filters(client):
-    add(client, ev(minutes_ago=3, matched_parameter=""), ev(minutes_ago=2, matched_parameter=""),
-        ev(minutes_ago=1, matched_parameter="id"))
+    add(
+        client,
+        ev(minutes_ago=3, matched_parameter=""),
+        ev(minutes_ago=2, matched_parameter=""),
+        ev(minutes_ago=1, matched_parameter="id"),
+    )
     html = client.get("/events").text
     links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*)"', html)]
     empty = next(link for link in links if "param=&" in link or link.endswith("param="))
@@ -268,8 +294,13 @@ def test_filter_form_keeps_group_filters(client):
 
 
 def test_group_link_keeps_host_and_type(client):
-    add(client, ev(minutes_ago=3), ev(minutes_ago=2, host="shop.example.com", http_host="shop.example.com"),
-        ev(minutes_ago=1, incident_type="Cross Site Scripting"), ev(minutes_ago=4, incident_type="SQL Injection 2"))
+    add(
+        client,
+        ev(minutes_ago=3),
+        ev(minutes_ago=2, host="shop.example.com", http_host="shop.example.com"),
+        ev(minutes_ago=1, incident_type="Cross Site Scripting"),
+        ev(minutes_ago=4, incident_type="SQL Injection 2"),
+    )
     html = client.get("/events").text
     links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*path=[^"]*)"', html)]
     assert len(links) == 4
@@ -299,8 +330,13 @@ def test_group_link_for_events_without_host(client):
 
 # --- grouped layout (v0.5) -------------------------------------------------------------------
 def test_grouped_view_has_host_sections_with_totals(client):
-    add(client, ev(minutes_ago=5), ev(minutes_ago=4), ev(minutes_ago=3, path="/other"),
-        ev(minutes_ago=1, host="shop.example.com", http_host="shop.example.com"))
+    add(
+        client,
+        ev(minutes_ago=5),
+        ev(minutes_ago=4),
+        ev(minutes_ago=3, path="/other"),
+        ev(minutes_ago=1, host="shop.example.com", http_host="shop.example.com"),
+    )
     html = client.get("/events").text
     shop = html.index('<h2 class="host-head">shop.example.com')
     app = html.index('<h2 class="host-head">app.example.com')
@@ -351,9 +387,12 @@ def test_long_path_shortened_in_the_middle(client):
 
 
 def test_site_filter(client):
-    add(client, ev(path="/a", http_host="www.example.org", host="Any"),
+    add(
+        client,
+        ev(path="/a", http_host="www.example.org", host="Any"),
         ev(path="/b", http_host="api.example.org", host="Any"),
-        ev(path="/c", http_host="", host="old.example.org"))
+        ev(path="/c", http_host="", host="old.example.org"),
+    )
     for view in ("list", "groups"):
         html = client.get(f"/events?view={view}&site=www.example.org").text
         assert "/a" in html and "/b</" not in html and "/c</" not in html, view
@@ -376,8 +415,15 @@ def test_pane_cannot_be_used_while_another_group_loads(client):
     assert "pane.inert = true" in js and "pane.inert = false" in js
 
 
-HARMLESS = dict(incident_type="", matched_parameter="", matched_sample="", matched_location="", severity="Info",
-                action="Detect", override="Accept")
+HARMLESS = dict(
+    incident_type="",
+    matched_parameter="",
+    matched_sample="",
+    matched_location="",
+    severity="Info",
+    action="Detect",
+    override="Accept",
+)
 
 
 def test_requests_without_a_finding_are_not_listed(client, policy):
@@ -421,7 +467,9 @@ def test_the_pane_says_when_nothing_was_found(client, policy):
 
 
 def test_the_link_from_open_shows_requests_an_exception_covers(client, policy):
-    text = policy.read_text().replace('- host: "app.example.com"\n', '- host: "app.example.com"\n      exceptions: [x]\n', 1)
+    text = policy.read_text().replace(
+        '- host: "app.example.com"\n', '- host: "app.example.com"\n      exceptions: [x]\n', 1
+    )
     policy.write_text(text + "exceptions:\n  - name: x\n    action: accept\n    url: ['^/fine$']\n")
     add(client, ev(path="/attack"), ev(path="/fine", **HARMLESS))
     html = client.get("/events?open=1").text

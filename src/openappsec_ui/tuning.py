@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import uuid
@@ -123,8 +124,9 @@ class TuningClient:
         at most MAX_LOG_BYTES."""
         body, cut, encoding = bytearray(), False, "utf-8"
         with _unavailable():
-            async with self._http().stream("GET", self._url(asset, "logs"), headers=self._headers(),
-                                           params={"id": tuning_id}) as response:
+            async with self._http().stream(
+                "GET", self._url(asset, "logs"), headers=self._headers(), params={"id": tuning_id}
+            ) as response:
                 if response.status_code == 404:
                     return TuningLogs([], False)
                 if not response.is_success:
@@ -136,7 +138,7 @@ class TuningClient:
                     if len(body) > MAX_LOG_BYTES:
                         cut = True
                         del body[MAX_LOG_BYTES:]
-                        del body[body.rfind(b"\n") + 1:]  # no half line
+                        del body[body.rfind(b"\n") + 1 :]  # no half line
                         break
         rows: list[dict[str, str]] = []
         try:
@@ -155,3 +157,23 @@ class TuningClient:
         response = await self._request("POST", self._url(asset, "tuning"), json=[{**event, "decision": decision}])
         if response is None:
             raise TuningUnavailable("suggestion not found (HTTP 404)")
+
+
+STATS_PARALLEL = 4  # statistics requests at a time, so a long rule list does not flood the tuning service
+
+
+async def stats_by_rule(
+    tuning: TuningClient, rules: list[str], seconds: float
+) -> dict[str, dict | None | BaseException]:
+    """Learning statistics per rule; an exception for a rule without an answer in time."""
+    limit = asyncio.Semaphore(STATS_PARALLEL)
+
+    async def limited(rule: str):
+        async with limit:
+            return await tuning.stats(rule)
+
+    async def ask(rule: str):
+        return await asyncio.wait_for(limited(rule), seconds)  # the wait for a turn counts too
+
+    results = await asyncio.gather(*(ask(r) for r in rules), return_exceptions=True)
+    return dict(zip(rules, results, strict=True))

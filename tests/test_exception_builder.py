@@ -104,8 +104,9 @@ def test_name_is_limited(ev):
 
 
 def test_name_taken_gets_counter(ev):
-    x = build_exception(ev, {"url"}, "accept", "", NOW,
-                        taken={"ui-20261214-091200-sql-injection", "ui-20261214-091200-sql-injection-2"})
+    x = build_exception(
+        ev, {"url"}, "accept", "", NOW, taken={"ui-20261214-091200-sql-injection", "ui-20261214-091200-sql-injection-2"}
+    )
     assert x.name == "ui-20261214-091200-sql-injection-3"
 
 
@@ -152,9 +153,9 @@ def test_nothing_selected_rejected(ev):
 
 
 def test_validate_conditions_ok():
-    assert validate_conditions({"url": ["^/api/containers/[0-9a-f]+/logs/stream$"], "sourceIp": ["192.0.2.0/24"],
-                                "paramName": []}) == {
-        "url": ["^/api/containers/[0-9a-f]+/logs/stream$"], "sourceIp": ["192.0.2.0/24"]}
+    assert validate_conditions(
+        {"url": ["^/api/containers/[0-9a-f]+/logs/stream$"], "sourceIp": ["192.0.2.0/24"], "paramName": []}
+    ) == {"url": ["^/api/containers/[0-9a-f]+/logs/stream$"], "sourceIp": ["192.0.2.0/24"]}
 
 
 def test_validate_bad_ip():
@@ -183,7 +184,9 @@ def test_validate_unknown_key():
 
 def test_validate_keeps_regex_whitespace_and_trims_addresses():
     assert validate_conditions({"paramValue": [" admin ", "  "], "sourceIp": [" 192.0.2.1 "]}) == {
-        "paramValue": [" admin "], "sourceIp": ["192.0.2.1"]}
+        "paramValue": [" admin "],
+        "sourceIp": ["192.0.2.1"],
+    }
 
 
 def _exc(conditions, hosts=("app.example.com",)):
@@ -382,11 +385,14 @@ def test_suggest_url_patterns_segment_wildcards(ev):
 
     # Hex container IDs
     e_hex = replace(ev, path="/api/containers/0123456789abcdef/logs/stream")
-    sugs = suggest_url_patterns(e_hex, [
-        ("/api/containers/0123456789abcdef/logs/stream", 2),
-        ("/api/containers/fedcba9876543210/logs/stream", 3),
-        ("/api/users/42/profile/avatar", 1),  # unrelated same-depth path must not pollute cohort
-    ])
+    sugs = suggest_url_patterns(
+        e_hex,
+        [
+            ("/api/containers/0123456789abcdef/logs/stream", 2),
+            ("/api/containers/fedcba9876543210/logs/stream", 3),
+            ("/api/users/42/profile/avatar", 1),  # unrelated same-depth path must not pollute cohort
+        ],
+    )
     assert sugs[0].value == r"^/api/containers/[0-9a-f]+/logs/stream$"
     assert sugs[0].matched_count == 2
     assert sugs[0].event_count == 5
@@ -400,10 +406,13 @@ def test_suggest_url_patterns_segment_wildcards(ev):
 
     # UUIDs
     e_uuid = replace(ev, path="/items/11111111-2222-3333-4444-555555555555/edit")
-    sugs_uuid = suggest_url_patterns(e_uuid, [
-        (e_uuid.path, 1),
-        ("/items/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/edit", 1),
-    ])
+    sugs_uuid = suggest_url_patterns(
+        e_uuid,
+        [
+            (e_uuid.path, 1),
+            ("/items/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/edit", 1),
+        ],
+    )
     assert [s.value for s in sugs_uuid] == [r"^/items/[0-9a-fA-F-]+/edit$"]
 
 
@@ -491,25 +500,54 @@ def test_suggestions_for_very_deep_paths_are_quick(ev):
     assert values == ["^" + deep + ".*$", "^/a/.*$"]
 
 
-@pytest.mark.parametrize("pattern", [
-    r"^app\.example\.com$", "app.example.com", r"^app\.example\.com:8443$", r"(?i)^app\.example\.com$",
-    "app.example.com.", r"^app\.example\.com\.$", r"^app\.example\.com\.:443$", "app.example.com:443",
-    "app.example.com:", r"^app\.example\.com:$", r"^app\.example\.com\.:$"])
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"^app\.example\.com$",
+        "app.example.com",
+        r"^app\.example\.com:8443$",
+        r"(?i)^app\.example\.com$",
+        "app.example.com.",
+        r"^app\.example\.com\.$",
+        r"^app\.example\.com\.:443$",
+        "app.example.com:443",
+        "app.example.com:",
+        r"^app\.example\.com:$",
+        r"^app\.example\.com\.:$",
+    ],
+)
 def test_a_block_matches_every_way_to_write_the_host_name(pattern):
     """Tested with the agent: nginx serves all of these as app.example.com, and the rule matches."""
     from openappsec_ui.exception_builder import any_spelling
 
     found = re.compile(any_spelling(pattern))
     assert any_spelling(any_spelling(pattern)) == any_spelling(pattern)
-    for host in ("app.example.com", "app.example.com:443", "APP.Example.com", "app.example.com.", "app.example.com.:443",
-                 "app.example.com:", "app.example.com.:"):
+    for host in (
+        "app.example.com",
+        "app.example.com:443",
+        "APP.Example.com",
+        "app.example.com.",
+        "app.example.com.:443",
+        "app.example.com:",
+        "app.example.com.:",
+    ):
         assert found.fullmatch(host), host
     for host in ("xapp.example.com", "app.example.com.evil.example", "appXexample.com", "app.example.com:443x"):
         assert not found.fullmatch(host), host
 
 
-@pytest.mark.parametrize("pattern", [r"^.*\.example\.com$", r"^(a|b)\.example\.com$", "", "^$",
-                                     r"^app.example\.com$", "^app.example.com$", "(?i)app.example.com"])  # a wildcard, not a dot
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"^.*\.example\.com$",
+        r"^(a|b)\.example\.com$",
+        "",
+        "^$",
+        r"^app.example\.com$",
+        "^app.example.com$",
+        "(?i)app.example.com",
+    ],
+)  # a wildcard, not a dot
 def test_own_host_patterns_stay_as_entered(pattern):
     from openappsec_ui.exception_builder import any_spelling
 
@@ -528,22 +566,41 @@ def test_only_a_block_gets_the_wider_host_condition(ev):
     assert avoidable(replace(block, conditions=allow.conditions))
 
 
-@pytest.mark.parametrize("pattern,expected", [
-    (r"^app\.example\.com$", True), (r"(?i)^app\.example\.com$", True), (r"(?i)^app\.example\.com\.?$", True),
-    (r"(?i)^app\.example\.com(:[0-9]+)?$", True), (r"(?i)^.*\.example\.com$", True),
-    (r"(?i)^app\.example\.com\.?(:[0-9]+)?$", True),  # "app.example.com:" is the site too
-    (r"(?i)^app\.example\.com\.?(:[0-9]*)?$|other\.example\.com", True), (r"(?i)^app\.example\.com\.*$", True),
-    (r"(?i)^app\.example\.com\.?(:[0-9]*)?$", False), (r"(?i)^(app|api)\.example\.com\.?(?::\d*)?$", False),
-    # fits the end, but asks for one spelling before it, or for something nobody can tell
-    (r"(?i)^app\.example\.com:443.*$", True), (r"(?i)^app\.example\.com(:443).*$", True),
-    (r"(?i)^app\.example\.com\x3a443.*$", True), (r"(?i)^app\.example\.com[:]443.*$", True),
-    (r"(?i)^(?=.*:443)app\.example\.com.*$", True), (r"(?i)^(?-i:app)\.example\.com\.?(:[0-9]*)?$", True),
-    (r"(?i)^app\.example\.com[^x]443.*$", True), (r"(?i)^app\.example\.com.(443).*$", True),
-    (r"(?i)^app\.example\.com.+\d+\.?(:[0-9]*)?$", True), (r"(?i)^10\.0\.0\.1\.?(:[0-9]*)?$", False),
-    (r"(?i)^app.example.com2\.?(:[0-9]*)?$", False),
-    (r"(?i)^[^.:]+\.example\.com\.?(:[0-9]*)?$", False), (r"(?i)^(?:app|api-\d+)\.example\.com\.?(:[0-9]*)?$", False),
-    (r"(?i)^.*\.example\.com\.?(:[0-9]*)?$", False), (r"(?i)^[a-z0-9-]{2,9}\.example\.com\.?(:[0-9]*)?$", False),
-    (r"(?i)^[|)(]app\.?(:[0-9]*)?$", False), (r"(?i)^app\.example\.com.*$", False), (".*", False), ("^.*$", False)])
+@pytest.mark.parametrize(
+    "pattern,expected",
+    [
+        (r"^app\.example\.com$", True),
+        (r"(?i)^app\.example\.com$", True),
+        (r"(?i)^app\.example\.com\.?$", True),
+        (r"(?i)^app\.example\.com(:[0-9]+)?$", True),
+        (r"(?i)^.*\.example\.com$", True),
+        (r"(?i)^app\.example\.com\.?(:[0-9]+)?$", True),  # "app.example.com:" is the site too
+        (r"(?i)^app\.example\.com\.?(:[0-9]*)?$|other\.example\.com", True),
+        (r"(?i)^app\.example\.com\.*$", True),
+        (r"(?i)^app\.example\.com\.?(:[0-9]*)?$", False),
+        (r"(?i)^(app|api)\.example\.com\.?(?::\d*)?$", False),
+        # fits the end, but asks for one spelling before it, or for something nobody can tell
+        (r"(?i)^app\.example\.com:443.*$", True),
+        (r"(?i)^app\.example\.com(:443).*$", True),
+        (r"(?i)^app\.example\.com\x3a443.*$", True),
+        (r"(?i)^app\.example\.com[:]443.*$", True),
+        (r"(?i)^(?=.*:443)app\.example\.com.*$", True),
+        (r"(?i)^(?-i:app)\.example\.com\.?(:[0-9]*)?$", True),
+        (r"(?i)^app\.example\.com[^x]443.*$", True),
+        (r"(?i)^app\.example\.com.(443).*$", True),
+        (r"(?i)^app\.example\.com.+\d+\.?(:[0-9]*)?$", True),
+        (r"(?i)^10\.0\.0\.1\.?(:[0-9]*)?$", False),
+        (r"(?i)^app.example.com2\.?(:[0-9]*)?$", False),
+        (r"(?i)^[^.:]+\.example\.com\.?(:[0-9]*)?$", False),
+        (r"(?i)^(?:app|api-\d+)\.example\.com\.?(:[0-9]*)?$", False),
+        (r"(?i)^.*\.example\.com\.?(:[0-9]*)?$", False),
+        (r"(?i)^[a-z0-9-]{2,9}\.example\.com\.?(:[0-9]*)?$", False),
+        (r"(?i)^[|)(]app\.?(:[0-9]*)?$", False),
+        (r"(?i)^app\.example\.com.*$", False),
+        (".*", False),
+        ("^.*$", False),
+    ],
+)
 def test_which_blocks_can_be_avoided(pattern, expected):
     from openappsec_ui.exception_builder import avoidable
 
@@ -619,8 +676,13 @@ def test_coverage_follows_what_is_written_and_what_the_agent_reads(ev):
 def test_a_block_whose_host_condition_is_overlooked_could_hit_this_ui():
     from openappsec_ui.exception_builder import blocks_ui
 
-    exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={
-        "countryCode": ["CH"], "countryName": ["Switzerland"], "hostName": ["^shop$"]})
+    exc = PolicyException(
+        name="x",
+        action="drop",
+        comment="",
+        hosts=["Any"],
+        conditions={"countryCode": ["CH"], "countryName": ["Switzerland"], "hostName": ["^shop$"]},
+    )
     assert blocks_ui(exc, "appsec.example.com")
 
 
@@ -640,7 +702,9 @@ def test_reaching_reports_only_what_is_certain(ev):
     assert reaching(replace(ev, path="/other"), [wide], MatchBudget(0)) == []
     unknown = {"hostName": THREE["hostName"], "paramName": ["^id$"], "sourceIdentifier": ["somebody"]}
     assert reaching(ev, [replace(wide, conditions=unknown)]) == []  # the UI cannot tell whether that matches
-    assert reaching(replace(ev, path="/other"), [replace(wide, conditions={**unknown, "url": THREE["url"]})]) == ["wide"]
+    assert reaching(replace(ev, path="/other"), [replace(wide, conditions={**unknown, "url": THREE["url"]})]) == [
+        "wide"
+    ]
 
 
 def test_the_advice_fits_the_field(ev):
@@ -656,6 +720,7 @@ def test_patterns_are_checked_by_the_module_that_matches_them():
     """A pattern is accepted exactly when the engine that marks covered events can read it."""
     from openappsec_ui import exception_builder
     from openappsec_ui.exception_builder import validate_conditions
+
     assert validate_conditions({"url": [r"^/\p{L}+$"]}) == {"url": [r"^/\p{L}+$"]}  # Python's re refuses \p
     assert exception_builder._compiled(r"^/\p{L}+$") is not None
     with pytest.raises(ValueError, match=r"not a valid regular expression: \^\(/bad\$"):
@@ -682,6 +747,7 @@ def test_a_drop_on_the_wildcard_rule_that_decides_for_the_ui_blocks_it():
 
 def test_the_rule_that_decides_for_a_host():
     from openappsec_ui.policy import rule_for_host, rules_for_host
+
     rules = ["Any", "*.example.com", ".example.com", "app.example.com", "shop.*"]
     assert rule_for_host(rules, "app.example.com") == "app.example.com"
     assert rules_for_host(rules, "ui.example.com") == ["*.example.com", ".example.com"]

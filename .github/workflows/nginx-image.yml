@@ -5,7 +5,7 @@ name: NGINX image
 on:
   pull_request:
     paths: ["deploy/nginx-image/**", "deploy/nginx/**", ".github/workflows/nginx-image.yml", "contrib/**",
-            "tests/test_watcher_check.py", "tests/test_proxy_hosts.py", "requirements-dev.txt",
+            "tests/test_watcher_check.py", "tests/test_proxy_hosts.py", "tests/support.py", "requirements-dev.txt",
             "requirements-build.txt"]
   workflow_dispatch:
     inputs:

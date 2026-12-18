@@ -9,7 +9,7 @@ from conftest import csrf_post
 from openappsec_ui.events import Event
 from openappsec_ui.policy import PolicyWriteError
 from openappsec_ui.timefmt import to_agent_ts
-from openappsec_ui.web.routes_exceptions import safe_back
+from openappsec_ui.web.exception_views import safe_back
 
 
 def sha(path):
@@ -17,15 +17,29 @@ def sha(path):
 
 
 def add_event(client, **kw):
-    base = dict(ref_id="r-1", event_time="2026-12-14T08:12:00.000", host="app.example.com",
-                http_host="app.example.com", method="GET", path="/search.php", query="id=1",
-                source_ip="192.0.2.7", incident_type="SQL Injection", severity="Critical", action="Prevent",
-                confidence="Very High", matched_location="url parameter", matched_parameter="id",
-                matched_sample="1' or 1=1--", raw="{}")
+    base = dict(
+        ref_id="r-1",
+        event_time="2026-12-14T08:12:00.000",
+        host="app.example.com",
+        http_host="app.example.com",
+        method="GET",
+        path="/search.php",
+        query="id=1",
+        source_ip="192.0.2.7",
+        incident_type="SQL Injection",
+        severity="Critical",
+        action="Prevent",
+        confidence="Very High",
+        matched_location="url parameter",
+        matched_parameter="id",
+        matched_sample="1' or 1=1--",
+        raw="{}",
+    )
     base.update(kw)
     store = client.app.state.store
-    store.insert_event("ts-" + base["path"],
-                       "h-" + base["path"] + base["host"] + base["event_time"] + base["source_ip"], Event(**base))
+    store.insert_event(
+        "ts-" + base["path"], "h-" + base["path"] + base["host"] + base["event_time"] + base["source_ip"], Event(**base)
+    )
     return max(e.id for e in store.query_events(_all(), per_page=500)[0])
 
 
@@ -69,8 +83,11 @@ def test_form_unknown_event(client, policy):
 def test_preview_shows_yaml(client, policy):
     eid = add_event(client)
     before = policy.read_text()
-    r = csrf_post(client, "/exceptions/preview", {"event": eid, "fields": ["url", "paramName"], "action": "accept",
-                                                  "comment": "FP search"})
+    r = csrf_post(
+        client,
+        "/exceptions/preview",
+        {"event": eid, "fields": ["url", "paramName"], "action": "accept", "comment": "FP search"},
+    )
     assert r.status_code == 200
     assert "+      exceptions: [ui-" in r.text
     assert "^/search\\.php$" in r.text
@@ -80,8 +97,17 @@ def test_preview_shows_yaml(client, policy):
 
 def test_create_writes_policy_and_attaches_to_host(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url", "paramName"],
-                                          "action": "skip", "comment": "FP search", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {
+            "event": eid,
+            "fields": ["hostName", "url", "paramName"],
+            "action": "skip",
+            "comment": "FP search",
+            "sha256": sha(policy),
+        },
+    )
     assert r.status_code == 303 and r.headers["location"].startswith("/events?saved=ui-")
     text = policy.read_text()
     name = re.search(r"- name: (ui-\d{8}-\d{6}-sql-injection)", text).group(1)
@@ -107,8 +133,11 @@ def test_create_twice_in_one_second_gets_distinct_names(client, policy, monkeypa
     monkeypatch.setattr(routes_exceptions, "datetime", Frozen)
     eid = add_event(client)
     for _ in range(2):
-        r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
-                                              "comment": "", "sha256": sha(policy)})
+        r = csrf_post(
+            client,
+            "/exceptions",
+            {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy)},
+        )
         assert r.status_code == 303
     text = policy.read_text()
     assert "- name: ui-20261214-091200-sql-injection\n" in text
@@ -117,8 +146,11 @@ def test_create_twice_in_one_second_gets_distinct_names(client, policy, monkeypa
 
 def test_create_on_default_rule(client, policy):
     eid = add_event(client, host="Any", http_host="other.example.com", path="/x")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "suppressLog",
-                                          "comment": "", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url"], "action": "suppressLog", "comment": "", "sha256": sha(policy)},
+    )
     assert r.status_code == 303
     text = policy.read_text()
     assert re.search(r"  default:\n(    .*\n)*    exceptions: \[ui-", text)
@@ -127,8 +159,11 @@ def test_create_on_default_rule(client, policy):
 
 def test_create_for_rule_that_no_longer_exists_uses_default(client, policy):
     eid = add_event(client, host="gone.example.com", http_host="gone.example.com", path="/y")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
-                                          "comment": "", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy)},
+    )
     assert r.status_code == 303
     assert re.search(r"  default:\n(    .*\n)*    exceptions: \[ui-", policy.read_text())
 
@@ -144,15 +179,21 @@ def test_create_requires_field(client, policy):
 
 def test_create_rejects_unoffered_action(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "block-all", "comment": "",
-                                          "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url"], "action": "block-all", "comment": "", "sha256": sha(policy)},
+    )
     assert r.status_code == 400
 
 
 def test_create_requires_csrf(client, policy):
     eid = add_event(client)
-    r = client.post("/exceptions", data={"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)},
-                    headers={"Origin": "https://appsec.example.com"})
+    r = client.post(
+        "/exceptions",
+        data={"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)},
+        headers={"Origin": "https://appsec.example.com"},
+    )
     assert r.status_code == 403
 
 
@@ -160,8 +201,9 @@ def test_conflict_message(client, policy):
     eid = add_event(client)
     old = sha(policy)
     policy.write_text(policy.read_text() + "\n# edited by hand\n")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
-                                          "sha256": old})
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": old}
+    )
     assert r.status_code == 409
     assert "The policy was changed in the meantime. Reload the page." in r.text
     assert "ui-" not in policy.read_text()
@@ -178,9 +220,11 @@ exceptions:
 
 
 def handwritten(policy):
-    text = policy.read_text().replace('      custom-response: appsec-default-web-user-response\n    - host: "shop',
-                                      '      custom-response: appsec-default-web-user-response\n'
-                                      '      exceptions: [allow-office]\n    - host: "shop', 1)
+    text = policy.read_text().replace(
+        '      custom-response: appsec-default-web-user-response\n    - host: "shop',
+        '      custom-response: appsec-default-web-user-response\n      exceptions: [allow-office]\n    - host: "shop',
+        1,
+    )
     policy.write_text(text + HANDWRITTEN)
 
 
@@ -235,8 +279,11 @@ def test_create_write_error_shows_reason(client, policy):
     eid = add_event(client)
     os.chmod(policy.parent, 0o555)
     try:
-        r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
-                                              "sha256": sha(policy)})
+        r = csrf_post(
+            client,
+            "/exceptions",
+            {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy)},
+        )
     finally:
         os.chmod(policy.parent, 0o755)
     assert r.status_code == 500
@@ -246,22 +293,40 @@ def test_create_write_error_shows_reason(client, policy):
 def test_create_redirects_back_with_filters(client, policy):
     eid = add_event(client)
     back = "/events?host=app.example.com&type=SQL&saved=old"
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
-                                          "sha256": sha(policy), "back": back})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy), "back": back},
+    )
     assert r.status_code == 303
-    assert re.fullmatch(r"/events\?host=app\.example\.com&type=SQL&saved=ui-\d{8}-\d{6}-sql-injection",
-                        r.headers["location"]), r.headers["location"]
+    assert re.fullmatch(
+        r"/events\?host=app\.example\.com&type=SQL&saved=ui-\d{8}-\d{6}-sql-injection", r.headers["location"]
+    ), r.headers["location"]
 
 
 def test_create_without_back_goes_to_events(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
-                                          "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy)},
+    )
     assert r.headers["location"].startswith("/events?saved=ui-")
 
 
-@pytest.mark.parametrize("value", ["https://evil.example/events", "//evil.example/events", "/exceptions",
-                                   "/events/../x", "/eventsx", "", "javascript:alert(1)", "http://["])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://evil.example/events",
+        "//evil.example/events",
+        "/exceptions",
+        "/events/../x",
+        "/eventsx",
+        "",
+        "javascript:alert(1)",
+        "http://[",
+    ],
+)
 def test_safe_back_rejects_foreign(value):
     assert safe_back(value) == "/events"
 
@@ -279,14 +344,23 @@ def test_form_keeps_back(client, policy):
 # --- edit -----------------------------------------------------------------------------------
 def created(client, policy):
     eid = add_event(client)
-    csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "accept",
-                                      "comment": "FP", "sha256": sha(policy)})
+    csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url", "paramName"], "action": "accept", "comment": "FP", "sha256": sha(policy)},
+    )
     return re.search(r"- name: (ui-\S+)", policy.read_text()).group(1)
 
 
 def edit_data(policy, name, **kw):
-    data = {"name": name, "action": "accept", "comment": "FP", "sha256": sha(policy),
-            "cond_url": "^/search\\.php$", "cond_paramName": "^id$"}
+    data = {
+        "name": name,
+        "action": "accept",
+        "comment": "FP",
+        "sha256": sha(policy),
+        "cond_url": "^/search\\.php$",
+        "cond_paramName": "^id$",
+    }
     data.update(kw)
     return data
 
@@ -303,9 +377,18 @@ def test_edit_form_prefilled(client, policy):
 
 def test_edit_saves_regex(client, policy):
     name = created(client, policy)
-    r = csrf_post(client, "/exceptions/edit", edit_data(
-        policy, name, cond_url="^/api/containers/[0-9a-f]+/logs/stream$\n", cond_paramName="",
-        action="suppressLog", comment="docker logs"))
+    r = csrf_post(
+        client,
+        "/exceptions/edit",
+        edit_data(
+            policy,
+            name,
+            cond_url="^/api/containers/[0-9a-f]+/logs/stream$\n",
+            cond_paramName="",
+            action="suppressLog",
+            comment="docker logs",
+        ),
+    )
     assert r.status_code == 303
     assert r.headers["location"] == f"/exceptions?host=app.example.com&updated={name}"
     text = policy.read_text()
@@ -341,8 +424,13 @@ def test_edit_keeps_handwritten_action(client, policy):
     handwritten(policy)
     html = client.get("/exceptions/edit?name=allow-office").text
     assert 'value="skip" checked' in html
-    data = {"name": "allow-office", "action": "skip", "comment": "office", "sha256": sha(policy),
-            "cond_sourceIp": "198.51.100.0/24\n198.51.100.7"}
+    data = {
+        "name": "allow-office",
+        "action": "skip",
+        "comment": "office",
+        "sha256": sha(policy),
+        "cond_sourceIp": "198.51.100.0/24\n198.51.100.7",
+    }
     r = csrf_post(client, "/exceptions/edit", data)
     assert r.status_code == 303
     assert "      - 198.51.100.7\n" in policy.read_text()
@@ -383,15 +471,20 @@ def test_list_has_edit_link(client, policy):
 
 def test_create_with_malformed_back_still_redirects(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "",
-                                          "sha256": sha(policy), "back": "http://["})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy), "back": "http://["},
+    )
     assert r.status_code == 303
     assert r.headers["location"].startswith("/events?saved=ui-")
 
 
 def handwritten_with(policy, conditions: str):
-    policy.write_text(policy.read_text() + "\nexceptions:\n  - name: by-hand\n    action: accept\n"
-                      "    comment: kept\n" + conditions, newline="\n")
+    policy.write_text(
+        policy.read_text() + "\nexceptions:\n  - name: by-hand\n    action: accept\n    comment: kept\n" + conditions,
+        newline="\n",
+    )
 
 
 def test_edit_refuses_value_with_line_break(client, policy):
@@ -399,8 +492,13 @@ def test_edit_refuses_value_with_line_break(client, policy):
     html = client.get("/exceptions/edit?name=by-hand").text
     assert "spans several lines" in html
     before = policy.read_text()
-    data = {"name": "by-hand", "action": "accept", "comment": "changed", "sha256": sha(policy),
-            "cond_paramValue": "^first\nsecond$"}
+    data = {
+        "name": "by-hand",
+        "action": "accept",
+        "comment": "changed",
+        "sha256": sha(policy),
+        "cond_paramValue": "^first\nsecond$",
+    }
     r = csrf_post(client, "/exceptions/edit", data)
     assert r.status_code == 400
     assert policy.read_text() == before
@@ -408,8 +506,13 @@ def test_edit_refuses_value_with_line_break(client, policy):
 
 def test_edit_keeps_regex_whitespace(client, policy):
     handwritten_with(policy, '    paramValue:\n      - " admin "\n')
-    data = {"name": "by-hand", "action": "accept", "comment": "changed", "sha256": sha(policy),
-            "cond_paramValue": " admin "}
+    data = {
+        "name": "by-hand",
+        "action": "accept",
+        "comment": "changed",
+        "sha256": sha(policy),
+        "cond_paramValue": " admin ",
+    }
     assert csrf_post(client, "/exceptions/edit", data).status_code == 303
     text = policy.read_text()
     assert '      - " admin "\n' in text and "comment: changed" in text
@@ -458,12 +561,12 @@ def test_events_fold_long_paths(client, policy):
 def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch):
     import asyncio
 
-    from openappsec_ui.web import routes_exceptions
+    from openappsec_ui.web import exception_views
 
     eid = add_event(client)
     _save(client, eid)
     on_loop = []
-    real = routes_exceptions.covering
+    real = exception_views.covering
 
     def spy(*args):
         try:
@@ -473,7 +576,7 @@ def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch)
             on_loop.append(False)
         return real(*args)
 
-    monkeypatch.setattr(routes_exceptions, "covering", spy)
+    monkeypatch.setattr(exception_views, "covering", spy)
     for view in ("", "&view=list"):
         client.get(f"/events?from=2026-12-01&to=2026-12-31{view}")
     assert on_loop and not any(on_loop)
@@ -496,14 +599,21 @@ def test_events_page_matching_is_bounded(client, policy):
     import time
 
     for i in range(50):
-        add_event(client, path="/" + "a" * 60 + f"!{i}", event_time=f"2026-12-14T08:{i:02d}:00.000",
-                  source_ip=f"192.0.2.{i + 1}")
+        add_event(
+            client,
+            path="/" + "a" * 60 + f"!{i}",
+            event_time=f"2026-12-14T08:{i:02d}:00.000",
+            source_ip=f"192.0.2.{i + 1}",
+        )
     alternatives = "\n".join(f"      - ^/(a|aa{'a' * i})+$" for i in range(10))
-    policy.write_text(policy.read_text().replace(
-        '      custom-response: appsec-default-web-user-response\n    - host: "shop',
-        '      custom-response: appsec-default-web-user-response\n'
-        '      exceptions: [slow]\n    - host: "shop', 1)
-        + f"\nexceptions:\n  - name: slow\n    action: accept\n    url:\n{alternatives}\n")
+    policy.write_text(
+        policy.read_text().replace(
+            '      custom-response: appsec-default-web-user-response\n    - host: "shop',
+            '      custom-response: appsec-default-web-user-response\n      exceptions: [slow]\n    - host: "shop',
+            1,
+        )
+        + f"\nexceptions:\n  - name: slow\n    action: accept\n    url:\n{alternatives}\n"
+    )
     started = time.monotonic()
     r = client.get("/events?from=2026-12-01&to=2026-12-31&view=list")
     assert r.status_code == 200
@@ -525,11 +635,14 @@ def test_exception_form_says_when_matching_was_cut_short(client, policy, monkeyp
 
 def test_events_page_warns_when_one_pattern_times_out(client, policy):
     add_event(client, path="/" + "a" * 60 + "!", event_time="2026-12-14T08:00:00.000")
-    policy.write_text(policy.read_text().replace(
-        '      custom-response: appsec-default-web-user-response\n    - host: "shop',
-        '      custom-response: appsec-default-web-user-response\n'
-        '      exceptions: [slow]\n    - host: "shop', 1)
-        + "\nexceptions:\n  - name: slow\n    action: accept\n    url:\n      - ^/(a|aa)+$\n")
+    policy.write_text(
+        policy.read_text().replace(
+            '      custom-response: appsec-default-web-user-response\n    - host: "shop',
+            '      custom-response: appsec-default-web-user-response\n      exceptions: [slow]\n    - host: "shop',
+            1,
+        )
+        + "\nexceptions:\n  - name: slow\n    action: accept\n    url:\n      - ^/(a|aa)+$\n"
+    )
     html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list").text
     assert "Not every event on this page was checked against the exceptions" in html
 
@@ -558,8 +671,11 @@ def test_new_form_explains_actions(client, policy):
 
 def test_create_skip_exception_writes_action_skip(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
-                                          "comment": "", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url", "paramName"], "action": "skip", "comment": "", "sha256": sha(policy)},
+    )
     assert r.status_code == 303
     assert "    action: skip\n" in policy.read_text()
 
@@ -578,8 +694,11 @@ def test_list_and_edit_warn_on_allow_with_parameter(client, policy):
     assert "lets the whole request through" in client.get("/exceptions").text
     assert "lets the whole request through" in client.get(f"/exceptions/edit?name={name}").text
     eid2 = add_event(client, path="/other")
-    r = csrf_post(client, "/exceptions", {"event": eid2, "fields": ["url", "paramName"], "action": "skip",
-                                          "comment": "", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid2, "fields": ["url", "paramName"], "action": "skip", "comment": "", "sha256": sha(policy)},
+    )
     assert r.status_code == 303
     html = client.get("/exceptions").text
     assert html.count('class="warn-text"') == 1
@@ -587,8 +706,11 @@ def test_list_and_edit_warn_on_allow_with_parameter(client, policy):
 
 def test_marker_effect_for_skip_parameter(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
-                                          "comment": "", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url", "paramName"], "action": "skip", "comment": "", "sha256": sha(policy)},
+    )
     assert r.status_code == 303
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "the matching parameter is not inspected; the rest of the request still is" in html
@@ -621,54 +743,55 @@ def test_open_filter_paginates_remaining(client, policy, monkeypatch):
     assert "open=1" in nxt
     second = client.get(nxt).text
     assert second.count('<div class="grp') == 1 and "/c" in second
-    assert 'page=3' not in second
+    assert "page=3" not in second
 
 
 def test_open_filter_budget_exhausted_keeps_groups_and_warns(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     eid = add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
     _save(client, eid)
-    monkeypatch.setattr(routes_events, "OPEN_BUDGET_SECONDS", 0)
+    monkeypatch.setattr(open_groups, "OPEN_BUDGET_SECONDS", 0)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 2
     assert "Not every event on this page was checked" in html
 
 
 def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert "Only the newest 1 groups were checked for exceptions" in html
     assert html.count('<div class="grp') == 2  # the unchecked group stays visible
 
 
 def test_covered_offers_no_older_events_where_the_check_ends_before_them(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-01T08:13:00.000")
     period = "/events?from=2026-12-10&to=2026-12-31"
     assert "Show older events" in client.get(f"{period}&open=0").text
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     assert "Show older events" not in client.get(f"{period}&open=0").text
     assert "Show older events" in client.get(f"{period}&open=1").text
 
 
 def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add_event(client, path="/old1", event_time="2026-12-07T10:00:00.000")
     add_event(client, path="/old2", event_time="2026-12-08T10:00:00.000")
     add_event(client, path="/new", event_time="2026-12-13T12:00:00.000")
-    add_event(client, path="/b", host="shop.example.com", http_host="shop.example.com",
-              event_time="2026-12-13T11:59:00.000")
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 3)
+    add_event(
+        client, path="/b", host="shop.example.com", http_host="shop.example.com", event_time="2026-12-13T11:59:00.000"
+    )
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 3)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     # the three newest groups were checked and come first, by host; the fourth follows unchecked
     assert html.index("/new</code>") < html.index("/old2</code>") < html.index("/b</code>") < html.index("/old1</code>")
@@ -697,6 +820,7 @@ def test_grouped_row_names_site_when_rule_differs(client, policy):
 def test_new_form_defaults_skip_for_value_only(client, policy):
     eid = add_event(client)
     from openappsec_ui.exception_builder import default_action
+
     event = client.app.state.store.get_event(eid)
     assert default_action(event, {"url", "paramValue"}) == "skip"
 
@@ -766,15 +890,16 @@ def test_rejected_save_keeps_automatic_effect(client, policy):
 
 def test_open_filter_keeps_group_with_an_uncovered_older_event(client, policy):
     add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
-    eid = add_event(client, path="/search.php", source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000",
-                    ref_id="r-2")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "sourceIp"], "action": "accept",
-                                          "sha256": sha(policy)})
+    eid = add_event(
+        client, path="/search.php", source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000", ref_id="r-2"
+    )
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["url", "sourceIp"], "action": "accept", "sha256": sha(policy)}
+    )
     assert r.status_code == 303
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
-                                          "sha256": sha(policy)})
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
     assert r.status_code == 303
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 0
@@ -797,8 +922,9 @@ def test_drop_that_would_block_the_ui_is_refused(client, policy):
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "drop", "sha256": sha(policy)})
     assert r.status_code == 400 and "would also block this UI" in r.text
     assert policy.read_text() == before
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url"], "action": "drop",
-                                          "sha256": sha(policy)})
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["hostName", "url"], "action": "drop", "sha256": sha(policy)}
+    )
     assert r.status_code == 303
     dropped = re.search(r"- name: (ui-\S+)", policy.read_text()).group(1)
     # editing that one so it no longer names a host is refused as well
@@ -811,17 +937,18 @@ def test_drop_that_would_block_the_ui_is_refused(client, policy):
     assert r.status_code == 303
 
 
-
 # --- CodeRabbit round 2 -------------------------------------------------------------------------
 def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, monkeypatch):
+    from openappsec_ui import open_groups
     from openappsec_ui.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept",
-                                          "sha256": sha(policy)})
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept", "sha256": sha(policy)}
+    )
     assert r.status_code == 303  # covers both groups
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     monkeypatch.setattr(routes_events, "PER_PAGE", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1 and "/old</code>" in html  # not checked, so not hidden
@@ -829,33 +956,32 @@ def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, m
 
 
 def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
     eid = add_event(client, source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
-                                          "sha256": sha(policy)})
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
     assert r.status_code == 303  # covers both variants
     assert client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text.count('<div class="grp') == 0
-    monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1
     assert "count as open" in html
 
 
-
 def test_open_filter_unchecked_groups_survive_new_events(client, policy, monkeypatch):
     """An event that arrives between the scan and the fetch of the unchecked groups must not swap
     an unchecked group for a scanned one."""
+    from openappsec_ui import open_groups
     from openappsec_ui.db import Store
-    from openappsec_ui.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept",
-                                          "sha256": sha(policy)})
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept", "sha256": sha(policy)}
+    )
     assert r.status_code == 303
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     real_variants = Store.group_variants
 
     def variants_then_ingest(self, *args, **kwargs):
@@ -878,8 +1004,9 @@ def test_create_checks_the_version_it_writes(client, policy, monkeypatch):
     before = policy.read_text()
     real_read = PolicyFile.read
     monkeypatch.setattr(PolicyFile, "read", lambda self: dc_replace(real_read(self), sha256="0" * 64))
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
-                                          "sha256": sha(policy)})
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip", "sha256": sha(policy)}
+    )
     assert r.status_code == 409
     assert policy.read_text() == before
 
@@ -890,8 +1017,7 @@ def test_edit_checks_the_version_it_writes(client, policy, monkeypatch):
     name = created(client, policy)
     before = policy.read_text()
     real_existing = routes_exceptions._existing
-    monkeypatch.setattr(routes_exceptions, "_existing",
-                        lambda request, n: (real_existing(request, n)[0], "0" * 64))
+    monkeypatch.setattr(routes_exceptions, "_existing", lambda request, n: (real_existing(request, n)[0], "0" * 64))
     r = csrf_post(client, "/exceptions/edit", edit_data(policy, name, action="skip"))
     assert r.status_code == 409
     assert policy.read_text() == before
@@ -925,15 +1051,15 @@ def test_open_filter_policy_note_follows_the_agent(client, policy):
 
 def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, monkeypatch):
     """A new group arriving between the scan and the fetch must not push an unchecked group off the last page."""
+    from openappsec_ui import open_groups
     from openappsec_ui.db import Store
     from openappsec_ui.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
-                                          "sha256": sha(policy)})
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
     assert r.status_code == 303  # covers /new only
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     monkeypatch.setattr(routes_events, "PER_PAGE", 1)
     real_variants = Store.group_variants
 
@@ -959,15 +1085,14 @@ def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy)
 def test_open_filter_host_totals_skip_events_of_hidden_groups(client, policy, monkeypatch):
     """An event added to a hidden (checked and covered) group during matching must not count
     towards the host's unchecked groups."""
+    from openappsec_ui import open_groups
     from openappsec_ui.db import Store
-    from openappsec_ui.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept",
-                                          "sha256": sha(policy)})
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
     assert r.status_code == 303  # covers /new only
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     real_variants = Store.group_variants
 
     def variants_then_ingest(self, *args, **kwargs):
@@ -993,17 +1118,21 @@ def test_new_form_has_editable_condition_inputs(client, policy):
 
 def test_create_saves_edited_regex_and_multiline_conditions(client, policy):
     eid = add_event(client, path="/org/repo/_edit/main/compose.yaml", matched_parameter="content")
-    r = csrf_post(client, "/exceptions", {
-        "event": eid,
-        "fields": ["hostName", "url", "paramName"],
-        "cond_hostName": r"^app\.example\.com$",
-        "cond_url": r"^/org/repo/_(edit|new)/.*$",
-        "cond_paramName": "^content$\n^title$",
-        "cond_sourceIp": "not-an-ip-but-unchecked",
-        "action": "skip",
-        "comment": "gitea editor",
-        "sha256": sha(policy),
-    })
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {
+            "event": eid,
+            "fields": ["hostName", "url", "paramName"],
+            "cond_hostName": r"^app\.example\.com$",
+            "cond_url": r"^/org/repo/_(edit|new)/.*$",
+            "cond_paramName": "^content$\n^title$",
+            "cond_sourceIp": "not-an-ip-but-unchecked",
+            "action": "skip",
+            "comment": "gitea editor",
+            "sha256": sha(policy),
+        },
+    )
     assert r.status_code == 303
     text = policy.read_text()
     assert "      - ^/org/repo/_(edit|new)/.*$\n" in text
@@ -1015,82 +1144,115 @@ def test_create_saves_edited_regex_and_multiline_conditions(client, policy):
 def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, policy):
     eid = add_event(client)
     before = policy.read_text()
-    r = csrf_post(client, "/exceptions", {
-        "event": eid,
-        "fields": ["url"],
-        "cond_url": "^(/broken$",
-        "action": "accept",
-        "sha256": sha(policy),
-    })
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {
+            "event": eid,
+            "fields": ["url"],
+            "cond_url": "^(/broken$",
+            "action": "accept",
+            "sha256": sha(policy),
+        },
+    )
     assert r.status_code == 400
     assert "^(/broken$" in r.text
     assert policy.read_text() == before
 
-    r2 = csrf_post(client, "/exceptions", {
-        "event": eid,
-        "fields": ["url"],
-        "cond_url": "   ",
-        "action": "accept",
-        "sha256": sha(policy),
-    })
+    r2 = csrf_post(
+        client,
+        "/exceptions",
+        {
+            "event": eid,
+            "fields": ["url"],
+            "cond_url": "   ",
+            "action": "accept",
+            "sha256": sha(policy),
+        },
+    )
     assert r2.status_code == 400
     assert "URL is checked but has no value" in r2.text
     assert policy.read_text() == before
 
     # Explicitly cleared textarea sends "" (empty string, not whitespace); must not restore default
-    r3 = csrf_post(client, "/exceptions", {
-        "event": eid,
-        "fields": ["url"],
-        "cond_url": "",
-        "action": "accept",
-        "sha256": sha(policy),
-    })
+    r3 = csrf_post(
+        client,
+        "/exceptions",
+        {
+            "event": eid,
+            "fields": ["url"],
+            "cond_url": "",
+            "action": "accept",
+            "sha256": sha(policy),
+        },
+    )
     assert r3.status_code == 400
     assert "URL is checked but has no value" in r3.text
     assert policy.read_text() == before
 
-    p3 = csrf_post(client, "/exceptions/preview", {
-        "event": eid,
-        "fields": ["url"],
-        "cond_url": "",
-        "action": "accept",
-    })
+    p3 = csrf_post(
+        client,
+        "/exceptions/preview",
+        {
+            "event": eid,
+            "fields": ["url"],
+            "cond_url": "",
+            "action": "accept",
+        },
+    )
     assert p3.status_code == 200
     assert "URL is checked but has no value" in p3.text
 
 
 def test_preview_uses_edited_regex_and_warns_when_event_not_matched(client, policy):
     eid = add_event(client, path="/org/repo/_edit/main/compose.yaml", matched_parameter="content")
-    ok = csrf_post(client, "/exceptions/preview", {
-        "event": eid,
-        "fields": ["url", "paramName"],
-        "cond_url": r"^/org/repo/_edit/.*$",
-        "cond_paramName": "^content$",
-        "action": "skip",
-    })
+    ok = csrf_post(
+        client,
+        "/exceptions/preview",
+        {
+            "event": eid,
+            "fields": ["url", "paramName"],
+            "cond_url": r"^/org/repo/_edit/.*$",
+            "cond_paramName": "^content$",
+            "action": "skip",
+        },
+    )
     assert ok.status_code == 200
     assert r"^/org/repo/_edit/.*$" in ok.text
     assert "do not match this event" not in ok.text
 
     # Missing .*$ -> whole-value match fails for this event
-    miss = csrf_post(client, "/exceptions/preview", {
-        "event": eid,
-        "fields": ["url", "paramName"],
-        "cond_url": r"^/org/repo/_edit/",
-        "cond_paramName": "^content$",
-        "action": "skip",
-    })
+    miss = csrf_post(
+        client,
+        "/exceptions/preview",
+        {
+            "event": eid,
+            "fields": ["url", "paramName"],
+            "cond_url": r"^/org/repo/_edit/",
+            "cond_paramName": "^content$",
+            "action": "skip",
+        },
+    )
     assert miss.status_code == 200
     assert "do not match this event" in miss.text
 
 
 def test_new_form_suggests_broader_url_and_param_patterns(client, policy):
-    eid = add_event(client, path="/acme/infra/_edit/main/proxy/compose.yaml",
-                    matched_parameter="content", event_time="2026-12-14T08:10:00.000")
-    add_event(client, path="/acme/infra/_edit/main/proxy/sub/Dockerfile",
-              matched_parameter="content", event_time="2026-12-14T08:11:00.000")
-    add_event(client, path="/acme/infra/_new/main/proxy",
-              matched_parameter="content", event_time="2026-12-14T08:12:00.000")
+    eid = add_event(
+        client,
+        path="/acme/infra/_edit/main/proxy/compose.yaml",
+        matched_parameter="content",
+        event_time="2026-12-14T08:10:00.000",
+    )
+    add_event(
+        client,
+        path="/acme/infra/_edit/main/proxy/sub/Dockerfile",
+        matched_parameter="content",
+        event_time="2026-12-14T08:11:00.000",
+    )
+    add_event(
+        client, path="/acme/infra/_new/main/proxy", matched_parameter="content", event_time="2026-12-14T08:12:00.000"
+    )
     html = client.get(f"/exceptions/new?event={eid}").text
     assert "Similar events found" in html
     assert 'data-apply-field="url"' in html
@@ -1100,10 +1262,18 @@ def test_new_form_suggests_broader_url_and_param_patterns(client, policy):
     assert "Use in URL" in html
 
     # Parameter suggestion when multiple parameters hit the exact same path
-    p_eid = add_event(client, path="/acme/infra/tree-view/branch/main/",
-                      matched_parameter="sub_path", event_time="2026-12-14T09:00:00.000")
-    add_event(client, path="/acme/infra/tree-view/branch/main/",
-              matched_parameter="tree_path", event_time="2026-12-14T09:01:00.000")
+    p_eid = add_event(
+        client,
+        path="/acme/infra/tree-view/branch/main/",
+        matched_parameter="sub_path",
+        event_time="2026-12-14T09:00:00.000",
+    )
+    add_event(
+        client,
+        path="/acme/infra/tree-view/branch/main/",
+        matched_parameter="tree_path",
+        event_time="2026-12-14T09:01:00.000",
+    )
     p_html = client.get(f"/exceptions/new?event={p_eid}").text
     assert 'data-apply-field="paramName"' in p_html
     assert "Use in Parameter" in p_html
@@ -1118,14 +1288,18 @@ def test_create_preserves_multiline_event_sample_as_single_condition(client, pol
     html = client.get(f"/exceptions/new?event={eid}").text
     val = html_unescape(re.search(r'<textarea[^>]*name="cond_paramValue"[^>]*>([^<]*)</textarea>', html).group(1))
     assert val == r"^first\nsecond$"
-    r = csrf_post(client, "/exceptions", {
-        "event": eid,
-        "fields": ["url", "paramValue"],
-        "cond_url": r"^/search\.php$",
-        "cond_paramValue": val,
-        "action": "skip",
-        "sha256": sha(policy),
-    })
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {
+            "event": eid,
+            "fields": ["url", "paramValue"],
+            "cond_url": r"^/search\.php$",
+            "cond_paramValue": val,
+            "action": "skip",
+            "sha256": sha(policy),
+        },
+    )
     assert r.status_code == 303
     exc = PolicyFile(str(policy), str(policy.parent / "backups")).read().exceptions[-1]
     assert exc.conditions["paramValue"] == [r"^first\nsecond$"]
@@ -1133,16 +1307,29 @@ def test_create_preserves_multiline_event_sample_as_single_condition(client, pol
 
 
 def test_suggestions_do_not_mix_empty_http_host_with_named_site(client, policy):
-    eid = add_event(client, host="Any", http_host="", path="/api/one", matched_parameter="id",
-                    event_time="2026-12-14T08:10:00.000")
-    add_event(client, host="Any", http_host="other.example.com", path="/api/two", matched_parameter="id",
-              event_time="2026-12-14T08:11:00.000")
+    eid = add_event(
+        client, host="Any", http_host="", path="/api/one", matched_parameter="id", event_time="2026-12-14T08:10:00.000"
+    )
+    add_event(
+        client,
+        host="Any",
+        http_host="other.example.com",
+        path="/api/two",
+        matched_parameter="id",
+        event_time="2026-12-14T08:11:00.000",
+    )
     html = client.get(f"/exceptions/new?event={eid}").text
     assert "Similar events found" not in html
 
     # Same empty http_host under Any does match
-    add_event(client, host="Any", http_host="", path="/api/three", matched_parameter="id",
-              event_time="2026-12-14T08:12:00.000")
+    add_event(
+        client,
+        host="Any",
+        http_host="",
+        path="/api/three",
+        matched_parameter="id",
+        event_time="2026-12-14T08:12:00.000",
+    )
     html2 = client.get(f"/exceptions/new?event={eid}").text
     assert "Similar events found" in html2
     assert "/api/two" not in html2
@@ -1150,13 +1337,17 @@ def test_suggestions_do_not_mix_empty_http_host_with_named_site(client, policy):
 
 def test_preview_warns_when_default_rule_host_condition_is_broadened(client, policy):
     eid = add_event(client, host="blog.example.org", http_host="blog.example.org")
-    r = csrf_post(client, "/exceptions/preview", {
-        "event": eid,
-        "fields": ["hostName", "url"],
-        "cond_hostName": r"^.*\.example\.org$",
-        "cond_url": r"^/search\.php$",
-        "action": "accept",
-    })
+    r = csrf_post(
+        client,
+        "/exceptions/preview",
+        {
+            "event": eid,
+            "fields": ["hostName", "url"],
+            "cond_hostName": r"^.*\.example\.org$",
+            "cond_url": r"^/search\.php$",
+            "action": "accept",
+        },
+    )
     assert r.status_code == 200
     assert "can match more than this host alone" in r.text
 
@@ -1169,16 +1360,28 @@ def test_delete_keeps_host_filter(client, policy):
     # Conflict preserves the selected host filter
     old = sha(policy)
     policy.write_text(policy.read_text() + "# x\n")
-    conflict = csrf_post(client, "/exceptions/delete", {
-        "name": "allow-office", "sha256": old, "host": "app.example.com",
-    })
+    conflict = csrf_post(
+        client,
+        "/exceptions/delete",
+        {
+            "name": "allow-office",
+            "sha256": old,
+            "host": "app.example.com",
+        },
+    )
     assert conflict.status_code == 409
     assert '<option value="app.example.com" selected>' in conflict.text
 
     # Successful delete redirects back with ?host=app.example.com
-    r = csrf_post(client, "/exceptions/delete", {
-        "name": "allow-office", "sha256": sha(policy), "host": "app.example.com",
-    })
+    r = csrf_post(
+        client,
+        "/exceptions/delete",
+        {
+            "name": "allow-office",
+            "sha256": sha(policy),
+            "host": "app.example.com",
+        },
+    )
     assert r.status_code == 303
     assert r.headers["location"] == "/exceptions?host=app.example.com"
 
@@ -1197,23 +1400,43 @@ def test_short_form_skips_only_the_parameter(client, policy):
     for key in ("hostName", "url", "paramName"):
         assert re.search(rf'value="{key}" id="f-{key}" checked', pane), key
     assert re.search(r'value="sourceIp" id="f-sourceIp">', pane)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url", "paramName"], "action": "auto",
-                                          "back": "/events?open=1", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {
+            "event": eid,
+            "fields": ["hostName", "url", "paramName"],
+            "action": "auto",
+            "back": "/events?open=1",
+            "sha256": sha(policy),
+        },
+    )
     assert r.status_code == 303 and r.headers["location"].startswith("/events?open=1&saved=ui-")
     assert "    action: skip\n" in policy.read_text()
 
 
 def test_short_form_without_parameter_allows_the_request(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url"], "action": "auto",
-                                          "sha256": sha(policy)})
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["hostName", "url"], "action": "auto", "sha256": sha(policy)}
+    )
     assert r.status_code == 303 and "    action: accept\n" in policy.read_text()
 
 
 def test_rejected_short_form_opens_the_full_one_with_its_input(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "auto", "auto": "1",
-                                          "cond_url": "^(/broken$", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {
+            "event": eid,
+            "fields": ["url", "paramName"],
+            "action": "auto",
+            "auto": "1",
+            "cond_url": "^(/broken$",
+            "sha256": sha(policy),
+        },
+    )
     assert r.status_code == 400 and "^(/broken$" in r.text
     assert 'name="action" value="skip" checked' in r.text and 'data-auto="1"' in r.text
 
@@ -1230,7 +1453,7 @@ def test_short_form_needs_the_policy(client, policy):
     policy.write_text("policies: [unclosed\n")
     page = client.get(f"/events/{eid}")
     assert page.status_code == 200 and "no exception can be added now" in page.text
-    assert "<form class=\"quick\"" not in page.text
+    assert '<form class="quick"' not in page.text
     assert client.get("/events/999/pane").status_code == 404
 
 
@@ -1246,11 +1469,16 @@ def test_covered_segment_lists_only_covered_groups(client, policy):
 
 def test_exception_list_says_it_in_words(client, policy):
     eid = add_event(client)
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url", "paramName"], "action": "skip",
-                                          "comment": "", "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["url", "paramName"], "action": "skip", "comment": "", "sha256": sha(policy)},
+    )
     assert r.status_code == 303
     html = client.get("/exceptions").text
-    words = " ".join(re.sub(r"<[^>]+>", "", re.search(r'<article class="exc">.*?<h2>(.*?)</h2>', html, re.S).group(1)).split())
+    words = " ".join(
+        re.sub(r"<[^>]+>", "", re.search(r'<article class="exc">.*?<h2>(.*?)</h2>', html, re.S).group(1)).split()
+    )
     assert words == "Skip parameter id on /search.php"
     assert "^/search\\.php$" in html  # the pattern itself is still there
 
@@ -1259,19 +1487,28 @@ def _with_exceptions(policy, hosts_rule, *items):
     """Append exceptions as text; `hosts_rule` maps a rule's host to the names attached to it."""
     text = policy.read_text()
     for host, names in hosts_rule.items():
-        text = re.sub(rf'(- host: "{re.escape(host)}"\n)', rf"\1      exceptions: [{', '.join(names)}]\n", text, count=1)
+        text = re.sub(
+            rf'(- host: "{re.escape(host)}"\n)', rf"\1      exceptions: [{', '.join(names)}]\n", text, count=1
+        )
     policy.write_text(text + "exceptions:\n" + "".join(items))
 
 
 def _scopes(html):
-    return {m.group(2): html_unescape(re.sub(r"<[^>]+>", "", m.group(1))) for m in re.finditer(
-        r'<p class="muted">(.*?)</p>.*?<p><code>([^<]+)</code>', html, re.S)}
+    return {
+        m.group(2): html_unescape(re.sub(r"<[^>]+>", "", m.group(1)))
+        for m in re.finditer(r'<p class="muted">(.*?)</p>.*?<p><code>([^<]+)</code>', html, re.S)
+    }
 
 
 def test_list_says_which_rule_limits_an_exception(client, policy):
     item = "  - name: {0}\n    action: accept\n    hostName: ['{1}']\n    url: ['^/{0}$']\n"
-    _with_exceptions(policy, {"app.example.com": ["same", "broad"]}, item.format("orphan", r"^app\.example\.com$"),
-                     item.format("same", r"^app\.example\.com$"), item.format("broad", r"^.*\.example\.com$"))
+    _with_exceptions(
+        policy,
+        {"app.example.com": ["same", "broad"]},
+        item.format("orphan", r"^app\.example\.com$"),
+        item.format("same", r"^app\.example\.com$"),
+        item.format("broad", r"^.*\.example\.com$"),
+    )
     scopes = _scopes(client.get("/exceptions").text)
     assert "not attached to a rule" in scopes["orphan"]
     assert scopes["same"] == "app.example.com"
@@ -1296,14 +1533,23 @@ def test_short_form_heading_follows_the_parameter(client, policy):
 def test_a_saved_block_with_an_exact_host_name_is_reported_and_fixed_by_saving(client, policy):
     """Until 0.12.0 the UI wrote a pattern that a port or a capital letter in the Host header avoids."""
     item = "  - name: {0}\n    action: drop\n    hostName: ['{1}']\n    url: ['^/x$']\n"
-    _with_exceptions(policy, {"app.example.com": ["old", "own"]}, item.format("old", r"^app\.example\.com$"),
-                     item.format("own", r"^(app|api)\.example\.com$"))
+    _with_exceptions(
+        policy,
+        {"app.example.com": ["old", "own"]},
+        item.format("old", r"^app\.example\.com$"),
+        item.format("own", r"^(app|api)\.example\.com$"),
+    )
     html = client.get("/exceptions").text
     assert html.count("avoid this block") == 2 and html.count("Open it and save it") == 1
     own = edit_data(policy, "own", action="drop", cond_hostName=r"^(app|api)\.example\.com$", cond_paramName="")
     assert "avoid this block" in csrf_post(client, "/exceptions/edit/preview", own).text
-    r = csrf_post(client, "/exceptions/edit", edit_data(policy, "old", action="drop", cond_hostName=r"^app\.example\.com$",
-                                                        cond_url="^/x$", cond_paramName=""))
+    r = csrf_post(
+        client,
+        "/exceptions/edit",
+        edit_data(
+            policy, "old", action="drop", cond_hostName=r"^app\.example\.com$", cond_url="^/x$", cond_paramName=""
+        ),
+    )
     assert r.status_code == 303 and r"(?i)^app\.example\.com\.?(:[0-9]*)?$" in policy.read_text()
     html = client.get("/exceptions").text
     assert html.count("avoid this block") == 1 and "Open it and save it" not in html
@@ -1319,7 +1565,11 @@ def test_preview_warns_for_a_block_with_an_own_host_pattern(client, policy):
 
 def test_the_note_about_a_block_says_save_only_if_saving_works(client, policy):
     item = "  - name: {0}\n    action: drop\n    hostName: ['^app\\.example\\.com$']\n{1}"
-    cases = {"unknown": "    protectionName: ['x']\n", "lines": "    paramValue: [\"a\\nb\"]\n", "regex": "    url: ['^/(']\n"}
+    cases = {
+        "unknown": "    protectionName: ['x']\n",
+        "lines": '    paramValue: ["a\\nb"]\n',
+        "regex": "    url: ['^/(']\n",
+    }
     _with_exceptions(policy, {"app.example.com": list(cases)}, "".join(item.format(*c) for c in cases.items()))
     html = client.get("/exceptions").text
     assert html.count("avoid this block") == 3 and "Open it and save it" not in html
@@ -1335,24 +1585,41 @@ def test_the_note_does_not_advise_what_would_block_this_ui(client, policy):
 
 def test_the_edit_page_says_that_a_block_can_be_avoided(client, policy):
     item = "  - name: {0}\n    action: drop\n    hostName: ['{1}']\n    url: ['^/x$']\n"
-    _with_exceptions(policy, {"app.example.com": ["old", "own"]}, item.format("old", r"^app\.example\.com$"),
-                     item.format("own", r"^(app|api)\.example\.com$"))
+    _with_exceptions(
+        policy,
+        {"app.example.com": ["old", "own"]},
+        item.format("old", r"^app\.example\.com$"),
+        item.format("own", r"^(app|api)\.example\.com$"),
+    )
     assert "Save it to fix that." in client.get("/exceptions/edit?name=old").text
     html = client.get("/exceptions/edit?name=own").text
     assert "avoid this block" in html and "Save it to fix that." not in html
-    same = edit_data(policy, "own", action="drop", comment="", cond_hostName=r"^(app|api)\.example\.com$",
-                     cond_url="^/x$", cond_paramName="")
+    same = edit_data(
+        policy,
+        "own",
+        action="drop",
+        comment="",
+        cond_hostName=r"^(app|api)\.example\.com$",
+        cond_url="^/x$",
+        cond_paramName="",
+    )
     html = csrf_post(client, "/exceptions/edit/preview", same).text
     assert "Nothing to change" in html and "avoid this block" in html
 
 
 def test_after_an_error_the_note_is_about_the_entered_host_pattern(client, policy, monkeypatch):
-    _with_exceptions(policy, {"app.example.com": ["old"]}, "  - name: old\n    action: drop\n"
-                     "    hostName: ['^app\\.example\\.com$']\n    url: ['^/x$']\n")
+    _with_exceptions(
+        policy,
+        {"app.example.com": ["old"]},
+        "  - name: old\n    action: drop\n    hostName: ['^app\\.example\\.com$']\n    url: ['^/x$']\n",
+    )
 
     def note(host, url):
-        r = csrf_post(client, "/exceptions/edit", edit_data(policy, "old", action="drop", cond_hostName=host,
-                                                            cond_url=url, cond_paramName=""))
+        r = csrf_post(
+            client,
+            "/exceptions/edit",
+            edit_data(policy, "old", action="drop", cond_hostName=host, cond_url=url, cond_paramName=""),
+        )
         assert r.status_code in (400, 500) and "avoid this block" in r.text
         return "Save it to fix that." in r.text
 
@@ -1360,6 +1627,7 @@ def test_after_an_error_the_note_is_about_the_entered_host_pattern(client, polic
 
     def full(*_args):
         raise PolicyWriteError("disk full")
+
     monkeypatch.setattr("openappsec_ui.policy.PolicyFile.update_exception", full)
     assert not note(r"^(app|api)\.example\.com$", "^/x$")
     assert note(r"^app\.example\.com$", "^/x$")
@@ -1367,24 +1635,35 @@ def test_after_an_error_the_note_is_about_the_entered_host_pattern(client, polic
 
 def test_a_block_turned_into_an_allow_does_not_stay_wide(client, policy):
     wide = r"(?i)^app\.example\.com\.?(:[0-9]*)?$"
-    _with_exceptions(policy, {"app.example.com": ["b"]},
-                     f"  - name: b\n    action: drop\n    hostName: ['{wide}']\n    url: ['^/x$']\n")
-    r = csrf_post(client, "/exceptions/edit", edit_data(policy, "b", action="accept", cond_hostName=wide, cond_url="^/x$",
-                                                        cond_paramName=""))
+    _with_exceptions(
+        policy,
+        {"app.example.com": ["b"]},
+        f"  - name: b\n    action: drop\n    hostName: ['{wide}']\n    url: ['^/x$']\n",
+    )
+    r = csrf_post(
+        client,
+        "/exceptions/edit",
+        edit_data(policy, "b", action="accept", cond_hostName=wide, cond_url="^/x$", cond_paramName=""),
+    )
     assert r.status_code == 303
     assert r"^app\.example\.com$" in policy.read_text() and "(?i)" not in policy.read_text()
 
 
 # --- the agent reads only two fields and two values of a field, except for skip ----------------
-WIDE = ("  - name: wide\n    action: accept\n    hostName: ['^app\\.example\\.com$']\n    url: ['^/x$']\n"
-        "    sourceIp: [192.0.2.7]\n")
+WIDE = (
+    "  - name: wide\n    action: accept\n    hostName: ['^app\\.example\\.com$']\n    url: ['^/x$']\n"
+    "    sourceIp: [192.0.2.7]\n"
+)
 MANY = "  - name: many\n    action: drop\n    url: ['^/a$', '^/b$', '^/c$']\n"
 
 
 def test_short_form_with_site_path_and_source_skips_the_inspection(client, policy):
     eid = add_event(client, matched_parameter="", matched_sample="")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["hostName", "url", "sourceIp"], "action": "auto",
-                                          "sha256": sha(policy)})
+    r = csrf_post(
+        client,
+        "/exceptions",
+        {"event": eid, "fields": ["hostName", "url", "sourceIp"], "action": "auto", "sha256": sha(policy)},
+    )
     assert r.status_code == 303 and "    action: skip\n" in policy.read_text()
 
 
@@ -1407,9 +1686,19 @@ def test_the_list_marks_exceptions_the_agent_reads_differently(client, policy):
     assert "ignores the rest" in client.get("/exceptions/edit?name=many").text
     assert "Edit it to fix that" not in client.get("/exceptions/edit?name=wide").text  # that is what the page is for
     assert "One exception applies to more requests than it says" in client.get("/dashboard").text
-    r = csrf_post(client, "/exceptions/edit", {"name": "wide", "action": "skip", "comment": "", "sha256": sha(policy),
-                                               "cond_hostName": r"^app\.example\.com$", "cond_url": "^/x$",
-                                               "cond_sourceIp": "192.0.2.7"})
+    r = csrf_post(
+        client,
+        "/exceptions/edit",
+        {
+            "name": "wide",
+            "action": "skip",
+            "comment": "",
+            "sha256": sha(policy),
+            "cond_hostName": r"^app\.example\.com$",
+            "cond_url": "^/x$",
+            "cond_sourceIp": "192.0.2.7",
+        },
+    )
     assert r.status_code == 303
     assert "more requests than it says" not in client.get("/exceptions").text
     assert "more requests than it says" not in client.get("/dashboard").text
@@ -1417,8 +1706,15 @@ def test_the_list_marks_exceptions_the_agent_reads_differently(client, policy):
 
 def test_an_exception_that_is_too_wide_cannot_be_saved_again_as_it_is(client, policy):
     _with_exceptions(policy, {"app.example.com": ["wide"]}, WIDE)
-    data = {"name": "wide", "action": "accept", "comment": "new", "sha256": sha(policy),
-            "cond_hostName": r"^app\.example\.com$", "cond_url": "^/x$", "cond_sourceIp": "192.0.2.7"}
+    data = {
+        "name": "wide",
+        "action": "accept",
+        "comment": "new",
+        "sha256": sha(policy),
+        "cond_hostName": r"^app\.example\.com$",
+        "cond_url": "^/x$",
+        "cond_sourceIp": "192.0.2.7",
+    }
     assert csrf_post(client, "/exceptions/edit", data).status_code == 400
     assert "would ignore URL" in csrf_post(client, "/exceptions/edit/preview", data).text
     values = {**data, "cond_hostName": "", "cond_url": "^/a$\n^/b$\n^/c$"}

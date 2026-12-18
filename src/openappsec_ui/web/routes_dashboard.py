@@ -14,12 +14,14 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from ..app_state import state
 from ..policy import DEFAULT_HOST, MODES, PolicyException
-from .common import in_thread, policy_file, render_async
+from ..threads import in_thread
+from ..tuning import stats_by_rule
+from .common import policy_file, render_async
 from .display import learning
+from .exception_views import too_wide
 from .open_events import open_summary
-from .routes_exceptions import too_wide
-from .routes_sites import stats_by_rule
 
 log = logging.getLogger(__name__)
 
@@ -33,8 +35,11 @@ RANGES = {
 }
 DEFAULT_RANGE = "24h"
 # what happened to a flagged request; the order in which the bars are stacked
-VERDICTS = (("by_exception", "let through by exception", "exception"), ("detected", "detected only", "detected"),
-            ("blocked", "blocked", "blocked"))
+VERDICTS = (
+    ("by_exception", "let through by exception", "exception"),
+    ("detected", "detected only", "detected"),
+    ("blocked", "blocked", "blocked"),
+)
 WAITING_SHOWN = 5
 STATS_SECONDS = 2.0  # the start page does not wait longer for the tuning service
 
@@ -108,8 +113,10 @@ def _nice_max(value: int) -> int:
 def _top_path(x: float, y: float, w: float, h: float) -> str:
     """A bar segment with rounded top corners and a square bottom."""
     r = min(RADIUS, h, w / 2)
-    return (f"M{x:.1f},{y + h:.1f}V{y + r:.1f}Q{x:.1f},{y:.1f} {x + r:.1f},{y:.1f}"
-            f"H{x + w - r:.1f}Q{x + w:.1f},{y:.1f} {x + w:.1f},{y + r:.1f}V{y + h:.1f}Z")
+    return (
+        f"M{x:.1f},{y + h:.1f}V{y + r:.1f}Q{x:.1f},{y:.1f} {x + r:.1f},{y:.1f}"
+        f"H{x + w - r:.1f}Q{x + w:.1f},{y:.1f} {x + w:.1f},{y + r:.1f}V{y + h:.1f}Z"
+    )
 
 
 @dataclass
@@ -145,7 +152,7 @@ def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str
         chart.xlabels.append({"x": round(LEFT + band * (i + 0.5), 1), "label": labels[i]})
     for i, row in enumerate(values):
         x = LEFT + band * i + (band - w) / 2
-        base = TOP + plot_h
+        base: float = TOP + plot_h  # the top of the segment below
         segments = []
         drawn = [(k, v) for k, v in enumerate(row) if v > 0]
         for pos, (k, v) in enumerate(drawn):
@@ -162,8 +169,7 @@ def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str
         total = sum(row)
         parts = ", ".join(f"{compact(v)} {series[k]}" for k, v in enumerate(row) if v) if len(series) > 1 else ""
         title = f"{labels[i]}: {compact(total)} {unit}" + (f" ({parts})" if parts else "")
-        chart.bars.append({"x": round(LEFT + band * i, 1), "w": round(band, 1), "segments": segments,
-                           "title": title})
+        chart.bars.append({"x": round(LEFT + band * i, 1), "w": round(band, 1), "segments": segments, "title": title})
     return chart
 
 
@@ -230,8 +236,10 @@ async def dashboard(request: Request) -> Response:
     waiting = await open_summary(request, bs.since)
 
     local_now = now.astimezone(ZoneInfo(settings.tz))
-    period = [("from", bs.since.astimezone(ZoneInfo(settings.tz)).date().isoformat()),
-              ("to", local_now.date().isoformat())]
+    period = [
+        ("from", bs.since.astimezone(ZoneInfo(settings.tz)).date().isoformat()),
+        ("to", local_now.date().isoformat()),
+    ]
 
     def events_url(*params: tuple[str, str]) -> str:
         return "/events?" + urlencode([*params, *period])
@@ -245,20 +253,29 @@ async def dashboard(request: Request) -> Response:
         # the rule the site's events matched; without events, one named like the site, else the default rule
         rule = ev.rules.get(name) or (name if name in modes else DEFAULT_HOST)
         mode = modes.get(rule, "")
-        sites.append({
-            "name": name, "rule": rule, "mode": MODES.get(mode, mode or ("not set" if rule in modes else "–")),
-            "default_rule": rule == DEFAULT_HOST and rule in modes,
-            "requests": by_site.get(name, (0, 0, 0))[0], "events": counts.get("events", 0),
-            "blocked": counts.get("blocked", 0), "by_exception": counts.get("by_exception", 0),
-            "open": open_groups.get(name, 0),
-            "url": events_url(("view", "list"), ("site", name)), "open_url": events_url(("open", "1"), ("site", name)),
-        })
+        sites.append(
+            {
+                "name": name,
+                "rule": rule,
+                "mode": MODES.get(mode, mode or ("not set" if rule in modes else "–")),
+                "default_rule": rule == DEFAULT_HOST and rule in modes,
+                "requests": by_site.get(name, (0, 0, 0))[0],
+                "events": counts.get("events", 0),
+                "blocked": counts.get("blocked", 0),
+                "by_exception": counts.get("by_exception", 0),
+                "open": open_groups.get(name, 0),
+                "url": events_url(("view", "list"), ("site", name)),
+                "open_url": events_url(("open", "1"), ("site", name)),
+            }
+        )
     sites.sort(key=lambda s: (-s["requests"], -s["events"], s["name"]))
-    stats = await stats_by_rule(request, sorted({s["rule"] for s in sites if s["rule"] in modes}), STATS_SECONDS)
-    for site in sites:
-        answer = stats.get(site["rule"])
-        site["learning_error"] = isinstance(answer, BaseException)
-        site["learning"] = None if site["learning_error"] else learning(answer)
+    stats = await stats_by_rule(
+        state(request).tuning, sorted({s["rule"] for s in sites if s["rule"] in modes}), STATS_SECONDS
+    )
+    for entry in sites:
+        answer = stats.get(entry["rule"])
+        entry["learning_error"] = isinstance(answer, BaseException)
+        entry["learning"] = None if isinstance(answer, BaseException) else learning(answer)
 
     def group_url(g) -> str:
         back = events_url(("open", "1"))
@@ -266,36 +283,50 @@ async def dashboard(request: Request) -> Response:
 
     top_ip_max = max((c for _ip, c in ev.top_ips), default=1)
     table = [{"label": bs.labels[i], "requests": request_values[i][0], "flagged": flagged_values[i]} for i in range(n)]
-    return await render_async(request, "dashboard.html", {
-        "ranges": [(key, label) for key, (label, _l, _u) in RANGES.items()],
-        "range_key": range_key,
-        "traffic_on": traffic_on,
-        "traffic_counts": traffic_on and traffic_read,  # unavailable counts are left out, not shown as 0
-        "traffic_error": traffic_status if traffic_status and traffic_status != "reading" else "",
-        "requests": requests,
-        "addresses": addresses,
-        "totals": ev.totals,
-        # only answers count: an address CrowdSec could not be asked about is neither banned nor not
-        "banned": sum(1 for b in bans.values() if b),
-        "banned_of": sum(1 for b in bans.values() if b is not None),
-        "bans_unknown": sum(1 for b in bans.values() if b is None),
-        "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
-        "waiting": waiting,
-        "waiting_shown": waiting.groups[:WAITING_SHOWN],
-        "group_url": group_url,
-        "open_url": events_url(("open", "1")),
-        "flagged_url": events_url(("view", "list")),
-        "range_label": RANGES[range_key][0],
-        "verdicts": VERDICTS,
-        "only_detects": bool(modes) and all(m in ("detect", "detect-learn") for m in modes.values()),
-        "top_ips": [{"ip": ip, "count": c, "pct": round(100 * c / top_ip_max, 1), "banned": bans.get(ip),
-                     "url": events_url(("view", "list"), ("ip", ip))} for ip, c in ev.top_ips],
-        "sites": sites,
-        "requests_chart": bar_chart(request_values, ("requests",), bs.labels, "requests"),
-        "flagged_chart": bar_chart(flagged_values, tuple(label for _k, label, _c in VERDICTS), bs.labels, "flagged"),
-        "table": table,
-        "policy_error": policy_error,
-        "wide": wide,
-        "compact": compact,
-        "plural": plural,
-    })
+    return await render_async(
+        request,
+        "dashboard.html",
+        {
+            "ranges": [(key, label) for key, (label, _l, _u) in RANGES.items()],
+            "range_key": range_key,
+            "traffic_on": traffic_on,
+            "traffic_counts": traffic_on and traffic_read,  # unavailable counts are left out, not shown as 0
+            "traffic_error": traffic_status if traffic_status and traffic_status != "reading" else "",
+            "requests": requests,
+            "addresses": addresses,
+            "totals": ev.totals,
+            # only answers count: an address CrowdSec could not be asked about is neither banned nor not
+            "banned": sum(1 for b in bans.values() if b),
+            "banned_of": sum(1 for b in bans.values() if b is not None),
+            "bans_unknown": sum(1 for b in bans.values() if b is None),
+            "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
+            "waiting": waiting,
+            "waiting_shown": waiting.groups[:WAITING_SHOWN],
+            "group_url": group_url,
+            "open_url": events_url(("open", "1")),
+            "flagged_url": events_url(("view", "list")),
+            "range_label": RANGES[range_key][0],
+            "verdicts": VERDICTS,
+            "only_detects": bool(modes) and all(m in ("detect", "detect-learn") for m in modes.values()),
+            "top_ips": [
+                {
+                    "ip": ip,
+                    "count": c,
+                    "pct": round(100 * c / top_ip_max, 1),
+                    "banned": bans.get(ip),
+                    "url": events_url(("view", "list"), ("ip", ip)),
+                }
+                for ip, c in ev.top_ips
+            ],
+            "sites": sites,
+            "requests_chart": bar_chart(request_values, ("requests",), bs.labels, "requests"),
+            "flagged_chart": bar_chart(
+                flagged_values, tuple(label for _k, label, _c in VERDICTS), bs.labels, "flagged"
+            ),
+            "table": table,
+            "policy_error": policy_error,
+            "wide": wide,
+            "compact": compact,
+            "plural": plural,
+        },
+    )

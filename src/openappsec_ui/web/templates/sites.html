@@ -62,7 +62,7 @@
     </td>
     <td data-l="Protection">
       {% if s.own_rule or (s.rule == default and not s.kind) %}
-      <form method="post" action="/hosts/mode" class="mode-form" data-label="{{ scope }}">
+      <form method="post" action="/rules/mode" class="mode-form" data-label="{{ scope }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ s.rule }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">

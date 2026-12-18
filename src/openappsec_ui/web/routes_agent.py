@@ -9,7 +9,11 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from .common import in_thread, render_async
+from ..app_state import state
+from ..db import Store
+from ..threads import in_thread
+from .common import render_async
+from .display import pretty_json
 
 router = APIRouter()
 
@@ -19,26 +23,25 @@ KINDS = {"security": "Security event", "system": "System event", "text": "Text"}
 SHORT_KINDS = {"security": "Security", "system": "System", "text": "Text"}
 
 
-def _pretty(raw: str) -> str:
-    try:
-        return json.dumps(json.loads(raw), indent=2, ensure_ascii=False)
-    except (ValueError, TypeError):
-        return raw
-
-
 def _summary(raw: str) -> dict[str, str]:
     """What a line about a request says at a glance: the request and what the agent did with it."""
     try:
         data = json.loads(raw)["eventData"]
-        parts = {key: data.get(name) for key, name in
-                 (("site", "httpHostName"), ("path", "httpUriPath"), ("action", "securityAction"),
-                  ("type", "waapIncidentType"))}
+        parts = {
+            key: data.get(name)
+            for key, name in (
+                ("site", "httpHostName"),
+                ("path", "httpUriPath"),
+                ("action", "securityAction"),
+                ("type", "waapIncidentType"),
+            )
+        }
     except (ValueError, TypeError, KeyError, AttributeError):
         return {}
     return {key: value for key, value in parts.items() if isinstance(value, str) and value}
 
 
-def _status(store) -> dict:
+def _status(store: Store) -> dict:
     last = store.last_agent_line()
     return {
         "ingest": store.get_state("ingest_status") or "not started",
@@ -53,14 +56,14 @@ def _status(store) -> dict:
 async def agent_page(request: Request, kind: str = "", page: int = 1) -> Response:
     kind = kind if kind in KINDS else ""
     page = min(max(page, 1), MAX_PAGE)
-    store = request.app.state.store
+    store = state(request).store
     lines, total = await in_thread(store.query_agent_log, kind, page, PER_PAGE)
     pages = max(1, -(-total // PER_PAGE))
     if page > pages:  # a page behind the last one: show the last one
         page = pages
         lines, total = await in_thread(store.query_agent_log, kind, page, PER_PAGE)
     status = await in_thread(_status, store)
-    days = request.app.state.settings.agent_log_retention_days
+    days = state(request).settings.agent_log_retention_days
     gaps = await in_thread(store.gaps, datetime.now(UTC) - timedelta(days=days))
 
     def page_url(n: int) -> str:
@@ -68,16 +71,20 @@ async def agent_page(request: Request, kind: str = "", page: int = 1) -> Respons
         params["page"] = str(n)
         return "/agent?" + urlencode(params)
 
-    return await render_async(request, "agent.html", {
-        "lines": [(line, _pretty(line.raw), _summary(line.raw)) for line in lines],
-        "total": total,
-        "page": page,
-        "pages": pages,
-        "prev_url": page_url(page - 1) if page > 1 else "",
-        "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
-        "kind": kind,
-        "kinds": KINDS,
-        "short_kinds": SHORT_KINDS,
-        "status": status,
-        "gaps": gaps,
-    })
+    return await render_async(
+        request,
+        "agent.html",
+        {
+            "lines": [(line, pretty_json(line.raw), _summary(line.raw)) for line in lines],
+            "total": total,
+            "page": page,
+            "pages": pages,
+            "prev_url": page_url(page - 1) if page > 1 else "",
+            "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
+            "kind": kind,
+            "kinds": KINDS,
+            "short_kinds": SHORT_KINDS,
+            "status": status,
+            "gaps": gaps,
+        },
+    )

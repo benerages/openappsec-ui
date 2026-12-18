@@ -26,19 +26,20 @@ from .proxy_hosts import (
     ProxyHost,
     ProxyHostChanged,
     ProxyHostFiles,
-    _directives,
-    _in_thread,
+    Watcher,
     access_choices,
     apply_changes,
     blocked,
     certificates,
-    file_version,
+    directives,
     lifted,
+    manual_file,
     parse_host_file,
     render,
     validate,
 )
 from .site_text import normalize_custom_config, without
+from .threads import in_thread
 
 
 class NotAdoptable(ChangeRefused):
@@ -47,8 +48,10 @@ class NotAdoptable(ChangeRefused):
 
 def same_directives(old: str, new: str) -> bool:
     """Whether both texts have the same directives in the same blocks, in whatever order."""
+
     def shape(statements: Sequence[Statement]) -> list:
         return sorted(([s.words, s.body is not None, shape(s.children)] for s in statements), key=repr)
+
     return shape(parse(old)) == shape(parse(new))
 
 
@@ -89,6 +92,7 @@ def _listeners(text: str, snippets: dict[str, str]) -> tuple[set[str], set[str],
                 for path in paths:
                     if path not in seen:
                         collect(parse(snippets[path]), seen | {path})
+
     try:
         collect(parse(text), frozenset())
     except ParseError:
@@ -117,21 +121,29 @@ def _restricting(settings: Settings) -> set[str]:
     """The files in PROXY_ACCESS_DIR, as nginx sees them, with access rules in them or in a file there
     that they include."""
     files = ProxyHostFiles(settings)
-    texts = {f"{settings.proxy_access_path}/{name}": _directives(text)
-             for name, text in snippet_files(files)} if files.access_dir else {}
+    texts = (
+        {f"{settings.proxy_access_path}/{name}": directives(text) for name, text in snippet_files(files)}
+        if files.access_dir
+        else {}
+    )
     found = {path for path, ds in texts.items() if any(d[0] in ("allow", "deny", "satisfy") for d in ds)}
     while True:
-        more = {path for path, ds in texts.items() if path not in found and any(
-            d[0] == "include" and len(d) == 2 and any(include_matches(d[1], f) for f in found) for d in ds)}
+        more = {
+            path
+            for path, ds in texts.items()
+            if path not in found
+            and any(d[0] == "include" and len(d) == 2 and any(include_matches(d[1], f) for f in found) for d in ds)
+        }
         if not more:
             return found
         found |= more
 
 
-def _access(location: Statement, server: Statement, accesses: Sequence[Access],
-            settings: Settings) -> tuple[str, list[Statement]]:
+def _access(
+    location: Statement, server: Statement, accesses: Sequence[Access], settings: Settings
+) -> tuple[str, list[Statement]]:
     """The access choice of location /, and the statement it stands for."""
-    paths = {a.lines[len("include "):-1]: a.key for a in accesses if a.lines.startswith("include ")}
+    paths = {a.lines[len("include ") : -1]: a.key for a in accesses if a.lines.startswith("include ")}
 
     restricting = [*paths, *_restricting(settings)]
 
@@ -150,13 +162,14 @@ def _access(location: Statement, server: Statement, accesses: Sequence[Access],
         return "public", []
     if len(lists) != 1 or lists[0].values[0] != "include" or lists[0].values[1] not in paths:
         raise NotAdoptable("its access rules in location / are not exactly one of the access lists the form offers")
-    if any(s.values[0] == "include" for s in location.children[:location.children.index(lists[0])]):
+    if any(s.values[0] == "include" for s in location.children[: location.children.index(lists[0])]):
         raise NotAdoptable("another file is included before the access list, and the order of access rules matters")
     return paths[lists[0].values[1]], lists
 
 
-def adopt(text: str, settings: Settings, certs: Sequence[Certificate] | None = None,
-          accesses: Sequence[Access] | None = None) -> ProxyHost:
+def adopt(
+    text: str, settings: Settings, certs: Sequence[Certificate] | None = None, accesses: Sequence[Access] | None = None
+) -> ProxyHost:
     """The form's settings for an existing file; NotAdoptable says why there are none."""
     certs = certificates(settings) if certs is None else certs
     accesses = access_choices(settings) if accesses is None else accesses
@@ -171,9 +184,9 @@ def adopt(text: str, settings: Settings, certs: Sequence[Certificate] | None = N
         top = parse(text)
     except ParseError as exc:
         raise NotAdoptable(str(exc)) from None
-    if len(top) != 1 or top[0].words != ["server"] or top[0].body is None:
+    server = top[0] if len(top) == 1 else None
+    if server is None or server.words != ["server"] or server.body is None:
         raise NotAdoptable("the form holds files with exactly one server block and nothing beside it")
-    server = top[0]
     if any(s.values[0] == "listen" and marks_default(s.values) for s in server.children):
         raise NotAdoptable("it is a default server")
 
@@ -184,8 +197,14 @@ def adopt(text: str, settings: Settings, certs: Sequence[Certificate] | None = N
     cert = _one(server.children, "ssl_certificate", "the server block")
     key = _one(server.children, "ssl_certificate_key", "the server block")
     root = settings.proxy_cert_path or settings.proxy_cert_dir
-    cert_name = next((c.name for c in certs if cert.values[1] == f"{root}/{c.name}/fullchain.pem"
-                      and key.values[1] == f"{root}/{c.name}/privkey.pem"), None)
+    cert_name = next(
+        (
+            c.name
+            for c in certs
+            if cert.values[1] == f"{root}/{c.name}/fullchain.pem" and key.values[1] == f"{root}/{c.name}/privkey.pem"
+        ),
+        None,
+    )
     if cert_name is None:
         raise NotAdoptable("its certificate is not one the form offers (PROXY_CERT_DIR, PROXY_CERT_PATH)")
 
@@ -193,21 +212,32 @@ def adopt(text: str, settings: Settings, certs: Sequence[Certificate] | None = N
     if len(locations) != 1:
         raise NotAdoptable("the form needs exactly one block “location /”")
     location = locations[0]
+    assert location.body is not None  # only blocks were taken
     upstream = _one(location.children, "proxy_pass", "location /")
     if not UPSTREAM_RE.fullmatch(upstream.values[1]):
         raise NotAdoptable(f"the form cannot hold the upstream {upstream.values[1]}")
     access, lists = _access(location, server, accesses, settings)
-    limits = [s for s in location.children if s.values[0] == "client_max_body_size" and len(s.values) == 2
-              and BODY_RE.fullmatch(s.values[1])]
+    limits = [
+        s
+        for s in location.children
+        if s.values[0] == "client_max_body_size" and len(s.values) == 2 and BODY_RE.fullmatch(s.values[1])
+    ]
     limits = limits if len(limits) == 1 else []
 
-    outside = [normalize_custom_config(text[:server.start]), normalize_custom_config(text[server.end:])]
+    outside = [normalize_custom_config(text[: server.start]), normalize_custom_config(text[server.end :])]
     inside = without(text, *server.body, [name, cert, key, location])
     h = ProxyHost(
-        host=host, upstream=upstream.values[1], cert=cert_name, access=access, redirect_http=False,
-        websockets=False, max_body=limits[0].values[1] if limits else "", adopted=True,
+        host=host,
+        upstream=upstream.values[1],
+        cert=cert_name,
+        access=access,
+        redirect_http=False,
+        websockets=False,
+        max_body=limits[0].values[1] if limits else "",
+        adopted=True,
         custom_location=without(text, *location.body, [upstream, *lists, *limits]),
-        custom_server="\n".join(part for part in (outside[0], inside, outside[1]) if part))
+        custom_server="\n".join(part for part in (outside[0], inside, outside[1]) if part),
+    )
     h = lifted(h, settings)
     errors = validate(h, settings)
     if errors:
@@ -217,34 +247,38 @@ def adopt(text: str, settings: Settings, certs: Sequence[Certificate] | None = N
     return h
 
 
-async def apply_adoption(files: ProxyHostFiles, reloader, filename: str, expected: str,
-                         test_only: bool = False) -> tuple[bool, str]:
+async def apply_adoption(
+    files: ProxyHostFiles, reloader: Watcher, filename: str, expected: str, test_only: bool = False
+) -> tuple[bool, str]:
     """Replace an existing file by the form's file for the same site, in one change (see apply_changes)."""
     async with files.lock:
         if reason := await blocked(files, reloader, test_only):
             return False, reason
-        path = files.manual_path(filename)
-        old = await _in_thread(files._read_regular, path)
-        if old is None or files._is_managed_in_extra(filename, old) or file_version(old) != expected:
-            raise ProxyHostChanged(f"{filename} was changed since this page was opened")
-        if not await _in_thread(files._is_writable, files.extra_dir, path):
-            raise PermissionError(f"{filename} is read-only")
-        mode = await _in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode))
+        path, old = await manual_file(files, filename, expected, check_writable=True)
+        mode = await in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode))
         if not mode & stat.S_IROTH:
-            raise ChangeRefused(f"not everyone may read {filename}, so it may hold secrets; the files of the form are "
-                             "readable for everyone")
-        h = await _in_thread(adopt, old, files.settings)
+            raise ChangeRefused(
+                f"not everyone may read {filename}, so it may hold secrets; the files of the form are "
+                "readable for everyone"
+            )
+        h = await in_thread(adopt, old, files.settings)
         h.rev = secrets.token_hex(8)
-        text = await _in_thread(render, h, files.settings)
+        text = await in_thread(render, h, files.settings)
         target = f"{h.host}.conf"
         if os.path.realpath(files.extra_dir) == os.path.realpath(files.dir) and target == filename:
             changes = [FileChange(files.dir, target, old, text)]
         else:
-            taken = await _in_thread(files.read_raw, h.host)
+            taken = await in_thread(files.read_raw, h.host)
             if taken is not None:
-                raise ChangeRefused(f"{h.host} already exists" if parse_host_file(taken, h.host) else
-                                 f"{target} exists in the proxy host directory already")
-            changes = [FileChange(files.dir, target, None, text), FileChange(files.extra_dir, filename, old, None, mode)]
+                raise ChangeRefused(
+                    f"{h.host} already exists"
+                    if parse_host_file(taken, h.host)
+                    else f"{target} exists in the proxy host directory already"
+                )
+            changes = [
+                FileChange(files.dir, target, None, text),
+                FileChange(files.extra_dir, filename, old, None, mode),
+            ]
 
         def still_public() -> None:
             if stat.S_IMODE(os.stat(path).st_mode) != mode:

@@ -1,0 +1,4 @@
+# Test value crowdsec_bouncer_key="k", seen as a key after ruff format put it on a line of its own
+c5c43ef326e5e1ea18e2dc9b85af55b091546003:tests/test_dashboard.py:generic-api-key:104
+c5c43ef326e5e1ea18e2dc9b85af55b091546003:tests/test_dashboard.py:generic-api-key:121
+c5c43ef326e5e1ea18e2dc9b85af55b091546003:tests/test_dashboard.py:generic-api-key:133

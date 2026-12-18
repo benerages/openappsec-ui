@@ -5,13 +5,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
+from ..app_state import state
 from ..auth import SESSION_COOKIE, Authenticator
 from ..csrf import verify_csrf
-from .common import clear_session_cookie, render, set_session_cookie
+from .common import LOCKED, clear_session_cookie, render, set_session_cookie
 
 router = APIRouter()
 
-LOCKED = "Too many failed sign-ins. Try again in a few minutes."
 WRONG = "Wrong user name or password."
 
 
@@ -23,13 +23,13 @@ def safe_next(value: str) -> str:
 
 
 def _auth(request: Request) -> Authenticator:
-    return request.app.state.auth
+    return state(request).auth
 
 
-def _form(request: Request, next_url: str, username: str = "", message: str = "",
-          status_code: int = 200) -> Response:
-    return render(request, "login.html", {"next": next_url, "username": username, "message": message},
-                  status_code=status_code)
+def _form(request: Request, next_url: str, username: str = "", message: str = "", status_code: int = 200) -> Response:
+    return render(
+        request, "login.html", {"next": next_url, "username": username, "message": message}, status_code=status_code
+    )
 
 
 @router.get("/login")
@@ -41,8 +41,13 @@ def login_page(request: Request, next: str = "/") -> Response:  # noqa: A002 - q
 
 
 @router.post("/login")
-def login(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/"),  # noqa: A002
-          csrf: str | None = Form(None)) -> Response:
+def login(
+    request: Request,
+    username: str = Form(""),
+    password: str = Form(""),
+    next: str = Form("/"),  # noqa: A002
+    csrf: str | None = Form(None),
+) -> Response:
     auth = _auth(request)
     verify_csrf(request, csrf)
     target = safe_next(next)

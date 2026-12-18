@@ -4,8 +4,8 @@ which app.js shows."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
+from collections.abc import Mapping
 from http import HTTPStatus
 
 from fastapi import FastAPI
@@ -15,6 +15,8 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
 from ..access import login_url
+from ..app_state import state
+from ..threads import in_thread
 from .common import render
 from .security import add_security_headers
 
@@ -36,8 +38,8 @@ FAILED = "The request failed on the server. The container log has the details."
 def _back(request: Request) -> str:
     """The page the request came from, if it is one of this UI; else the overview."""
     referer = request.headers.get("referer", "")
-    base = request.app.state.settings.base_url
-    path = referer[len(base):]
+    base = state(request).settings.base_url
+    path = referer[len(base) :]
     if referer.startswith(base + "/") and not path.startswith(("//", "/\\")) and path != request.url.path:
         return path
     return "/"
@@ -47,16 +49,21 @@ def _text(status: int, message: str) -> Response:
     return PlainTextResponse(message, status_code=status)
 
 
-async def error_page(request: Request, status: int, message: str, headers: dict[str, str] | None = None) -> Response:
+async def error_page(request: Request, status: int, message: str, headers: Mapping[str, str] | None = None) -> Response:
     if "hx-request" in request.headers:
         response = _text(status, message)
     else:
         title = TITLES.get(status) or HTTPStatus(status).phrase
-        context = {"status": status, "title": title, "message": message, "back": _back(request),
-                   "login": login_url(request, _back(request)),
-                   "signed_in": bool(getattr(request.state, "user", ""))}
+        context = {
+            "status": status,
+            "title": title,
+            "message": message,
+            "back": _back(request),
+            "login": login_url(request, _back(request)),
+            "signed_in": bool(getattr(request.state, "user", "")),
+        }
         try:
-            response = await asyncio.to_thread(render, request, "error.html", context, status)
+            response = await in_thread(render, request, "error.html", context, status)
         except Exception:
             log.exception("the error page could not be shown")
             response = HTMLResponse(f"<!DOCTYPE html><title>{title}</title><h1>{title}</h1>", status_code=status)
@@ -81,6 +88,7 @@ async def _server_error(request: Request, exc: Exception) -> Response:
 
 
 def install_error_pages(app: FastAPI) -> None:
-    app.add_exception_handler(HTTPException, _http_error)
-    app.add_exception_handler(RequestValidationError, _validation_error)
+    # Starlette types every handler as taking Exception, not the class it is registered for
+    app.add_exception_handler(HTTPException, _http_error)  # type: ignore[arg-type]
+    app.add_exception_handler(RequestValidationError, _validation_error)  # type: ignore[arg-type]
     app.add_exception_handler(Exception, _server_error)

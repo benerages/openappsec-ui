@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import posixpath
-import stat
 import textwrap
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
@@ -13,6 +12,7 @@ from dataclasses import dataclass, replace
 from .config import Settings
 from .errors import ChangeRefused
 from .nginx_syntax import ParseError, Statement, parse
+from .textfiles import read_file
 
 MAX_SNIPPET = 1024 * 1024  # bytes; no configuration is larger
 ACCESS_RULES = ("allow", "deny", "satisfy")
@@ -35,7 +35,7 @@ def without(text: str, start: int, end: int, removed: Sequence[Statement]) -> st
     gap = "\x00"
     parts, at = [], start
     for s in sorted(removed, key=lambda s: s.start):
-        parts += [text[at:s.start], gap]
+        parts += [text[at : s.start], gap]
         at = s.end
     parts.append(text[at:end])
     lines = []
@@ -50,7 +50,7 @@ def without(text: str, start: int, end: int, removed: Sequence[Statement]) -> st
     return normalize_custom_config(textwrap.dedent("\n".join(tidy)))
 
 
-def _included(argument: str, settings: Settings) -> str | None:
+def included_text(argument: str, settings: Settings) -> str | None:
     """The text of an included file, if it is a file in PROXY_ACCESS_DIR. None for any other, for a
     link and for a pattern: the UI does not know what nginx reads there."""
     directory, name = posixpath.split(posixpath.normpath(argument))
@@ -60,15 +60,8 @@ def _included(argument: str, settings: Settings) -> str | None:
     if not root or not same or any(c in argument for c in "*?[$\0"):
         return None
     path = os.path.join(settings.proxy_access_dir, name)
-    try:
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SNIPPET:
-            return None
-        with open(path, encoding="utf-8", newline="") as fh:
-            text = fh.read()
-        return None if "\0" in text else normalize_custom_config(text)
-    except (OSError, UnicodeDecodeError):
-        return None
+    text = read_file(path, MAX_SNIPPET)
+    return None if text is None or "\0" in text else normalize_custom_config(text)
 
 
 def expanded(statements: Sequence[Statement], settings: Settings, seen: tuple[str, ...] = ()) -> list[Statement]:
@@ -80,7 +73,7 @@ def expanded(statements: Sequence[Statement], settings: Settings, seen: tuple[st
             result.append(replace(s, children=expanded(s.children, settings, seen)))
             continue
         if s.values[0] == "include" and len(s.values) == 2 and s.values[1] not in seen:
-            inner = _included(s.values[1], settings)
+            inner = included_text(s.values[1], settings)
             try:
                 if inner is not None:
                     result += expanded(parse(inner), settings, (*seen, s.values[1]))
@@ -117,7 +110,7 @@ class SiteText:
             if s.values[0] != "include" or len(s.values) != 2:
                 yield Found(s, file)
                 continue
-            inner = None if s.values[1] in seen else _included(s.values[1], self.settings)
+            inner = None if s.values[1] in seen else included_text(s.values[1], self.settings)
             try:
                 found = None if inner is None else list(self._collect(inner, s.values[1], (*seen, s.values[1])))
             except ParseError:
@@ -138,15 +131,17 @@ class SiteText:
             for s in reversed(parse(text)):  # from the end, so that the places of the others stay right
                 if s.body is not None or s.values[0] != "include" or len(s.values) != 2:
                     continue
-                inner = _included(s.values[1], self.settings)
+                inner = included_text(s.values[1], self.settings)
                 if inner is None:
                     continue
                 found = SiteText(inner, self.settings).found
                 if not any(unwanted(f.statement) for f in found):
                     continue
                 if any(f.values[0] in ACCESS_RULES for f in found) or _has(ACCESS_RULES, parse(inner)):
-                    raise ChangeRefused(f"{s.values[1]} sets this option and also has access rules, so the UI does not "
-                                     "copy its lines into the site; take the directive out of that file")
+                    raise ChangeRefused(
+                        f"{s.values[1]} sets this option and also has access rules, so the UI does not "
+                        "copy its lines into the site; take the directive out of that file"
+                    )
                 text = _replaced(text, s, inner)
             if text == before:
                 break
@@ -162,10 +157,13 @@ def _has(names: Sequence[str], statements: Sequence[Statement]) -> bool:
 
 
 def _replaced(text: str, include: Statement, inner: str) -> str:
-    line = text[text.rfind("\n", 0, include.start) + 1:include.start]
-    indent = line[:len(line) - len(line.lstrip())]
-    rest = text[include.end:]
+    line = text[text.rfind("\n", 0, include.start) + 1 : include.start]
+    indent = line[: len(line) - len(line.lstrip())]
+    rest = text[include.end :]
     if rest.split("\n", 1)[0].strip():  # the last line of the file may be a comment
         rest = "\n" + indent + rest.lstrip(" \t")
-    return text[:include.start] + textwrap.indent(
-        f"# copied from {include.values[1]}\n{inner}", indent).removeprefix(indent) + rest
+    return (
+        text[: include.start]
+        + textwrap.indent(f"# copied from {include.values[1]}\n{inner}", indent).removeprefix(indent)
+        + rest
+    )
