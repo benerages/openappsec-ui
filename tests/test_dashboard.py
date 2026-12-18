@@ -252,9 +252,9 @@ def test_hero_says_when_everything_is_covered(client, policy):
 
 
 def drop_scan_limit(monkeypatch, n=1):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", n)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", n)
 
 
 COVERS_THE_NEW_ONE = """exceptions:

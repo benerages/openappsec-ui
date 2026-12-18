@@ -149,7 +149,7 @@ class StoredEvent(Event):
     docker_ts: str = ""
 
 
-@dataclass
+@dataclass(frozen=True)
 class EventFilter:
     since: datetime | None
     until: datetime | None
@@ -164,6 +164,7 @@ class EventFilter:
     host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
     flagged_only: bool = False  # without the requests in which the agent found nothing (Event.harmless)
     sites: tuple[str, ...] | None = None  # any of these request host names, exact; for events without one, their rule
+    upto_id: int | None = None  # only events stored up to this id: what was there at one moment
 
 
 @dataclass
@@ -198,6 +199,16 @@ class AgentLine:
 _AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
 
 _GROUP_KEY = "host, path, incident_type, matched_parameter"
+# From m (id, group key, event_time, source_ip of the matching events): g, one row per group, and
+# newest, the id of each group's newest event (latest time, then highest id)
+_GROUPS_OF_M = f"""
+    g AS (
+        SELECT {_GROUP_KEY}, count(*) AS n, min(event_time) AS first_seen, max(event_time) AS last_seen,
+               count(DISTINCT source_ip) AS source_ips, min(id) AS first_id
+        FROM m GROUP BY {_GROUP_KEY}),
+    newest AS (
+        SELECT {_GROUP_KEY}, max(m.id) AS id FROM m JOIN g USING ({_GROUP_KEY})
+        WHERE m.event_time = g.last_seen GROUP BY {_GROUP_KEY})"""
 
 
 # Event.harmless in SQL
@@ -245,6 +256,9 @@ def _where(f: EventFilter) -> tuple[str, list]:
     if f.incident:
         where.append("instr(lower(incident_type), lower(?)) > 0")
         params.append(f.incident)
+    if f.upto_id is not None:
+        where.append("+id <= ?")  # "+": a filter on the rows read, never the way to find them
+        params.append(f.upto_id)
     return (f"WHERE {' AND '.join(where)}" if where else ""), params
 
 
@@ -268,6 +282,7 @@ class Store:
         self._lock = threading.Lock()
         self._path = path
         self._health_written = float("-inf")  # time.monotonic() of the last write by check_health
+        self._removals = 0  # times events were removed; see events_stamp
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -424,13 +439,7 @@ class Store:
         rows_sql = f"""
             WITH m AS MATERIALIZED (
                 SELECT id, {_GROUP_KEY}, event_time, source_ip FROM events {clause}),
-            g AS (
-                SELECT {_GROUP_KEY}, count(*) AS n, min(event_time) AS first_seen, max(event_time) AS last_seen,
-                       count(DISTINCT source_ip) AS source_ips
-                FROM m GROUP BY {_GROUP_KEY}),
-            newest AS (
-                SELECT {_GROUP_KEY}, max(m.id) AS id FROM m JOIN g USING ({_GROUP_KEY})
-                WHERE m.event_time = g.last_seen GROUP BY {_GROUP_KEY}),
+            {_GROUPS_OF_M},
             ranked AS (
                 SELECT g.*, newest.id, max(g.last_seen) OVER (PARTITION BY g.host) AS host_last
                 FROM g JOIN newest USING ({_GROUP_KEY}))
@@ -445,6 +454,25 @@ class Store:
             total = self._db.execute(count_sql, params).fetchone()[0]
             rows = self._db.execute(rows_sql, rows_params).fetchall()
         return [EventGroup(*r) for r in rows], total
+
+    def changed_groups(self, f: EventFilter, after_id: int) -> tuple[list[EventGroup], int]:
+        """The groups that matching events with an id above after_id belong to, as query_groups
+        gives them (with all of their matching events), most recently seen first; and how many of
+        them had no matching event up to after_id. Only the newer events and the events of these
+        groups are read."""
+        clause, params = _where(f)
+        newer = f"{clause} AND id > ?" if clause else "WHERE id > ?"
+        sql = f"""
+            WITH k AS MATERIALIZED (SELECT DISTINCT {_GROUP_KEY} FROM events NOT INDEXED {newer}),
+            m AS MATERIALIZED (
+                SELECT id, {_GROUP_KEY}, event_time, source_ip FROM k JOIN events USING ({_GROUP_KEY}) {clause}),
+            {_GROUPS_OF_M}
+            SELECT g.host, e.http_host, g.path, g.incident_type, g.matched_parameter, g.n, g.first_seen,
+                   g.last_seen, g.source_ips, e.action, newest.id, g.first_id > ?
+            FROM g JOIN newest USING ({_GROUP_KEY}) JOIN events e ON e.id = newest.id
+            ORDER BY g.last_seen DESC, newest.id DESC"""
+        rows = self._q(sql, [*params, after_id, *params, after_id])
+        return [EventGroup(*r[:-1]) for r in rows], sum(r[-1] for r in rows)
 
     def group_variants(
         self, f: EventFilter, limit: int, keys: list[tuple[str, str, str, str]]
@@ -535,9 +563,11 @@ class Store:
         return result
 
     def events_stamp(self) -> tuple[int, int]:
-        """Differs once events were added (a higher id) or removed (fewer of them)."""
-        newest, count = self._q("SELECT coalesce(max(id), 0), count(*) FROM events")[0]
-        return newest, count
+        """The highest event id and how often events were removed: the events with an id up to the
+        first are the same as long as the second is. Events are only added (with a higher id)
+        and removed by purge_older_than. Read from the index, not by counting the events."""
+        newest = self._q("SELECT coalesce(max(id), 0) FROM events")[0][0]
+        return newest, self._removals
 
     @staticmethod
     def _similar_since(event_time: str) -> str:
@@ -641,9 +671,16 @@ class Store:
 
     def purge_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
-        return self._purge(
-            "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE event_time < ? LIMIT ?)", cutoff
-        )
+        try:
+            removed = self._purge(
+                "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE event_time < ? LIMIT ?)", cutoff
+            )
+        except BaseException:
+            self._removals += 1  # some batches may have been removed before the error
+            raise
+        if removed:
+            self._removals += 1
+        return removed
 
     def ingest(
         self,

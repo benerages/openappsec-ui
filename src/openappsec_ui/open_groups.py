@@ -1,0 +1,288 @@
+"""Groups of flagged events that wait for a decision: those no exception in the policy covers.
+
+Checking a group means matching its events against every exception, which is slow, so a check is
+kept: per period (event filter) with the policy's SHA-256 and the highest event id it saw. When
+events have only been added since, the groups they joined are checked again and the others keep
+their result; a removal of events, another policy or other limits check every group again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field, replace
+from time import monotonic
+
+from .db import EventFilter, EventGroup
+from .exception_builder import MatchBudget
+from .policy import PolicyException
+from .web.common import in_thread
+from .web.routes_exceptions import covering_details
+
+# every group is checked on the server: at most this many groups, the newest first, and for at
+# most this long in total
+OPEN_SCAN_LIMIT = 2000
+OPEN_BUDGET_SECONDS = 2.0
+# a group counts as covered only if every variant (site, source address, value) is; groups with
+# more variants are judged by their newest ones
+VARIANT_LIMIT = 50
+CACHED = 8  # periods kept: the overview's three, the menu's and those of the event list
+INCOMPLETE_SECONDS = 60  # an incomplete check is done again after this time, not on every page
+
+Key = tuple[str, str, str, str]  # host, path, attack type, parameter
+
+
+def group_key(g: EventGroup) -> Key:
+    return (g.host, g.path, g.incident_type, g.matched_parameter)
+
+
+@dataclass
+class GroupCheck:
+    """One group as it was checked."""
+
+    group: EventGroup
+    ids: list[int]  # the newest event of each variant that was looked at
+    variants: int
+    covered: dict[int, list[dict[str, str]]]  # event id -> exceptions; ids missing were not decided
+    open: bool
+    sites: set[tuple[str, str]]  # (site, rule) of its open events, if open
+
+
+@dataclass
+class Scan:
+    """The newest OPEN_SCAN_LIMIT groups, split by whether the policy's exceptions cover them. A
+    group is covered only when every one of its variants was checked and matches an exception."""
+
+    open: list[EventGroup]  # newest first
+    hidden: list[EventGroup]
+    unchecked: int  # older groups that were not looked at
+    keys: list[Key]  # of the groups that were
+    covered: dict[int, list[dict[str, str]]]  # event id -> exceptions
+    incomplete: bool
+    variants_capped: bool
+    sites: dict[int, set[tuple[str, str]]]  # latest id of an open group -> (site, rule) of its open events
+    upto: int = 0  # the highest event id the check saw
+    total: int = 0  # groups, checked or not
+    checks: dict[Key, GroupCheck] = field(default_factory=dict)  # the checked groups, newest first
+
+
+def covered_by(
+    events, exceptions: list[PolicyException], seconds: float | None = None
+) -> tuple[dict[int, list[dict[str, str]]], bool]:
+    """Event id -> the exceptions that match it, with action and scope; and whether some
+    match could not be decided (a pattern took too long, or the budget ran out). The budget
+    starts here, in the worker thread, not while the call waits for one."""
+    budget = MatchBudget() if seconds is None else MatchBudget(seconds)
+    covered = {}
+    for e in events:
+        if budget.exhausted:
+            break
+        covered[e.id] = covering_details(e, exceptions, budget)
+    return covered, budget.incomplete
+
+
+async def _check(
+    store, event_filter: EventFilter, exceptions: list[PolicyException], groups: list[EventGroup]
+) -> tuple[dict[Key, GroupCheck], bool]:
+    """Check these groups; and whether some match could not be decided."""
+    keys = [group_key(g) for g in groups]
+    variants = await in_thread(store.group_variants, event_filter, VARIANT_LIMIT, keys)
+    members = {key: variants.get(key, ([g.latest_id], 1)) for g, key in zip(groups, keys, strict=True)}
+    loaded = await in_thread(store.events_for_matching, sorted({i for ids, _n in members.values() for i in ids}))
+    covered, incomplete = await in_thread(covered_by, list(loaded.values()), exceptions, OPEN_BUDGET_SECONDS)
+    checks = {}
+    for g, key in zip(groups, keys, strict=True):
+        ids, count = members[key]
+        uncovered = [i for i in ids if not covered.get(i)]
+        is_open = bool(uncovered or count > len(ids))
+        sites: set[tuple[str, str]] = set()
+        if is_open:
+            events = [loaded[i] for i in uncovered if i in loaded]
+            sites = {(e.http_host or e.host, e.host) for e in events} or {(g.http_host or g.host, g.host)}
+        checks[key] = GroupCheck(g, ids, count, {i: covered[i] for i in ids if i in covered}, is_open, sites)
+    return checks, incomplete
+
+
+async def scan_groups(
+    store,
+    event_filter: EventFilter,
+    exceptions: list[PolicyException],
+    previous: Scan | None = None,
+    upto: int | None = None,
+) -> Scan:
+    """Check the newest OPEN_SCAN_LIMIT groups of the events up to id `upto` (the newest event if
+    not given). With `previous`, a check of the same filter and exceptions for which no events were
+    removed since, only the groups that got events after it are checked again."""
+    if upto is None:
+        upto = (await in_thread(store.events_stamp))[0]
+    bounded = replace(event_filter, upto_id=upto)
+    if previous is None:
+        groups, total = await in_thread(store.query_groups, bounded, 1, OPEN_SCAN_LIMIT, "recent")
+        checks, incomplete = await _check(store, bounded, exceptions, groups)
+    else:
+        # A group's place (last seen, then newest id) only moves up when events join it, so the
+        # newest groups now are among the ones checked before and the ones that changed.
+        changed, new_groups = await in_thread(store.changed_groups, bounded, previous.upto)
+        total = previous.total + new_groups
+        pool = {key: check.group for key, check in previous.checks.items()}
+        pool.update((group_key(g), g) for g in changed)
+        groups = sorted(pool.values(), key=lambda g: (g.last_seen, g.latest_id), reverse=True)[:OPEN_SCAN_LIMIT]
+        renewed = {group_key(g) for g in changed}
+        fresh, incomplete = await _check(store, bounded, exceptions, [g for g in groups if group_key(g) in renewed])
+        checks = {key: fresh.get(key) or previous.checks[key] for key in map(group_key, groups)}
+        incomplete = incomplete or previous.incomplete
+    return _scan(checks, total, incomplete, upto)
+
+
+def _scan(checks: dict[Key, GroupCheck], total: int, incomplete: bool, upto: int) -> Scan:
+    open_groups, hidden, sites, covered = [], [], {}, {}
+    for check in checks.values():
+        covered.update(check.covered)
+        if check.open:
+            open_groups.append(check.group)
+            sites[check.group.latest_id] = check.sites
+        else:
+            hidden.append(check.group)
+    return Scan(
+        open_groups,
+        hidden,
+        total - len(checks),
+        list(checks),
+        covered,
+        incomplete,
+        any(c.variants > len(c.ids) for c in checks.values()),
+        sites,
+        upto,
+        total,
+        checks,
+    )
+
+
+@dataclass
+class _Kept:
+    stamp: tuple  # policy, removals of events, limits: what the result depends on besides new events
+    scan: Scan
+    until: float | None  # monotonic() after which an incomplete result is checked again
+
+
+async def cached_scan(
+    lock: asyncio.Lock,
+    cache: dict,
+    store,
+    event_filter: EventFilter,
+    exceptions: list[PolicyException],
+    policy_sha256: str,
+) -> Scan:
+    """scan_groups, done again only for what changed since the last call with the same filter.
+    `cache` (filter -> kept check) and `lock` are the application's; one check runs at a time."""
+    async with lock:
+        upto, removals = await in_thread(store.events_stamp)
+        stamp = (policy_sha256, removals, OPEN_SCAN_LIMIT, VARIANT_LIMIT, OPEN_BUDGET_SECONDS)
+        kept = cache.pop(event_filter, None)
+        if kept is not None and (kept.stamp != stamp or (kept.until is not None and monotonic() >= kept.until)):
+            kept = None
+        if kept is not None and kept.scan.upto == upto:
+            scan = kept.scan
+        else:
+            scan = await scan_groups(store, event_filter, exceptions, kept.scan if kept else None, upto)
+        if kept is not None and kept.until is not None:
+            until = kept.until  # an incomplete result stays incomplete until it is checked again
+        else:
+            until = monotonic() + INCOMPLETE_SECONDS if scan.incomplete else None
+        while len(cache) >= CACHED:
+            cache.pop(next(iter(cache)))
+        cache[event_filter] = _Kept(stamp, scan, until)  # the most recently used last
+        return scan
+
+
+@dataclass
+class OpenSummary:
+    """Groups of events that no exception in the policy covers."""
+
+    groups: list[EventGroup] = field(default_factory=list)  # checked ones, newest first
+    total: int = 0  # with the older groups that were not checked
+    events: int = 0  # of the checked groups
+    unchecked: int = 0  # older groups that were not checked; part of the total
+    variants_capped: bool = False  # some groups had too many events to look at each; they count as open
+    sites: dict[tuple[str, str], int] = field(default_factory=dict)  # (site, rule) -> groups
+    error: str = ""  # why the policy could not be read; nothing is counted then
+
+    @property
+    def partial(self) -> bool:
+        """Whether a site that is not in `sites` may still have open groups."""
+        return bool(self.error or self.unchecked or self.variants_capped)
+
+
+def summarize(scan: Scan) -> OpenSummary:
+    sites: dict[tuple[str, str], int] = {}
+    for places in scan.sites.values():
+        for place in places:
+            sites[place] = sites.get(place, 0) + 1
+    return OpenSummary(
+        scan.open,
+        len(scan.open) + scan.unchecked,
+        sum(g.count for g in scan.open),
+        scan.unchecked,
+        scan.variants_capped,
+        sites,
+    )
+
+
+async def open_groups_page(store, event_filter: EventFilter, scan: Scan, page: int, per_page: int):
+    """The page of groups for "Open": those without an exception.
+
+    The checked groups come first, in the usual host order; older groups follow unchecked, newest
+    first, so nothing is hidden without a check. Returns groups, total, host totals, unchecked, page.
+    """
+    checked_open = by_host(scan.open)
+    unchecked = scan.unchecked
+    if unchecked:
+        # count again, by key: groups that arrived since the scan are unchecked too
+        _none, unchecked = await in_thread(store.query_groups, event_filter, 1, 0, "recent", 0, scan.keys)
+    total = len(checked_open) + unchecked
+    # saving an exception from the last page can leave that page empty: show the last one
+    page = min(page, max(1, -(-total // per_page)))
+    start, end = (page - 1) * per_page, page * per_page
+    groups = checked_open[start:end]
+    if end > len(checked_open) and unchecked:
+        # the unchecked groups are those not scanned, wherever new events have moved them since
+        skip = max(0, start - len(checked_open))
+        more, _n = await in_thread(
+            store.query_groups, event_filter, 1, end - max(start, len(checked_open)), "recent", skip, scan.keys
+        )
+        groups = groups + more
+
+    totals = host_totals(checked_open)
+    if unchecked:
+        # the groups not scanned, counted by key: events added to a hidden group meanwhile stay out
+        for host, (n_groups, n_events) in (await in_thread(store.host_totals, event_filter, scan.keys)).items():
+            old_groups, old_events = totals.get(host, (0, 0))
+            totals[host] = (old_groups + n_groups, old_events + n_events)
+    return groups, total, totals, unchecked, page
+
+
+def covered_groups_page(scan: Scan, page: int, per_page: int):
+    """The page of groups for "Covered": those whose events all match an exception. Returns
+    groups, total, host totals, unchecked, page."""
+    hidden = by_host(scan.hidden)
+    page = min(page, max(1, -(-len(hidden) // per_page)))
+    groups = hidden[(page - 1) * per_page : page * per_page]
+    return groups, len(hidden), host_totals(hidden), scan.unchecked, page
+
+
+def host_totals(groups: list[EventGroup]) -> dict[str, tuple[int, int]]:
+    """Host -> number of groups and of events."""
+    totals: dict[str, tuple[int, int]] = {}
+    for g in groups:
+        n_groups, n_events = totals.get(g.host, (0, 0))
+        totals[g.host] = (n_groups + 1, n_events + g.count)
+    return totals
+
+
+def by_host(groups: list) -> list:
+    """Groups in the grouped view's order: the host with the newest group first, the groups of
+    a host together, the most recently seen first. Expects groups newest first."""
+    host_last: dict[str, str] = {}
+    for g in groups:
+        host_last.setdefault(g.host, g.last_seen)
+    rank = {host: i for i, host in enumerate(host_last)}
+    return sorted(groups, key=lambda g: rank[g.host])  # stable: keeps newest first per host

@@ -4,22 +4,20 @@ Not part of the normal run (pyproject: -m "not bench"); run with `pytest -m benc
 generous: they catch work that grows out of proportion, not small regressions."""
 
 import asyncio
+import itertools
 import json
 import random
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from openappsec_ui.db import EventFilter, Store
 from openappsec_ui.events import Event
+from openappsec_ui.open_groups import scan_groups
 from openappsec_ui.policy import PolicyException
 from openappsec_ui.timefmt import to_agent_ts
-
-try:
-    from openappsec_ui.open_groups import scan_groups
-except ImportError:  # before the group scan moved out of the web layer
-    from openappsec_ui.web.routes_events import scan_groups
 
 pytestmark = pytest.mark.bench
 
@@ -114,3 +112,17 @@ def test_dashboard_events(store):
 
 def test_traffic_summary(store):
     _timed("traffic_summary 30 days", 5, lambda: store.traffic_summary(NOW - timedelta(days=30)))
+
+
+def test_events_stamp(store):
+    _timed("events_stamp", 0.5, store.events_stamp)
+
+
+def test_open_groups_after_new_events(store):
+    """What the menu number costs while events come in: only the groups they joined are checked."""
+    f = EventFilter(since=NOW - timedelta(days=7), until=None, flagged_only=True)
+    kept = asyncio.run(scan_groups(store, f, EXCEPTIONS))
+    rng = random.Random(8)
+    new = itertools.islice(_events(rng), 200)
+    store.ingest([], [(f"n{d}", f"nh{d}", replace(e, event_time=to_agent_ts(NOW))) for d, _h, e in new], {})
+    _timed("open groups after 200 new events", 5, lambda: asyncio.run(scan_groups(store, f, EXCEPTIONS, kept)))

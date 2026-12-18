@@ -747,43 +747,43 @@ def test_open_filter_paginates_remaining(client, policy, monkeypatch):
 
 
 def test_open_filter_budget_exhausted_keeps_groups_and_warns(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     eid = add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
     _save(client, eid)
-    monkeypatch.setattr(routes_events, "OPEN_BUDGET_SECONDS", 0)
+    monkeypatch.setattr(open_groups, "OPEN_BUDGET_SECONDS", 0)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 2
     assert "Not every event on this page was checked" in html
 
 
 def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert "Only the newest 1 groups were checked for exceptions" in html
     assert html.count('<div class="grp') == 2  # the unchecked group stays visible
 
 
 def test_covered_offers_no_older_events_where_the_check_ends_before_them(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-01T08:13:00.000")
     period = "/events?from=2026-12-10&to=2026-12-31"
     assert "Show older events" in client.get(f"{period}&open=0").text
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     assert "Show older events" not in client.get(f"{period}&open=0").text
     assert "Show older events" in client.get(f"{period}&open=1").text
 
 
 def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add_event(client, path="/old1", event_time="2026-12-07T10:00:00.000")
     add_event(client, path="/old2", event_time="2026-12-08T10:00:00.000")
@@ -791,7 +791,7 @@ def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
     add_event(
         client, path="/b", host="shop.example.com", http_host="shop.example.com", event_time="2026-12-13T11:59:00.000"
     )
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 3)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 3)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     # the three newest groups were checked and come first, by host; the fourth follows unchecked
     assert html.index("/new</code>") < html.index("/old2</code>") < html.index("/b</code>") < html.index("/old1</code>")
@@ -939,6 +939,7 @@ def test_drop_that_would_block_the_ui_is_refused(client, policy):
 
 # --- CodeRabbit round 2 -------------------------------------------------------------------------
 def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, monkeypatch):
+    from openappsec_ui import open_groups
     from openappsec_ui.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
@@ -947,7 +948,7 @@ def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, m
         client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept", "sha256": sha(policy)}
     )
     assert r.status_code == 303  # covers both groups
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     monkeypatch.setattr(routes_events, "PER_PAGE", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1 and "/old</code>" in html  # not checked, so not hidden
@@ -955,14 +956,14 @@ def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, m
 
 
 def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
     eid = add_event(client, source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000")
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
     assert r.status_code == 303  # covers both variants
     assert client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text.count('<div class="grp') == 0
-    monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1
     assert "count as open" in html
@@ -971,8 +972,8 @@ def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy
 def test_open_filter_unchecked_groups_survive_new_events(client, policy, monkeypatch):
     """An event that arrives between the scan and the fetch of the unchecked groups must not swap
     an unchecked group for a scanned one."""
+    from openappsec_ui import open_groups
     from openappsec_ui.db import Store
-    from openappsec_ui.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
@@ -980,7 +981,7 @@ def test_open_filter_unchecked_groups_survive_new_events(client, policy, monkeyp
         client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept", "sha256": sha(policy)}
     )
     assert r.status_code == 303
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     real_variants = Store.group_variants
 
     def variants_then_ingest(self, *args, **kwargs):
@@ -1050,6 +1051,7 @@ def test_open_filter_policy_note_follows_the_agent(client, policy):
 
 def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, monkeypatch):
     """A new group arriving between the scan and the fetch must not push an unchecked group off the last page."""
+    from openappsec_ui import open_groups
     from openappsec_ui.db import Store
     from openappsec_ui.web import routes_events
 
@@ -1057,7 +1059,7 @@ def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, mo
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
     assert r.status_code == 303  # covers /new only
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     monkeypatch.setattr(routes_events, "PER_PAGE", 1)
     real_variants = Store.group_variants
 
@@ -1083,14 +1085,14 @@ def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy)
 def test_open_filter_host_totals_skip_events_of_hidden_groups(client, policy, monkeypatch):
     """An event added to a hidden (checked and covered) group during matching must not count
     towards the host's unchecked groups."""
+    from openappsec_ui import open_groups
     from openappsec_ui.db import Store
-    from openappsec_ui.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
     assert r.status_code == 303  # covers /new only
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     real_variants = Store.group_variants
 
     def variants_then_ingest(self, *args, **kwargs):

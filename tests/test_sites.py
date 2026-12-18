@@ -116,21 +116,21 @@ def test_menu_number_follows_events_and_policy(client, policy):
 
 
 def test_menu_number_is_counted_once_per_state(client, policy, monkeypatch):
-    from openappsec_ui.web import open_events
+    from openappsec_ui import open_groups
 
     calls = []
-    real = open_events.scan_groups
+    real = open_groups.scan_groups
 
     async def scan(*args):
-        calls.append(1)
+        calls.append(args[3])  # the check before, if only new events are checked
         return await real(*args)
 
-    monkeypatch.setattr(open_events, "scan_groups", scan)
+    monkeypatch.setattr(open_groups, "scan_groups", scan)
     add(client, ev(path="/a"))
     assert [count(client), count(client), client.get("/sites").status_code] == ["1", "1", 200]
-    assert len(calls) == 1
+    assert calls == [None]
     client.app.state.store.insert_event("later", "later", replace(ev(path="/z"), ref_id="z"))
-    assert count(client) == "2" and len(calls) == 2
+    assert count(client) == "2" and len(calls) == 2 and calls[1] is not None
 
 
 def test_menu_number_without_the_policy(client):
@@ -180,29 +180,31 @@ def test_menu_number_follows_the_removal_of_old_events(client, policy):
 
 
 def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatch):
-    from openappsec_ui.web import open_events, routes_events
+    from openappsec_ui import open_groups
 
     add(client, ev(path="/a"))
-    real, calls = routes_events.scan_groups, []
+    real, calls = open_groups.scan_groups, []
 
     async def scan(*args):
-        calls.append(1)
+        calls.append(args[3])
         result = await real(*args)
         result.incomplete = len(calls) == 1
         return result
 
     now = [1000.0]
-    monkeypatch.setattr(open_events, "scan_groups", scan)
-    monkeypatch.setattr(open_events, "monotonic", lambda: now[0])
+    monkeypatch.setattr(open_groups, "scan_groups", scan)
+    monkeypatch.setattr(open_groups, "monotonic", lambda: now[0])
     count(client)
     count(client)
     assert len(calls) == 1  # a slow pattern does not cost its time again on every page
-    now[0] += open_events.INCOMPLETE_SECONDS + 1
+    client.app.state.store.insert_event("later", "later", replace(ev(path="/z"), ref_id="z"))
+    assert count(client) == "2" and len(calls) == 2 and calls[1] is not None  # only the new group
+    now[0] += open_groups.INCOMPLETE_SECONDS + 1
     count(client)
-    assert len(calls) == 2
-    now[0] += 10 * open_events.INCOMPLETE_SECONDS
+    assert len(calls) == 3 and calls[2] is None  # everything again, as the first check was incomplete
+    now[0] += 10 * open_groups.INCOMPLETE_SECONDS
     count(client)
-    assert len(calls) == 2  # a complete one stays
+    assert len(calls) == 3  # a complete one stays
 
 
 @pytest.mark.parametrize("name", ["_", r"~^(a|b)\.example\.com$", ".example.com"])
@@ -237,12 +239,12 @@ def test_every_part_of_a_long_list_is_linked(sclient):
 
 
 def test_none_open_is_only_said_when_everything_was_checked(sclient, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
     add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"))
     assert "none open" in row(sclient.get("/sites").text, 'data-host="shop.example.com"')
     sclient.app.state.open_cache.clear()
-    monkeypatch.setattr(routes_events, "OPEN_SCAN_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     assert "none open" not in sclient.get("/sites").text
 
 
@@ -326,9 +328,9 @@ def test_the_page_works_without_the_events(sclient, monkeypatch):
 
 
 def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from openappsec_ui import open_groups
 
-    monkeypatch.setattr(routes_events, "VARIANT_LIMIT", 1)
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
     add(
         sclient,
         ev(path="/a", host="Any", http_host="git.example.org"),
