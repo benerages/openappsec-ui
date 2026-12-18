@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ChecksPass
 from openappsec_ui.adopt import NotAdoptable, adopt, apply_adoption, same_directives
 from openappsec_ui.config import Settings
 from openappsec_ui.nginx_syntax import ParseError, parse
 from openappsec_ui.proxy_hosts import ProxyHostChanged, ProxyHostFiles, file_version, parse_host_file, render
+from support import FakeReloader
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
 LIVE = "/etc/nginx/certs/live/wild"
@@ -38,17 +38,6 @@ server {{
     }}
 }}
 """
-
-
-class FakeReloader(ChecksPass):
-    def __init__(self, ok=True):
-        self.ok = ok
-
-    async def reload(self, names=()):
-        return self.ok, "nginx says"
-
-    async def request(self, names=()):
-        return "token"
 
 
 @pytest.fixture

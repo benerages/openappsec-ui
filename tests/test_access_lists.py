@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ChecksPass
 from openappsec_ui import access_lists
 from openappsec_ui.access_changes import LockoutRisk, apply_access_change, follow_admins, includes, list_items
 from openappsec_ui.access_lists import AccessList, Entry, allows, from_rows, parse, render
 from openappsec_ui.config import Settings
 from openappsec_ui.proxy_hosts import FileChange, ProxyHostChanged, ProxyHostFiles, access_choices, file_version
+from support import FakeReloader
 
 LAN = """# Internal networks only
 allow 192.0.2.0/24;
@@ -21,14 +21,6 @@ deny 192.0.2.9;
 deny all;
 """
 IP = ipaddress.ip_address
-
-
-class FakeReloader(ChecksPass):
-    def __init__(self, ok=True):
-        self.ok = ok
-
-    async def reload(self, names=()):
-        return self.ok, "nginx says"
 
 
 def test_parse_keeps_addresses_notes_and_comments():

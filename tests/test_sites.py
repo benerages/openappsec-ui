@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from openappsec_ui.tuning import TuningClient
-from test_events_web import add, ev
+from support import add, ev
 
 VHOST = "server {{\n    listen 443 ssl;\n    server_name {names};\n    location / {{ proxy_pass http://127.0.0.1:3003; }}\n}}\n"
 

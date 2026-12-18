@@ -9,48 +9,7 @@ import pytest
 from openappsec_ui.crowdsec import CrowdSecClient
 from openappsec_ui.events import Event
 from openappsec_ui.timefmt import to_agent_ts
-
-
-def ev(minutes_ago=5, **kw):
-    t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
-    base = dict(
-        ref_id="r-1",
-        event_time=t,
-        host="app.example.com",
-        http_host="app.example.com",
-        method="GET",
-        path="/search",
-        query="id=1",
-        source_ip="192.0.2.7",
-        incident_type="SQL Injection",
-        severity="Critical",
-        action="Prevent",
-        confidence="Very High",
-        matched_location="url parameter",
-        matched_parameter="id",
-        matched_sample="1' or 1=1--",
-        raw="",
-    )
-    base.update(kw)
-    if not base["raw"]:
-        base["raw"] = json.dumps({"eventName": "Web Request", "eventData": {"httpUriPath": base["path"]}})
-    return Event(**base)
-
-
-def add(client, *events):
-    store = client.app.state.store
-    ids = []
-    for i, e in enumerate(events):
-        store.insert_event(f"ts{i}{e.ref_id}{e.path}", f"h{i}{e.ref_id}{e.path}", e)
-    for e in store.query_events(_all(), per_page=500)[0]:
-        ids.append(e.id)
-    return ids
-
-
-def _all():
-    from openappsec_ui.db import EventFilter
-
-    return EventFilter(since=None, until=None)
+from support import add, ev
 
 
 def rows(html):

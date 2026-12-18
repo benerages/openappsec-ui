@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ChecksPass, pending_from_0_10
 from openappsec_ui.config import Settings
 from openappsec_ui.proxy_hosts import (
     MAP_FILE,
@@ -36,6 +35,7 @@ from openappsec_ui.proxy_hosts import (
     sign_ins,
     validate,
 )
+from support import ChecksPass, FakeReloader, pending_from_0_10
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
 WATCHER = Path(__file__).parent.parent / "contrib" / "nginx-reload-watcher.sh"
@@ -234,15 +234,6 @@ def test_files_refuse_to_replace_a_file_they_did_not_write(settings):
 
 
 # --- apply ---------------------------------------------------------------------------------------
-class FakeReloader(ChecksPass):
-    def __init__(self, ok=True, output="nginx: configuration file test is successful"):
-        self.ok, self.output, self.calls = ok, output, 0
-
-    async def reload(self, names=()):
-        self.calls += 1
-        return self.ok, self.output
-
-
 def test_apply_writes_file_and_map(settings):
     files = ProxyHostFiles(settings)
     ok, output = asyncio.run(apply_change(files, FakeReloader(), "app.example.com", render(host(), settings), new=True))

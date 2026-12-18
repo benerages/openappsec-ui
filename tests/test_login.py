@@ -2,30 +2,18 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-import bcrypt
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import BASE_URL
 from openappsec_ui.auth import SESSION_COOKIE, AuthError
 from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
-
-
-def write_htpasswd(path, user="admin", password="secret-pw"):
-    hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=4)).decode()
-    path.write_text(f"{user}:{hashed}\n")
-    return path
+from support import login, write_htpasswd
 
 
 @pytest.fixture
 def auth_client(make_client, tmp_path):
     return make_client(auth_file=str(write_htpasswd(tmp_path / "htpasswd")))
-
-
-def login(client, password="secret-pw", user="admin", next_url="/", headers=None):
-    client.get("/login")
-    data = {"username": user, "password": password, "next": next_url, "csrf": client.cookies.get(CSRF_COOKIE)}
-    return client.post("/login", data=data, headers=headers or {"Origin": BASE_URL}, follow_redirects=False)
 
 
 def test_first_start_creates_user_and_prints_credentials(make_client, settings, capsys):

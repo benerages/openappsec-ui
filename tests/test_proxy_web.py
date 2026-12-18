@@ -4,19 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ChecksPass, csrf_post, pending_from_0_10
+from conftest import csrf_post
 from openappsec_ui.proxy_hosts import file_version, parse_host_file
+from support import ChecksPass, FakeReloader, pending_from_0_10
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
-
-
-class FakeReloader(ChecksPass):
-    def __init__(self, ok=True, output="nginx: the configuration file syntax is ok"):
-        self.ok, self.output, self.calls = ok, output, 0
-
-    async def reload(self, names=()):
-        self.calls += 1
-        return self.ok, self.output
 
 
 @pytest.fixture

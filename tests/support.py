@@ -1,0 +1,106 @@
+"""Helpers that several test modules share. Fixtures stay in conftest.py."""
+
+import json
+import os
+from datetime import UTC, datetime, timedelta
+
+import bcrypt
+
+from conftest import BASE_URL
+from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
+from openappsec_ui.db import EventFilter
+from openappsec_ui.events import Event
+from openappsec_ui.proxy_hosts import file_version
+from openappsec_ui.timefmt import to_agent_ts
+
+
+class ChecksPass:
+    """Base for stand-ins of the Reloader: the test in the copy of the configuration passes."""
+
+    async def check(self, files, changes, names=()):
+        self.checked = list(changes)
+        return True, ""
+
+
+class FakeReloader(ChecksPass):
+    """Stand-in for the Reloader. `ok` and `output` are what a reload answers; `checks` is
+    whether the test in the copy of the configuration passes."""
+
+    def __init__(self, ok=True, output="nginx: the configuration file syntax is ok", checks=True):
+        self.ok, self.output, self.checks, self.calls = ok, output, checks, 0
+
+    async def check(self, files, changes, names=()):
+        await super().check(files, changes, names)
+        return self.checks, "" if self.checks else "nginx: [emerg] no"
+
+    async def reload(self, names=()):
+        self.calls += 1
+        return self.ok, self.output
+
+    async def request(self, names=()):
+        return "token"
+
+
+def pending_from_0_10(files, host, old, new, map_written, *, target_dir="", filename="", mode=0o644):
+    """The record of an unfinished change as versions before 0.11 wrote it."""
+    record = {
+        "host": host,
+        "old": old,
+        "written": file_version(new) if new is not None else None,
+        "map_written": map_written,
+    }
+    if target_dir:
+        record.update(dir=target_dir, filename=filename)
+    if mode != 0o644:
+        record["mode"] = mode
+    with open(files.pending, "w", encoding="utf-8") as fh:
+        json.dump(record, fh)
+    os.chmod(files.pending, 0o600)
+
+
+def write_htpasswd(path, user="admin", password="secret-pw"):
+    hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=4)).decode()
+    path.write_text(f"{user}:{hashed}\n")
+    return path
+
+
+def login(client, password="secret-pw", user="admin", next_url="/", headers=None):
+    client.get("/login")
+    data = {"username": user, "password": password, "next": next_url, "csrf": client.cookies.get(CSRF_COOKIE)}
+    return client.post("/login", data=data, headers=headers or {"Origin": BASE_URL}, follow_redirects=False)
+
+
+def ev(minutes_ago=5, **kw):
+    t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
+    base = dict(
+        ref_id="r-1",
+        event_time=t,
+        host="app.example.com",
+        http_host="app.example.com",
+        method="GET",
+        path="/search",
+        query="id=1",
+        source_ip="192.0.2.7",
+        incident_type="SQL Injection",
+        severity="Critical",
+        action="Prevent",
+        confidence="Very High",
+        matched_location="url parameter",
+        matched_parameter="id",
+        matched_sample="1' or 1=1--",
+        raw="",
+    )
+    base.update(kw)
+    if not base["raw"]:
+        base["raw"] = json.dumps({"eventName": "Web Request", "eventData": {"httpUriPath": base["path"]}})
+    return Event(**base)
+
+
+def add(client, *events):
+    store = client.app.state.store
+    ids = []
+    for i, e in enumerate(events):
+        store.insert_event(f"ts{i}{e.ref_id}{e.path}", f"h{i}{e.ref_id}{e.path}", e)
+    for e in store.query_events(EventFilter(since=None, until=None), per_page=500)[0]:
+        ids.append(e.id)
+    return ids

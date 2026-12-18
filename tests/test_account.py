@@ -5,7 +5,7 @@ import pytest
 
 from conftest import BASE_URL, TEST_PASSWORD, TEST_USER, csrf_post
 from openappsec_ui.users import UserFile
-from test_login import login, write_htpasswd
+from support import login, write_htpasswd
 
 NEW_PASSWORD = "another-pass-2?"
 
