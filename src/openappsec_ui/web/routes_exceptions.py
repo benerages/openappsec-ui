@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -24,7 +24,6 @@ from ..exception_builder import (
     avoidable,
     blocks_ui,
     build_exception,
-    covering,
     default_action,
     default_condition_text,
     fewer_values_hint,
@@ -33,7 +32,6 @@ from ..exception_builder import (
     matches,
     overlooked_fields,
     overlooked_values,
-    reaching,
     suggest_param_patterns,
     suggest_url_patterns,
     validate_conditions,
@@ -41,18 +39,20 @@ from ..exception_builder import (
 from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render, ui_host
 from .display import readable
-from .routes_hosts import CONFLICT, mark_written, write_error
+from .exception_views import (
+    AUTO,
+    PRESELECTED,
+    back_param,
+    covering_details,
+    describe,
+    safe_back,
+    stored_event,
+    too_wide,
+)
+from .policy_writes import CONFLICT, mark_written, write_error
 
 router = APIRouter()
 
-PRESELECTED = ("hostName", "url", "paramName")
-ACTION_EFFECTS = {
-    "accept": "the whole request passes, also an attack in another parameter",
-    "suppressLog": "the request is no longer logged; whether the request is blocked does not change",
-    "skip": "nothing in the request is inspected",
-    "drop": "the request is always blocked, also when it is harmless",
-}
-SKIP_PARAMETER_EFFECT = "the matching parameter is not inspected; the rest of the request still is"
 # radio buttons on the create and edit forms
 ACTION_CHOICES = {
     "skip": "Skip inspection: the checked parameter is not inspected, the rest of the request still is. "
@@ -67,19 +67,6 @@ EDIT_ACTION_CHOICES = {
     "still is. Without a parameter, nothing in the request is inspected. Still logged.",
 }
 NEED_FIELD = "Select at least one field."
-
-
-def describe(exc: PolicyException) -> dict[str, str]:
-    """What an exception does and where it applies, for markers and warnings."""
-    if DEFAULT_HOST in exc.hosts:
-        scope = "the default rule, so every host"
-    else:
-        scope = ", ".join(exc.hosts) or "no rule"
-    label = ACTION_LABELS.get(exc.action, exc.action)
-    effect = ACTION_EFFECTS.get(exc.action, "")
-    if exc.action == "skip" and any(key in PARAM_KEYS for key in exc.conditions):
-        effect = SKIP_PARAMETER_EFFECT
-    return {"name": exc.name, "action": exc.action, "label": label, "effect": effect, "scope": scope}
 
 
 def _quoted(values: list[str]) -> list[dict[str, str]]:
@@ -123,11 +110,6 @@ def overlooked_note(exc: PolicyException, on_its_page: bool = False) -> str:
     return ""
 
 
-def too_wide(exceptions: list[PolicyException]) -> list[PolicyException]:
-    """The exceptions in use that apply to more requests than they say."""
-    return [e for e in exceptions if e.hosts and overlooked_fields(e)]
-
-
 def sentence(exc: PolicyException) -> dict:
     """An exception in words, for the list: what it does, to what, where, and what that means.
     Conditions on an unknown key are listed under `other` with their name."""
@@ -157,40 +139,7 @@ def sentence(exc: PolicyException) -> dict:
     }
 
 
-def covering_details(
-    event: Event, exceptions: list[PolicyException], budget: MatchBudget | None = None
-) -> list[dict[str, str]]:
-    by_name = {e.name: e for e in exceptions}
-    return [describe(by_name[name]) for name in covering(event, exceptions, budget)]
-
-
 EDIT_CONFLICT = "The policy was changed in the meantime. This is the exception as it is now; make your changes again."
-EVENTS = "/events"
-
-
-def safe_back(value: str) -> str:
-    """The event list URL to return to, without a previous 'saved' notice; '/events' for
-    anything that is not the local event list."""
-    try:
-        parts = urlsplit(value)
-    except ValueError:  # e.g. "http://["
-        return EVENTS
-    if parts.scheme or parts.netloc or parts.path != EVENTS:
-        return EVENTS
-    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "saved"]
-    return f"{EVENTS}?{urlencode(params)}" if params else EVENTS
-
-
-def back_param(back: str) -> str:
-    """`back` encoded for use as a query parameter value."""
-    return quote(back, safe="")
-
-
-def stored_event(request: Request, event_id: int) -> Event:
-    event = state(request).store.get_event(event_id)
-    if event is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    return event
 
 
 def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[str] | None = None) -> None:
@@ -363,48 +312,6 @@ def _form(
         },
         status_code=status_code,
     )
-
-
-QUICK_FIELDS = (("hostName", "Site"), ("url", "Path"), ("paramName", "Parameter"), ("sourceIp", "Source"))
-AUTO = "auto"  # the short form sends no effect: it follows from the checked fields
-
-
-def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
-    """What the event pane shows: the event, the exceptions that cover it and a short form for a
-    new one. Everything the short form leaves out is on the full form (More options)."""
-    policy_error = ""
-    try:
-        snapshot = policy_file(request).read()
-        sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
-        budget = MatchBudget()
-        existing = covering_details(event, snapshot.exceptions, budget)
-        by_mistake = reaching(event, snapshot.exceptions, budget)
-        incomplete = budget.incomplete
-    except Exception as exc:  # noqa: BLE001 - show the event and the reason
-        sha256, hosts, existing, by_mistake, incomplete, policy_error = "", [], [], [], False, str(exc)
-    rows = [
-        {"key": key, "label": label, "text": default_condition_text(event, key), "checked": key in PRESELECTED}
-        for key, label in QUICK_FIELDS
-        if default_condition_text(event, key)
-    ]
-    params = [("event", str(event.id)), *([("n", str(n))] if n else []), ("back", back)]
-    return {
-        "event": event,
-        "n": n,
-        "back": back,
-        "sha256": sha256,
-        "existing": existing,
-        "rows": rows,
-        "by_mistake": by_mistake,
-        "incomplete": incomplete,
-        "policy_error": policy_error,
-        # only whether to hint at the full form, which works the patterns out
-        "patterns": state(request).store.has_similar(event),
-        "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
-        "wildcard_rule": event.host if event.host in hosts and "*" in event.host else "",
-        "full_url": "/exceptions/new?" + urlencode(params),
-        "page_url": f"/events/{event.id}?" + urlencode(params[1:]),
-    }
 
 
 @router.get("/exceptions/new")

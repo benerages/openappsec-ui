@@ -7,8 +7,8 @@ import pytest
 from conftest import csrf_post
 from openappsec_ui.access_changes import follow_admins
 from openappsec_ui.access_lists import parse
+from openappsec_ui.admin_followers import sync_followers
 from openappsec_ui.proxy_hosts import FileChange, file_version, parse_host_file
-from openappsec_ui.web.routes_access import sync_followers
 from support import FakeReloader
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"

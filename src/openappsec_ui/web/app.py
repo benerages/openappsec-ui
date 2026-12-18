@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import backup
 from ..access import AccessMiddleware
+from ..admin_followers import sync_followers
 from ..auth import Authenticator
 from ..config import Settings
 from ..crowdsec import CrowdSecClient
@@ -34,10 +35,10 @@ from . import (
     routes_dashboard,
     routes_events,
     routes_exceptions,
-    routes_hosts,
     routes_proxy,
     routes_settings,
     routes_sites,
+    routes_status,
     routes_tuning,
 )
 from .common import STATIC_DIR, make_templates
@@ -128,7 +129,7 @@ async def _settle_loop(app: FastAPI) -> None:
         except Exception:  # keep the loop alive
             log.exception("undoing an unfinished nginx change failed")
         else:
-            await routes_access.sync_followers(app)
+            await sync_followers(app)
         await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
 
 
@@ -203,7 +204,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)
-    app.include_router(routes_hosts.router)
+    app.include_router(routes_status.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_access.router)
     app.include_router(routes_proxy.router)

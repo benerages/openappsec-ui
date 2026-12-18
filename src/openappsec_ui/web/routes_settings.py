@@ -11,12 +11,12 @@ from starlette.background import BackgroundTask
 from ..access import effective_allow, is_allowed, normalize_network
 from ..access_changes import behind
 from ..access_lists import read_lists
+from ..admin_followers import admin_entries, sync_followers
 from ..app_state import state
 from ..csrf import verify_csrf
 from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render, serialized
-from .routes_access import admin_entries, sync_followers
-from .routes_hosts import CONFLICT, mark_written, write_error
+from .policy_writes import CONFLICT, mark_written, write_error
 
 router = APIRouter()
 
@@ -58,7 +58,7 @@ def _save(request: Request, items: list[tuple[str, str]], **form: str) -> Respon
     if not is_allowed(ip, [network for network, _label in items]):
         return _page(request, LOCKOUT.format(ip=ip), 400, **form)
     state(request).store.replace_admin_list(items)
-    # after the answer: nginx access lists that follow this list (see routes_access.py)
+    # after the answer: nginx access lists that follow this list (see admin_followers.py)
     return RedirectResponse("/settings", status_code=303, background=BackgroundTask(sync_followers, request.app))
 
 

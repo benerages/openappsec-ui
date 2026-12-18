@@ -6,14 +6,14 @@ import logging
 from dataclasses import replace
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, FastAPI, Form, HTTPException, Request
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from .. import access_lists
-from ..access import effective_allow, normalize_network
-from ..access_changes import ListItem, apply_access_change, behind, follow_admins, list_item, list_items
+from ..access_changes import ListItem, apply_access_change, behind, list_item, list_items
 from ..access_lists import AccessList, Entry
-from ..app_state import app_state, state
+from ..admin_followers import admin_entries, override_active
+from ..app_state import state
 from ..csrf import verify_csrf
 from ..proxy_hosts import ProxyHostChanged
 from ..threads import in_thread
@@ -30,36 +30,6 @@ DONE = {
 }
 NO_LIST = "No access list of that name was found."
 EMPTY_ROWS = 2
-
-
-def admin_entries(app: FastAPI) -> list[tuple[str, str]]:
-    """The stored admin list, each network with its label: what the nginx access lists follow.
-    Never ADMIN_ALLOW_OVERRIDE: that switch gives back access to this UI and must not open the
-    sites that are protected with these lists."""
-    effective_allow(app_state(app).settings, app_state(app).store)  # seeds the stored list on first start
-    entries = [(normalize_network(network), label) for network, label in app_state(app).store.admin_list()]
-    return list(dict(entries).items())
-
-
-def override_active(app: FastAPI) -> bool:
-    return bool(app_state(app).settings.admin_allow_override)
-
-
-async def sync_followers(app: FastAPI) -> None:
-    """Bring the lists that follow the admin list up to date and remember what went wrong."""
-    files = app_state(app).proxy_files
-    if files is None or not files.access_dir:
-        return
-    async with app_state(app).follow_lock:  # one after the other, so the last one sees the newest admin list
-        try:
-            failed = await follow_admins(files, app_state(app).reloader, lambda: admin_entries(app))
-        except Exception:  # a background job; it is tried again
-            log.exception("updating the access lists that follow the admin list failed")
-            return
-        if failed != app_state(app).follow_failed:
-            for name, output in failed.items():
-                log.warning("the access list %s could not follow the admin list: %s", name, output)
-        app_state(app).follow_failed = failed
 
 
 def _ready(request: Request) -> bool:

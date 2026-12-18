@@ -11,8 +11,7 @@ from ..app_state import state
 from ..auth import SESSION_COOKIE
 from ..csrf import verify_csrf
 from ..users import UserError, UserFile, UsersChanged
-from .common import render, serialized, set_session_cookie
-from .routes_auth import LOCKED
+from .common import LOCKED, render, serialized, set_session_cookie
 
 router = APIRouter()
 

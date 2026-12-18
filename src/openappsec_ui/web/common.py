@@ -181,3 +181,6 @@ def serialized(lock: Callable[[], AbstractContextManager[Any]]) -> Callable[[Cal
 def ui_host(request: Request) -> str:
     """The host name of this UI, from BASE_URL."""
     return (urlsplit(state(request).settings.base_url).hostname or "").lower()
+
+
+LOCKED = "Too many failed sign-ins. Try again in a few minutes."

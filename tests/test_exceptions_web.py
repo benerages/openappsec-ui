@@ -9,7 +9,7 @@ from conftest import csrf_post
 from openappsec_ui.events import Event
 from openappsec_ui.policy import PolicyWriteError
 from openappsec_ui.timefmt import to_agent_ts
-from openappsec_ui.web.routes_exceptions import safe_back
+from openappsec_ui.web.exception_views import safe_back
 
 
 def sha(path):
@@ -561,12 +561,12 @@ def test_events_fold_long_paths(client, policy):
 def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch):
     import asyncio
 
-    from openappsec_ui.web import routes_exceptions
+    from openappsec_ui.web import exception_views
 
     eid = add_event(client)
     _save(client, eid)
     on_loop = []
-    real = routes_exceptions.covering
+    real = exception_views.covering
 
     def spy(*args):
         try:
@@ -576,7 +576,7 @@ def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch)
             on_loop.append(False)
         return real(*args)
 
-    monkeypatch.setattr(routes_exceptions, "covering", spy)
+    monkeypatch.setattr(exception_views, "covering", spy)
     for view in ("", "&view=list"):
         client.get(f"/events?from=2026-12-01&to=2026-12-31{view}")
     assert on_loop and not any(on_loop)

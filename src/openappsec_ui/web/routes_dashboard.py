@@ -14,12 +14,13 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from ..app_state import state
 from ..policy import DEFAULT_HOST, MODES, PolicyException
+from ..tuning import stats_by_rule
 from .common import in_thread, policy_file, render_async
 from .display import learning
+from .exception_views import too_wide
 from .open_events import open_summary
-from .routes_exceptions import too_wide
-from .routes_sites import stats_by_rule
 
 log = logging.getLogger(__name__)
 
@@ -267,7 +268,9 @@ async def dashboard(request: Request) -> Response:
             }
         )
     sites.sort(key=lambda s: (-s["requests"], -s["events"], s["name"]))
-    stats = await stats_by_rule(request, sorted({s["rule"] for s in sites if s["rule"] in modes}), STATS_SECONDS)
+    stats = await stats_by_rule(
+        state(request).tuning, sorted({s["rule"] for s in sites if s["rule"] in modes}), STATS_SECONDS
+    )
     for site in sites:
         answer = stats.get(site["rule"])
         site["learning_error"] = isinstance(answer, BaseException)

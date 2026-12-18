@@ -207,7 +207,7 @@ def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatc
 
 @pytest.mark.parametrize("name", ["_", r"~^(a|b)\.example\.com$", ".example.com"])
 def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
-    from openappsec_ui.web.routes_sites import Site
+    from openappsec_ui.web.sites_view import Site
 
     site = Site(name=name, names=[name], kind="file", rule="Any", events=5)
     assert site.links(view="list") == ["/events?view=list&host=Any"]
@@ -220,7 +220,7 @@ def test_names_that_do_not_fit_in_one_address_are_split(names):
     from urllib.parse import parse_qs, urlsplit
 
     from openappsec_ui.web.routes_events import SITES_MAX
-    from openappsec_ui.web.routes_sites import URL_MAX, Site
+    from openappsec_ui.web.sites_view import URL_MAX, Site
 
     site = Site(name="_", names=["_"], kind="file", rule="Any", seen=set(names))
     links = site.links(view="list")
@@ -341,7 +341,7 @@ def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatc
 def test_learning_statistics_are_asked_a_few_at_a_time(client):
     import asyncio
 
-    from openappsec_ui.web import routes_sites
+    from openappsec_ui import tuning
 
     running, most = 0, 0
 
@@ -354,11 +354,6 @@ def test_learning_statistics_are_asked_a_few_at_a_time(client):
             running -= 1
             return {}
 
-    class Request:
-        class app:  # noqa: N801 - stands in for request.app
-            class state:  # noqa: N801
-                tuning = Slow()
-
     rules = [f"r{i}.example.com" for i in range(10)]
-    results = asyncio.run(routes_sites.stats_by_rule(Request, rules, 5))
-    assert results == {r: {} for r in rules} and most == routes_sites.STATS_PARALLEL
+    results = asyncio.run(tuning.stats_by_rule(Slow(), rules, 5))
+    assert results == {r: {} for r in rules} and most == tuning.STATS_PARALLEL

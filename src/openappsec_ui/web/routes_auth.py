@@ -8,11 +8,10 @@ from fastapi.responses import RedirectResponse, Response
 from ..app_state import state
 from ..auth import SESSION_COOKIE, Authenticator
 from ..csrf import verify_csrf
-from .common import clear_session_cookie, render, set_session_cookie
+from .common import LOCKED, clear_session_cookie, render, set_session_cookie
 
 router = APIRouter()
 
-LOCKED = "Too many failed sign-ins. Try again in a few minutes."
 WRONG = "Wrong user name or password."
 
 

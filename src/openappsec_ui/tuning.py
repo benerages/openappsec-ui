@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import uuid
@@ -156,3 +157,21 @@ class TuningClient:
         response = await self._request("POST", self._url(asset, "tuning"), json=[{**event, "decision": decision}])
         if response is None:
             raise TuningUnavailable("suggestion not found (HTTP 404)")
+
+
+STATS_PARALLEL = 4  # statistics requests at a time, so a long rule list does not flood the tuning service
+
+
+async def stats_by_rule(tuning: TuningClient, rules: list[str], seconds: float) -> dict[str, dict | None | Exception]:
+    """Learning statistics per rule; an exception for a rule without an answer in time."""
+    limit = asyncio.Semaphore(STATS_PARALLEL)
+
+    async def limited(rule: str):
+        async with limit:
+            return await tuning.stats(rule)
+
+    async def ask(rule: str):
+        return await asyncio.wait_for(limited(rule), seconds)  # the wait for a turn counts too
+
+    results = await asyncio.gather(*(ask(r) for r in rules), return_exceptions=True)
+    return dict(zip(rules, results, strict=True))
