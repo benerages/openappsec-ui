@@ -642,6 +642,7 @@ python3.13 -m venv .venv
 .venv/bin/pip install --require-hashes -r requirements-dev.txt -r requirements-build.txt
 .venv/bin/pip install --no-deps --no-build-isolation -e .
 .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+.venv/bin/mypy src
 .venv/bin/pytest
 ```
 
