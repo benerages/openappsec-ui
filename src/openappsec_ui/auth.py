@@ -16,6 +16,8 @@ from collections.abc import Callable
 
 import bcrypt
 
+from .db import Store
+
 log = logging.getLogger(__name__)
 
 # __Host-: the browser takes the cookie only from this host, over HTTPS, for the whole site; a
@@ -209,7 +211,7 @@ class SessionGenerations:
         self._cache: dict[str, int] = {}
         self._lock = threading.Lock()
 
-    def attach(self, store) -> None:
+    def attach(self, store: Store) -> None:
         with self._lock:
             self._store = store
             self._cache.clear()

@@ -6,7 +6,7 @@ import ipaddress
 from collections.abc import Mapping, Sequence
 from urllib.parse import quote
 
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
@@ -111,7 +111,7 @@ class AccessMiddleware(BaseHTTPMiddleware):
     """Reject every request from outside the admin allow list with 403. Requests without a
     valid session go to the login page (GET of a page) or get 401."""
 
-    async def dispatch(self, request: Request, call_next) -> Response:
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
         if path in OPEN_PATHS or path.startswith(OPEN_PREFIXES):
             return await call_next(request)

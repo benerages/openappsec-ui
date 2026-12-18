@@ -20,6 +20,7 @@ from starlette.responses import Response
 from ..app_state import state
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..csrf import csrf_token, set_csrf_cookie
+from ..db import Store
 from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
 from ..threads import in_thread  # also imported from here by routes_events, open_events, routes_dashboard
 from ..timefmt import fmt_agent_time, parse_agent_time
@@ -68,7 +69,7 @@ LOAD_HINT = (
 )
 
 
-def policy_status(store, now: datetime | None = None) -> dict[str, str]:
+def policy_status(store: Store, now: datetime | None = None) -> dict[str, str]:
     """State of the last policy write: loaded, waiting, unconfirmed or unknown."""
     loaded = store.get_state("policy_loaded_at") or ""
     written = store.get_state("policy_written_at") or ""

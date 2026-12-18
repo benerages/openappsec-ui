@@ -10,6 +10,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from ..app_state import state
+from ..db import Store
 from ..threads import in_thread
 from .common import render_async
 
@@ -46,7 +47,7 @@ def _summary(raw: str) -> dict[str, str]:
     return {key: value for key, value in parts.items() if isinstance(value, str) and value}
 
 
-def _status(store) -> dict:
+def _status(store: Store) -> dict:
     last = store.last_agent_line()
     return {
         "ingest": store.get_state("ingest_status") or "not started",

@@ -12,7 +12,7 @@ import os
 import re
 import tempfile
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -481,7 +481,7 @@ class PolicyFile:
         self._prune_backups()
         return _sha256(new_text)
 
-    def _change(self, expected_sha256: str, mutate) -> str:
+    def _change(self, expected_sha256: str, mutate: Callable[[CommentedMap], object]) -> str:
         with self._lock:
             old_text = self._text()
             if _sha256(old_text) != expected_sha256:

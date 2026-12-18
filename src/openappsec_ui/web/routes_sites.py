@@ -18,7 +18,15 @@ from ..app_state import state
 from ..config import Settings
 from ..csrf import verify_csrf
 from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError, rule_for_host
-from ..proxy_hosts import ManualConfig, access_choices, certificates, covers_host_config, nginx_name_matches, sign_ins
+from ..proxy_hosts import (
+    ManualConfig,
+    ProxyHost,
+    access_choices,
+    certificates,
+    covers_host_config,
+    nginx_name_matches,
+    sign_ins,
+)
 from ..threads import in_thread
 from .common import policy_file, render, render_async, ui_host
 from .display import learning
@@ -51,7 +59,7 @@ class Site:
     name: str
     names: list[str]
     kind: str = ""  # "form": written by the UI, "file": an existing file, "": only a rule
-    entry: object = None  # the ProxyHost or ManualConfig
+    entry: ProxyHost | ManualConfig | None = None
     version: str = ""
     rule: str = ""  # the policy rule that decides, "" if the policy has none
     own_rule: bool = False  # not the default rule
