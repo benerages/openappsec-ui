@@ -26,6 +26,7 @@ from ..proxy_hosts import (
     nginx_name_matches,
     sign_ins,
 )
+from ..textfiles import read_regular
 from ..threads import in_thread
 from ..tuning import stats_by_rule
 from .common import policy_file, render_async, ui_host
@@ -151,7 +152,7 @@ def _adoptable(files, settings: Settings, manual: list[ManualConfig]) -> set[str
     for item in manual:
         if not item.writable or not item.editable_encoding or item.is_default_server:
             continue
-        text = files.read_regular(os.path.join(files.extra_dir, item.filename))
+        text = read_regular(os.path.join(files.extra_dir, item.filename))
         try:
             if text is not None:
                 adopt(text, settings, certs, accesses)

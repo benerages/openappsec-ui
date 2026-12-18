@@ -1145,10 +1145,10 @@ def test_restore_propagates_permission_error_instead_of_dropping_record(settings
         mode=0o644,
     )
 
-    def denied(_path):
+    def denied(_path, strict=False):
         raise PermissionError("unreadable")
 
-    monkeypatch.setattr(files, "_read_for_restore", denied)
+    monkeypatch.setattr("openappsec_ui.proxy_hosts.files.read_regular", denied)
     with pytest.raises(PermissionError):
         files.restore()
     assert files.unsettled() == "site.example.com.conf"

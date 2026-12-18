@@ -16,9 +16,9 @@ from dataclasses import dataclass
 
 import httpx
 
-from .access_lists import read_file
 from .config import Settings
 from .db import Store
+from .textfiles import read_file
 from .threads import in_thread
 
 log = logging.getLogger(__name__)

@@ -14,8 +14,9 @@ from contextvars import ContextVar
 from typing import Protocol
 
 from ..nginx_version import VERSION_FILE
+from ..textfiles import read_lenient
 from ..threads import in_thread
-from .files import FileChange, ProxyHostFiles, read_text, write_text
+from .files import FileChange, ProxyHostFiles, write_text
 
 log = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ class Reloader:
         while waited < limit:
             await asyncio.sleep(self.interval)
             waited += self.interval
-            answer = await in_thread(read_text, result)
+            answer = await in_thread(read_lenient, result)
             if answer:
                 head, _sep, output = answer.partition("\n")
                 got, _sep, status = head.partition(" ")

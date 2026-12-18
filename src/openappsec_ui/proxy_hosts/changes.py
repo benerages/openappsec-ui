@@ -9,6 +9,7 @@ import stat
 from collections.abc import Callable, Sequence
 
 from ..errors import ChangeRefused
+from ..textfiles import read_regular
 from ..threads import in_thread
 from .files import FileChange, ProxyHostChanged, ProxyHostFiles
 from .model import file_version
@@ -174,7 +175,7 @@ async def apply_manual_change(
         if reason := await blocked(files, reloader, test_only):
             return False, reason
         path = files.manual_path(filename)
-        old = await in_thread(files.read_regular, path)
+        old = await in_thread(read_regular, path)
         if old is None:
             raise ProxyHostChanged(f"{filename} was removed or is no longer a regular file")
         if files.is_managed_in_extra(filename, old):

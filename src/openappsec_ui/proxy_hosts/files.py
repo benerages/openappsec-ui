@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from ..config import Settings
 from ..errors import ChangeRefused
+from ..textfiles import EXACT, read_exact, read_lenient, read_regular
 from .model import (
     HOST_RE,
     INVALID_PENDING_PREFIX,
@@ -38,7 +39,6 @@ class ProxyHostChanged(ChangeRefused):
 
 # host files are read and written byte for byte: no newline translation, and files written by hand
 # may hold other encodings
-_EXACT = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}
 
 
 @dataclass(frozen=True)
@@ -108,34 +108,6 @@ class ProxyHostFiles:
         entry = self.entry(host)
         return entry[0] if entry is not None else None
 
-    def read_regular(self, path: str) -> str | None:
-        try:
-            st = os.lstat(path)
-        except OSError:
-            return None
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        try:
-            with open(path, **_EXACT) as fh:
-                return fh.read()
-        except (FileNotFoundError, IsADirectoryError, PermissionError):
-            return None
-
-    def _read_for_restore(self, path: str) -> str | None:
-        """Read a rollback target, returning None only when absent or replaced by a non-regular entry.
-        PermissionError and other inspection errors propagate so recovery retries instead of dropping."""
-        try:
-            st = os.lstat(path)
-        except FileNotFoundError:
-            return None
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        try:
-            with open(path, **_EXACT) as fh:
-                return fh.read()
-        except FileNotFoundError:
-            return None
-
     @staticmethod
     def is_writable(directory: str, path: str) -> bool:
         return os.access(directory, os.W_OK | os.X_OK) and os.access(path, os.W_OK)
@@ -182,7 +154,7 @@ class ProxyHostFiles:
                 continue
             if not stat.S_ISREG(st.st_mode):
                 continue
-            text = self.read_regular(path)
+            text = read_regular(path)
             if text is None or self.is_managed_in_extra(filename, text):
                 continue
             items.append(
@@ -201,7 +173,7 @@ class ProxyHostFiles:
             path = self.manual_path(filename)
         except ValueError:
             return None
-        text = self.read_regular(path)
+        text = read_regular(path)
         if text is None or self.is_managed_in_extra(filename, text):
             return None
         return parse_manual_config(text, filename, self.is_writable(self.extra_dir, path), self.settings), text
@@ -213,11 +185,7 @@ class ProxyHostFiles:
             raise ChangeRefused(f"{host}.conf exists in the proxy host directory and was not written by openappsec-ui")
 
     def read_raw(self, host: str) -> str | None:
-        try:
-            with open(self.path(host), **_EXACT) as fh:
-                return fh.read()
-        except FileNotFoundError:
-            return None
+        return read_exact(self.path(host))
 
     def write(self, path: str, text: str, mode: int = 0o644) -> None:
         if os.path.islink(path):
@@ -225,7 +193,7 @@ class ProxyHostFiles:
         tmp = f"{path}.tmp-{secrets.token_hex(4)}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
         try:
-            with os.fdopen(fd, "w", **_EXACT) as fh:
+            with os.fdopen(fd, "w", **EXACT) as fh:
                 fh.write(text)
                 fh.flush()
                 os.fsync(fh.fileno())  # a crash of the host must not leave an empty or cut file
@@ -242,7 +210,7 @@ class ProxyHostFiles:
         path = os.path.join(change.dir, change.filename)
         if change.old is None:
             return not os.path.lexists(path)
-        return self._read_for_restore(path) == change.old
+        return read_regular(path, strict=True) == change.old
 
     def put(self, change: FileChange) -> None:
         """Make the change. Checked right before, because an editor knows no lock of ours; the moment
@@ -397,7 +365,7 @@ class ProxyHostFiles:
             self._quarantine(f"it targets an unavailable path ({exc})")
             return None
         for path, item in reversed(items):
-            old, current = item["old"], self._read_for_restore(path)
+            old, current = item["old"], read_regular(path, strict=True)
             if current == old:
                 continue
             if current is None and os.path.lexists(path):
@@ -412,7 +380,7 @@ class ProxyHostFiles:
                     os.remove(path)
         # the map goes last, and only if no host that is left needs it
         for path, item in items:
-            if self._is_map(item) and item["old"] is None and read_text(path) == MAP_TEXT and not self._map_used():
+            if self._is_map(item) and item["old"] is None and read_lenient(path) == MAP_TEXT and not self._map_used():
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
         return record["host"]
@@ -422,7 +390,7 @@ class ProxyHostFiles:
 
     def _map_used(self) -> bool:
         return any(
-            MAP_VARIABLE in read_text(os.path.join(self.dir, name))
+            MAP_VARIABLE in read_lenient(os.path.join(self.dir, name))
             for name in os.listdir(self.dir)
             if name.endswith(".conf") and name != MAP_FILE
         )
@@ -446,11 +414,3 @@ def sync_dir(path: str) -> None:
 def write_text(path: str, text: str) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
-
-
-def read_text(path: str) -> str:
-    try:
-        with open(path, encoding="utf-8", errors="replace", newline="") as fh:
-            return fh.read()
-    except (FileNotFoundError, IsADirectoryError):
-        return ""

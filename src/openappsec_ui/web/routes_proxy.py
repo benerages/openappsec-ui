@@ -37,6 +37,7 @@ from ..proxy_hosts import (
     validate_manual_config,
     written,
 )
+from ..textfiles import read_file
 from ..threads import in_thread
 from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files
@@ -104,7 +105,7 @@ def _access_of(key: str, settings: Settings) -> AccessList | None:
     directory, name = os.path.split(lines[len("include ") : -1])
     if not settings.proxy_access_dir or directory != settings.proxy_access_path:
         return None
-    text = access_lists.read_file(os.path.join(settings.proxy_access_dir, name))
+    text = read_file(os.path.join(settings.proxy_access_dir, name))
     return access_lists.parse(key, text) if text is not None else None
 
 

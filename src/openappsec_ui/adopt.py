@@ -39,6 +39,7 @@ from .proxy_hosts import (
     validate,
 )
 from .site_text import normalize_custom_config, without
+from .textfiles import read_regular
 from .threads import in_thread
 
 
@@ -254,7 +255,7 @@ async def apply_adoption(
         if reason := await blocked(files, reloader, test_only):
             return False, reason
         path = files.manual_path(filename)
-        old = await in_thread(files.read_regular, path)
+        old = await in_thread(read_regular, path)
         if old is None or files.is_managed_in_extra(filename, old) or file_version(old) != expected:
             raise ProxyHostChanged(f"{filename} was changed since this page was opened")
         if not await in_thread(files.is_writable, files.extra_dir, path):

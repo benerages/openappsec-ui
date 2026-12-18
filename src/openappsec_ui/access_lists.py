@@ -5,9 +5,10 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-import stat
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+
+from .textfiles import read_file
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,60}")
 _FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
@@ -158,17 +159,6 @@ def with_admins(access: AccessList, admins: Sequence[tuple[str, str]]) -> Access
     """The list as it should be when it follows these (network, label) entries."""
     entries = [Entry("allow", network, _one_line(label)[:MAX_NOTE]) for network, label in admins]
     return replace(access, entries=entries, default="deny", follows_admins=True)
-
-
-def read_file(path: str) -> str | None:
-    """The text of a regular file, not of one a link points to; None if there is none to read."""
-    try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            return None
-        with open(path, encoding="utf-8", newline="") as fh:
-            return fh.read()
-    except (OSError, UnicodeDecodeError):
-        return None
 
 
 def read_lists(directory: str) -> list[tuple[AccessList, str]]:

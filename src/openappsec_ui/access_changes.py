@@ -27,6 +27,7 @@ from .proxy_hosts import (
     file_version,
 )
 from .site_text import MAX_SNIPPET
+from .textfiles import read_file, read_regular
 from .threads import in_thread
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -60,7 +61,7 @@ def site_texts(files: ProxyHostFiles) -> list[tuple[str, str]]:
             continue
         for name in names:
             if name.endswith(".conf") and name != MAP_FILE:
-                text = files.read_regular(os.path.join(directory, name))
+                text = read_regular(os.path.join(directory, name))
                 if text is not None:
                     texts.append((name[: -len(".conf")], text))
     return texts
@@ -79,7 +80,7 @@ def snippet_files(files: ProxyHostFiles) -> list[tuple[str, str]]:
             small = os.lstat(path).st_size <= MAX_SNIPPET
         except OSError:
             continue
-        text = files.read_regular(path) if small else None
+        text = read_regular(path) if small else None
         if text is not None:
             texts.append((name, text))
     return texts
@@ -194,7 +195,7 @@ async def apply_access_change(
                 raise ChangeRefused(f"{filename} already exists in the directory of the access lists")
             old, mode, current = None, 0o644, None
         else:
-            old = await in_thread(access_lists.read_file, path)
+            old = await in_thread(read_file, path)
             current = access_lists.parse(name, old) if old is not None else None
             if current is None:
                 raise ProxyHostChanged(f"{filename} was removed or is no longer an access list")

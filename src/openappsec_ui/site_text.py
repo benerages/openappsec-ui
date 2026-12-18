@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import posixpath
-import stat
 import textwrap
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
@@ -13,6 +12,7 @@ from dataclasses import dataclass, replace
 from .config import Settings
 from .errors import ChangeRefused
 from .nginx_syntax import ParseError, Statement, parse
+from .textfiles import read_file
 
 MAX_SNIPPET = 1024 * 1024  # bytes; no configuration is larger
 ACCESS_RULES = ("allow", "deny", "satisfy")
@@ -60,15 +60,8 @@ def included_text(argument: str, settings: Settings) -> str | None:
     if not root or not same or any(c in argument for c in "*?[$\0"):
         return None
     path = os.path.join(settings.proxy_access_dir, name)
-    try:
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SNIPPET:
-            return None
-        with open(path, encoding="utf-8", newline="") as fh:
-            text = fh.read()
-        return None if "\0" in text else normalize_custom_config(text)
-    except (OSError, UnicodeDecodeError):
-        return None
+    text = read_file(path, MAX_SNIPPET)
+    return None if text is None or "\0" in text else normalize_custom_config(text)
 
 
 def expanded(statements: Sequence[Statement], settings: Settings, seen: tuple[str, ...] = ()) -> list[Statement]:
