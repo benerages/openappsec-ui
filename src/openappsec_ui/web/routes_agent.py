@@ -13,6 +13,7 @@ from ..app_state import state
 from ..db import Store
 from ..threads import in_thread
 from .common import render_async
+from .display import pretty_json
 
 router = APIRouter()
 
@@ -20,13 +21,6 @@ PER_PAGE = 100
 MAX_PAGE = 100_000
 KINDS = {"security": "Security event", "system": "System event", "text": "Text"}
 SHORT_KINDS = {"security": "Security", "system": "System", "text": "Text"}
-
-
-def _pretty(raw: str) -> str:
-    try:
-        return json.dumps(json.loads(raw), indent=2, ensure_ascii=False)
-    except (ValueError, TypeError):
-        return raw
 
 
 def _summary(raw: str) -> dict[str, str]:
@@ -81,7 +75,7 @@ async def agent_page(request: Request, kind: str = "", page: int = 1) -> Respons
         request,
         "agent.html",
         {
-            "lines": [(line, _pretty(line.raw), _summary(line.raw)) for line in lines],
+            "lines": [(line, pretty_json(line.raw), _summary(line.raw)) for line in lines],
             "total": total,
             "page": page,
             "pages": pages,

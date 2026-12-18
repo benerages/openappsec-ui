@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
@@ -17,6 +16,7 @@ from ..exception_builder import MatchBudget
 from ..policy import DEFAULT_HOST, PolicyException
 from ..timefmt import parse_agent_time
 from .common import in_thread, policy_exceptions, policy_hosts, render, render_async
+from .display import pretty_json
 from .exception_views import back_param, covering_details, quick_form, safe_back, stored_event
 
 router = APIRouter()
@@ -457,10 +457,7 @@ def event_pane(request: Request, event_id: int, back: str = "", n: int = 0) -> R
 @router.get("/events/{event_id}")
 def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) -> Response:
     event = stored_event(request, event_id)
-    try:
-        raw = json.dumps(json.loads(event.raw), indent=2, ensure_ascii=False)
-    except (ValueError, TypeError):
-        raw = event.raw
+    raw = pretty_json(event.raw)
     fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
     return render(
         request,

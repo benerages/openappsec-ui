@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 from ..exception_builder import one_spelling
 
 ELLIPSIS = "…"
+
+
+def pretty_json(raw: str) -> str:
+    """JSON indented for reading; anything else as it is."""
+    try:
+        return json.dumps(json.loads(raw), indent=2, ensure_ascii=False)
+    except (ValueError, TypeError):
+        return raw
 
 
 def short_path(path: str, limit: int = 60) -> str:
