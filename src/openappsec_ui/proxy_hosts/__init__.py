@@ -25,6 +25,8 @@ from .changes import (
     apply_changes,
     apply_manual_change,
     blocked,
+    manual_file,
+    manual_refusal,
     reload_nginx,
     settle,
 )
@@ -91,6 +93,8 @@ __all__ = [
     "apply_change",
     "apply_changes",
     "apply_manual_change",
+    "manual_file",
+    "manual_refusal",
     "blocked",
     "certificates",
     "client_cas",

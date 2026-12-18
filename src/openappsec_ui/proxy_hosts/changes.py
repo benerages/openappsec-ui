@@ -158,6 +158,40 @@ async def apply_change(
         return await apply_changes(files, reloader, host, changes, names, test_only)
 
 
+async def manual_file(
+    files: ProxyHostFiles, filename: str, expected: str | None, *, check_writable: bool
+) -> tuple[str, str]:
+    """The path and text of a hand-written file in PROXY_EXTRA_CONF_DIR that a change is about to
+    replace or remove; with files.lock held. Raises ProxyHostChanged if it is gone, written by the
+    UI or not of version `expected` (None: any), and PermissionError if `check_writable` and the UI
+    may not write it."""
+    path = files.manual_path(filename)
+    old = await in_thread(read_regular, path)
+    if old is None:
+        raise ProxyHostChanged(f"{filename} was removed or is no longer a regular file")
+    if files.is_managed_in_extra(filename, old):
+        raise ProxyHostChanged(f"{filename} is managed by openappsec-ui; edit it from the list of hosts")
+    if expected is not None and file_version(old) != expected:
+        raise ProxyHostChanged(f"{filename} was changed since this page was opened")
+    if check_writable and not await in_thread(files.is_writable, files.extra_dir, path):
+        raise PermissionError(f"{filename} is read-only")
+    return path, old
+
+
+def manual_refusal(old: str, text: str | None, ui_host: str) -> str:
+    """Why changing a hand-written file from `old` to `text` (None: removing it) is refused, as the
+    rest of a sentence that starts with its name; "" if it is not. Its pages check this before they
+    ask, to answer on the form; apply_manual_change checks it again under the lock."""
+    if text is None:
+        if ui_host and covers_host_config(old, ui_host):
+            return f"serves this UI ({ui_host}) and cannot be removed from here"
+        if has_default_server(old):
+            return "defines a default_server block and cannot be removed from here"
+    elif ui_host and covers_host_config(old, ui_host) and not covers_host_config(text, ui_host):
+        return f"serves this UI ({ui_host}), and the edited configuration no longer matches {ui_host}"
+    return ""
+
+
 async def apply_manual_change(
     files: ProxyHostFiles,
     reloader: Watcher,
@@ -174,25 +208,9 @@ async def apply_manual_change(
     async with files.lock:
         if reason := await blocked(files, reloader, test_only):
             return False, reason
-        path = files.manual_path(filename)
-        old = await in_thread(read_regular, path)
-        if old is None:
-            raise ProxyHostChanged(f"{filename} was removed or is no longer a regular file")
-        if files.is_managed_in_extra(filename, old):
-            raise ProxyHostChanged(f"{filename} is managed by openappsec-ui; edit it from the list of hosts")
-        if expected is not None and file_version(old) != expected:
-            raise ProxyHostChanged(f"{filename} was changed since this page was opened")
-        if check_writable and not await in_thread(files.is_writable, files.extra_dir, path):
-            raise PermissionError(f"{filename} is read-only")
-        if text is None:
-            if ui_host and covers_host_config(old, ui_host):
-                raise ChangeRefused(f"{filename} serves this UI ({ui_host}) and cannot be removed from here")
-            if has_default_server(old):
-                raise ChangeRefused(f"{filename} defines a default_server block and cannot be removed from here")
-        elif ui_host and covers_host_config(old, ui_host) and not covers_host_config(text, ui_host):
-            raise ChangeRefused(
-                f"{filename} serves this UI ({ui_host}), and the edited configuration no longer matches {ui_host}"
-            )
+        path, old = await manual_file(files, filename, expected, check_writable=check_writable)
+        if reason := manual_refusal(old, text, ui_host):
+            raise ChangeRefused(f"{filename} {reason}")
         mode = await in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode) or 0o644)
         # Only check server names newly added by this edit so existing catch-all (_) or pre-existing
         # configs can still be edited safely.

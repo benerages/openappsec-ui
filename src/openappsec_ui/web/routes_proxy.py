@@ -26,8 +26,8 @@ from ..proxy_hosts import (
     certificates,
     client_cas,
     covers,
-    covers_host_config,
     lifted,
+    manual_refusal,
     normalize_manual_config,
     reload_nginx,
     render,
@@ -449,8 +449,8 @@ async def manual_edit(
     normalized = normalize_manual_config(content)
     errors = validate_manual_config(normalized)
     host = ui_host(request)
-    if not errors and host and covers_host_config(current_text, host) and not covers_host_config(normalized, host):
-        errors.append(f"This file serves this UI ({host}), and the edited configuration no longer matches {host}.")
+    if not errors and (reason := manual_refusal(current_text, normalized, host)):
+        errors.append(f"This file {reason}.")
     if errors:
         return await again(400, errors)
     files = required_files(request)
@@ -484,12 +484,8 @@ async def manual_delete(
     if not item.writable:
         return await sites_page(request, 403, error=f"{name} is read-only and cannot be removed from here.")
     host = ui_host(request)
-    if host and covers_host_config(current_text, host):
-        return await sites_page(request, 400, error=f"{name} serves this UI ({host}) and cannot be removed from here.")
-    if item.is_default_server:
-        return await sites_page(
-            request, 400, error=f"{name} defines a default_server block and cannot be removed from here."
-        )
+    if reason := manual_refusal(current_text, None, host):
+        return await sites_page(request, 400, error=f"{name} {reason}.")
     return await _removed(
         request,
         name,
