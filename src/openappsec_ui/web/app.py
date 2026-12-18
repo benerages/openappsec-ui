@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from .. import backup
 from ..access import AccessMiddleware
 from ..admin_followers import sync_followers
+from ..app_state import app_state, state
 from ..auth import Authenticator
 from ..config import Settings
 from ..crowdsec import CrowdSecClient
@@ -117,7 +118,9 @@ async def _settle_loop(app: FastAPI) -> None:
     """Undo a change the last run did not finish, or one nginx has not confirmed undoing yet, and
     keep asking until nginx runs what the files say. Then bring the access lists that follow the
     admin list up to date, if that failed when the admin list was changed."""
-    files, reloader = app.state.proxy_files, app.state.reloader
+    files, reloader = app_state(app).proxy_files, app_state(app).reloader
+    if files is None or reloader is None:  # started only with PROXY_CONF_DIR, which sets both
+        return
     while True:
         try:
             if await in_thread(files.unsettled) is not None:
@@ -153,7 +156,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         os.makedirs(settings.data_dir, exist_ok=True)
         store = Store(os.path.join(settings.data_dir, "openappsec-ui.db"))
         app.state.store = store
-        app.state.auth.sessions.attach(store)  # sign-outs are kept there
+        app_state(app).auth.sessions.attach(store)  # sign-outs are kept there
         tasks: list[asyncio.Task] = []
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
@@ -163,10 +166,10 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             if settings.nginx_log_dir:
                 app.state.access_log_follower = AccessLogFollower(settings, store)
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
-            if app.state.proxy_files is not None:
+            if app_state(app).proxy_files is not None:
                 tasks.append(asyncio.create_task(_settle_loop(app)))
-            if app.state.nginx_updates.enabled:
-                tasks.append(asyncio.create_task(_update_loop(app.state.nginx_updates, store)))
+            if app_state(app).nginx_updates.enabled:
+                tasks.append(asyncio.create_task(_update_loop(app_state(app).nginx_updates, store)))
         try:
             yield
         finally:
@@ -175,8 +178,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
-            await app.state.tuning.aclose()
-            await app.state.crowdsec.aclose()
+            await app_state(app).tuning.aclose()
+            await app_state(app).crowdsec.aclose()
             store.close()
 
     app = FastAPI(title="openappsec-ui", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -218,7 +221,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     async def healthz(request: Request) -> PlainTextResponse:
         """Healthy when the database can be read and written."""
         try:
-            await in_thread(request.app.state.store.check_health)
+            await in_thread(state(request).store.check_health)
         except Exception as exc:  # noqa: BLE001 - any failure means not healthy
             log.warning("health check: the database cannot be used: %s", exc)
             return PlainTextResponse("database unavailable", status_code=503)

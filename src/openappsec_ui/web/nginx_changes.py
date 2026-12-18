@@ -37,7 +37,7 @@ class Outcome:
 
 
 def proxy_files(request: Request) -> ProxyHostFiles | None:
-    return getattr(request.app.state, "proxy_files", None)
+    return state(request).proxy_files
 
 
 def required_files(request: Request) -> ProxyHostFiles:

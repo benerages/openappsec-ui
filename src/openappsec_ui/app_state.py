@@ -68,7 +68,7 @@ class AppState:
     @property
     def proxy_files(self) -> ProxyHostFiles | None:
         """None without PROXY_CONF_DIR."""
-        return self._raw.proxy_files
+        return getattr(self._raw, "proxy_files", None)
 
     @property
     def reloader(self) -> Watcher | None:
