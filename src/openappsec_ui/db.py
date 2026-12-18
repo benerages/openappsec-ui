@@ -108,12 +108,32 @@ def _normalize_event_times(db: sqlite3.Connection) -> None:
     )
 
 
+def _traffic_per_site_and_hour(db: sqlite3.Connection) -> None:
+    """Version 4: requests per hour and site, without the client address, for the charts and the
+    sums of the overview. The table per address stays for the number of different addresses."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS traffic_site_hour (
+            hour TEXT NOT NULL,
+            site TEXT NOT NULL,
+            requests INTEGER NOT NULL,
+            c4xx INTEGER NOT NULL,
+            c5xx INTEGER NOT NULL,
+            PRIMARY KEY (hour, site)
+        ) WITHOUT ROWID"""
+    )
+    db.execute(
+        "INSERT INTO traffic_site_hour (hour, site, requests, c4xx, c5xx) "
+        "SELECT hour, site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic GROUP BY hour, site"
+    )
+
+
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _baseline,
     _indexes_and_unique_admin_list,
     _normalize_event_times,
+    _traffic_per_site_and_hour,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -129,7 +149,7 @@ class StoredEvent(Event):
     docker_ts: str = ""
 
 
-@dataclass
+@dataclass(frozen=True)
 class EventFilter:
     since: datetime | None
     until: datetime | None
@@ -144,6 +164,7 @@ class EventFilter:
     host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
     flagged_only: bool = False  # without the requests in which the agent found nothing (Event.harmless)
     sites: tuple[str, ...] | None = None  # any of these request host names, exact; for events without one, their rule
+    upto_id: int | None = None  # only events stored up to this id: what was there at one moment
 
 
 @dataclass
@@ -178,6 +199,16 @@ class AgentLine:
 _AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
 
 _GROUP_KEY = "host, path, incident_type, matched_parameter"
+# From m (id, group key, event_time, source_ip of the matching events): g, one row per group, and
+# newest, the id of each group's newest event (latest time, then highest id)
+_GROUPS_OF_M = f"""
+    g AS (
+        SELECT {_GROUP_KEY}, count(*) AS n, min(event_time) AS first_seen, max(event_time) AS last_seen,
+               count(DISTINCT source_ip) AS source_ips, min(id) AS first_id
+        FROM m GROUP BY {_GROUP_KEY}),
+    newest AS (
+        SELECT {_GROUP_KEY}, max(m.id) AS id FROM m JOIN g USING ({_GROUP_KEY})
+        WHERE m.event_time = g.last_seen GROUP BY {_GROUP_KEY})"""
 
 
 # Event.harmless in SQL
@@ -225,6 +256,9 @@ def _where(f: EventFilter) -> tuple[str, list]:
     if f.incident:
         where.append("instr(lower(incident_type), lower(?)) > 0")
         params.append(f.incident)
+    if f.upto_id is not None:
+        where.append("+id <= ?")  # "+": a filter on the rows read, never the way to find them
+        params.append(f.upto_id)
     return (f"WHERE {' AND '.join(where)}" if where else ""), params
 
 
@@ -239,10 +273,6 @@ class DashboardEvents:
     rules: dict[str, str]  # site -> the rule most of its events matched
 
 
-def _top(counts: dict[str, int], n: int = 5) -> list[tuple[str, int]]:
-    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
-
-
 PURGE_BATCH = 5000
 SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
 
@@ -252,6 +282,7 @@ class Store:
         self._lock = threading.Lock()
         self._path = path
         self._health_written = float("-inf")  # time.monotonic() of the last write by check_health
+        self._removals = 0  # times events were removed; see events_stamp
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -394,7 +425,7 @@ class Store:
         if order not in ("host", "recent"):
             raise ValueError(f"unknown order: {order}")
         order_by = (
-            "host_last DESC, ranked.host, last_seen DESC, id DESC" if order == "host" else "last_seen DESC, id DESC"
+            "host_last DESC, r.host, r.last_seen DESC, r.id DESC" if order == "host" else "r.last_seen DESC, r.id DESC"
         )
         clause, params = _where(f)
         keep = _keep(exclude)
@@ -402,20 +433,20 @@ class Store:
             WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
             SELECT count(*) FROM g WHERE 1 {keep.format(t="g")}"""
         page = max(page, 1)
+        # Only the columns a group needs go through grouping and sorting, never the stored line
+        # (raw); the newest event of each group (latest time, then highest id) is read by its id
+        # for the groups of the page only.
         rows_sql = f"""
-            WITH matching AS (SELECT * FROM events {clause}),
+            WITH m AS MATERIALIZED (
+                SELECT id, {_GROUP_KEY}, event_time, source_ip FROM events {clause}),
+            {_GROUPS_OF_M},
             ranked AS (
-                SELECT *, row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS rn,
-                       count(*) OVER (PARTITION BY {_GROUP_KEY}) AS n,
-                       min(event_time) OVER (PARTITION BY {_GROUP_KEY}) AS first_seen,
-                       max(event_time) OVER (PARTITION BY host) AS host_last
-                FROM matching
-            ),
-            ips AS (SELECT {_GROUP_KEY}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {_GROUP_KEY})
-            SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
-                   event_time AS last_seen, source_ips, action, id
-            FROM ranked JOIN ips USING ({_GROUP_KEY})
-            WHERE rn = 1 {keep.format(t="ranked")}
+                SELECT g.*, newest.id, max(g.last_seen) OVER (PARTITION BY g.host) AS host_last
+                FROM g JOIN newest USING ({_GROUP_KEY}))
+            SELECT r.host, e.http_host, r.path, r.incident_type, r.matched_parameter, r.n, r.first_seen,
+                   r.last_seen, r.source_ips, e.action, r.id
+            FROM ranked r JOIN events e ON e.id = r.id
+            WHERE 1 {keep.format(t="r")}
             ORDER BY {order_by}
             LIMIT ? OFFSET ?"""
         rows_params = [*params, per_page, (page - 1) * per_page if offset is None else offset]
@@ -423,6 +454,25 @@ class Store:
             total = self._db.execute(count_sql, params).fetchone()[0]
             rows = self._db.execute(rows_sql, rows_params).fetchall()
         return [EventGroup(*r) for r in rows], total
+
+    def changed_groups(self, f: EventFilter, after_id: int) -> tuple[list[EventGroup], int]:
+        """The groups that matching events with an id above after_id belong to, as query_groups
+        gives them (with all of their matching events), most recently seen first; and how many of
+        them had no matching event up to after_id. Only the newer events and the events of these
+        groups are read."""
+        clause, params = _where(f)
+        newer = f"{clause} AND id > ?" if clause else "WHERE id > ?"
+        sql = f"""
+            WITH k AS MATERIALIZED (SELECT DISTINCT {_GROUP_KEY} FROM events NOT INDEXED {newer}),
+            m AS MATERIALIZED (
+                SELECT id, {_GROUP_KEY}, event_time, source_ip FROM k JOIN events USING ({_GROUP_KEY}) {clause}),
+            {_GROUPS_OF_M}
+            SELECT g.host, e.http_host, g.path, g.incident_type, g.matched_parameter, g.n, g.first_seen,
+                   g.last_seen, g.source_ips, e.action, newest.id, g.first_id > ?
+            FROM g JOIN newest USING ({_GROUP_KEY}) JOIN events e ON e.id = newest.id
+            ORDER BY g.last_seen DESC, newest.id DESC"""
+        rows = self._q(sql, [*params, after_id, *params, after_id])
+        return [EventGroup(*r[:-1]) for r in rows], sum(r[-1] for r in rows)
 
     def group_variants(
         self, f: EventFilter, limit: int, keys: list[tuple[str, str, str, str]]
@@ -487,10 +537,37 @@ class Store:
             result.update({r["id"]: self._row(r) for r in rows})
         return result
 
+    def events_for_matching(self, ids: list[int]) -> dict[int, StoredEvent]:
+        """Like get_events, without the stored line (raw is ""): what matching against exceptions
+        reads, for many events at a time."""
+        if not ids:
+            return {}
+        columns = ", ".join(c for c in _EVENT_COLUMNS if c != "raw")
+        result = {}
+        for start in range(0, len(ids), 900):  # stay below SQLite's limit on bound parameters
+            chunk = ids[start : start + 900]
+            rows = self._q(
+                f"SELECT id, docker_ts, {columns} FROM events WHERE id IN ({', '.join('?' * len(chunk))})", chunk
+            )
+            result.update(
+                {
+                    r["id"]: StoredEvent(
+                        **{c: r[c] for c in r.keys() if c not in ("id", "docker_ts")},
+                        raw="",
+                        id=r["id"],
+                        docker_ts=r["docker_ts"],
+                    )
+                    for r in rows
+                }
+            )
+        return result
+
     def events_stamp(self) -> tuple[int, int]:
-        """Differs once events were added (a higher id) or removed (fewer of them)."""
-        newest, count = self._q("SELECT coalesce(max(id), 0), count(*) FROM events")[0]
-        return newest, count
+        """The highest event id and how often events were removed: the events with an id up to the
+        first are the same as long as the second is. Events are only added (with a higher id)
+        and removed by purge_older_than. Read from the index, not by counting the events."""
+        newest = self._q("SELECT coalesce(max(id), 0) FROM events")[0][0]
+        return newest, self._removals
 
     @staticmethod
     def _similar_since(event_time: str) -> str:
@@ -594,9 +671,16 @@ class Store:
 
     def purge_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
-        return self._purge(
-            "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE event_time < ? LIMIT ?)", cutoff
-        )
+        try:
+            removed = self._purge(
+                "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE event_time < ? LIMIT ?)", cutoff
+            )
+        except BaseException:
+            self._removals += 1  # some batches may have been removed before the error
+            raise
+        if removed:
+            self._removals += 1
+        return removed
 
     def ingest(
         self,
@@ -713,35 +797,58 @@ class Store:
 
     def dashboard_events(self, since: datetime) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
-        Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count."""
+        Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
+
+        Every number comes out of SQL in one statement, which reads the events once: per hour and
+        kind, per site and kind, the most frequent rule per site, the five busiest addresses and the
+        number of addresses. Nothing grows with the number of addresses on the way to Python."""
         rows = self._q(
             f"""
-            SELECT coalesce(nullif(http_host, ''), host) AS site, source_ip, substr(event_time, 1, 13) AS hour,
-                   action = 'Prevent' AS blocked, override IN ('Accept', 'Ignore') AS by_exception, host,
-                   count(*) AS n
-            FROM events WHERE event_time >= ? AND NOT {_HARMLESS}
-            GROUP BY 1, 2, 3, 4, 5, 6""",
+            WITH m AS MATERIALIZED (
+                SELECT coalesce(nullif(http_host, ''), host) AS site, host, source_ip,
+                       substr(event_time, 1, 13) AS hour,
+                       CASE WHEN action = 'Prevent' THEN 'blocked'
+                            WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
+                            ELSE 'detected' END AS kind
+                FROM events WHERE event_time >= ? AND NOT {_HARMLESS})
+            SELECT 'hour', hour, kind, count(*) FROM m GROUP BY hour, kind
+            UNION ALL
+            SELECT 'site', site, kind, count(*) FROM m GROUP BY site, kind
+            UNION ALL
+            SELECT 'rule', site, host, n FROM (
+                SELECT site, host, n, row_number() OVER (PARTITION BY site ORDER BY n DESC, host) AS rn
+                FROM (SELECT site, host, count(*) AS n FROM m GROUP BY site, host))
+            WHERE rn = 1
+            UNION ALL
+            SELECT * FROM (SELECT 'ip', source_ip, '', count(*) AS n FROM m GROUP BY source_ip
+                           ORDER BY n DESC, source_ip LIMIT 5)
+            UNION ALL
+            SELECT 'ips', '', '', count(DISTINCT source_ip) FROM m""",
             (to_agent_ts(since),),
         )
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}
-        ips: dict[str, int] = {}
+        top_ips: list[tuple[str, int]] = []
         sites: dict[str, dict[str, int]] = {}
-        rule_counts: dict[str, dict[str, int]] = {}
-        for site, ip, hour, blocked, by_exception, rule, n in rows:
-            per_rule = rule_counts.setdefault(site, {})
-            per_rule[rule] = per_rule.get(rule, 0) + n
-            kind = "blocked" if blocked else "by_exception" if by_exception else "detected"
-            totals["events"] += n
-            totals[kind] += n
-            by_hour[(hour, kind)] = by_hour.get((hour, kind), 0) + n
-            ips[ip] = ips.get(ip, 0) + n
-            row = sites.setdefault(site, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
-            row["events"] += n
-            row[kind] += n
-        totals["sites"], totals["ips"] = len(sites), len(ips)
-        rules = {site: _top(counts, 1)[0][0] for site, counts in rule_counts.items()}
-        return DashboardEvents(totals, by_hour, _top(ips), sites, rules)
+        rules: dict[str, str] = {}
+        for tag, a, b, n in rows:
+            if tag == "hour":
+                by_hour[(a, b)] = n
+                totals["events"] += n
+                totals[b] += n
+            elif tag == "site":
+                row = sites.setdefault(a, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
+                row["events"] += n
+                row[b] += n
+            elif tag == "rule":
+                rules[a] = b
+            elif tag == "ip":
+                top_ips.append((a, n))
+            else:
+                totals["ips"] = n
+        totals["sites"] = len(sites)
+        top_ips.sort(key=lambda item: (-item[1], item[0]))  # the order of a part of UNION ALL is not kept
+        return DashboardEvents(totals, by_hour, top_ips, sites, rules)
 
     # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
     def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
@@ -755,6 +862,17 @@ class Store:
                     "ON CONFLICT(hour, site, ip) DO UPDATE SET requests = requests + excluded.requests, "
                     "c4xx = c4xx + excluded.c4xx, c5xx = c5xx + excluded.c5xx",
                     [(*key, *value) for key, value in counts.items()],
+                )
+                per_site: dict[tuple[str, str], list[int]] = {}
+                for (hour, site, _ip), value in counts.items():
+                    sums = per_site.setdefault((hour, site), [0, 0, 0])
+                    for i, n in enumerate(value):
+                        sums[i] += n
+                self._db.executemany(
+                    "INSERT INTO traffic_site_hour (hour, site, requests, c4xx, c5xx) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour, site) DO UPDATE SET requests = requests + excluded.requests, "
+                    "c4xx = c4xx + excluded.c4xx, c5xx = c5xx + excluded.c5xx",
+                    [(*key, *value) for key, value in per_site.items()],
                 )
                 self._db.executemany(
                     "INSERT INTO state (key, value) VALUES (?, ?) "
@@ -770,9 +888,13 @@ class Store:
     def _hour(since: datetime) -> str:
         return since.astimezone(UTC).strftime("%Y-%m-%dT%H")
 
-    _TRAFFIC_TOTALS = "SELECT coalesce(sum(requests), 0), count(DISTINCT ip) FROM traffic WHERE hour >= ?"
-    _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic WHERE hour >= ? GROUP BY hour"
-    _TRAFFIC_BY_SITE = "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic WHERE hour >= ? GROUP BY site"
+    # sums come from the table per site and hour; only the number of addresses needs the one per address
+    _TRAFFIC_REQUESTS = "SELECT coalesce(sum(requests), 0) FROM traffic_site_hour WHERE hour >= ?"
+    _TRAFFIC_ADDRESSES = "SELECT count(DISTINCT ip) FROM traffic WHERE hour >= ?"
+    _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic_site_hour WHERE hour >= ? GROUP BY hour"
+    _TRAFFIC_BY_SITE = (
+        "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic_site_hour WHERE hour >= ? GROUP BY site"
+    )
 
     def traffic_summary(
         self, since: datetime
@@ -782,17 +904,25 @@ class Store:
         never see different states of the table."""
         params = (self._hour(since),)
         with self._lock:
-            totals = self._db.execute(self._TRAFFIC_TOTALS, params).fetchone()
+            requests = self._db.execute(self._TRAFFIC_REQUESTS, params).fetchone()[0]
+            addresses = self._db.execute(self._TRAFFIC_ADDRESSES, params).fetchone()[0]
             by_hour = self._db.execute(self._TRAFFIC_BY_HOUR, params).fetchall()
             by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
-        return ((totals[0], totals[1]), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
+        return ((requests, addresses), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
 
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
+        """Rows per address removed; the sums per site and hour go with them."""
         cutoff = self._hour((now or datetime.now(UTC)) - timedelta(days=days))
-        return self._purge(
+        removed = self._purge(
             "DELETE FROM traffic WHERE (hour, site, ip) IN (SELECT hour, site, ip FROM traffic WHERE hour < ? LIMIT ?)",
             cutoff,
         )
+        self._purge(
+            "DELETE FROM traffic_site_hour WHERE (hour, site) IN "
+            "(SELECT hour, site FROM traffic_site_hour WHERE hour < ? LIMIT ?)",
+            cutoff,
+        )
+        return removed
 
     # gaps
     def add_gap(self, start: str, end: str) -> None:

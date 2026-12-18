@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -297,6 +298,66 @@ def test_group_variants_only_for_given_groups(store):
     assert list(variants) == [key] and variants[key][1] == 2 and len(variants[key][0]) == 1
 
 
+# query_groups as it was until 0.15, with whole rows through window functions: the reference the
+# aggregating query must agree with
+_OLD_GROUPS = """
+    WITH matching AS (SELECT * FROM events {clause}),
+    ranked AS (
+        SELECT *, row_number() OVER (PARTITION BY {key} ORDER BY event_time DESC, id DESC) AS rn,
+               count(*) OVER (PARTITION BY {key}) AS n,
+               min(event_time) OVER (PARTITION BY {key}) AS first_seen,
+               max(event_time) OVER (PARTITION BY host) AS host_last
+        FROM matching
+    ),
+    ips AS (SELECT {key}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {key})
+    SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
+           event_time AS last_seen, source_ips, action, id
+    FROM ranked JOIN ips USING ({key})
+    WHERE rn = 1
+    ORDER BY {order}"""
+
+
+def _random_events(rng, n):
+    times = [f"2026-12-13T{h:02d}:00:00.000" for h in range(8, 12)]  # few times: many ties
+    for _ in range(n):
+        e = gev(
+            rng.choice(times),
+            path=rng.choice(["/a", "/b", "/c"]),
+            param=rng.choice(["id", ""]),
+            ip=rng.choice(["192.0.2.1", "192.0.2.2", "192.0.2.3"]),
+            host=rng.choice(["a.example.com", "b.example.com", "", "Any"]),
+            action=rng.choice(["Detect", "Prevent"]),
+        )
+        yield replace(e, http_host=rng.choice([e.host, "x.example.com"]), incident_type=rng.choice(["SQLi", ""]))
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_groups_are_the_same_as_with_the_query_before(store, seed):
+    import random
+
+    from openappsec_ui.db import EventGroup, _where
+
+    rng = random.Random(seed)
+    fill(store, *_random_events(rng, 300))
+    key = "host, path, incident_type, matched_parameter"
+    for f in (
+        EventFilter(since=None, until=None),
+        EventFilter(since=None, until=None, action="Prevent"),
+        EventFilter(since=None, until=None, source_ip="192.0.2.2"),
+    ):
+        clause, params = _where(f)
+        for order, sql_order in (
+            ("host", "host_last DESC, ranked.host, last_seen DESC, id DESC"),
+            ("recent", "last_seen DESC, id DESC"),
+        ):
+            old = [
+                EventGroup(*r) for r in store._q(_OLD_GROUPS.format(clause=clause, key=key, order=sql_order), params)
+            ]
+            new, total = store.query_groups(f, 1, 1000, order)
+            assert new == old and total == len(old)
+            assert store.query_groups(f, 2, 7, order)[0] == old[7:14]
+
+
 def test_groups_offset(store):
     fill(
         store,
@@ -457,6 +518,63 @@ def test_dashboard_events(store):
     assert d.sites["a.example.com"] == {"events": 2, "blocked": 1, "detected": 1, "by_exception": 0}
     assert d.sites["b.example.com"]["by_exception"] == 2
     assert d.sites["c.example.com"]["events"] == 1
+
+
+def _old_dashboard_events(store, since):
+    """dashboard_events as it was until 0.15, summing rows per site, address, hour, kind and rule
+    in Python: the reference for the numbers SQL works out now."""
+    from openappsec_ui.db import _HARMLESS, DashboardEvents
+    from openappsec_ui.timefmt import to_agent_ts
+
+    def top(counts, n=5):
+        return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
+
+    rows = store._q(
+        f"""
+        SELECT coalesce(nullif(http_host, ''), host) AS site, source_ip, substr(event_time, 1, 13) AS hour,
+               action = 'Prevent' AS blocked, override IN ('Accept', 'Ignore') AS by_exception, host,
+               count(*) AS n
+        FROM events WHERE event_time >= ? AND NOT {_HARMLESS}
+        GROUP BY 1, 2, 3, 4, 5, 6""",
+        (to_agent_ts(since),),
+    )
+    totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
+    by_hour, ips, sites, rule_counts = {}, {}, {}, {}
+    for site, ip, hour, blocked, by_exception, rule, n in rows:
+        per_rule = rule_counts.setdefault(site, {})
+        per_rule[rule] = per_rule.get(rule, 0) + n
+        kind = "blocked" if blocked else "by_exception" if by_exception else "detected"
+        totals["events"] += n
+        totals[kind] += n
+        by_hour[(hour, kind)] = by_hour.get((hour, kind), 0) + n
+        ips[ip] = ips.get(ip, 0) + n
+        row = sites.setdefault(site, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
+        row["events"] += n
+        row[kind] += n
+    totals["sites"], totals["ips"] = len(sites), len(ips)
+    rules = {site: top(counts, 1)[0][0] for site, counts in rule_counts.items()}
+    return DashboardEvents(totals, by_hour, top(ips), sites, rules)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_dashboard_numbers_are_the_same_as_before(store, seed):
+    import random
+
+    rng = random.Random(seed)
+    events = [
+        replace(
+            e,
+            source_ip=f"192.0.2.{rng.randrange(12)}",
+            override=rng.choice(["", "Accept", "Ignore", "None"]),
+            severity=rng.choice(["Info", "High"]),
+            incident_type=rng.choice(["SQLi", ""]),
+            matched_parameter=rng.choice(["id", ""]),
+        )
+        for e in _random_events(rng, 400)
+    ]
+    fill(store, *events)
+    for since in (datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 13, 10, tzinfo=UTC)):
+        assert store.dashboard_events(since) == _old_dashboard_events(store, since)
 
 
 def test_dashboard_events_empty(store):
@@ -794,3 +912,67 @@ def test_similar_requests_are_looked_for_around_the_event(store):
         "t", "h5", replace(other_param, host="b.example.com", http_host="b.example.com", path="/api/lone")
     )
     assert store.has_similar(lone)  # another parameter on the same path
+
+
+def test_events_for_matching_are_the_events_without_the_stored_line(store):
+    fill(store, gev("2026-12-13T10:00:00.000"), gev("2026-12-13T11:00:00.000", path="/x"))
+    full = store.get_events([1, 2])
+    lean = store.events_for_matching([1, 2, 99])
+    assert lean == {i: replace(e, raw="") for i, e in full.items()}
+
+
+def _traffic(rng, n):
+    return {
+        (
+            f"2026-12-{rng.randrange(1, 15):02d}T{rng.randrange(24):02d}",
+            f"s{rng.randrange(4)}.example.com",
+            f"192.0.2.{rng.randrange(30)}",
+        ): (rng.randrange(1, 9), rng.randrange(3), rng.randrange(2))
+        for _ in range(n)
+    }
+
+
+def _old_traffic_summary(store, since):
+    """traffic_summary as it was until 0.15, from the table per address: the reference."""
+    hour = (since.astimezone(UTC).strftime("%Y-%m-%dT%H"),)
+    totals = store._q("SELECT coalesce(sum(requests), 0), count(DISTINCT ip) FROM traffic WHERE hour >= ?", hour)[0]
+    by_hour = store._q("SELECT hour, sum(requests) FROM traffic WHERE hour >= ? GROUP BY hour", hour)
+    by_site = store._q(
+        "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic WHERE hour >= ? GROUP BY site", hour
+    )
+    return (tuple(totals), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
+
+
+def test_traffic_sums_per_site_and_hour_are_the_same_as_per_address(store):
+    import random
+
+    rng = random.Random(3)
+    for _ in range(5):  # several reads add to the same hours, sites and addresses
+        store.add_traffic(_traffic(rng, 200), {})
+    for since in (datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 9, 13, tzinfo=UTC)):
+        assert store.traffic_summary(since) == _old_traffic_summary(store, since)
+    store.purge_traffic_older_than(30, now=datetime(2027, 1, 7, 12, tzinfo=UTC))  # up to 2026-12-08T12
+    assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC)) == _old_traffic_summary(
+        store, datetime(2026, 1, 1, tzinfo=UTC)
+    )
+    assert store._q("SELECT count(*) FROM traffic_site_hour WHERE hour < '2026-12-08T12'")[0][0] == 0
+
+
+def test_the_sums_per_site_and_hour_are_filled_from_an_older_database(tmp_path):
+    """A database of 0.15 has only the table per address; the step that adds the sums fills them."""
+    import random
+
+    import openappsec_ui.db as db_module
+
+    path = str(tmp_path / "v3.db")
+    store = Store(path)
+    store.add_traffic(_traffic(random.Random(5), 300), {})
+    expected = store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC))
+    store._db.execute("DROP TABLE traffic_site_hour")
+    store._db.execute("PRAGMA user_version = 3")
+    store.close()
+    assert db_module.SCHEMA_VERSION == 4
+    store = Store(path)
+    assert store._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC)) == expected
+    store.close()

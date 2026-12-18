@@ -21,8 +21,8 @@ from ..app_state import state
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
-from ..policy import DEFAULT_HOST, PolicyException, PolicyFile
-from ..threads import in_thread  # also imported from here by routes_events, open_events, routes_dashboard
+from ..policy import DEFAULT_HOST, PolicyFile
+from ..threads import in_thread
 from ..timefmt import fmt_agent_time, parse_agent_time
 from .display import attack_types, short_path
 
@@ -142,14 +142,6 @@ def policy_hosts(request: Request) -> tuple[list[str], str]:
     except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
         return [DEFAULT_HOST], f"Policy file could not be read: {exc}"
     return hosts or [DEFAULT_HOST], ""
-
-
-def policy_exceptions(request: Request) -> tuple[list[PolicyException] | None, str]:
-    """The policy's exceptions, or None and the reason if the file cannot be read."""
-    try:
-        return policy_file(request).read().exceptions, ""
-    except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
-        return None, str(exc)
 
 
 def set_session_cookie(response: Response, token: str) -> None:

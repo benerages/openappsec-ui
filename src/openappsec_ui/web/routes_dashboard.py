@@ -16,8 +16,9 @@ from fastapi.responses import Response
 
 from ..app_state import state
 from ..policy import DEFAULT_HOST, MODES, PolicyException
+from ..threads import in_thread
 from ..tuning import stats_by_rule
-from .common import in_thread, policy_file, render_async
+from .common import policy_file, render_async
 from .display import learning
 from .exception_views import too_wide
 from .open_events import open_summary

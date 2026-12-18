@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -11,24 +10,19 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from ..db import EventFilter, EventGroup
-from ..exception_builder import MatchBudget
-from ..policy import DEFAULT_HOST, PolicyException
+from .. import open_groups
+from ..db import EventFilter
+from ..open_groups import cached_scan, covered_by, covered_groups_page, open_groups_page
+from ..policy import DEFAULT_HOST
+from ..threads import in_thread
 from ..timefmt import parse_agent_time
-from .common import in_thread, policy_exceptions, policy_hosts, render, render_async
+from .common import policy_file, policy_hosts, render, render_async
 from .display import pretty_json
-from .exception_views import back_param, covering_details, quick_form, safe_back, stored_event
+from .exception_views import back_param, quick_form, safe_back, stored_event
 
 router = APIRouter()
 
 PER_PAGE = 50
-# "Only without exception" checks every group on the server: at most this many groups, the
-# newest first, and for at most this long in total
-OPEN_SCAN_LIMIT = 2000
-OPEN_BUDGET_SECONDS = 2.0
-# a group counts as covered only if every variant (site, source address, value) is; groups with
-# more variants are judged by their newest ones
-VARIANT_LIMIT = 50
 DEFAULT_DAYS = 7
 SITES_MAX = 200  # site names in one address
 SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("all", "All", ""))
@@ -127,18 +121,27 @@ async def events_page(request: Request, page: int = 1) -> Response:
     )
     per_page = PER_PAGE
     events, groups = [], []
-    exceptions, policy_unread = await in_thread(policy_exceptions, request)
+    exceptions, sha256, policy_unread = None, "", ""
+    try:
+        snapshot = await in_thread(policy_file(request).read)
+        exceptions, sha256 = snapshot.exceptions, snapshot.sha256
+    except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
+        policy_unread = str(exc)
     open_scan: tuple[dict, bool] | None = None  # covered, incomplete: for all groups scanned
     scan_capped = variants_capped = False
     totals = counts = None
     if view == "list":
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
     elif segment != "all" and exceptions is not None:
-        select = _open_groups if only_open else _covered_groups
-        groups, total, totals, scan, page = await select(store, event_filter, exceptions, page, per_page)
+        state = request.app.state
+        scan = await cached_scan(state.open_lock, state.open_cache, store, event_filter, exceptions, sha256)
+        if only_open:
+            groups, total, totals, unchecked, page = await open_groups_page(store, event_filter, scan, page, per_page)
+        else:
+            groups, total, totals, unchecked, page = covered_groups_page(scan, page, per_page)
         open_scan = (scan.covered, scan.incomplete)
-        scan_capped, variants_capped = scan.unchecked > 0, scan.variants_capped
-        counts = {"open": len(scan.open) + scan.unchecked, "covered": len(scan.hidden)}
+        scan_capped, variants_capped = unchecked > 0, scan.variants_capped
+        counts = {"open": len(scan.open) + unchecked, "covered": len(scan.hidden)}
         counts["all"] = sum(counts.values())
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
@@ -240,7 +243,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             checked = events
         # policy patterns run against logged request data: keep that work off the event loop
         covered, match_incomplete = (
-            ({}, False) if exceptions is None else await in_thread(_covered, checked, exceptions)
+            ({}, False) if exceptions is None else await in_thread(covered_by, checked, exceptions)
         )
     back = safe_back(f"/events?{request.url.query}")
     pane = None  # the first group, shown next to the list
@@ -273,8 +276,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "open_not_applied": segment != "all" and exceptions is None,
             "scan_capped": scan_capped,
             "variants_capped": variants_capped,
-            "variant_limit": VARIANT_LIMIT,
-            "open_scan_limit": OPEN_SCAN_LIMIT,
+            "variant_limit": open_groups.VARIANT_LIMIT,
+            "open_scan_limit": open_groups.OPEN_SCAN_LIMIT,
             "policy_unread": policy_unread,
             "view": view,
             "exact": exact,
@@ -320,125 +323,6 @@ def host_label(host: str) -> str:
     if host == DEFAULT_HOST:
         return "Default rule (Any)"
     return host or "No rule"
-
-
-@dataclass
-class Scan:
-    """The newest OPEN_SCAN_LIMIT groups, split by whether the policy's exceptions cover them. A
-    group is covered only when every one of its variants was checked and matches an exception."""
-
-    open: list[EventGroup]  # newest first
-    hidden: list[EventGroup]
-    unchecked: int  # older groups that were not looked at
-    keys: list[tuple[str, str, str, str]]  # of the groups that were
-    covered: dict[int, list[dict[str, str]]]  # event id -> exceptions
-    incomplete: bool
-    variants_capped: bool
-    sites: dict[int, set[tuple[str, str]]]  # latest id of an open group -> (site, rule) of its open events
-
-
-async def scan_groups(store, event_filter: EventFilter, exceptions: list[PolicyException]) -> Scan:
-    scanned, total = await in_thread(store.query_groups, event_filter, 1, OPEN_SCAN_LIMIT, "recent")
-    keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in scanned]
-    variants = await in_thread(store.group_variants, event_filter, VARIANT_LIMIT, keys)
-    members = {g.latest_id: variants.get(key, ([g.latest_id], 1)) for g, key in zip(scanned, keys, strict=True)}
-    loaded = await in_thread(store.get_events, sorted({i for ids, _n in members.values() for i in ids}))
-    covered, incomplete = await in_thread(_covered, list(loaded.values()), exceptions, OPEN_BUDGET_SECONDS)
-    open_groups, hidden, sites = [], [], {}
-    for g in scanned:
-        ids, count = members[g.latest_id]
-        uncovered = [i for i in ids if not covered.get(i)]
-        if uncovered or count > len(ids):
-            open_groups.append(g)
-            events = [loaded[i] for i in uncovered if i in loaded]
-            sites[g.latest_id] = {(e.http_host or e.host, e.host) for e in events} or {(g.http_host or g.host, g.host)}
-        else:
-            hidden.append(g)
-    return Scan(
-        open_groups,
-        hidden,
-        total - len(scanned),
-        keys,
-        covered,
-        incomplete,
-        any(count > len(ids) for ids, count in members.values()),
-        sites,
-    )
-
-
-async def _open_groups(store, event_filter, exceptions, page: int, per_page: int):
-    """The page of groups for "Open": those without an exception.
-
-    The checked groups come first, in the usual host order; older groups follow unchecked, newest
-    first, so nothing is hidden without a check. Returns groups, total, host totals, scan, page.
-    """
-    scan = await scan_groups(store, event_filter, exceptions)
-    checked_open = _by_host(scan.open)
-    if scan.unchecked:
-        # count again, by key: groups that arrived since the scan are unchecked too
-        _none, scan.unchecked = await in_thread(store.query_groups, event_filter, 1, 0, "recent", 0, scan.keys)
-    total = len(checked_open) + scan.unchecked
-    # saving an exception from the last page can leave that page empty: show the last one
-    page = min(page, max(1, -(-total // per_page)))
-    start, end = (page - 1) * per_page, page * per_page
-    groups = checked_open[start:end]
-    if end > len(checked_open) and scan.unchecked:
-        # the unchecked groups are those not scanned, wherever new events have moved them since
-        skip = max(0, start - len(checked_open))
-        more, _n = await in_thread(
-            store.query_groups, event_filter, 1, end - max(start, len(checked_open)), "recent", skip, scan.keys
-        )
-        groups = groups + more
-
-    totals = _host_totals(checked_open)
-    if scan.unchecked:
-        # the groups not scanned, counted by key: events added to a hidden group meanwhile stay out
-        for host, (n_groups, n_events) in (await in_thread(store.host_totals, event_filter, scan.keys)).items():
-            old_groups, old_events = totals.get(host, (0, 0))
-            totals[host] = (old_groups + n_groups, old_events + n_events)
-    return groups, total, totals, scan, page
-
-
-async def _covered_groups(store, event_filter, exceptions, page: int, per_page: int):
-    """The page of groups for "Covered": those whose events all match an exception."""
-    scan = await scan_groups(store, event_filter, exceptions)
-    hidden = _by_host(scan.hidden)
-    page = min(page, max(1, -(-len(hidden) // per_page)))
-    return hidden[(page - 1) * per_page : page * per_page], len(hidden), _host_totals(hidden), scan, page
-
-
-def _host_totals(groups: list[EventGroup]) -> dict[str, tuple[int, int]]:
-    """Host -> number of groups and of events."""
-    totals: dict[str, tuple[int, int]] = {}
-    for g in groups:
-        n_groups, n_events = totals.get(g.host, (0, 0))
-        totals[g.host] = (n_groups + 1, n_events + g.count)
-    return totals
-
-
-def _by_host(groups: list) -> list:
-    """Groups in the grouped view's order: the host with the newest group first, the groups of
-    a host together, the most recently seen first. Expects groups newest first."""
-    host_last: dict[str, str] = {}
-    for g in groups:
-        host_last.setdefault(g.host, g.last_seen)
-    rank = {host: i for i, host in enumerate(host_last)}
-    return sorted(groups, key=lambda g: rank[g.host])  # stable: keeps newest first per host
-
-
-def _covered(
-    events, exceptions: list[PolicyException], seconds: float | None = None
-) -> tuple[dict[int, list[dict[str, str]]], bool]:
-    """Event id -> the exceptions that match it, with action and scope; and whether some
-    match could not be decided (a pattern took too long, or the budget ran out). The budget
-    starts here, in the worker thread, not while the call waits for one."""
-    budget = MatchBudget() if seconds is None else MatchBudget(seconds)
-    covered = {}
-    for e in events:
-        if budget.exhausted:
-            break
-        covered[e.id] = covering_details(e, exceptions, budget)
-    return covered, budget.incomplete
 
 
 @router.get("/events/{event_id}/pane")
