@@ -919,3 +919,60 @@ def test_events_for_matching_are_the_events_without_the_stored_line(store):
     full = store.get_events([1, 2])
     lean = store.events_for_matching([1, 2, 99])
     assert lean == {i: replace(e, raw="") for i, e in full.items()}
+
+
+def _traffic(rng, n):
+    return {
+        (
+            f"2026-12-{rng.randrange(1, 15):02d}T{rng.randrange(24):02d}",
+            f"s{rng.randrange(4)}.example.com",
+            f"192.0.2.{rng.randrange(30)}",
+        ): (rng.randrange(1, 9), rng.randrange(3), rng.randrange(2))
+        for _ in range(n)
+    }
+
+
+def _old_traffic_summary(store, since):
+    """traffic_summary as it was until 0.15, from the table per address: the reference."""
+    hour = (since.astimezone(UTC).strftime("%Y-%m-%dT%H"),)
+    totals = store._q("SELECT coalesce(sum(requests), 0), count(DISTINCT ip) FROM traffic WHERE hour >= ?", hour)[0]
+    by_hour = store._q("SELECT hour, sum(requests) FROM traffic WHERE hour >= ? GROUP BY hour", hour)
+    by_site = store._q(
+        "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic WHERE hour >= ? GROUP BY site", hour
+    )
+    return (tuple(totals), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
+
+
+def test_traffic_sums_per_site_and_hour_are_the_same_as_per_address(store):
+    import random
+
+    rng = random.Random(3)
+    for _ in range(5):  # several reads add to the same hours, sites and addresses
+        store.add_traffic(_traffic(rng, 200), {})
+    for since in (datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 9, 13, tzinfo=UTC)):
+        assert store.traffic_summary(since) == _old_traffic_summary(store, since)
+    store.purge_traffic_older_than(30, now=datetime(2027, 1, 7, 12, tzinfo=UTC))  # up to 2026-12-08T12
+    assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC)) == _old_traffic_summary(
+        store, datetime(2026, 1, 1, tzinfo=UTC)
+    )
+    assert store._q("SELECT count(*) FROM traffic_site_hour WHERE hour < '2026-12-08T12'")[0][0] == 0
+
+
+def test_the_sums_per_site_and_hour_are_filled_from_an_older_database(tmp_path):
+    """A database of 0.15 has only the table per address; the step that adds the sums fills them."""
+    import random
+
+    import openappsec_ui.db as db_module
+
+    path = str(tmp_path / "v3.db")
+    store = Store(path)
+    store.add_traffic(_traffic(random.Random(5), 300), {})
+    expected = store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC))
+    store._db.execute("DROP TABLE traffic_site_hour")
+    store._db.execute("PRAGMA user_version = 3")
+    store.close()
+    assert db_module.SCHEMA_VERSION == 4
+    store = Store(path)
+    assert store._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC)) == expected
+    store.close()

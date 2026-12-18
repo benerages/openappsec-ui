@@ -108,12 +108,32 @@ def _normalize_event_times(db: sqlite3.Connection) -> None:
     )
 
 
+def _traffic_per_site_and_hour(db: sqlite3.Connection) -> None:
+    """Version 4: requests per hour and site, without the client address, for the charts and the
+    sums of the overview. The table per address stays for the number of different addresses."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS traffic_site_hour (
+            hour TEXT NOT NULL,
+            site TEXT NOT NULL,
+            requests INTEGER NOT NULL,
+            c4xx INTEGER NOT NULL,
+            c5xx INTEGER NOT NULL,
+            PRIMARY KEY (hour, site)
+        ) WITHOUT ROWID"""
+    )
+    db.execute(
+        "INSERT INTO traffic_site_hour (hour, site, requests, c4xx, c5xx) "
+        "SELECT hour, site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic GROUP BY hour, site"
+    )
+
+
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _baseline,
     _indexes_and_unique_admin_list,
     _normalize_event_times,
+    _traffic_per_site_and_hour,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -806,6 +826,17 @@ class Store:
                     "c4xx = c4xx + excluded.c4xx, c5xx = c5xx + excluded.c5xx",
                     [(*key, *value) for key, value in counts.items()],
                 )
+                per_site: dict[tuple[str, str], list[int]] = {}
+                for (hour, site, _ip), value in counts.items():
+                    sums = per_site.setdefault((hour, site), [0, 0, 0])
+                    for i, n in enumerate(value):
+                        sums[i] += n
+                self._db.executemany(
+                    "INSERT INTO traffic_site_hour (hour, site, requests, c4xx, c5xx) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour, site) DO UPDATE SET requests = requests + excluded.requests, "
+                    "c4xx = c4xx + excluded.c4xx, c5xx = c5xx + excluded.c5xx",
+                    [(*key, *value) for key, value in per_site.items()],
+                )
                 self._db.executemany(
                     "INSERT INTO state (key, value) VALUES (?, ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -820,9 +851,13 @@ class Store:
     def _hour(since: datetime) -> str:
         return since.astimezone(UTC).strftime("%Y-%m-%dT%H")
 
-    _TRAFFIC_TOTALS = "SELECT coalesce(sum(requests), 0), count(DISTINCT ip) FROM traffic WHERE hour >= ?"
-    _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic WHERE hour >= ? GROUP BY hour"
-    _TRAFFIC_BY_SITE = "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic WHERE hour >= ? GROUP BY site"
+    # sums come from the table per site and hour; only the number of addresses needs the one per address
+    _TRAFFIC_REQUESTS = "SELECT coalesce(sum(requests), 0) FROM traffic_site_hour WHERE hour >= ?"
+    _TRAFFIC_ADDRESSES = "SELECT count(DISTINCT ip) FROM traffic WHERE hour >= ?"
+    _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic_site_hour WHERE hour >= ? GROUP BY hour"
+    _TRAFFIC_BY_SITE = (
+        "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic_site_hour WHERE hour >= ? GROUP BY site"
+    )
 
     def traffic_summary(
         self, since: datetime
@@ -832,17 +867,25 @@ class Store:
         never see different states of the table."""
         params = (self._hour(since),)
         with self._lock:
-            totals = self._db.execute(self._TRAFFIC_TOTALS, params).fetchone()
+            requests = self._db.execute(self._TRAFFIC_REQUESTS, params).fetchone()[0]
+            addresses = self._db.execute(self._TRAFFIC_ADDRESSES, params).fetchone()[0]
             by_hour = self._db.execute(self._TRAFFIC_BY_HOUR, params).fetchall()
             by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
-        return ((totals[0], totals[1]), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
+        return ((requests, addresses), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
 
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
+        """Rows per address removed; the sums per site and hour go with them."""
         cutoff = self._hour((now or datetime.now(UTC)) - timedelta(days=days))
-        return self._purge(
+        removed = self._purge(
             "DELETE FROM traffic WHERE (hour, site, ip) IN (SELECT hour, site, ip FROM traffic WHERE hour < ? LIMIT ?)",
             cutoff,
         )
+        self._purge(
+            "DELETE FROM traffic_site_hour WHERE (hour, site) IN "
+            "(SELECT hour, site FROM traffic_site_hour WHERE hour < ? LIMIT ?)",
+            cutoff,
+        )
+        return removed
 
     # gaps
     def add_gap(self, start: str, end: str) -> None:
