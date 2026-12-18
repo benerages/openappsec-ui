@@ -567,8 +567,9 @@ class Store:
         """The highest event id and how often events were removed: the events with an id up to the
         first are the same as long as the second is. Events are only added (with a higher id)
         and removed by purge_older_than. Read from the index, not by counting the events."""
-        newest = self._q("SELECT coalesce(max(id), 0) FROM events")[0][0]
-        return newest, self._removals
+        with self._lock:  # both at once: a purge counts each batch under the lock
+            newest = self._db.execute("SELECT coalesce(max(id), 0) FROM events").fetchone()[0]
+            return newest, self._removals
 
     @staticmethod
     def _similar_since(event_time: str) -> str:
@@ -659,29 +660,25 @@ class Store:
         rows = self._q("SELECT max(docker_ts) FROM events")
         return rows[0][0]
 
-    def _purge(self, sql: str, cutoff: str) -> int:
+    def _purge(self, sql: str, cutoff: str, events: bool = False) -> int:
         """Delete in batches of PURGE_BATCH rows (sql deletes at most that many), releasing the
-        lock between them, so a large purge never holds up reading or the log follower for long."""
+        lock between them, so a large purge never holds up reading or the log follower for long.
+        With `events`, each batch that removed any counts as a removal (events_stamp) in the same step."""
         removed = 0
         while True:
             with self._lock:
                 count = self._db.execute(sql, (cutoff, PURGE_BATCH)).rowcount
+                if events and count:
+                    self._removals += 1
             removed += count
             if count < PURGE_BATCH:
                 return removed
 
     def purge_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
-        try:
-            removed = self._purge(
-                "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE event_time < ? LIMIT ?)", cutoff
-            )
-        except BaseException:
-            self._removals += 1  # some batches may have been removed before the error
-            raise
-        if removed:
-            self._removals += 1
-        return removed
+        return self._purge(
+            "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE event_time < ? LIMIT ?)", cutoff, events=True
+        )
 
     def ingest(
         self,

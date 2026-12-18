@@ -136,6 +136,35 @@ def test_the_stamp_reads_no_count_of_the_events(store):
     assert store.events_stamp() == (0, 1)
 
 
+def test_a_stamp_taken_during_a_purge_already_counts_the_removed_batch(store, monkeypatch):
+    """The purge releases the lock between batches; a check in between must not take the half
+    purged events for the ones it checked before."""
+    import openappsec_ui.db as db_module
+
+    monkeypatch.setattr(db_module, "PURGE_BATCH", 2)
+    add(store, random.Random(1), 5)
+    stamps = []
+    lock = store._lock
+
+    class Between:  # what events_stamp sees each time the purge lets go of the lock
+        def __enter__(self):
+            return lock.__enter__()
+
+        def __exit__(self, *exc):
+            result = lock.__exit__(*exc)
+            stamps.append(store.events_stamp())
+            return result
+
+    monkeypatch.setattr(store, "_lock", Between())
+    monkeypatch.setattr(
+        store, "events_stamp", lambda: (store._db.execute("SELECT count(*) FROM events").fetchone()[0], store._removals)
+    )
+    store.purge_older_than(1, now=datetime(2027, 1, 1, tzinfo=UTC))
+    monkeypatch.undo()  # before the fixture closes the store
+    first_left, first_removals = stamps[0]
+    assert first_left == 3 and first_removals == 1  # 2 of 5 gone, and counted already
+
+
 def test_an_event_filter_up_to_an_id_still_finds_events_by_time(store):
     from openappsec_ui.db import _where
 

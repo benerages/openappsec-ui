@@ -45,7 +45,7 @@ class NavItem:
 NAV = (
     NavItem("/dashboard", "Overview", "home", ("/dashboard",)),
     NavItem("/events?open=1", "Events", "events", ("/events",)),
-    NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/tuning", "/hosts")),
+    NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/tuning", "/hosts", "/rules")),
     NavItem("/exceptions", "Exceptions", "exceptions", ("/exceptions",)),
     NavItem("/agent", "Agent", "agent", ("/agent",)),
     NavItem("/settings", "Settings", "settings", ("/settings",)),

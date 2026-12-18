@@ -178,7 +178,11 @@ async def cached_scan(
         upto, removals = await in_thread(store.events_stamp)
         stamp = (policy_sha256, removals, OPEN_SCAN_LIMIT, VARIANT_LIMIT, OPEN_BUDGET_SECONDS)
         kept = cache.pop(event_filter, None)
-        if kept is not None and (kept.stamp != stamp or (kept.until is not None and monotonic() >= kept.until)):
+        if kept is not None and (
+            kept.stamp != stamp
+            or kept.scan.upto > upto  # the newest events are gone: not a state that only grew
+            or (kept.until is not None and monotonic() >= kept.until)
+        ):
             kept = None
         if kept is not None and kept.scan.upto == upto:
             scan = kept.scan
