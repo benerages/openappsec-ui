@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
+from ..app_state import state
 from ..csrf import verify_csrf
 from ..events import Event
 from ..exception_builder import (
@@ -186,7 +187,7 @@ def back_param(back: str) -> str:
 
 
 def stored_event(request: Request, event_id: int) -> Event:
-    event = request.app.state.store.get_event(event_id)
+    event = state(request).store.get_event(event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
     return event
@@ -246,7 +247,7 @@ async def _cond_texts(request: Request) -> dict[str, str | None]:
 
 
 def _suggestions(request: Request, event: Event) -> list[ConditionSuggestion]:
-    store = request.app.state.store
+    store = state(request).store
     paths = store.similar_paths(
         event.host, event.http_host, event.matched_parameter, event.incident_type, event_time=event.event_time
     )
@@ -283,7 +284,7 @@ def _build(
         set(fields),
         action,
         comment,
-        datetime.now(ZoneInfo(request.app.state.settings.tz)),
+        datetime.now(ZoneInfo(state(request).settings.tz)),
         taken={e.name for e in snapshot.exceptions},
         overrides=overrides,
     )
@@ -398,7 +399,7 @@ def quick_form(request: Request, event: Event, n: int, back: str) -> dict:
         "incomplete": incomplete,
         "policy_error": policy_error,
         # only whether to hint at the full form, which works the patterns out
-        "patterns": request.app.state.store.has_similar(event),
+        "patterns": state(request).store.has_similar(event),
         "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
         "wildcard_rule": event.host if event.host in hosts and "*" in event.host else "",
         "full_url": "/exceptions/new?" + urlencode(params),

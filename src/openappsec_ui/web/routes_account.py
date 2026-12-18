@@ -7,6 +7,7 @@ import threading
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
+from ..app_state import state
 from ..auth import SESSION_COOKIE
 from ..csrf import verify_csrf
 from ..users import UserError, UserFile, UsersChanged
@@ -35,7 +36,7 @@ DONE = {
 def _page(
     request: Request, message: str = "", status_code: int = 200, done: str = "", unsynced: bool = False
 ) -> Response:
-    users: UserFile | None = request.app.state.users
+    users: UserFile | None = state(request).users
     names, version = users.snapshot() if users else ([], "")
     return render(
         request,
@@ -57,10 +58,10 @@ def _authorize(
 ) -> tuple[UserFile | None, Response | None]:
     """The user file if the change may go ahead, else the page to answer with."""
     verify_csrf(request, csrf)
-    users: UserFile | None = request.app.state.users
+    users: UserFile | None = state(request).users
     if users is None:
         return None, _page(request, EXTERNAL, 409)
-    auth = request.app.state.auth
+    auth = state(request).auth
     # checked again under the lock: the account may have been replaced since the sign-in check
     if auth.verify(request.cookies.get(SESSION_COOKIE, "")) != request.state.user:
         raise HTTPException(401, SIGN_IN_AGAIN)
@@ -80,7 +81,7 @@ def _done(request: Request, what: str, durable: bool, user: str | None = None, p
     """Redirect after a change; a new session cookie when your own password or name changed."""
     response = RedirectResponse(f"/account?done={what}" + ("" if durable else "&unsynced=1"), status_code=303)
     if user is not None and password is not None:
-        auth = request.app.state.auth
+        auth = state(request).auth
         fingerprint = auth.check_password(user, password)
         if fingerprint is not None:
             set_session_cookie(response, auth.issue(user, fingerprint))

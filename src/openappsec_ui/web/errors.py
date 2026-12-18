@@ -14,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
 from ..access import login_url
+from ..app_state import state
 from ..threads import in_thread
 from .common import render
 from .security import add_security_headers
@@ -36,7 +37,7 @@ FAILED = "The request failed on the server. The container log has the details."
 def _back(request: Request) -> str:
     """The page the request came from, if it is one of this UI; else the overview."""
     referer = request.headers.get("referer", "")
-    base = request.app.state.settings.base_url
+    base = state(request).settings.base_url
     path = referer[len(base) :]
     if referer.startswith(base + "/") and not path.startswith(("//", "/\\")) and path != request.url.path:
         return path

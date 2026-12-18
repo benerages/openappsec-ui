@@ -8,6 +8,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
+from ..app_state import state
 from ..csrf import verify_csrf
 from ..threads import in_thread
 from ..tuning import DECISIONS, TuningUnavailable
@@ -93,7 +94,7 @@ async def _details(
 
 async def _page(request: Request, host: str, message: str = "", status_code: int = 200) -> Response:
     hosts, policy_error = await in_thread(policy_hosts, request)
-    tuning = request.app.state.tuning
+    tuning = state(request).tuning
     stats, open_items, reviewed, error = None, None, [], ""
     if host in hosts:
         # the chosen host is asked on its own, so a slow other host does not hold it up
@@ -152,7 +153,7 @@ async def tuning_logs(request: Request, host: str = "", id: str = "") -> Respons
         status = 404
     else:
         try:
-            logs = await request.app.state.tuning.logs(host, id)
+            logs = await state(request).tuning.logs(host, id)
             rows, cut = logs.rows, logs.cut
         except TuningUnavailable as exc:
             error, status = f"Tuning service unreachable: {exc}", 502
@@ -180,7 +181,7 @@ async def decide(
     problem = await _rule_problem(request, host)
     if problem:
         return await _page(request, host, f"Not decided: {problem}", 404)
-    tuning = request.app.state.tuning
+    tuning = state(request).tuning
 
     if decision not in DECISIONS:
         return await _page(request, host, f"Unknown decision: {decision}", 400)

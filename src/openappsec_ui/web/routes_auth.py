@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
+from ..app_state import state
 from ..auth import SESSION_COOKIE, Authenticator
 from ..csrf import verify_csrf
 from .common import clear_session_cookie, render, set_session_cookie
@@ -23,7 +24,7 @@ def safe_next(value: str) -> str:
 
 
 def _auth(request: Request) -> Authenticator:
-    return request.app.state.auth
+    return state(request).auth
 
 
 def _form(request: Request, next_url: str, username: str = "", message: str = "", status_code: int = 200) -> Response:

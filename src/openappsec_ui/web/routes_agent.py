@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from ..app_state import state
 from ..threads import in_thread
 from .common import render_async
 
@@ -60,14 +61,14 @@ def _status(store) -> dict:
 async def agent_page(request: Request, kind: str = "", page: int = 1) -> Response:
     kind = kind if kind in KINDS else ""
     page = min(max(page, 1), MAX_PAGE)
-    store = request.app.state.store
+    store = state(request).store
     lines, total = await in_thread(store.query_agent_log, kind, page, PER_PAGE)
     pages = max(1, -(-total // PER_PAGE))
     if page > pages:  # a page behind the last one: show the last one
         page = pages
         lines, total = await in_thread(store.query_agent_log, kind, page, PER_PAGE)
     status = await in_thread(_status, store)
-    days = request.app.state.settings.agent_log_retention_days
+    days = state(request).settings.agent_log_retention_days
     gaps = await in_thread(store.gaps, datetime.now(UTC) - timedelta(days=days))
 
     def page_url(n: int) -> str:

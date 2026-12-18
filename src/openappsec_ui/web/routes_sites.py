@@ -14,6 +14,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..adopt import adopt
+from ..app_state import state
 from ..config import Settings
 from ..csrf import verify_csrf
 from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError, rule_for_host
@@ -89,7 +90,7 @@ STATS_PARALLEL = 4  # statistics requests at a time, so a long rule list does no
 
 async def stats_by_rule(request: Request, rules: list[str], seconds: float) -> dict[str, dict | None | Exception]:
     """Learning statistics per rule; an exception for a rule without an answer in time."""
-    tuning = request.app.state.tuning
+    tuning = state(request).tuning
     limit = asyncio.Semaphore(STATS_PARALLEL)
 
     async def limited(rule: str):
@@ -175,7 +176,7 @@ def _adoptable(files, settings: Settings, manual: list[ManualConfig]) -> set[str
 
 async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     """nginx's part of the sites page: the server blocks and what the page says about nginx."""
-    files, settings = required_files(request), request.app.state.settings
+    files, settings = required_files(request), state(request).settings
     entries = await in_thread(files.entries)
     manual = await in_thread(files.manual_entries)
     # a change that waits for its first answer is recorded too, but there is nothing to report yet
@@ -193,7 +194,7 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
         "invalid_pending": await in_thread(files.has_invalid_pending),
         "labels": {a.key: a.label for a in await in_thread(access_choices, settings)},
         "sign_in_labels": {s.key: s.label for s in sign_ins(settings)},
-        "nginx": await in_thread(request.app.state.nginx_updates.status, request.app.state.store),
+        "nginx": await in_thread(state(request).nginx_updates.status, state(request).store),
     }
 
 
@@ -211,7 +212,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         policy_error = f"Policy file could not be read: {exc}"
     rows = _rows(nginx, rules)
 
-    store = request.app.state.store
+    store = state(request).store
     asked = list(dict.fromkeys(row.rule for row in rows if row.rule))
     day, summary, stats = await asyncio.gather(
         in_thread(store.dashboard_events, datetime.now(UTC) - timedelta(hours=24)),

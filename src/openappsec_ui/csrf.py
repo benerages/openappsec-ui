@@ -10,6 +10,8 @@ from fastapi import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 
+from .app_state import state
+
 COOKIE = "__Host-csrf"  # see auth.SESSION_COOKIE for the prefix
 HEADER = "x-csrf-token"
 
@@ -55,7 +57,7 @@ def verify_csrf(request: Request, form_token: str | None) -> None:
     token = form_token or request.headers.get(HEADER, "")
     if not cookie or not token or not hmac.compare_digest(cookie, token):
         raise HTTPException(status_code=403, detail="CSRF token missing or wrong")
-    expected = _origin(request.app.state.settings.base_url)
+    expected = _origin(state(request).settings.base_url)
     source = request.headers.get("origin") or request.headers.get("referer") or ""
     if not expected or _origin(source) != expected:
         raise HTTPException(status_code=403, detail="Request from a foreign origin")

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from ..app_state import state
 from ..policy import PolicyWriteError
 from ..timefmt import to_agent_ts
 from .common import render
@@ -21,7 +22,7 @@ def write_error(exc: PolicyWriteError) -> str:
 
 
 def mark_written(request: Request) -> None:
-    request.app.state.store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC)))
+    state(request).store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC)))
 
 
 @router.get("/_status")

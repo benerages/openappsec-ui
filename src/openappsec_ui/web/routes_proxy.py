@@ -13,6 +13,7 @@ from .. import access_lists
 from ..access_changes import IPAddress, LockoutRisk
 from ..access_lists import AccessList
 from ..adopt import adopt, apply_adoption, load_order_matters
+from ..app_state import state
 from ..config import Settings
 from ..csrf import verify_csrf
 from ..errors import ChangeRefused
@@ -141,7 +142,7 @@ def _keeps_client(h: ProxyHost, settings: Settings, client: IPAddress, confirmed
 
 
 def _context(request: Request) -> dict:
-    settings = request.app.state.settings
+    settings = state(request).settings
     supports_loc, supports_srv = template_custom_support(settings)
     return {
         "certs": certificates(settings),
@@ -181,7 +182,7 @@ async def _form(
             supports_custom_server=True,
             written={
                 key: _said(found.values) + (f" (in {found.file})" if found.file else "")
-                for key, found in (await in_thread(written, h, request.app.state.settings)).items()
+                for key, found in (await in_thread(written, h, state(request).settings)).items()
             },
         )
     if not h.cert and h.host:
@@ -238,14 +239,14 @@ async def edit_form(request: Request, host: str = "") -> Response:
     entry = await in_thread(files.entry, host) if files is not None else None
     if entry is None:
         raise HTTPException(404, NO_HOST)
-    h = await in_thread(lifted, entry[0], request.app.state.settings)
+    h = await in_thread(lifted, entry[0], state(request).settings)
     return await _form(request, h, editing=True, version=entry[1])
 
 
 async def _save(
     request: Request, h: ProxyHost, editing: bool, picked: bool, test: bool, version: str = "", confirmed: bool = False
 ) -> Response:
-    files, settings = required_files(request), request.app.state.settings
+    files, settings = required_files(request), state(request).settings
     again = {"version": version, "picked": picked}  # what an error page hands back to the form
     existing = await in_thread(files.get, h.host)
     if editing:
@@ -275,7 +276,7 @@ async def _save(
         files,
         apply_change(
             files,
-            request.app.state.reloader,
+            state(request).reloader,
             h.host,
             text,
             new=not editing,
@@ -348,7 +349,7 @@ async def delete(
         raise HTTPException(404, NO_HOST)
     if host == ui_host(request):
         return await sites_page(request, 400, error=f"{host} serves this UI and cannot be removed from here.")
-    return await _removed(request, host, apply_change(files, request.app.state.reloader, host, None, expected=version))
+    return await _removed(request, host, apply_change(files, state(request).reloader, host, None, expected=version))
 
 
 async def _removed(request: Request, name: str, change) -> Response:
@@ -362,7 +363,7 @@ async def _removed(request: Request, name: str, change) -> Response:
 @router.post("/nginx/preview")
 async def preview(request: Request, h: ProxyHost = Depends(host_form), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    settings, files = request.app.state.settings, proxy_files(request)
+    settings, files = state(request).settings, proxy_files(request)
     existing = await in_thread(files.get, h.host) if files is not None else None
     if existing is not None:
         await in_thread(h.adopt_from, existing, settings)
@@ -406,7 +407,7 @@ async def _manual_form(
             "item": item,
             "content": safe_content,
             "version": version or item.version,
-            "source_dir": request.app.state.settings.proxy_extra_conf_dir,
+            "source_dir": state(request).settings.proxy_extra_conf_dir,
             "is_ui_host": manual_covers_ui(item, host),
             "ui_host": host,
             "errors": errors or [],
@@ -456,7 +457,7 @@ async def manual_edit(
         files,
         apply_manual_change(
             files,
-            request.app.state.reloader,
+            state(request).reloader,
             name,
             normalized,
             expected=version,
@@ -493,7 +494,7 @@ async def manual_delete(
         name,
         apply_manual_change(
             required_files(request),
-            request.app.state.reloader,
+            state(request).reloader,
             name,
             None,
             expected=version,
@@ -513,7 +514,7 @@ async def _move_page(
     status_code: int = 200,
     tested: str = "",
 ) -> Response:
-    settings = request.app.state.settings
+    settings = state(request).settings
     h, new, reason = None, "", ""
     try:
         h = await in_thread(adopt, text, settings)
@@ -560,7 +561,7 @@ async def move(
     files = required_files(request)
     result = await attempt(
         files,
-        apply_adoption(files, request.app.state.reloader, name, version, test_only=test == "1"),
+        apply_adoption(files, state(request).reloader, name, version, test_only=test == "1"),
         test=test == "1",
         refused="Not moved",
     )
@@ -579,7 +580,7 @@ async def manual_reload(request: Request, csrf: str | None = Form(None)) -> Resp
     files = required_files(request)
     result = await attempt(
         files,
-        reload_nginx(files, request.app.state.reloader),
+        reload_nginx(files, state(request).reloader),
         refused="Reload refused",
         failed="nginx did not reload the configuration.",
     )

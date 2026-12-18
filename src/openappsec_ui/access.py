@@ -10,6 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
+from .app_state import state
 from .auth import SESSION_COOKIE
 from .config import Settings
 from .db import Store
@@ -84,19 +85,19 @@ def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
 def _admitted(request: Request) -> tuple[IPAddress | None, bool, str | None]:
     """(client address, whether it is on the allow list, the signed-in user). Reads the database
     and the user file, so it runs in a worker thread."""
-    app = request.app
-    settings: Settings = app.state.settings
+    app = state(request)
+    settings = app.settings
     peer = request.client.host if request.client else ""
     try:
         ip = client_ip(peer, request.headers, settings.trusted_proxies)
     except ValueError:
         return None, False, None
-    allowed, _override = effective_allow(settings, app.state.store)
+    allowed, _override = effective_allow(settings, app.store)
     if not is_allowed(ip, allowed):
         return ip, False, None
     if request.url.path == LOGIN_PATH:
         return ip, True, None
-    return ip, True, app.state.auth.verify(request.cookies.get(SESSION_COOKIE, ""))
+    return ip, True, app.auth.verify(request.cookies.get(SESSION_COOKIE, ""))
 
 
 def login_url(request: Request, target: str = "") -> str:
@@ -119,7 +120,7 @@ class AccessMiddleware(BaseHTTPMiddleware):
         ip, allowed, user = await in_thread(_admitted, request)
         if not allowed:
             peer = request.client.host if request.client else ""
-            return request.app.state.templates.TemplateResponse(
+            return state(request).templates.TemplateResponse(
                 request, "forbidden.html", {"ip": str(ip) if ip else peer or "unknown"}, status_code=403
             )
         request.state.client_ip = ip
@@ -140,8 +141,8 @@ def session_expired(request: Request) -> Response:
     if "hx-request" in request.headers:
         return Response("Your session has ended. Sign in again.", status_code=401, media_type="text/plain")
     referer = request.headers.get("referer", "")
-    base = request.app.state.settings.base_url
+    base = state(request).settings.base_url
     target = referer[len(base) :] if referer.startswith(base + "/") else ""
-    return request.app.state.templates.TemplateResponse(
+    return state(request).templates.TemplateResponse(
         request, "session_expired.html", {"login": login_url(request, target or "/")}, status_code=401
     )
