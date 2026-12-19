@@ -239,6 +239,11 @@ class HideIndex:
                 (index.expired_sources if h.expired else index.sources)[h.source_ip] = h
         return index
 
+    @property
+    def active(self) -> bool:
+        """Whether a hide takes anything out of "Open"; ended hides do not."""
+        return bool(self.groups or self.sources)
+
     def for_group(self, g: EventGroup) -> Hide | None:
         """The active hide of this group, not one of its source addresses."""
         return self.groups.get(group_key(g))

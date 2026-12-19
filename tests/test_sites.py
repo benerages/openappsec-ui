@@ -69,6 +69,16 @@ def test_open_events_are_counted_for_the_right_row(sclient):
     assert "none open" in row(html, 'data-host="shop.example.com"')
 
 
+def test_a_hidden_group_is_not_counted_as_open(sclient):
+    add(sclient, ev(path="/a"), ev(path="/b"), ev(path="/c", host="Any", http_host="git.example.org"))
+    assert "2 open" in row(sclient.get("/sites").text, 'data-manual="app.conf"')
+    sclient.app.state.store.add_hide("group", ("app.example.com", "/a", "SQL Injection", "id"), "", "noise", "admin")
+    html = sclient.get("/sites").text
+    assert "1 open" in row(html, 'data-manual="app.conf"') and "1 open" in row(html, 'data-manual="git.conf"')
+    sclient.app.state.store.add_hide("source", None, "192.0.2.7", "noise", "admin")  # every event's address
+    assert "none open" in row(sclient.get("/sites").text, 'data-manual="app.conf"')
+
+
 def test_every_open_link_lists_the_events(sclient):
     add(
         sclient,

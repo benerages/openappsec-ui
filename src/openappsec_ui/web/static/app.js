@@ -161,6 +161,11 @@ document.addEventListener("submit", function (event) {
       button.dataset.locked = "1";
     }
   });
+  // the clicked button may sit outside the form (form="..."), like a row's Hide button
+  if (clicked && !clicked.disabled) {
+    clicked.disabled = true;
+    clicked.dataset.locked = "1";
+  }
 });
 // Coming back to a page from the browser's cache: its forms can be sent again.
 window.addEventListener("pageshow", function () {
@@ -168,10 +173,10 @@ window.addEventListener("pageshow", function () {
     delete form.dataset.sending;
     form.removeAttribute("aria-busy");
     form.querySelectorAll("input[data-submitter]").forEach(function (input) { input.remove(); });
-    form.querySelectorAll("[data-locked]").forEach(function (button) {
-      button.disabled = false;
-      delete button.dataset.locked;
-    });
+  });
+  document.querySelectorAll("[data-locked]").forEach(function (button) {
+    button.disabled = false;
+    delete button.dataset.locked;
   });
 });
 

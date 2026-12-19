@@ -90,6 +90,27 @@ def test_a_post_without_csrf_is_refused(client, policy):
     assert r.status_code == 403 and client.app.state.store.hides() == []
 
 
+@pytest.mark.parametrize("path", ["/events/hides/source", "/events/hides/remove", "/events/hides/again"])
+def test_the_other_hide_posts_without_csrf_are_refused(client, policy, path):
+    s = store(client)
+    hide_id = s.add_hide("source", None, "203.0.113.5", "bad_actor", TEST_USER)
+    s._db.execute("UPDATE hides SET expired_at = '2026-12-18T00:00:00.000', expired_event_id = 1")
+    before = s.hides()
+    data = {"source_ip": "198.51.100.7", "reason": "noise", "hide_id": str(hide_id)}
+    r = client.post(path, data=data, follow_redirects=False)
+    assert r.status_code == 403 and s.hides() == before
+
+
+def test_the_overview_leaves_hidden_groups_out(client, policy):
+    a = ev(path="/a")
+    add(client, a, ev(path="/b", ref_id="r-2"))
+    html = client.get("/dashboard").text
+    assert "All 2 in Events" in html and "2 flagged requests need your decision" in html
+    csrf_post(client, "/events/hides", {"only": key(a), "reason": "noise"})
+    html = client.get("/dashboard").text
+    assert "All 1 in Events" in html and "1 flagged request needs your decision" in html
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -292,6 +313,26 @@ def test_the_all_tab_marks_groups_hidden_by_their_source(client, policy):
     assert "Hidden: Bad actor" in row[: row.index("</div>")]
 
 
+def test_the_all_tab_checks_no_groups_when_nothing_is_hidden(client, policy, monkeypatch):
+    """The check against the exceptions only serves the marks there: with no active hide, none."""
+    from openappsec_ui.web import routes_events
+
+    e = ev(path="/a")
+    add(client, e, ev(path="/b", ref_id="r-2", action="Detect"))
+
+    async def no_check(*args):
+        raise AssertionError("the All tab checked the groups")
+
+    monkeypatch.setattr(routes_events, "cached_scan", no_check)
+    html = client.get("/events").text
+    assert "/a</code>" in html and "/b</code>" in html and "Hidden:" not in html
+    # a hide that ended hides nothing either
+    client.app.state.store.add_hide("group", tuple(json.loads(key(e))), "", "bad_actor", TEST_USER)
+    add(client, ev(path="/a", ref_id="r-3", action="Detect"))
+    assert client.get("/events").status_code == 200
+    assert client.app.state.store.hides()[0].expired
+
+
 def test_the_all_tab_does_not_mark_a_covered_group(client, policy):
     from test_exceptions_web import sha
 
@@ -391,3 +432,12 @@ def test_the_list_view_marks_events_of_hidden_sources(client, policy):
     assert "Hidden: Bad actor" not in client.get("/events?view=list").text
     hide_source(client)
     assert "Hidden: Bad actor" in client.get("/events?view=list").text
+
+
+def test_a_row_hide_button_is_locked_while_its_form_is_sent(client):
+    """The row's Hide button sits outside #hide-form (form="hide-form"): the lock must reach it,
+    and coming back from the browser's cache must free it."""
+    js = client.get("/static/app.js").text
+    assert "clicked.disabled = true" in js
+    restore = js[js.index('addEventListener("pageshow"') :]
+    assert 'document.querySelectorAll("[data-locked]")' in restore

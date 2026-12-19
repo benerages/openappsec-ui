@@ -149,8 +149,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
     totals = counts = None
     hide_index = await load_hides(store) if view != "list" else None
     scan = split = list_hides = None
-    if hide_index is not None and exceptions is not None:
-        # every grouped tab: "All" marks the groups that "Hidden" lists
+    if hide_index is not None and exceptions is not None and (segment != "all" or hide_index.active):
+        # every grouped tab: "All" marks the groups that "Hidden" lists, so it needs the check
+        # only when a hide is active
         state = request.app.state
         scan = await cached_scan(state.open_lock, state.open_cache, store, event_filter, exceptions, sha256)
         split = split_hidden(scan, hide_index)
