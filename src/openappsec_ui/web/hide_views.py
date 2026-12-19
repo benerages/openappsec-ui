@@ -48,6 +48,15 @@ async def hide_view(
     return view
 
 
+def source_hide(store, source_ip: str) -> Hide | None:
+    """The hide of this source address for the event page: the active one, else one that ended."""
+    if not source_ip:
+        return None
+    store.expire_hides()
+    index = HideIndex.of(store.hides())
+    return index.sources.get(source_ip) or index.expired_sources.get(source_ip)
+
+
 def marks(index: HideIndex | None, scan: Scan | None, split: Split | None, groups: list[EventGroup]) -> dict[int, Hide]:
     """Latest id -> the hide, for the listed groups that "Hidden" has: the checked groups a hide
     covers (an exception beats it), and older groups with a group hide. Without a check (the

@@ -265,3 +265,51 @@ def test_a_hidden_group_with_too_many_variants_leaves_no_note(client, policy, mo
     assert "count as open" in client.get("/events?open=1").text
     csrf_post(client, "/events/hides", {"only": key(a), "reason": "noise"})
     assert "count as open" not in client.get("/events?open=1").text
+
+
+def hide_source(client, ip="203.0.113.5", reason="bad_actor"):
+    return csrf_post(client, "/events/hides/source", {"source_ip": ip, "reason": reason})
+
+
+def test_the_event_offers_to_hide_its_source(client, policy):
+    [i] = add(client, ev(source_ip="203.0.113.5"))
+    for url in (f"/events/{i}", f"/events/{i}/pane"):
+        html = client.get(url).text
+        assert "Hide this source" in html and 'name="source_ip" value="203.0.113.5"' in html
+
+
+def test_an_event_without_a_source_offers_nothing(client, policy):
+    [i] = add(client, ev(source_ip=""))
+    assert "Hide this source" not in client.get(f"/events/{i}").text
+
+
+def test_a_hidden_source_shows_show_again_on_the_event(client, policy):
+    [i] = add(client, ev(source_ip="203.0.113.5"))
+    assert hide_source(client).status_code == 303
+    for url in (f"/events/{i}", f"/events/{i}/pane"):
+        html = client.get(url).text
+        assert "Source hidden (Bad actor)" in html and "Show again" in html
+        assert "Hide this source" not in html
+
+
+def test_an_ended_source_hide_can_be_renewed_from_the_event(client, policy):
+    [i] = add(client, ev(source_ip="203.0.113.5"))
+    hide_source(client)
+    add(client, ev(path="/other", ref_id="r-2", action="Detect", source_ip="203.0.113.5"))  # got through
+    html = client.get(f"/events/{i}").text
+    assert "Hide again" in html and "Remove" in html and "Hide this source" not in html
+    assert "/events/hides/again" in html and "/events/hides/remove" in html
+
+
+def test_hiding_a_source_hides_its_groups_from_open(client, policy):
+    add(client, ev(path="/scan", source_ip="203.0.113.5"), ev(path="/other", source_ip="198.51.100.7"))
+    hide_source(client)
+    html = client.get("/events?open=1").text
+    assert "/other</code>" in html and "/scan</code>" not in html
+
+
+def test_the_list_view_marks_events_of_hidden_sources(client, policy):
+    add(client, ev(path="/scan", source_ip="203.0.113.5"))
+    assert "Hidden: Bad actor" not in client.get("/events?view=list").text
+    hide_source(client)
+    assert "Hidden: Bad actor" in client.get("/events?view=list").text

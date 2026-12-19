@@ -30,7 +30,7 @@ from ..timefmt import parse_agent_time
 from .common import policy_file, policy_hosts, render, render_async
 from .display import pretty_json
 from .exception_views import back_param, quick_form, safe_back, stored_event
-from .hide_views import hide_view
+from .hide_views import REASON_LABELS, hide_view, source_hide
 
 router = APIRouter()
 
@@ -146,13 +146,14 @@ async def events_page(request: Request, page: int = 1) -> Response:
     scan_capped = variants_capped = False
     totals = counts = None
     hide_index = await load_hides(store) if view != "list" else None
-    scan = split = None
+    scan = split = list_hides = None
     if hide_index is not None and exceptions is not None:
         # every grouped tab: "All" marks the groups that "Hidden" lists
         state = request.app.state
         scan = await cached_scan(state.open_lock, state.open_cache, store, event_filter, exceptions, sha256)
         split = split_hidden(scan, hide_index)
     if view == "list":
+        list_hides = await load_hides(store)  # for the marks on the rows
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
     elif segment != "all" and scan is not None and split is not None:
         # the same on every tab: the older groups that were not checked, those no group hide covers first
@@ -284,6 +285,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         newest = await in_thread(store.get_event, groups[0].latest_id)
         if newest is not None:
             pane = await in_thread(quick_form, request, newest, groups[0].count, back)
+            pane["source_hide"] = await in_thread(source_hide, store, newest.source_ip)
     return await render_async(
         request,
         "events.html",
@@ -319,6 +321,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "exact": exact,
             "group_url": group_url,
             "pane": pane,
+            "event_hide": list_hides.for_event if list_hides else None,
             "advanced": any(filters[k] for k in ("type", "severity", "action")),
             "grouped_url": url([*base, *narrowed]),
             "list_url": url([("view", "list"), *base, *narrowed]),
@@ -364,13 +367,11 @@ def host_label(host: str) -> str:
 @router.get("/events/{event_id}/pane")
 def event_pane(request: Request, event_id: int, back: str = "", n: int = 0) -> Response:
     """The part next to the event list, for the group the user picked."""
+    event = stored_event(request, event_id)
+    pane = quick_form(request, event, n, safe_back(back))
+    pane["source_hide"] = source_hide(request.app.state.store, event.source_ip)
     return render(
-        request,
-        "_event_pane.html",
-        {
-            "pane": quick_form(request, stored_event(request, event_id), n, safe_back(back)),
-            "action_label": action_label,
-        },
+        request, "_event_pane.html", {"pane": pane, "action_label": action_label, "reason_labels": REASON_LABELS}
     )
 
 
@@ -379,6 +380,8 @@ def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) ->
     event = stored_event(request, event_id)
     raw = pretty_json(event.raw)
     fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
+    pane = quick_form(request, event, n, safe_back(back))
+    pane["source_hide"] = source_hide(request.app.state.store, event.source_ip)
     return render(
         request,
         "event_detail.html",
@@ -387,7 +390,8 @@ def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) ->
             "fields": fields,
             "raw": raw,
             "action_label": action_label,
-            "pane": quick_form(request, event, n, safe_back(back)),
+            "pane": pane,
+            "reason_labels": REASON_LABELS,
             "back": safe_back(back),
         },
     )
