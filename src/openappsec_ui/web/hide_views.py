@@ -26,7 +26,6 @@ async def hide_view(
     view: dict[str, Any] = {
         "split": split,
         "came_back": split.came_back if split else {},
-        "hidden_count": len(split.hidden) if split else 0,
         "marks": marks(index, scan, split, groups) if segment == "all" else {},
         "row_hides": {},
         "other_group_hides": [],

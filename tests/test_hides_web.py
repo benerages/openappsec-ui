@@ -230,6 +230,45 @@ def test_the_tab_counts_do_not_depend_on_the_tab(client, policy, monkeypatch):
     assert listed.count("Hidden: Noise") == 1  # the older group, by its group hide
 
 
+@pytest.fixture
+def only_an_older_group_hidden(client, policy, monkeypatch):
+    """The newest group is checked and open; the older one is not checked and has a group hide.
+    One more event lies before the period."""
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
+    older = ev(path="/older", minutes_ago=30)
+    add(client, ev(path="/new", minutes_ago=5), older, ev(path="/before", minutes_ago=60 * 24 * 10))
+    csrf_post(client, "/events/hides", {"only": key(older), "reason": "noise"})
+    return client
+
+
+def test_the_note_on_unchecked_groups_follows_the_tab(only_an_older_group_hidden):
+    """Open lists every older group that counts as open: none here. Covered and Hidden never
+    checked the older groups, hidden or not."""
+    client = only_an_older_group_hidden
+    html = client.get("/events?open=1").text
+    assert "Only the newest 1 groups were checked" not in html and "Show older events" in html
+    for tab in ("0", "h"):
+        html = client.get(f"/events?open={tab}").text
+        assert "Only the newest 1 groups were checked" in html, tab
+        assert "Show older events" not in html, tab  # that check ends before them
+
+
+def test_the_open_note_counts_the_hidden_groups_like_the_tab(only_an_older_group_hidden):
+    html = only_an_older_group_hidden.get("/events?open=1").text
+    assert 'Hidden <span class="n">1</span>' in html and "1 group hidden." in html
+
+
+def test_the_hidden_tab_explains_older_hidden_groups(only_an_older_group_hidden):
+    html = only_an_older_group_hidden.get("/events?open=h").text
+    assert 'Hidden <span class="n">1</span>' in html
+    assert "No group of this period is hidden" not in html
+    assert "1 older hidden group was not checked; it is listed under Other hidden groups." in html
+    assert "older hidden groups that were not checked are listed below" in html
+    assert "older ones that were not checked" in html  # the caption of the table
+    table = html[html.index("<h2>Other hidden groups</h2>") :]
+    assert "/older" in table
+
+
 def test_the_all_tab_marks_groups_hidden_by_their_source(client, policy):
     add(client, ev(path="/a", source_ip="203.0.113.5"), ev(path="/b"))
     csrf_post(client, "/events/hides/source", {"source_ip": "203.0.113.5", "reason": "bad_actor"})

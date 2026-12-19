@@ -72,7 +72,7 @@
 </form>
 {% if variants_capped %}<div class="note warn">Groups whose events come from more than {{ variant_limit }} different sites, source addresses or values count as open.</div>{% endif %}
 {% if only_open and not open_not_applied %}{% include "_open_policy_note.html" %}{% endif %}
-{% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions; older groups are {{ 'not listed here' if segment in ('covered', 'hidden') else 'shown after them without that check' }}. Narrow the dates or filters to check the rest.</div>{% endif %}
+{% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions; older groups are {{ 'shown after them without that check' if segment == 'open' else 'not listed here' }}{{ '; those with a group hide are under Other hidden groups' if segment == 'hidden' }}. Narrow the dates or filters to check the rest.</div>{% endif %}
 
 {% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and all groups are shown{% endif %}: {{ policy_unread }}</div>{% endif %}
 {% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
@@ -98,7 +98,7 @@
 {% if view == 'list' %}
 <p class="muted">{{ total }} event{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. {{ period() }}</p>
 {% else %}
-<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. {{ period() }} <a href="{{ list_url }}">Single events</a></p>
+<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.{% if segment == 'hidden' and hidden_unchecked %} {{ hidden_unchecked }} older hidden group{{ ' was' if hidden_unchecked == 1 else 's were' }} not checked; {{ 'it is' if hidden_unchecked == 1 else 'they are' }} listed under Other hidden groups.{% endif %} {{ period() }} <a href="{{ list_url }}">Single events</a></p>
 {% endif %}
 
 {% if harmless %}<p class="muted">{{ harmless }} more request{{ '' if harmless == 1 else 's' }} matched an exception, but the agent found nothing in {{ 'it' if harmless == 1 else 'them' }}. <a href="{{ harmless_url }}">Show them too</a></p>
@@ -153,12 +153,12 @@
 <aside class="pane" id="pane" aria-label="Chosen group">{% if pane %}{% include "_event_pane.html" %}{% endif %}</aside>
 </div>
 {% elif view != 'list' %}
-<p class="panel">{% if segment == 'hidden' %}{{ 'No group of this period is hidden.' if other_group_hides or source_hides else 'Nothing is hidden.' }}{% elif segment == 'open' %}Nothing waits for a decision here: an exception covers every group that matches these filters, or there is none.{% elif segment == 'covered' %}No exception covers a group that matches these filters.{% else %}No events match these filters. Events appear here as soon as the agent reports an attack.{% endif %}</p>
+<p class="panel">{% if segment == 'hidden' %}{{ 'No checked group of this period is hidden; the older hidden groups that were not checked are listed below.' if hidden_unchecked else 'No group of this period is hidden.' if other_group_hides or source_hides else 'Nothing is hidden.' }}{% elif segment == 'open' %}Nothing waits for a decision here: an exception covers every group that matches these filters, or there is none.{% elif segment == 'covered' %}No exception covers a group that matches these filters.{% else %}No events match these filters. Events appear here as soon as the agent reports an attack.{% endif %}</p>
 {% endif %}
 
 {% if other_group_hides %}
 <h2>Other hidden groups</h2>
-<p class="muted">Hidden groups with no open events in this period, and hides that ended.</p>
+<p class="muted">Hidden groups not listed above: those with no open events in this period,{{ ' older ones that were not checked,' if hidden_unchecked }} and hides that ended.</p>
 <div class="list scroll">
 <table class="tb">
   <thead><tr><th>Rule</th><th>Path</th><th>Attack type</th><th>Parameter</th><th>Reason</th><th>Hidden</th><th>Status</th><th></th></tr></thead>

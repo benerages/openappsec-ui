@@ -284,6 +284,49 @@ def test_a_group_hide_also_takes_an_unchecked_group_out_of_the_count(store, monk
     assert [g.path for g in groups] == ["/new"] and (total, unchecked) == (1, 0)
 
 
+def test_count_groups_counts_both_numbers_without_listing_groups(store):
+    put(store, key_event())
+    put(store, replace(key_event(), path="/b"))
+    put(store, replace(key_event(), path="/c"))
+    b, c = replace_key(path="/b"), replace_key(path="/c")
+    assert store.count_groups(PERIOD, [KEY], [b]) == (1, 2)
+    assert store.count_groups(PERIOD, [KEY]) == (2, 2)
+    assert store.count_groups(PERIOD, [], [b, c]) == (1, 3)
+    assert store.count_groups(PERIOD, []) == (3, 3)
+
+
+def replace_key(path):
+    return (KEY[0], path, KEY[2], KEY[3])
+
+
+def test_unchecked_groups_are_counted_without_the_list_query(store, monkeypatch):
+    """Both numbers come from one count under one lock: two queries could see different events."""
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
+    put(store, key_event(t="2026-12-13T09:00:00.000"))
+    put(store, replace(key_event(t="2026-12-13T10:00:00.000"), path="/b"))
+    put(store, replace(key_event(t="2026-12-13T11:00:00.000"), path="/new"))
+    store.add_hide("group", KEY, "", "noise", "admin")
+    scan, split = scan_and_split(store)
+    calls = []
+    real = store.count_groups
+
+    def count_groups(*args):
+        calls.append(args)
+        return real(*args)
+
+    def no_list(*args, **kwargs):
+        raise AssertionError("query_groups lists groups; only their number is needed")
+
+    monkeypatch.setattr(store, "query_groups", no_list)
+    monkeypatch.setattr(store, "count_groups", count_groups)
+    assert asyncio.run(count_unchecked(store, PERIOD, scan, split)) == (1, 2)
+    assert len(calls) == 1
+    calls.clear()
+    summary = asyncio.run(summarize(store, PERIOD, scan, split))
+    assert (summary.total, summary.unchecked) == (2, 1)
+    assert len(calls) == 1 and len(calls[0]) == 2  # the open number only: no hidden keys, one count
+
+
 def test_the_summary_counts_only_open_groups_and_their_sites(store):
     put(store, key_event())
     put(store, replace(key_event(), path="/other", host="b.example.com"))

@@ -145,6 +145,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         policy_unread = str(exc)
     open_scan: tuple[dict, bool] | None = None  # covered, incomplete: for all groups scanned
     scan_capped = variants_capped = False
+    hidden_unchecked = 0  # older groups with a group hide that the check did not look at
     totals = counts = None
     hide_index = await load_hides(store) if view != "list" else None
     scan = split = list_hides = None
@@ -159,6 +160,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     elif segment != "all" and scan is not None and split is not None:
         # the same on every tab: the older groups that were not checked, those no group hide covers first
         unchecked, unchecked_all = await count_unchecked(store, event_filter, scan, split)
+        hidden_unchecked = max(0, unchecked_all - unchecked)
         if only_open:
             groups, total, totals, _unchecked, page = await open_groups_page(
                 store, event_filter, scan, split, unchecked, page, per_page
@@ -168,12 +170,15 @@ async def events_page(request: Request, page: int = 1) -> Response:
         else:
             groups, total, totals, _unchecked, page = hidden_groups_page(split, page, per_page)
         open_scan = (scan.covered, scan.incomplete)
-        scan_capped, variants_capped = unchecked > 0, open_variants_capped(scan, split)
+        # Open lists the older groups that count as open after the checked ones; Covered and
+        # Hidden leave out every older group, hidden or not, as the check never looked at them
+        scan_capped = (unchecked if only_open else unchecked_all) > 0
+        variants_capped = open_variants_capped(scan, split)
         counts = {
             "open": len(split.open) + unchecked,
             "covered": len(scan.covered_groups),
             # older groups with a group hide are listed under "Hidden" too, with the other hides
-            "hidden": len(split.hidden) + unchecked_all - unchecked,
+            "hidden": len(split.hidden) + hidden_unchecked,
         }
         counts["all"] = sum(counts.values())
     else:
@@ -293,6 +298,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "events.html",
         {
             **hides,
+            # the number on the Hidden tab, also in Open's note
+            "hidden_count": counts["hidden"] if counts else 0,
+            "hidden_unchecked": hidden_unchecked,
             "hidden_url": url([*others_base, ("open", "h"), *narrowed]),
             "back": back,
             "back_q": back_param(back),

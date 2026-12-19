@@ -420,18 +420,22 @@ class Store:
     def _excluding(self, exclude: list[tuple[str, str, str, str]] | None):
         """Hold the lock with the group keys to leave out in temp.excluded_groups (see _keep)."""
         with self._lock:
-            if exclude:
-                self._db.execute(
-                    f"CREATE TEMP TABLE IF NOT EXISTS excluded_groups ({_GROUP_KEY}, "
-                    f"PRIMARY KEY ({_GROUP_KEY})) WITHOUT ROWID"
-                )
-                self._db.execute("DELETE FROM temp.excluded_groups")
-                self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
+            self._set_excluded(exclude)
             try:
                 yield
             finally:
                 if exclude:
                     self._db.execute("DELETE FROM temp.excluded_groups")
+
+    def _set_excluded(self, exclude: list[tuple[str, str, str, str]] | None) -> None:
+        """Put these keys in temp.excluded_groups; the caller holds the lock."""
+        if exclude:
+            self._db.execute(
+                f"CREATE TEMP TABLE IF NOT EXISTS excluded_groups ({_GROUP_KEY}, "
+                f"PRIMARY KEY ({_GROUP_KEY})) WITHOUT ROWID"
+            )
+            self._db.execute("DELETE FROM temp.excluded_groups")
+            self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
 
     # events
     def insert_event(self, docker_ts: str, line_hash: str, e: Event) -> bool:
@@ -530,6 +534,30 @@ class Store:
             total = self._db.execute(count_sql, params).fetchone()[0]
             rows = self._db.execute(rows_sql, rows_params).fetchall()
         return [EventGroup(*r) for r in rows], total
+
+    def count_groups(
+        self,
+        f: EventFilter,
+        exclude: list[tuple[str, str, str, str]],
+        hidden: list[tuple[str, str, str, str]] | None = None,
+    ) -> tuple[int, int]:
+        """The number of groups of matching events in neither `exclude` nor `hidden`, and of those
+        not in `exclude`. Both are counted under one lock, so no event can come or go between
+        them and the second is never below the first; without `hidden` they are one count."""
+        clause, params = _where(f)
+
+        def sql(keys: list[tuple[str, str, str, str]]) -> str:
+            return f"""
+                WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
+                SELECT count(*) FROM g WHERE 1 {_keep(keys).format(t="g")}"""
+
+        both = [*exclude, *(hidden or [])]
+        with self._excluding(both):
+            shown = self._db.execute(sql(both), params).fetchone()[0]
+            if not hidden:
+                return shown, shown
+            self._set_excluded(exclude)
+            return shown, self._db.execute(sql(exclude), params).fetchone()[0]
 
     def changed_groups(self, f: EventFilter, after_id: int) -> tuple[list[EventGroup], int]:
         """The groups that matching events with an id above after_id belong to, as query_groups

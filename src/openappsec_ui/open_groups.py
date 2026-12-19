@@ -295,16 +295,11 @@ async def load_hides(store) -> HideIndex:
 
 async def count_unchecked(store, event_filter: EventFilter, scan: Scan, split: Split) -> tuple[int, int]:
     """The older groups that were not checked: those no group hide covers, which count as open, and
-    all of them. Counted again by key: groups that arrived since the scan are unchecked too."""
+    all of them. Counted again by key: groups that arrived since the scan are unchecked too. One
+    count under one lock, so the second is never below the first."""
     if not scan.unchecked:
         return 0, 0
-    _none, unchecked = await in_thread(
-        store.query_groups, event_filter, 1, 0, "recent", 0, scan.keys + split.group_keys
-    )
-    if not split.group_keys:
-        return unchecked, unchecked
-    _none, everything = await in_thread(store.query_groups, event_filter, 1, 0, "recent", 0, scan.keys)
-    return unchecked, everything
+    return await in_thread(store.count_groups, event_filter, scan.keys, split.group_keys)
 
 
 def open_variants_capped(scan: Scan, split: Split) -> bool:
@@ -317,7 +312,10 @@ async def summarize(store, event_filter: EventFilter, scan: Scan, split: Split) 
     for g in split.open:
         for place in scan.sites.get(g.latest_id, ()):
             sites[place] = sites.get(place, 0) + 1
-    unchecked, _all = await count_unchecked(store, event_filter, scan, split)
+    # only the open number: the older groups that a group hide covers do not matter here
+    unchecked = (
+        (await in_thread(store.count_groups, event_filter, scan.keys + split.group_keys))[0] if scan.unchecked else 0
+    )
     return OpenSummary(
         split.open,
         len(split.open) + unchecked,
