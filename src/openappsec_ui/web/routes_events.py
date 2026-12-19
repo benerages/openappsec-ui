@@ -13,20 +13,32 @@ from fastapi.responses import Response
 
 from .. import open_groups
 from ..db import EventFilter
-from ..open_groups import cached_scan, covered_by, covered_groups_page, load_hides, open_groups_page, split_hidden
+from ..open_groups import (
+    cached_scan,
+    covered_by,
+    covered_groups_page,
+    hidden_groups_page,
+    load_hides,
+    open_groups_page,
+    open_variants_capped,
+    split_hidden,
+    unchecked_open,
+)
 from ..policy import DEFAULT_HOST
 from ..threads import in_thread
 from ..timefmt import parse_agent_time
 from .common import policy_file, policy_hosts, render, render_async
 from .display import pretty_json
 from .exception_views import back_param, quick_form, safe_back, stored_event
+from .hide_views import hide_view
 
 router = APIRouter()
 
 PER_PAGE = 50
 DEFAULT_DAYS = 7
 SITES_MAX = 200  # site names in one address
-SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("all", "All", ""))
+SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("hidden", "Hidden", "h"), ("all", "All", ""))
+SEGMENT_OF = {value: key for key, _label, value in SEGMENTS if value}
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
 
@@ -88,10 +100,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
     if q.get("harmless") == "1":
         filters["harmless"] = "1"  # also the requests in which the agent found nothing
     view = "list" if q.get("view") == "list" else "groups"
-    if q.get("open") in ("1", "0"):
+    if q.get("open") in SEGMENT_OF:
         filters["open"] = q["open"]  # kept in every link, so the grouped view gets it back
-    # which groups: "open" without an exception, "covered" with one, "all"
-    segment = {"1": "open", "0": "covered"}.get(filters.get("open", ""), "all") if view != "list" else "all"
+    # which groups: "open" without an exception, "covered" with one, "hidden" by a hide, "all"
+    segment = SEGMENT_OF.get(filters.get("open", ""), "all") if view != "list" else "all"
     only_open = segment == "open"
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
     path, param, itype, asset = q.get("path"), q.get("param"), q.get("itype"), q.get("asset")
@@ -133,21 +145,27 @@ async def events_page(request: Request, page: int = 1) -> Response:
     open_scan: tuple[dict, bool] | None = None  # covered, incomplete: for all groups scanned
     scan_capped = variants_capped = False
     totals = counts = None
+    hide_index = await load_hides(store) if view != "list" else None
+    split = None
     if view == "list":
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
-    elif segment != "all" and exceptions is not None:
+    elif segment != "all" and exceptions is not None and hide_index is not None:
         state = request.app.state
         scan = await cached_scan(state.open_lock, state.open_cache, store, event_filter, exceptions, sha256)
-        split = split_hidden(scan, await load_hides(store))
+        split = split_hidden(scan, hide_index)
         if only_open:
-            groups, total, totals, unchecked, page = await open_groups_page(
+            groups, total, totals, _unchecked, page = await open_groups_page(
                 store, event_filter, scan, split, page, per_page
             )
+        elif segment == "covered":
+            groups, total, totals, _unchecked, page = covered_groups_page(scan, page, per_page)
         else:
-            groups, total, totals, unchecked, page = covered_groups_page(scan, page, per_page)
+            groups, total, totals, _unchecked, page = hidden_groups_page(split, page, per_page)
         open_scan = (scan.covered, scan.incomplete)
-        scan_capped, variants_capped = unchecked > 0, scan.variants_capped
-        counts = {"open": len(split.open) + unchecked, "covered": len(scan.covered_groups)}
+        # the same on every tab: the older groups that were not checked and no group hide covers
+        unchecked = await unchecked_open(store, event_filter, scan, split)
+        scan_capped, variants_capped = unchecked > 0, open_variants_capped(scan, split)
+        counts = {"open": len(split.open) + unchecked, "covered": len(scan.covered_groups), "hidden": len(split.hidden)}
         counts["all"] = sum(counts.values())
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
@@ -157,7 +175,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     # older events are one click away: from the day of the oldest one that matches the filters
     pages = max(1, -(-total // per_page))
     older_from = None
-    if page >= pages and not (segment == "covered" and scan_capped):  # that check ends before them
+    if page >= pages and not (segment in ("covered", "hidden") and scan_capped):  # that check ends before them
         oldest = parse_agent_time(await in_thread(store.oldest_event, event_filter, since) or "")
         if oldest is not None and oldest < since:
             older_from = oldest.astimezone(tz).date().isoformat()
@@ -252,6 +270,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
             ({}, False) if exceptions is None else await in_thread(covered_by, checked, exceptions)
         )
     back = safe_back(f"/events?{request.url.query}")
+    hides = await hide_view(store, event_filter, hide_index, split, segment)
+    others_base = [(k, v) for k, v in base if k != "open"]
     pane = None  # the first group, shown next to the list
     if groups:
         newest = await in_thread(store.get_event, groups[0].latest_id)
@@ -261,6 +281,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
         request,
         "events.html",
         {
+            **hides,
+            "hidden_url": url([*others_base, ("open", "h"), *narrowed]),
+            "back": back,
             "back_q": back_param(back),
             "saved": q.get("saved", ""),
             "events": events,
@@ -273,7 +296,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
                 (
                     key,
                     label,
-                    url([*[(k, v) for k, v in base if k != "open"], *([("open", value)] if value else []), *narrowed]),
+                    url([*others_base, *([("open", value)] if value else []), *narrowed]),
                     counts[key] if counts else total if key == segment else None,
                 )
                 for key, label, value in SEGMENTS

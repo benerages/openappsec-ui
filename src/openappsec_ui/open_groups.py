@@ -288,23 +288,33 @@ async def load_hides(store) -> HideIndex:
     return HideIndex.of(await in_thread(store.hides))
 
 
+async def unchecked_open(store, event_filter: EventFilter, scan: Scan, split: Split) -> int:
+    """The older groups that were not checked and no group hide covers: they count as open."""
+    if not (scan.unchecked and split.group_keys):
+        return scan.unchecked
+    _none, unchecked = await in_thread(
+        store.query_groups, event_filter, 1, 0, "recent", 0, scan.keys + split.group_keys
+    )
+    return unchecked
+
+
+def open_variants_capped(scan: Scan, split: Split) -> bool:
+    """Whether an open group had more variants than were checked; hidden groups do not matter."""
+    return any(scan.checks[group_key(g)].variants > len(scan.checks[group_key(g)].ids) for g in split.open)
+
+
 async def summarize(store, event_filter: EventFilter, scan: Scan, split: Split) -> OpenSummary:
     sites: dict[tuple[str, str], int] = {}
     for g in split.open:
         for place in scan.sites.get(g.latest_id, ()):
             sites[place] = sites.get(place, 0) + 1
-    unchecked = scan.unchecked
-    if unchecked and split.group_keys:
-        # hidden groups among the unchecked ones do not count
-        _none, unchecked = await in_thread(
-            store.query_groups, event_filter, 1, 0, "recent", 0, scan.keys + split.group_keys
-        )
+    unchecked = await unchecked_open(store, event_filter, scan, split)
     return OpenSummary(
         split.open,
         len(split.open) + unchecked,
         sum(g.count for g in split.open),
         unchecked,
-        scan.variants_capped,
+        open_variants_capped(scan, split),
         sites,
     )
 
@@ -313,7 +323,8 @@ async def open_groups_page(store, event_filter: EventFilter, scan: Scan, split: 
     """The page of groups for "Open": those without an exception that no hide covers.
 
     The checked groups come first, in the usual host order; older groups follow unchecked, newest
-    first, so nothing is hidden without a check. Returns groups, total, host totals, unchecked, page.
+    first: a group leaves "Open" only when a check found it covered, or by a group hide. Returns
+    groups, total, host totals, unchecked, page.
     """
     checked_open = by_host(split.open)
     unchecked = scan.unchecked
@@ -336,7 +347,8 @@ async def open_groups_page(store, event_filter: EventFilter, scan: Scan, split: 
 
     totals = host_totals(checked_open)
     if unchecked:
-        # the groups not scanned, counted by key: events added to a hidden group meanwhile stay out
+        # the groups not scanned, counted by key: events added meanwhile to a checked group, or to one
+        # that a group hide covers, stay out
         for host, (n_groups, n_events) in (await in_thread(store.host_totals, event_filter, skipped)).items():
             old_groups, old_events = totals.get(host, (0, 0))
             totals[host] = (old_groups + n_groups, old_events + n_events)

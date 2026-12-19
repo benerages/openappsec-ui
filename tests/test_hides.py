@@ -285,3 +285,15 @@ def test_the_index_finds_the_hide_of_a_group_or_an_event(store):
     assert index.for_event(key_event(ip=OTHER)).id == g_id
     assert index.for_event(replace(key_event(ip=BAD), path="/y")).id == s_id
     assert index.for_event(replace(key_event(ip=OTHER), path="/y")) is None
+
+
+def test_the_summary_leaves_hidden_groups_out_of_the_variant_note(store, monkeypatch):
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
+    put(store, key_event(ip=BAD))
+    put(store, key_event(ip=OTHER))  # more variants than are checked
+    put(store, replace(key_event(), path="/other"))
+    scan, split = scan_and_split(store)
+    assert asyncio.run(summarize(store, PERIOD, scan, split)).variants_capped
+    store.add_hide("group", KEY, "", "noise", "admin")
+    scan, split = scan_and_split(store)
+    assert not asyncio.run(summarize(store, PERIOD, scan, split)).variants_capped

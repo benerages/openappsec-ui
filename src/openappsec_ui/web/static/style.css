@@ -256,6 +256,16 @@ h2.host-head a { margin-left: auto; }
 .grp .state { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; font-size: 0.9rem; }
 .covered { position: relative; z-index: 1; display: inline-flex; flex-wrap: wrap; gap: 0.1rem 0.7rem; font-size: 0.9rem; font-weight: 600; }
 .covered a { color: var(--ok-text); }
+/* hiding groups: a checkbox per row for the bar above the list; the controls sit above the row's link */
+.hide-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; margin: 0 0 0.9rem; }
+.hide-bar label { flex-direction: row; align-items: center; gap: 0.45rem; }
+.hide-bar .muted { font-size: 0.88rem; }
+.grp.pickable { grid-template-columns: auto minmax(0, 1fr) auto; }
+.grp .pick { grid-row: 1 / 3; align-self: start; position: relative; z-index: 1; margin: 0.25rem 0 0; }
+.grp.pickable .state { grid-column: 2 / -1; }
+.grp .hide-one, .hide-note, .hide-mark { position: relative; z-index: 1; }
+.grp .hide-one { margin-left: auto; }
+.hide-note, .hide-mark { color: var(--muted); }
 .pane { padding: 1.1rem 1.15rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .pane[inert] { opacity: 0.55; }
 .pane h1, .pane h2 { margin: 0 0 0.25rem; } .pane > .request:first-child { margin-top: 0; }
@@ -357,7 +367,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .filters label { flex: 1 1 9rem; } .filters input, .filters select { width: 100%; }
   .sites select { width: 100%; }
   .exc, .entry { grid-template-columns: minmax(0, 1fr); }
-  .grp .when { grid-column: 1 / -1; text-align: left; }
+  .grp .when { grid-column: 1 / -1; text-align: left; } .grp.pickable .when { grid-column: 2 / -1; }
   details.clip .short { display: block; overflow: hidden; text-overflow: ellipsis; }
   .scroll table:not(.tb) td { min-width: 8.5rem; }
   .cond { grid-template-columns: 1.2rem minmax(0, 1fr); } .cond input:not([type="checkbox"]) { grid-column: 1 / -1; min-height: 2.75rem; }
