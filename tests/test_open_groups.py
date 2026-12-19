@@ -51,7 +51,7 @@ def result(scan):
     """What the pages see of a check."""
     return (
         scan.open,
-        scan.hidden,
+        scan.covered_groups,
         scan.unchecked,
         scan.keys,
         scan.covered,
@@ -69,7 +69,7 @@ def test_checking_only_the_changed_groups_gives_the_same_as_checking_all(store, 
     rng = random.Random(seed)
     add(store, rng, 120)
     kept = asyncio.run(scan_groups(store, FILTER, EXCEPTIONS))
-    assert kept.open and (kept.hidden or limit < 3)
+    assert kept.open and (kept.covered_groups or limit < 3)
     for round_ in range(4):
         # into old groups, at older and newer times, and new groups
         add(store, rng, rng.randrange(1, 15), paths=("/a", "/b", "/c", f"/new{round_}"))

@@ -13,7 +13,7 @@ from fastapi.responses import Response
 
 from .. import open_groups
 from ..db import EventFilter
-from ..open_groups import cached_scan, covered_by, covered_groups_page, open_groups_page
+from ..open_groups import cached_scan, covered_by, covered_groups_page, load_hides, open_groups_page, split_hidden
 from ..policy import DEFAULT_HOST
 from ..threads import in_thread
 from ..timefmt import parse_agent_time
@@ -138,13 +138,16 @@ async def events_page(request: Request, page: int = 1) -> Response:
     elif segment != "all" and exceptions is not None:
         state = request.app.state
         scan = await cached_scan(state.open_lock, state.open_cache, store, event_filter, exceptions, sha256)
+        split = split_hidden(scan, await load_hides(store))
         if only_open:
-            groups, total, totals, unchecked, page = await open_groups_page(store, event_filter, scan, page, per_page)
+            groups, total, totals, unchecked, page = await open_groups_page(
+                store, event_filter, scan, split, page, per_page
+            )
         else:
             groups, total, totals, unchecked, page = covered_groups_page(scan, page, per_page)
         open_scan = (scan.covered, scan.incomplete)
         scan_capped, variants_capped = unchecked > 0, scan.variants_capped
-        counts = {"open": len(scan.open) + unchecked, "covered": len(scan.hidden)}
+        counts = {"open": len(split.open) + unchecked, "covered": len(scan.covered_groups)}
         counts["all"] = sum(counts.values())
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)

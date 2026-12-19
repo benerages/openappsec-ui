@@ -12,7 +12,7 @@ import asyncio
 from dataclasses import dataclass, field, replace
 from time import monotonic
 
-from .db import EventFilter, EventGroup
+from .db import EventFilter, EventGroup, Hide
 from .exception_builder import MatchBudget
 from .policy import PolicyException
 from .threads import in_thread
@@ -45,6 +45,9 @@ class GroupCheck:
     covered: dict[int, list[dict[str, str]]]  # event id -> exceptions; ids missing were not decided
     open: bool
     sites: set[tuple[str, str]]  # (site, rule) of its open events, if open
+    sources: frozenset[str] = (
+        frozenset()
+    )  # source addresses of the uncovered events looked at; "" if one was not loaded
 
 
 @dataclass
@@ -53,7 +56,7 @@ class Scan:
     group is covered only when every one of its variants was checked and matches an exception."""
 
     open: list[EventGroup]  # newest first
-    hidden: list[EventGroup]
+    covered_groups: list[EventGroup]
     unchecked: int  # older groups that were not looked at
     keys: list[Key]  # of the groups that were
     covered: dict[int, list[dict[str, str]]]  # event id -> exceptions
@@ -95,10 +98,11 @@ async def _check(
         uncovered = [i for i in ids if not covered.get(i)]
         is_open = bool(uncovered or count > len(ids))
         sites: set[tuple[str, str]] = set()
+        sources = frozenset(loaded[i].source_ip if i in loaded else "" for i in uncovered)
         if is_open:
             events = [loaded[i] for i in uncovered if i in loaded]
             sites = {(e.http_host or e.host, e.host) for e in events} or {(g.http_host or g.host, g.host)}
-        checks[key] = GroupCheck(g, ids, count, {i: covered[i] for i in ids if i in covered}, is_open, sites)
+        checks[key] = GroupCheck(g, ids, count, {i: covered[i] for i in ids if i in covered}, is_open, sites, sources)
     return checks, incomplete
 
 
@@ -134,17 +138,17 @@ async def scan_groups(
 
 
 def _scan(checks: dict[Key, GroupCheck], total: int, incomplete: bool, upto: int) -> Scan:
-    open_groups, hidden, sites, covered = [], [], {}, {}
+    open_groups, covered_groups, sites, covered = [], [], {}, {}
     for check in checks.values():
         covered.update(check.covered)
         if check.open:
             open_groups.append(check.group)
             sites[check.group.latest_id] = check.sites
         else:
-            hidden.append(check.group)
+            covered_groups.append(check.group)
     return Scan(
         open_groups,
-        hidden,
+        covered_groups,
         total - len(checks),
         list(checks),
         covered,
@@ -216,32 +220,107 @@ class OpenSummary:
         return bool(self.error or self.unchecked or self.variants_capped)
 
 
-def summarize(scan: Scan) -> OpenSummary:
+@dataclass
+class HideIndex:
+    """The hides by what they hide; the ended ones apart, to tell when a group came back."""
+
+    groups: dict[Key, Hide]
+    sources: dict[str, Hide]
+    expired_groups: dict[Key, Hide]
+    expired_sources: dict[str, Hide]
+
+    @classmethod
+    def of(cls, hides: list[Hide]) -> HideIndex:
+        index = cls({}, {}, {}, {})
+        for h in hides:
+            if h.kind == "group":
+                (index.expired_groups if h.expired else index.groups)[h.key] = h
+            else:
+                (index.expired_sources if h.expired else index.sources)[h.source_ip] = h
+        return index
+
+    def for_group(self, g: EventGroup) -> Hide | None:
+        """The active hide of this group, not one of its source addresses."""
+        return self.groups.get(group_key(g))
+
+    def for_event(self, e) -> Hide | None:
+        """The active hide of the event's group, else of its source address."""
+        return self.groups.get((e.host, e.path, e.incident_type, e.matched_parameter)) or self.sources.get(e.source_ip)
+
+
+@dataclass
+class Split:
+    """The open groups of a scan, split by the hides."""
+
+    open: list[EventGroup]
+    hidden: list[tuple[EventGroup, Hide]]
+    came_back: dict[int, Hide]  # latest id of an open group -> the ended hide that would have hidden it
+    group_keys: list[Key]  # of the active group hides: left out of the groups that were not checked
+
+
+def split_hidden(scan: Scan, index: HideIndex) -> Split:
+    """Groups that a hide covers leave "Open". A source hide counts only when every uncovered event
+    that was looked at is from a hidden address and none was left unchecked. Covered groups are
+    never looked at: an exception beats a hide."""
+    open_groups: list[EventGroup] = []
+    hidden: list[tuple[EventGroup, Hide]] = []
+    came_back: dict[int, Hide] = {}
+    for g in scan.open:
+        key = group_key(g)
+        c = scan.checks[key]
+        hide = index.groups.get(key)
+        if hide is None and c.sources and c.variants <= len(c.ids) and all(a in index.sources for a in c.sources):
+            hide = index.sources[min(c.sources)]
+        if hide is not None:
+            hidden.append((g, hide))
+            continue
+        open_groups.append(g)
+        ended = index.expired_groups.get(key) or next(
+            (index.expired_sources[a] for a in sorted(c.sources) if a in index.expired_sources), None
+        )
+        if ended is not None:
+            came_back[g.latest_id] = ended
+    return Split(open_groups, hidden, came_back, list(index.groups))
+
+
+async def load_hides(store) -> HideIndex:
+    await in_thread(store.expire_hides)
+    return HideIndex.of(await in_thread(store.hides))
+
+
+async def summarize(store, event_filter: EventFilter, scan: Scan, split: Split) -> OpenSummary:
     sites: dict[tuple[str, str], int] = {}
-    for places in scan.sites.values():
-        for place in places:
+    for g in split.open:
+        for place in scan.sites.get(g.latest_id, ()):
             sites[place] = sites.get(place, 0) + 1
+    unchecked = scan.unchecked
+    if unchecked and split.group_keys:
+        # hidden groups among the unchecked ones do not count
+        _none, unchecked = await in_thread(
+            store.query_groups, event_filter, 1, 0, "recent", 0, scan.keys + split.group_keys
+        )
     return OpenSummary(
-        scan.open,
-        len(scan.open) + scan.unchecked,
-        sum(g.count for g in scan.open),
-        scan.unchecked,
+        split.open,
+        len(split.open) + unchecked,
+        sum(g.count for g in split.open),
+        unchecked,
         scan.variants_capped,
         sites,
     )
 
 
-async def open_groups_page(store, event_filter: EventFilter, scan: Scan, page: int, per_page: int):
-    """The page of groups for "Open": those without an exception.
+async def open_groups_page(store, event_filter: EventFilter, scan: Scan, split: Split, page: int, per_page: int):
+    """The page of groups for "Open": those without an exception that no hide covers.
 
     The checked groups come first, in the usual host order; older groups follow unchecked, newest
     first, so nothing is hidden without a check. Returns groups, total, host totals, unchecked, page.
     """
-    checked_open = by_host(scan.open)
+    checked_open = by_host(split.open)
     unchecked = scan.unchecked
+    skipped = scan.keys + split.group_keys
     if unchecked:
         # count again, by key: groups that arrived since the scan are unchecked too
-        _none, unchecked = await in_thread(store.query_groups, event_filter, 1, 0, "recent", 0, scan.keys)
+        _none, unchecked = await in_thread(store.query_groups, event_filter, 1, 0, "recent", 0, skipped)
     total = len(checked_open) + unchecked
     # saving an exception from the last page can leave that page empty: show the last one
     page = min(page, max(1, -(-total // per_page)))
@@ -251,14 +330,14 @@ async def open_groups_page(store, event_filter: EventFilter, scan: Scan, page: i
         # the unchecked groups are those not scanned, wherever new events have moved them since
         skip = max(0, start - len(checked_open))
         more, _n = await in_thread(
-            store.query_groups, event_filter, 1, end - max(start, len(checked_open)), "recent", skip, scan.keys
+            store.query_groups, event_filter, 1, end - max(start, len(checked_open)), "recent", skip, skipped
         )
         groups = groups + more
 
     totals = host_totals(checked_open)
     if unchecked:
         # the groups not scanned, counted by key: events added to a hidden group meanwhile stay out
-        for host, (n_groups, n_events) in (await in_thread(store.host_totals, event_filter, scan.keys)).items():
+        for host, (n_groups, n_events) in (await in_thread(store.host_totals, event_filter, skipped)).items():
             old_groups, old_events = totals.get(host, (0, 0))
             totals[host] = (old_groups + n_groups, old_events + n_events)
     return groups, total, totals, unchecked, page
@@ -267,10 +346,19 @@ async def open_groups_page(store, event_filter: EventFilter, scan: Scan, page: i
 def covered_groups_page(scan: Scan, page: int, per_page: int):
     """The page of groups for "Covered": those whose events all match an exception. Returns
     groups, total, host totals, unchecked, page."""
-    hidden = by_host(scan.hidden)
+    covered = by_host(scan.covered_groups)
+    page = min(page, max(1, -(-len(covered) // per_page)))
+    groups = covered[(page - 1) * per_page : page * per_page]
+    return groups, len(covered), host_totals(covered), scan.unchecked, page
+
+
+def hidden_groups_page(split: Split, page: int, per_page: int):
+    """The page of groups for "Hidden": open groups that a hide covers. Returns groups, total,
+    host totals, unchecked, page."""
+    hidden = by_host([g for g, _hide in split.hidden])
     page = min(page, max(1, -(-len(hidden) // per_page)))
     groups = hidden[(page - 1) * per_page : page * per_page]
-    return groups, len(hidden), host_totals(hidden), scan.unchecked, page
+    return groups, len(hidden), host_totals(hidden), 0, page
 
 
 def host_totals(groups: list[EventGroup]) -> dict[str, tuple[int, int]]:

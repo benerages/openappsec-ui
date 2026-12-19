@@ -1,5 +1,6 @@
 """Hides of event groups and source addresses: storage, and the end of a Bad actor hide."""
 
+import asyncio
 import itertools
 import json
 import sqlite3
@@ -8,7 +9,17 @@ from datetime import UTC, datetime
 
 import pytest
 
+from openappsec_ui import open_groups
 from openappsec_ui.db import SCHEMA_VERSION, EventFilter, Store
+from openappsec_ui.open_groups import (
+    HideIndex,
+    load_hides,
+    open_groups_page,
+    scan_groups,
+    split_hidden,
+    summarize,
+)
+from openappsec_ui.policy import PolicyException
 from test_db import ev
 
 KEY = ("app.example.com", "/x", "SQL Injection", "id")
@@ -175,3 +186,102 @@ def test_the_migration_adds_the_table_to_an_old_database(tmp_path):
     store.add_hide("group", KEY, "", "noise", "admin")
     store.close()
     assert sqlite3.connect(path).execute("SELECT count(*) FROM hides").fetchone()[0] == 1
+
+
+# --- the split of the open groups ---
+
+PERIOD = EventFilter(since=datetime(2026, 12, 10, tzinfo=UTC), until=None, flagged_only=True)
+BAD, OTHER = "203.0.113.5", "198.51.100.9"
+
+
+def scan_and_split(store, exceptions=()):
+    scan = asyncio.run(scan_groups(store, PERIOD, list(exceptions)))
+    return scan, split_hidden(scan, asyncio.run(load_hides(store)))
+
+
+def test_a_group_hide_moves_the_group_from_open_to_hidden(store):
+    put(store, key_event())
+    put(store, replace(key_event(), path="/other"))
+    hide_id = store.add_hide("group", KEY, "", "noise", "admin")
+    scan, split = scan_and_split(store)
+    assert [g.path for g in split.open] == ["/other"]
+    assert [(g.path, h.id) for g, h in split.hidden] == [("/x", hide_id)]
+    assert split.group_keys == [KEY]
+
+
+def test_a_covered_group_is_not_listed_as_hidden(store):
+    put(store, key_event())
+    store.add_hide("group", KEY, "", "noise", "admin")
+    skip = PolicyException("a", "skip", "", {"url": ["^/x$"]}, ["Any"])
+    scan, split = scan_and_split(store, [skip])
+    assert [g.path for g in scan.covered_groups] == ["/x"]
+    assert split.open == [] and split.hidden == []
+
+
+def test_a_source_hide_hides_a_group_whose_open_events_all_come_from_hidden_addresses(store):
+    put(store, key_event(ip=BAD))
+    put(store, key_event(ip="203.0.113.6"))
+    first = store.add_hide("source", None, BAD, "noise", "admin")
+    store.add_hide("source", None, "203.0.113.6", "bad_actor", "admin")
+    scan, split = scan_and_split(store)
+    assert split.open == []
+    assert [(g.path, h.id) for g, h in split.hidden] == [("/x", first)]  # the first address in sorted order
+
+
+def test_one_event_from_another_address_keeps_the_group_open(store):
+    put(store, key_event(ip=BAD))
+    put(store, key_event(ip=OTHER))
+    store.add_hide("source", None, BAD, "noise", "admin")
+    scan, split = scan_and_split(store)
+    assert [g.path for g in split.open] == ["/x"] and split.hidden == []
+
+
+def test_a_group_with_unchecked_variants_stays_open_despite_source_hides(store, monkeypatch):
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
+    put(store, key_event(ip=BAD))
+    put(store, key_event(ip="203.0.113.6"))
+    store.add_hide("source", None, BAD, "noise", "admin")
+    store.add_hide("source", None, "203.0.113.6", "noise", "admin")
+    scan, split = scan_and_split(store)
+    assert scan.checks[KEY].variants > len(scan.checks[KEY].ids)
+    assert len(split.open) == 1 and split.hidden == []
+
+
+def test_an_expired_hide_marks_the_group_as_come_back(store):
+    put(store, key_event())
+    hide_id = store.add_hide("group", KEY, "", "bad_actor", "admin")
+    put(store, key_event(action="Detect"))
+    scan, split = scan_and_split(store)
+    assert split.hidden == [] and len(split.open) == 1
+    assert split.came_back[split.open[0].latest_id].id == hide_id
+
+
+def test_a_group_hide_also_takes_an_unchecked_group_out_of_the_count(store, monkeypatch):
+    monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
+    put(store, key_event(t="2026-12-13T10:00:00.000"))  # the older group is not checked
+    put(store, replace(key_event(t="2026-12-13T11:00:00.000"), path="/new"))
+    store.add_hide("group", KEY, "", "noise", "admin")
+    scan, split = scan_and_split(store)
+    assert scan.unchecked == 1
+    assert asyncio.run(summarize(store, PERIOD, scan, split)).total == 1
+    groups, total, _totals, unchecked, _page = asyncio.run(open_groups_page(store, PERIOD, scan, split, 1, 50))
+    assert [g.path for g in groups] == ["/new"] and (total, unchecked) == (1, 0)
+
+
+def test_the_summary_counts_only_open_groups_and_their_sites(store):
+    put(store, key_event())
+    put(store, replace(key_event(), path="/other", host="b.example.com"))
+    store.add_hide("group", KEY, "", "noise", "admin")
+    scan, split = scan_and_split(store)
+    summary = asyncio.run(summarize(store, PERIOD, scan, split))
+    assert (summary.total, summary.events, summary.unchecked) == (1, 1, 0)
+    assert list(summary.sites) == [("app.example.com", "b.example.com")]
+
+
+def test_the_index_finds_the_hide_of_a_group_or_an_event(store):
+    g_id = store.add_hide("group", KEY, "", "noise", "admin")
+    s_id = store.add_hide("source", None, BAD, "noise", "admin")
+    index = HideIndex.of(store.hides())
+    assert index.for_event(key_event(ip=OTHER)).id == g_id
+    assert index.for_event(replace(key_event(ip=BAD), path="/y")).id == s_id
+    assert index.for_event(replace(key_event(ip=OTHER), path="/y")) is None
