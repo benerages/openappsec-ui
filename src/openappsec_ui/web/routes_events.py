@@ -13,20 +13,33 @@ from fastapi.responses import Response
 
 from .. import open_groups
 from ..db import EventFilter
-from ..open_groups import cached_scan, covered_by, covered_groups_page, open_groups_page
+from ..open_groups import (
+    cached_scan,
+    count_unchecked,
+    covered_by,
+    covered_groups_page,
+    current_hides,
+    hidden_groups_page,
+    load_hides,
+    open_groups_page,
+    open_variants_capped,
+    split_hidden,
+)
 from ..policy import DEFAULT_HOST
 from ..threads import in_thread
 from ..timefmt import parse_agent_time
 from .common import policy_file, policy_hosts, render, render_async
 from .display import pretty_json
 from .exception_views import back_param, quick_form, safe_back, stored_event
+from .hide_views import REASON_LABELS, hide_view, source_hide
 
 router = APIRouter()
 
 PER_PAGE = 50
 DEFAULT_DAYS = 7
 SITES_MAX = 200  # site names in one address
-SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("all", "All", ""))
+SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("hidden", "Hidden", "h"), ("all", "All", ""))
+SEGMENT_OF = {value: key for key, _label, value in SEGMENTS if value}
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
 
@@ -88,10 +101,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
     if q.get("harmless") == "1":
         filters["harmless"] = "1"  # also the requests in which the agent found nothing
     view = "list" if q.get("view") == "list" else "groups"
-    if q.get("open") in ("1", "0"):
+    if q.get("open") in SEGMENT_OF:
         filters["open"] = q["open"]  # kept in every link, so the grouped view gets it back
-    # which groups: "open" without an exception, "covered" with one, "all"
-    segment = {"1": "open", "0": "covered"}.get(filters.get("open", ""), "all") if view != "list" else "all"
+    # which groups: "open" without an exception, "covered" with one, "hidden" by a hide, "all"
+    segment = SEGMENT_OF.get(filters.get("open", ""), "all") if view != "list" else "all"
     only_open = segment == "open"
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
     path, param, itype, asset = q.get("path"), q.get("param"), q.get("itype"), q.get("asset")
@@ -132,19 +145,42 @@ async def events_page(request: Request, page: int = 1) -> Response:
         policy_unread = str(exc)
     open_scan: tuple[dict, bool] | None = None  # covered, incomplete: for all groups scanned
     scan_capped = variants_capped = False
+    hidden_unchecked = 0  # older groups with a group hide that the check did not look at
     totals = counts = None
-    if view == "list":
-        events, total = await in_thread(store.query_events, event_filter, page, per_page)
-    elif segment != "all" and exceptions is not None:
+    hide_index = await load_hides(store) if view != "list" else None
+    scan = split = list_hides = None
+    if hide_index is not None and exceptions is not None and (segment != "all" or hide_index.active):
+        # every grouped tab: "All" marks the groups that "Hidden" lists, so it needs the check
+        # only when a hide is active
         state = request.app.state
         scan = await cached_scan(state.open_lock, state.open_cache, store, event_filter, exceptions, sha256)
+        split = split_hidden(scan, hide_index)
+    if view == "list":
+        list_hides = await load_hides(store)  # for the marks on the rows
+        events, total = await in_thread(store.query_events, event_filter, page, per_page)
+    elif segment != "all" and scan is not None and split is not None:
+        # the same on every tab: the older groups that were not checked, those no group hide covers first
+        unchecked, unchecked_all = await count_unchecked(store, event_filter, scan, split)
+        hidden_unchecked = max(0, unchecked_all - unchecked)
         if only_open:
-            groups, total, totals, unchecked, page = await open_groups_page(store, event_filter, scan, page, per_page)
+            groups, total, totals, _unchecked, page = await open_groups_page(
+                store, event_filter, scan, split, unchecked, page, per_page
+            )
+        elif segment == "covered":
+            groups, total, totals, _unchecked, page = covered_groups_page(scan, page, per_page)
         else:
-            groups, total, totals, unchecked, page = covered_groups_page(scan, page, per_page)
+            groups, total, totals, _unchecked, page = hidden_groups_page(split, page, per_page)
         open_scan = (scan.covered, scan.incomplete)
-        scan_capped, variants_capped = unchecked > 0, scan.variants_capped
-        counts = {"open": len(scan.open) + unchecked, "covered": len(scan.hidden)}
+        # Open lists the older groups that count as open after the checked ones; Covered and
+        # Hidden leave out every older group, hidden or not, as the check never looked at them
+        scan_capped = (unchecked if only_open else unchecked_all) > 0
+        variants_capped = open_variants_capped(scan, split)
+        counts = {
+            "open": len(split.open) + unchecked,
+            "covered": len(scan.covered_groups),
+            # older groups with a group hide are listed under "Hidden" too, with the other hides
+            "hidden": len(split.hidden) + hidden_unchecked,
+        }
         counts["all"] = sum(counts.values())
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
@@ -154,7 +190,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     # older events are one click away: from the day of the oldest one that matches the filters
     pages = max(1, -(-total // per_page))
     older_from = None
-    if page >= pages and not (segment == "covered" and scan_capped):  # that check ends before them
+    if page >= pages and not (segment in ("covered", "hidden") and scan_capped):  # that check ends before them
         oldest = parse_agent_time(await in_thread(store.oldest_event, event_filter, since) or "")
         if oldest is not None and oldest < since:
             older_from = oldest.astimezone(tz).date().isoformat()
@@ -249,15 +285,25 @@ async def events_page(request: Request, page: int = 1) -> Response:
             ({}, False) if exceptions is None else await in_thread(covered_by, checked, exceptions)
         )
     back = safe_back(f"/events?{request.url.query}")
+    hides = await hide_view(store, event_filter, hide_index, scan, split, segment, groups)
+    others_base = [(k, v) for k, v in base if k != "open"]
     pane = None  # the first group, shown next to the list
     if groups:
         newest = await in_thread(store.get_event, groups[0].latest_id)
         if newest is not None:
             pane = await in_thread(quick_form, request, newest, groups[0].count, back)
+            # the hides this page loaded: their end was checked once already
+            pane["source_hide"] = source_hide(hide_index, newest.source_ip) if hide_index else None
     return await render_async(
         request,
         "events.html",
         {
+            **hides,
+            # the number on the Hidden tab, also in Open's note
+            "hidden_count": counts["hidden"] if counts else 0,
+            "hidden_unchecked": hidden_unchecked,
+            "hidden_url": url([*others_base, ("open", "h"), *narrowed]),
+            "back": back,
             "back_q": back_param(back),
             "saved": q.get("saved", ""),
             "events": events,
@@ -270,7 +316,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
                 (
                     key,
                     label,
-                    url([*[(k, v) for k, v in base if k != "open"], *([("open", value)] if value else []), *narrowed]),
+                    url([*others_base, *([("open", value)] if value else []), *narrowed]),
                     counts[key] if counts else total if key == segment else None,
                 )
                 for key, label, value in SEGMENTS
@@ -286,6 +332,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "exact": exact,
             "group_url": group_url,
             "pane": pane,
+            "event_hide": list_hides.for_event if list_hides else None,
             "advanced": any(filters[k] for k in ("type", "severity", "action")),
             "grouped_url": url([*base, *narrowed]),
             "list_url": url([("view", "list"), *base, *narrowed]),
@@ -331,13 +378,11 @@ def host_label(host: str) -> str:
 @router.get("/events/{event_id}/pane")
 def event_pane(request: Request, event_id: int, back: str = "", n: int = 0) -> Response:
     """The part next to the event list, for the group the user picked."""
+    event = stored_event(request, event_id)
+    pane = quick_form(request, event, n, safe_back(back))
+    pane["source_hide"] = source_hide(current_hides(request.app.state.store), event.source_ip)
     return render(
-        request,
-        "_event_pane.html",
-        {
-            "pane": quick_form(request, stored_event(request, event_id), n, safe_back(back)),
-            "action_label": action_label,
-        },
+        request, "_event_pane.html", {"pane": pane, "action_label": action_label, "reason_labels": REASON_LABELS}
     )
 
 
@@ -346,6 +391,8 @@ def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) ->
     event = stored_event(request, event_id)
     raw = pretty_json(event.raw)
     fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
+    pane = quick_form(request, event, n, safe_back(back))
+    pane["source_hide"] = source_hide(current_hides(request.app.state.store), event.source_ip)
     return render(
         request,
         "event_detail.html",
@@ -354,7 +401,8 @@ def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) ->
             "fields": fields,
             "raw": raw,
             "action_label": action_label,
-            "pane": quick_form(request, event, n, safe_back(back)),
+            "pane": pane,
+            "reason_labels": REASON_LABELS,
             "back": safe_back(back),
         },
     )

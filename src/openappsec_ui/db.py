@@ -127,6 +127,31 @@ def _traffic_per_site_and_hour(db: sqlite3.Connection) -> None:
     )
 
 
+def _hides(db: sqlite3.Connection) -> None:
+    """Version 5: event groups and source addresses hidden from the open list without an exception."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS hides (
+            id INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL,
+            host TEXT NOT NULL DEFAULT '',
+            path TEXT NOT NULL DEFAULT '',
+            incident_type TEXT NOT NULL DEFAULT '',
+            matched_parameter TEXT NOT NULL DEFAULT '',
+            source_ip TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            upto_id INTEGER NOT NULL,
+            expired_at TEXT NOT NULL DEFAULT '',
+            expired_event_id INTEGER NOT NULL DEFAULT 0
+        )"""
+    )
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS hides_key "
+        "ON hides(kind, host, path, incident_type, matched_parameter, source_ip)"
+    )
+
+
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
@@ -134,6 +159,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _indexes_and_unique_admin_list,
     _normalize_event_times,
     _traffic_per_site_and_hour,
+    _hides,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -184,6 +210,39 @@ class EventGroup:
     latest_id: int
 
 
+REASONS = ("bad_actor", "noise")
+HIDE_KINDS = ("group", "source")
+
+
+@dataclass
+class Hide:
+    """An event group (kind "group") or a source address (kind "source") hidden from the open list.
+    A hide ends (`expired_at` set) when an attack from it was not blocked after `upto_id`; only
+    Bad actor hides do."""
+
+    id: int
+    kind: str
+    host: str
+    path: str
+    incident_type: str
+    matched_parameter: str
+    source_ip: str
+    reason: str
+    created_by: str
+    created_at: str
+    upto_id: int
+    expired_at: str
+    expired_event_id: int
+
+    @property
+    def key(self) -> tuple[str, str, str, str]:
+        return (self.host, self.path, self.incident_type, self.matched_parameter)
+
+    @property
+    def expired(self) -> bool:
+        return self.expired_at != ""
+
+
 @dataclass
 class AgentLine:
     """One line of the agent's log output; log_time is the Docker timestamp in agent format."""
@@ -196,6 +255,10 @@ class AgentLine:
     raw: str
 
 
+_HIDE_COLUMNS = (
+    "id, kind, host, path, incident_type, matched_parameter, source_ip, reason, created_by, created_at, "
+    "upto_id, expired_at, expired_event_id"
+)
 _AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
 
 _GROUP_KEY = "host, path, incident_type, matched_parameter"
@@ -357,18 +420,22 @@ class Store:
     def _excluding(self, exclude: list[tuple[str, str, str, str]] | None):
         """Hold the lock with the group keys to leave out in temp.excluded_groups (see _keep)."""
         with self._lock:
-            if exclude:
-                self._db.execute(
-                    f"CREATE TEMP TABLE IF NOT EXISTS excluded_groups ({_GROUP_KEY}, "
-                    f"PRIMARY KEY ({_GROUP_KEY})) WITHOUT ROWID"
-                )
-                self._db.execute("DELETE FROM temp.excluded_groups")
-                self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
+            self._set_excluded(exclude)
             try:
                 yield
             finally:
                 if exclude:
                     self._db.execute("DELETE FROM temp.excluded_groups")
+
+    def _set_excluded(self, exclude: list[tuple[str, str, str, str]] | None) -> None:
+        """Put these keys in temp.excluded_groups; the caller holds the lock."""
+        if exclude:
+            self._db.execute(
+                f"CREATE TEMP TABLE IF NOT EXISTS excluded_groups ({_GROUP_KEY}, "
+                f"PRIMARY KEY ({_GROUP_KEY})) WITHOUT ROWID"
+            )
+            self._db.execute("DELETE FROM temp.excluded_groups")
+            self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
 
     # events
     def insert_event(self, docker_ts: str, line_hash: str, e: Event) -> bool:
@@ -394,6 +461,22 @@ class Store:
             [*params, per_page, (page - 1) * per_page],
         )
         return [self._row(r) for r in rows], total
+
+    def count_by_source(self, f: EventFilter, ips: list[str]) -> dict[str, int]:
+        """Events per source address within the filter; addresses without events are missing."""
+        if not ips:
+            return {}
+        clause, params = _where(f)
+        result = {}
+        for start in range(0, len(ips), 900):  # stay below SQLite's limit on bound parameters
+            chunk = ips[start : start + 900]
+            rows = self._q(
+                f"SELECT source_ip, count(*) FROM events {clause or 'WHERE 1'} "
+                f"AND source_ip IN ({', '.join('?' * len(chunk))}) GROUP BY source_ip",
+                [*params, *chunk],
+            )
+            result.update({r[0]: r[1] for r in rows})
+        return result
 
     def count_harmless(self, f: EventFilter) -> int:
         """How many of the matching events are requests in which the agent found nothing."""
@@ -455,6 +538,30 @@ class Store:
             total = self._db.execute(count_sql, params).fetchone()[0]
             rows = self._db.execute(rows_sql, rows_params).fetchall()
         return [EventGroup(*r) for r in rows], total
+
+    def count_groups(
+        self,
+        f: EventFilter,
+        exclude: list[tuple[str, str, str, str]],
+        hidden: list[tuple[str, str, str, str]] | None = None,
+    ) -> tuple[int, int]:
+        """The number of groups of matching events in neither `exclude` nor `hidden`, and of those
+        not in `exclude`. Both are counted under one lock, so no event can come or go between
+        them and the second is never below the first; without `hidden` they are one count."""
+        clause, params = _where(f)
+
+        def sql(keys: list[tuple[str, str, str, str]]) -> str:
+            return f"""
+                WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
+                SELECT count(*) FROM g WHERE 1 {_keep(keys).format(t="g")}"""
+
+        both = [*exclude, *(hidden or [])]
+        with self._excluding(both):
+            shown = self._db.execute(sql(both), params).fetchone()[0]
+            if not hidden:
+                return shown, shown
+            self._set_excluded(exclude)
+            return shown, self._db.execute(sql(exclude), params).fetchone()[0]
 
     def changed_groups(self, f: EventFilter, after_id: int) -> tuple[list[EventGroup], int]:
         """The groups that matching events with an id above after_id belong to, as query_groups
@@ -673,6 +780,75 @@ class Store:
             removed += count
             if count < PURGE_BATCH:
                 return removed
+
+    def add_hide(self, kind: str, key: tuple[str, str, str, str] | None, source_ip: str, reason: str, user: str) -> int:
+        """Hide a group (by key) or a source address; on the same target, replace the reason and start
+        over (also "Hide again"): events up to now do not end it, and an earlier end is cleared."""
+        if kind not in HIDE_KINDS:
+            raise ValueError(f"unknown kind {kind!r}")
+        if reason not in REASONS:
+            raise ValueError(f"unknown reason {reason!r}")
+        # a source hide of "" would match the events _check could not load
+        if kind == "source" and not source_ip:
+            raise ValueError("a source hide needs an address")
+        if kind == "group" and key is None:
+            raise ValueError("a group hide needs a key")
+        host, path, incident_type, param = key if kind == "group" and key else ("", "", "", "")
+        ip = source_ip if kind == "source" else ""
+        with self._lock:
+            upto = self._db.execute("SELECT coalesce(max(id), 0) FROM events").fetchone()[0]
+            self._db.execute(
+                "INSERT INTO hides (kind, host, path, incident_type, matched_parameter, source_ip, reason, "
+                "created_by, created_at, upto_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(kind, host, path, incident_type, matched_parameter, source_ip) DO UPDATE SET "
+                "reason = excluded.reason, created_by = excluded.created_by, created_at = excluded.created_at, "
+                "upto_id = excluded.upto_id, expired_at = '', expired_event_id = 0",
+                (kind, host, path, incident_type, param, ip, reason, user, to_agent_ts(datetime.now(UTC)), upto),
+            )
+            return self._db.execute(
+                "SELECT id FROM hides WHERE kind = ? AND host = ? AND path = ? AND incident_type = ? "
+                "AND matched_parameter = ? AND source_ip = ?",
+                (kind, host, path, incident_type, param, ip),
+            ).fetchone()[0]
+
+    def remove_hide(self, hide_id: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM hides WHERE id = ?", (hide_id,))
+
+    def get_hide(self, hide_id: int) -> Hide | None:
+        rows = self._q(f"SELECT {_HIDE_COLUMNS} FROM hides WHERE id = ?", (hide_id,))
+        return Hide(*rows[0]) if rows else None
+
+    def hides(self) -> list[Hide]:
+        rows = self._q(f"SELECT {_HIDE_COLUMNS} FROM hides ORDER BY created_at DESC, id DESC")
+        return [Hide(*r) for r in rows]
+
+    def expire_hides(self) -> int:
+        """End the Bad actor hides that an attack after them was not blocked in: an event the agent
+        flagged, no exception changed and not prevented. The event is stored with the hide, so the
+        end outlives the event's retention. Returns how many ended now."""
+        # One query per kind, each with plain equalities, so the events are found by address
+        # (events_source) or by group (events_group); a CASE between them read every newer event.
+        # "+e.id": the id only filters, it must not be the way to the rows.
+        breaking = f"+e.id > h.upto_id AND e.override IN ('', 'None') AND e.action != 'Prevent' AND NOT {_HARMLESS}"
+        active = "h.reason = 'bad_actor' AND h.expired_at = ''"
+        group = " AND ".join(f"e.{c} = h.{c}" for c in _GROUP_KEY.split(", "))
+        with self._lock:
+            found = self._db.execute(
+                f"""SELECT h.id, (SELECT min(e.id) FROM events e WHERE e.source_ip = h.source_ip AND {breaking})
+                    FROM hides h WHERE h.kind = 'source' AND {active}
+                    UNION ALL
+                    SELECT h.id, (SELECT min(e.id) FROM events e WHERE {group} AND {breaking})
+                    FROM hides h WHERE h.kind = 'group' AND {active}"""
+            ).fetchall()
+            ended = [(r[0], r[1]) for r in found if r[1] is not None]
+            if ended:
+                now = to_agent_ts(datetime.now(UTC))
+                self._db.executemany(
+                    "UPDATE hides SET expired_at = ?, expired_event_id = ? WHERE id = ?",
+                    [(now, event_id, hide_id) for hide_id, event_id in ended],
+                )
+            return len(ended)
 
     def purge_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))

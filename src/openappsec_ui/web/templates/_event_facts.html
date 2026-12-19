@@ -2,7 +2,18 @@
 <div class="request">{{ e.method }} {{ e.path or '(no path)' }}{% if e.matched_parameter or e.matched_sample %}<br>{{ e.matched_parameter or e.matched_location or 'matched' }} = {% if e.matched_sample %}<mark>{{ e.matched_sample }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}{% endif %}</div>
 <dl class="facts">
   <dt>Result</dt><dd><span class="v {{ action_label(e.action) }}">{{ 'blocked' if action_label(e.action) == 'blocked' else 'nothing found, not blocked' if e.harmless else 'detected, not blocked' }}</span></dd>
-  <dt>From</dt><dd><code>{{ e.source_ip or '–' }}</code></dd>
+  <dt>From</dt><dd><code>{{ e.source_ip or '–' }}</code>
+    {%- set sh = pane.source_hide %}
+    {%- if sh and not sh.expired %}
+    <span class="hide-note">Source hidden ({{ reason_labels[sh.reason] }})
+      <form class="inline" method="post" action="/events/hides/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Show again</button></form></span>
+    {%- elif sh %}
+    <span class="hide-note">Source hide ended: not blocked again
+      <form class="inline" method="post" action="/events/hides/again"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Hide again</button></form>
+      <form class="inline" method="post" action="/events/hides/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Remove</button></form></span>
+    {%- elif e.source_ip %}
+    <form class="inline" method="post" action="/events/hides/source"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="source_ip" value="{{ e.source_ip }}"><select name="reason" aria-label="Hide as"><option value="bad_actor">Bad actor</option><option value="noise">Noise</option></select> <button type="submit" class="link">Hide this source</button></form>
+    {%- endif %}</dd>
   {% if e.severity %}<dt>Severity</dt><dd>{{ e.severity }}</dd>{% endif %}
   <dt>Rule</dt><dd>{{ 'Default rule' if e.host == 'Any' else e.host or '–' }}</dd>
 </dl>

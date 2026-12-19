@@ -8,6 +8,10 @@
 {% macro exceptions_badge(names) -%}
 {% if names %}<span class="covered">{% for x in names %}<a href="/exceptions/edit?name={{ x.name|urlencode }}" title="Matched by the exception {{ x.name }} in the saved policy: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.">✓ {{ x.label }}</a>{% if not loop.last %} {% endif %}{% endfor %}</span>{% endif %}
 {%- endmacro %}
+{% macro hide_post(action, hide, label) -%}
+<form class="inline" method="post" action="{{ action }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="hide_id" value="{{ hide.id }}"><button type="submit" class="link">{{ label }}</button></form>
+{%- endmacro %}
+{% macro hide_who(h) %}{{ reason_labels[h.reason] }} by {{ h.created_by }}, {{ h.created_at|agenttime }}{% endmacro %}
 <div class="head">
   <h1>Events</h1>
   {% if view == 'list' %}
@@ -68,7 +72,7 @@
 </form>
 {% if variants_capped %}<div class="note warn">Groups whose events come from more than {{ variant_limit }} different sites, source addresses or values count as open.</div>{% endif %}
 {% if only_open and not open_not_applied %}{% include "_open_policy_note.html" %}{% endif %}
-{% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions; older groups are {{ 'not listed here' if segment == 'covered' else 'shown after them without that check' }}. Narrow the dates or filters to check the rest.</div>{% endif %}
+{% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions; older groups are {{ 'shown after them without that check' if segment == 'open' else 'not listed here' }}{{ '; those with a group hide are under Other hidden groups' if segment == 'hidden' }}. Narrow the dates or filters to check the rest.</div>{% endif %}
 
 {% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and all groups are shown{% endif %}: {{ policy_unread }}</div>{% endif %}
 {% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
@@ -94,11 +98,25 @@
 {% if view == 'list' %}
 <p class="muted">{{ total }} event{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. {{ period() }}</p>
 {% else %}
-<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. {{ period() }} <a href="{{ list_url }}">Single events</a></p>
+<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.{% if segment == 'hidden' and hidden_unchecked %} {{ hidden_unchecked }} older hidden group{{ ' was' if hidden_unchecked == 1 else 's were' }} not checked; {{ 'it is' if hidden_unchecked == 1 else 'they are' }} listed under Other hidden groups.{% endif %} {{ period() }} <a href="{{ list_url }}">Single events</a></p>
 {% endif %}
 
 {% if harmless %}<p class="muted">{{ harmless }} more request{{ '' if harmless == 1 else 's' }} matched an exception, but the agent found nothing in {{ 'it' if harmless == 1 else 'them' }}. <a href="{{ harmless_url }}">Show them too</a></p>
 {% elif filters.harmless %}<p class="muted">With the requests in which the agent found nothing. <a href="{{ harmless_url }}">Leave them out</a></p>{% endif %}
+
+{% set can_hide = segment == 'open' and split %}
+{% if can_hide and hidden_count %}<p class="muted">{{ hidden_count }} group{{ '' if hidden_count == 1 else 's' }} hidden. <a href="{{ hidden_url }}">Show the hidden groups</a></p>{% endif %}
+{% if can_hide and groups %}
+<form id="hide-form" class="hide-bar" method="post" action="/events/hides">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  <label>Hide as
+    <select name="reason">{% for value, label in reason_labels.items() %}<option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  </label>
+  <button type="submit" class="quiet small">Hide selected</button>
+  <span class="muted">Hidden groups leave this list without an exception; the policy does not change.</span>
+</form>
+{% endif %}
 
 {% if groups %}
 <div class="events">
@@ -111,13 +129,21 @@
   {% for g in s.groups %}
   {% set names = covered.get(g.latest_id, []) %}
   {% set query = '?n=' ~ g.count ~ '&back=' ~ back_q %}
-  <div class="grp{{ ' has-exception' if names }}{{ ' selected' if pane and pane.event.id == g.latest_id }}">
+  {% set mark = marks.get(g.latest_id) %}
+  {% set row_hide = row_hides.get(g.latest_id) %}
+  {% set back_hide = came_back.get(g.latest_id) if segment == 'open' else none %}
+  <div class="grp{{ ' has-exception' if names }}{{ ' pickable' if can_hide }}{{ ' selected' if pane and pane.event.id == g.latest_id }}">
+    {% if can_hide %}<input type="checkbox" class="pick" name="keys" value="{{ group_key_json(g) }}" form="hide-form" aria-label="Select this group to hide it">{% endif %}
     <a class="path" href="/events/{{ g.latest_id }}{{ query }}" data-pane="/events/{{ g.latest_id }}/pane{{ query }}"{% if pane and pane.event.id == g.latest_id %} aria-current="true"{% endif %}{% if g.path %} title="{{ g.path }}"{% endif %}>{% if g.path %}<code>{{ g.path|short_path }}</code>{% else %}<span class="muted">(no path)</span>{% endif %}</a>
     <a class="count" href="{{ group_url(g) }}" title="Show {{ 'this event' if g.count == 1 else 'these ' ~ g.count ~ ' events' }}">{{ g.count }}×</a>
     {{ group_meta(g, g.incident_type|attack_types) }}
     <span class="when">{{ g.last_seen|agenttime }}</span>
     <span class="state"><span class="v {{ action_label(g.last_action) }}">{{ action_label(g.last_action) }}</span>{{ exceptions_badge(names) }}
-      <span class="muted">{{ g.source_ips }} address{{ '' if g.source_ips == 1 else 'es' }}</span></span>
+      <span class="muted">{{ g.source_ips }} address{{ '' if g.source_ips == 1 else 'es' }}</span>
+      {%- if mark %} <span class="hide-mark">Hidden: {{ reason_labels[mark.reason] }}</span>{% endif %}
+      {%- if row_hide %} <span class="hide-note">Hidden: {{ hide_who(row_hide) }}{% if row_hide.kind == 'source' %} (source <code>{{ row_hide.source_ip }}</code>){% endif %} {{ hide_post('/events/hides/remove', row_hide, 'Show again') }}</span>{% endif %}
+      {%- if back_hide %} <span class="hide-note">Came back: {{ reason_labels[back_hide.reason] }}, hidden {{ back_hide.created_at|agenttime }} by {{ back_hide.created_by }}{% if back_hide.kind == 'source' %} (source <code>{{ back_hide.source_ip }}</code>){% endif %}. <a href="/events/{{ back_hide.expired_event_id }}?back={{ back_q }}">Not blocked</a> {{ hide_post('/events/hides/again', back_hide, 'Hide again') }} {{ hide_post('/events/hides/remove', back_hide, 'Remove') }}</span>{% endif %}
+      {%- if can_hide %} <button type="submit" class="link hide-one" form="hide-form" name="only" value="{{ group_key_json(g) }}">Hide</button>{% endif %}</span>
   </div>
   {% endfor %}
   </div>
@@ -127,7 +153,52 @@
 <aside class="pane" id="pane" aria-label="Chosen group">{% if pane %}{% include "_event_pane.html" %}{% endif %}</aside>
 </div>
 {% elif view != 'list' %}
-<p class="panel">{% if segment == 'open' %}Nothing waits for a decision here: an exception covers every group that matches these filters, or there is none.{% elif segment == 'covered' %}No exception covers a group that matches these filters.{% else %}No events match these filters. Events appear here as soon as the agent reports an attack.{% endif %}</p>
+<p class="panel">{% if segment == 'hidden' %}{{ 'No checked group of this period is hidden; the older hidden groups that were not checked are listed below.' if hidden_unchecked else 'No group of this period is hidden.' if other_group_hides or source_hides else 'Nothing is hidden.' }}{% elif segment == 'open' %}Nothing waits for a decision here: an exception covers every group that matches these filters, or there is none.{% elif segment == 'covered' %}No exception covers a group that matches these filters.{% else %}No events match these filters. Events appear here as soon as the agent reports an attack.{% endif %}</p>
+{% endif %}
+
+{% if other_group_hides %}
+<h2>Other hidden groups</h2>
+<p class="muted">Hidden groups not listed above: those with no open events in this period,{{ ' older ones that were not checked,' if hidden_unchecked }} and hides that ended.</p>
+<div class="list scroll">
+<table class="tb">
+  <thead><tr><th>Rule</th><th>Path</th><th>Attack type</th><th>Parameter</th><th>Reason</th><th>Hidden</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for h in other_group_hides %}
+  <tr>
+    <td data-l="Rule">{{ h.host or '(none)' }}</td>
+    <td class="wide" data-l="Path">{{ long_path(h.path or '(none)', 36) }}</td>
+    <td data-l="Attack type">{{ h.incident_type or '(none)' }}</td>
+    <td data-l="Parameter"><code>{{ h.matched_parameter or '(none)' }}</code></td>
+    <td data-l="Reason">{{ reason_labels[h.reason] }}</td>
+    <td data-l="Hidden">by {{ h.created_by }}, {{ h.created_at|agenttime }}</td>
+    <td data-l="Status">{% if h.expired %}came back {{ h.expired_at|agenttime }}, <a href="/events/{{ h.expired_event_id }}?back={{ back_q }}">not blocked</a>{% else %}active{% endif %}</td>
+    <td>{% if h.expired %}{{ hide_post('/events/hides/again', h, 'Hide again') }} {{ hide_post('/events/hides/remove', h, 'Remove') }}{% else %}{{ hide_post('/events/hides/remove', h, 'Show again') }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% if source_hides %}
+<h2>Hidden source addresses</h2>
+<p class="muted">Groups whose open events all come from these addresses are hidden.</p>
+<div class="list scroll">
+<table class="tb">
+  <thead><tr><th>Address</th><th>Reason</th><th>Hidden</th><th class="num">Events in this period</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for h, n in source_hides %}
+  <tr>
+    <td data-l="Address"><code>{{ h.source_ip }}</code></td>
+    <td data-l="Reason">{{ reason_labels[h.reason] }}</td>
+    <td data-l="Hidden">by {{ h.created_by }}, {{ h.created_at|agenttime }}</td>
+    <td class="num" data-l="Events in this period">{{ n }}</td>
+    <td data-l="Status">{% if h.expired %}came back {{ h.expired_at|agenttime }}, <a href="/events/{{ h.expired_event_id }}?back={{ back_q }}">not blocked</a>{% else %}active{% endif %}</td>
+    <td>{% if h.expired %}{{ hide_post('/events/hides/again', h, 'Hide again') }} {{ hide_post('/events/hides/remove', h, 'Remove') }}{% else %}{{ hide_post('/events/hides/remove', h, 'Show again') }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
 {% endif %}
 
 {% if events %}
@@ -138,11 +209,11 @@
   </thead>
   <tbody>
   {% for e in events %}
-  {% set names = covered.get(e.id, []) %}
+  {% set names = covered.get(e.id, []) %}{# an exception beats a hide: no Hidden mark then #}
   <tr class="event{{ ' has-exception' if names }}">
     <td data-l="Time"><a href="/events/{{ e.id }}?back={{ back_q }}">{{ e.event_time|agenttime }}</a></td>
     <td data-l="Site">{{ e.http_host or e.host }}</td>
-    <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path, 36) }} {{ exceptions_badge(names) }}</td>
+    <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path, 36) }} {{ exceptions_badge(names) }}{% set hide = event_hide(e) if event_hide and not names else none %}{% if hide %} <span class="hide-mark">Hidden: {{ reason_labels[hide.reason] }}</span>{% endif %}</td>
     {% set ban = bans.get(e.source_ip) if show_bans else none %}
     <td data-l="Source"><code{% if ":" not in e.source_ip %} class="addr"{% endif %}{% if ban is sameas false %} title="not banned"{% endif %}>{{ e.source_ip }}</code>{% if ban is sameas true %} <span class="ban" title="banned by CrowdSec">banned</span>{% endif %}</td>
     <td data-l="Attack type">{{ e.incident_type }}</td>

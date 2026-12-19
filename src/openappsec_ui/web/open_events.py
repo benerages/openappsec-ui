@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Request
 
 from ..db import EventFilter
-from ..open_groups import OpenSummary, cached_scan, summarize
+from ..open_groups import OpenSummary, cached_scan, load_hides, split_hidden, summarize
 from ..threads import in_thread
 from .common import policy_file
 from .routes_events import DEFAULT_DAYS
@@ -32,4 +32,5 @@ async def open_summary(request: Request, since: datetime) -> OpenSummary:
     scan = await cached_scan(
         state.open_lock, state.open_cache, state.store, event_filter, snapshot.exceptions, snapshot.sha256
     )
-    return summarize(scan)
+    split = split_hidden(scan, await load_hides(state.store))
+    return await summarize(state.store, event_filter, scan, split)
