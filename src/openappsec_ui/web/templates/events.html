@@ -209,11 +209,11 @@
   </thead>
   <tbody>
   {% for e in events %}
-  {% set names = covered.get(e.id, []) %}
+  {% set names = covered.get(e.id, []) %}{# an exception beats a hide: no Hidden mark then #}
   <tr class="event{{ ' has-exception' if names }}">
     <td data-l="Time"><a href="/events/{{ e.id }}?back={{ back_q }}">{{ e.event_time|agenttime }}</a></td>
     <td data-l="Site">{{ e.http_host or e.host }}</td>
-    <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path, 36) }} {{ exceptions_badge(names) }}{% set hide = event_hide(e) if event_hide else none %}{% if hide %} <span class="hide-mark">Hidden: {{ reason_labels[hide.reason] }}</span>{% endif %}</td>
+    <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path, 36) }} {{ exceptions_badge(names) }}{% set hide = event_hide(e) if event_hide and not names else none %}{% if hide %} <span class="hide-mark">Hidden: {{ reason_labels[hide.reason] }}</span>{% endif %}</td>
     {% set ban = bans.get(e.source_ip) if show_bans else none %}
     <td data-l="Source"><code{% if ":" not in e.source_ip %} class="addr"{% endif %}{% if ban is sameas false %} title="not banned"{% endif %}>{{ e.source_ip }}</code>{% if ban is sameas true %} <span class="ban" title="banned by CrowdSec">banned</span>{% endif %}</td>
     <td data-l="Attack type">{{ e.incident_type }}</td>

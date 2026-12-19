@@ -467,12 +467,16 @@ class Store:
         if not ips:
             return {}
         clause, params = _where(f)
-        rows = self._q(
-            f"SELECT source_ip, count(*) FROM events {clause or 'WHERE 1'} "
-            f"AND source_ip IN ({', '.join('?' * len(ips))}) GROUP BY source_ip",
-            [*params, *ips],
-        )
-        return {r[0]: r[1] for r in rows}
+        result = {}
+        for start in range(0, len(ips), 900):  # stay below SQLite's limit on bound parameters
+            chunk = ips[start : start + 900]
+            rows = self._q(
+                f"SELECT source_ip, count(*) FROM events {clause or 'WHERE 1'} "
+                f"AND source_ip IN ({', '.join('?' * len(chunk))}) GROUP BY source_ip",
+                [*params, *chunk],
+            )
+            result.update({r[0]: r[1] for r in rows})
+        return result
 
     def count_harmless(self, f: EventFilter) -> int:
         """How many of the matching events are requests in which the agent found nothing."""
@@ -784,6 +788,11 @@ class Store:
             raise ValueError(f"unknown kind {kind!r}")
         if reason not in REASONS:
             raise ValueError(f"unknown reason {reason!r}")
+        # a source hide of "" would match the events _check could not load
+        if kind == "source" and not source_ip:
+            raise ValueError("a source hide needs an address")
+        if kind == "group" and key is None:
+            raise ValueError("a group hide needs a key")
         host, path, incident_type, param = key if kind == "group" and key else ("", "", "", "")
         ip = source_ip if kind == "source" else ""
         with self._lock:

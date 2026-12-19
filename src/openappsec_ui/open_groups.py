@@ -275,9 +275,11 @@ def split_hidden(scan: Scan, index: HideIndex) -> Split:
             hidden.append((g, hide))
             continue
         open_groups.append(g)
-        ended = index.expired_groups.get(key) or next(
-            (index.expired_sources[a] for a in sorted(c.sources) if a in index.expired_sources), None
-        )
+        ended = index.expired_groups.get(key)
+        # by a source hide only if the ended hides, with the active ones, would have hidden it: as above
+        if ended is None and c.sources and c.variants <= len(c.ids):
+            if all(a in index.sources or a in index.expired_sources for a in c.sources):
+                ended = index.expired_sources[min(a for a in c.sources if a in index.expired_sources)]
         if ended is not None:
             came_back[g.latest_id] = ended
     return Split(open_groups, hidden, came_back, list(index.groups))

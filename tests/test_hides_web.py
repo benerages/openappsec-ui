@@ -123,6 +123,20 @@ def test_a_source_hide_is_stored(client, policy):
     assert (h.kind, h.source_ip, h.reason, h.created_by) == ("source", "203.0.113.5", "bad_actor", TEST_USER)
 
 
+def test_a_source_hide_keeps_the_address_as_the_events_have_it(client, policy):
+    """Events are compared by their address text: "2001:db8::1" would never match this one."""
+    add(client, ev(path="/scan", source_ip="2001:DB8::0001"), ev(path="/other", source_ip="198.51.100.7"))
+    assert hide_source(client, ip=" 2001:DB8::0001 ").status_code == 303
+    assert [h.source_ip for h in store(client).hides()] == ["2001:DB8::0001"]
+    html = client.get("/events?open=1").text
+    assert "/other</code>" in html and "/scan</code>" not in html
+
+
+def test_a_source_with_a_zone_is_refused(client, policy):
+    assert hide_source(client, ip="fe80::1%eth0").status_code == 400
+    assert store(client).hides() == []
+
+
 def test_back_off_site_goes_to_the_events_page(client, policy):
     e = ev(path="/scan")
     add(client, e)
@@ -357,6 +371,19 @@ def test_hiding_a_source_hides_its_groups_from_open(client, policy):
     hide_source(client)
     html = client.get("/events?open=1").text
     assert "/other</code>" in html and "/scan</code>" not in html
+
+
+def test_the_list_view_does_not_mark_a_covered_event(client, policy):
+    from test_exceptions_web import sha
+
+    e = ev(path="/a")
+    [eid] = add(client, e)
+    csrf_post(client, "/events/hides", {"only": key(e), "reason": "noise"})
+    assert "Hidden: Noise" in client.get("/events?view=list").text
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/events?view=list").text
+    assert 'class="covered"' in html and "Hidden: Noise" not in html  # an exception beats a hide
 
 
 def test_the_list_view_marks_events_of_hidden_sources(client, policy):

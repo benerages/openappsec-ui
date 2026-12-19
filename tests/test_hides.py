@@ -81,6 +81,15 @@ def test_unknown_reason_or_kind_is_refused(store):
     assert store.hides() == []
 
 
+def test_a_hide_needs_its_target(store):
+    """A source hide without an address would hide the groups whose events were not loaded ("")."""
+    with pytest.raises(ValueError):
+        store.add_hide("source", None, "", "noise", "admin")
+    with pytest.raises(ValueError):
+        store.add_hide("group", None, "", "noise", "admin")
+    assert store.hides() == []
+
+
 def test_a_bad_actor_hide_expires_on_a_detected_event_after_it(store):
     store.add_hide("group", KEY, "", "bad_actor", "admin")
     assert store.expire_hides() == 0
@@ -110,10 +119,14 @@ OVERRIDDEN = replace(
     key_event(action="Detect"), raw=json.dumps({"eventData": {"waapOverride": "Accept"}}), override="Accept"
 )
 HARMLESS = replace(key_event(action="Detect", sev="Info"), incident_type="", matched_parameter="", override="Accept")
+# "None": no exception changed it, so only the agent having found nothing keeps the hide
+HARMLESS_NO_EXCEPTION = replace(HARMLESS, override="None")
 
 
 @pytest.mark.parametrize(
-    "event", [key_event(action="Prevent"), OVERRIDDEN, HARMLESS], ids=["blocked", "exception", "harmless"]
+    "event",
+    [key_event(action="Prevent"), OVERRIDDEN, HARMLESS, HARMLESS_NO_EXCEPTION],
+    ids=["blocked", "exception", "harmless", "harmless-without-exception"],
 )
 def test_these_events_do_not_end_a_bad_actor_hide(store, event):
     event = replace(event, source_ip="203.0.113.5")
@@ -187,6 +200,16 @@ def test_count_by_source_counts_events_in_the_period(store):
     f = EventFilter(since=datetime(2026, 12, 10, tzinfo=UTC), until=None)
     assert store.count_by_source(f, ["203.0.113.5", "198.51.100.1"]) == {"203.0.113.5": 2}
     assert store.count_by_source(f, []) == {}
+
+
+def test_count_by_source_asks_for_many_addresses_in_parts(store):
+    """SQLite builds before 3.32 take at most 999 bound values in one statement."""
+    store._db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    put(store, ev(ip="203.0.113.5", t="2026-12-13T10:00:00.000"))
+    put(store, ev(ip="198.51.100.1", t="2026-12-13T10:00:00.000"))
+    ips = [f"2001:db8::{i:x}" for i in range(1500)] + ["203.0.113.5", "198.51.100.1"]
+    f = EventFilter(since=datetime(2026, 12, 10, tzinfo=UTC), until=None)
+    assert store.count_by_source(f, ips) == {"203.0.113.5": 1, "198.51.100.1": 1}
 
 
 def test_the_migration_adds_the_table_to_an_old_database(tmp_path):
@@ -269,6 +292,36 @@ def test_an_expired_hide_marks_the_group_as_come_back(store):
     scan, split = scan_and_split(store)
     assert split.hidden == [] and len(split.open) == 1
     assert split.came_back[split.open[0].latest_id].id == hide_id
+
+
+def test_an_expired_source_hide_marks_the_group_it_hid_as_come_back(store):
+    put(store, key_event(ip=BAD))
+    hide_id = store.add_hide("source", None, BAD, "bad_actor", "admin")
+    put(store, key_event(ip=BAD, action="Detect"))
+    scan, split = scan_and_split(store)
+    assert split.hidden == [] and len(split.open) == 1
+    assert split.came_back[split.open[0].latest_id].id == hide_id
+
+
+def test_a_group_the_source_hide_never_hid_did_not_come_back(store):
+    """Events from another address kept it open all along; the end of the hide changes nothing."""
+    put(store, key_event(ip=OTHER))
+    put(store, key_event(ip=BAD))
+    store.add_hide("source", None, BAD, "bad_actor", "admin")
+    put(store, key_event(ip=BAD, action="Detect"))
+    assert store.expire_hides() == 1
+    scan, split = scan_and_split(store)
+    assert len(split.open) == 1 and split.came_back == {}
+
+
+def test_a_group_with_unchecked_variants_did_not_come_back_by_its_source(store, monkeypatch):
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
+    put(store, key_event(ip="203.0.113.6"))
+    store.add_hide("source", None, BAD, "bad_actor", "admin")
+    put(store, key_event(ip=BAD, action="Detect"))  # the newest variant; the other one is not looked at
+    scan, split = scan_and_split(store)
+    assert scan.checks[KEY].variants > len(scan.checks[KEY].ids)
+    assert len(split.open) == 1 and split.came_back == {}
 
 
 def test_a_group_hide_also_takes_an_unchecked_group_out_of_the_count(store, monkeypatch):

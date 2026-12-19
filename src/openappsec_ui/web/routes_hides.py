@@ -87,10 +87,14 @@ def hide_source(
     """Hide a source address: its groups leave "Open" when all their open events come from hidden addresses."""
     verify_csrf(request, csrf)
     reason = _reason(reason)
+    # stored as the events have it: they are compared by text, so "2001:DB8::0001" must stay so
+    address = source_ip.strip()
     try:
-        address = str(ipaddress.ip_address(source_ip.strip()))
+        ipaddress.ip_address(address)
     except ValueError:
         raise HTTPException(status_code=400, detail="Not an IP address") from None
+    if "%" in address:  # a zone ("fe80::1%eth0") names an interface of this host, not a client
+        raise HTTPException(status_code=400, detail="Not an IP address")
     state(request).store.add_hide("source", None, address, reason, request.state.user)
     return RedirectResponse(_back(back), status_code=303)
 
