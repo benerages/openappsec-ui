@@ -278,6 +278,18 @@ def test_the_event_offers_to_hide_its_source(client, policy):
         assert "Hide this source" in html and 'name="source_ip" value="203.0.113.5"' in html
 
 
+def test_the_events_page_checks_the_end_of_hides_once(client, policy, monkeypatch):
+    """The pane's source hide comes from the hides the page loaded, not from a second check."""
+    add(client, ev(path="/a", source_ip="203.0.113.5"))
+    hide_source(client)
+    s = store(client)
+    calls = []
+    real = s.expire_hides
+    monkeypatch.setattr(s, "expire_hides", lambda: calls.append(1) or real())
+    html = client.get("/events?open=h").text
+    assert "Source hidden (Bad actor)" in html and len(calls) == 1
+
+
 def test_an_event_without_a_source_offers_nothing(client, policy):
     [i] = add(client, ev(source_ip=""))
     assert "Hide this source" not in client.get(f"/events/{i}").text

@@ -48,12 +48,10 @@ async def hide_view(
     return view
 
 
-def source_hide(store, source_ip: str) -> Hide | None:
+def source_hide(index: HideIndex, source_ip: str) -> Hide | None:
     """The hide of this source address for the event page: the active one, else one that ended."""
     if not source_ip:
         return None
-    store.expire_hides()
-    index = HideIndex.of(store.hides())
     return index.sources.get(source_ip) or index.expired_sources.get(source_ip)
 
 

@@ -18,6 +18,7 @@ from ..open_groups import (
     count_unchecked,
     covered_by,
     covered_groups_page,
+    current_hides,
     hidden_groups_page,
     load_hides,
     open_groups_page,
@@ -285,7 +286,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
         newest = await in_thread(store.get_event, groups[0].latest_id)
         if newest is not None:
             pane = await in_thread(quick_form, request, newest, groups[0].count, back)
-            pane["source_hide"] = await in_thread(source_hide, store, newest.source_ip)
+            # the hides this page loaded: their end was checked once already
+            pane["source_hide"] = source_hide(hide_index, newest.source_ip) if hide_index else None
     return await render_async(
         request,
         "events.html",
@@ -369,7 +371,7 @@ def event_pane(request: Request, event_id: int, back: str = "", n: int = 0) -> R
     """The part next to the event list, for the group the user picked."""
     event = stored_event(request, event_id)
     pane = quick_form(request, event, n, safe_back(back))
-    pane["source_hide"] = source_hide(request.app.state.store, event.source_ip)
+    pane["source_hide"] = source_hide(current_hides(request.app.state.store), event.source_ip)
     return render(
         request, "_event_pane.html", {"pane": pane, "action_label": action_label, "reason_labels": REASON_LABELS}
     )
@@ -381,7 +383,7 @@ def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) ->
     raw = pretty_json(event.raw)
     fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
     pane = quick_form(request, event, n, safe_back(back))
-    pane["source_hide"] = source_hide(request.app.state.store, event.source_ip)
+    pane["source_hide"] = source_hide(current_hides(request.app.state.store), event.source_ip)
     return render(
         request,
         "event_detail.html",

@@ -790,14 +790,19 @@ class Store:
         """End the Bad actor hides that an attack after them was not blocked in: an event the agent
         flagged, no exception changed and not prevented. The event is stored with the hide, so the
         end outlives the event's retention. Returns how many ended now."""
+        # One query per kind, each with plain equalities, so the events are found by address
+        # (events_source) or by group (events_group); a CASE between them read every newer event.
+        # "+e.id": the id only filters, it must not be the way to the rows.
+        breaking = f"+e.id > h.upto_id AND e.override IN ('', 'None') AND e.action != 'Prevent' AND NOT {_HARMLESS}"
+        active = "h.reason = 'bad_actor' AND h.expired_at = ''"
+        group = " AND ".join(f"e.{c} = h.{c}" for c in _GROUP_KEY.split(", "))
         with self._lock:
             found = self._db.execute(
-                f"""SELECT h.id, (SELECT min(e.id) FROM events e
-                        WHERE e.id > h.upto_id AND e.override IN ('', 'None') AND e.action != 'Prevent' AND NOT {_HARMLESS}
-                          AND CASE h.kind WHEN 'source' THEN e.source_ip = h.source_ip
-                              ELSE e.host = h.host AND e.path = h.path AND e.incident_type = h.incident_type
-                                   AND e.matched_parameter = h.matched_parameter END) AS breaking
-                    FROM hides h WHERE h.reason = 'bad_actor' AND h.expired_at = ''"""
+                f"""SELECT h.id, (SELECT min(e.id) FROM events e WHERE e.source_ip = h.source_ip AND {breaking})
+                    FROM hides h WHERE h.kind = 'source' AND {active}
+                    UNION ALL
+                    SELECT h.id, (SELECT min(e.id) FROM events e WHERE {group} AND {breaking})
+                    FROM hides h WHERE h.kind = 'group' AND {active}"""
             ).fetchall()
             ended = [(r[0], r[1]) for r in found if r[1] is not None]
             if ended:

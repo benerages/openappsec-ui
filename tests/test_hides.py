@@ -165,6 +165,20 @@ def test_hiding_again_clears_the_expiry(store):
     assert store.expire_hides() == 0
 
 
+def test_the_end_of_hides_is_looked_up_by_address_and_by_group(store):
+    """Without an index the check read every newer event per hide: seconds on every page."""
+    store.add_hide("source", None, "203.0.113.5", "bad_actor", "admin")
+    store.add_hide("group", KEY, "", "bad_actor", "admin")
+    statements = []
+    store._db.set_trace_callback(statements.append)
+    store.expire_hides()
+    store._db.set_trace_callback(None)
+    [select] = [s for s in statements if s.lstrip().upper().startswith(("WITH", "SELECT"))]
+    plan = " ".join(r[3] for r in store._db.execute("EXPLAIN QUERY PLAN " + select))
+    assert "USING INDEX events_source (source_ip=?)" in plan, plan
+    assert "USING INDEX events_group (host=? AND path=? AND incident_type=? AND matched_parameter=?)" in plan, plan
+
+
 def test_count_by_source_counts_events_in_the_period(store):
     put(store, ev(ip="203.0.113.5", t="2026-12-13T10:00:00.000"))
     put(store, ev(ip="203.0.113.5", t="2026-12-13T11:00:00.000"))

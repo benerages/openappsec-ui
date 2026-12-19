@@ -283,9 +283,14 @@ def split_hidden(scan: Scan, index: HideIndex) -> Split:
     return Split(open_groups, hidden, came_back, list(index.groups))
 
 
+def current_hides(store) -> HideIndex:
+    """The hides, after ending the Bad actor hides that an unblocked attack ended since the last look."""
+    store.expire_hides()
+    return HideIndex.of(store.hides())
+
+
 async def load_hides(store) -> HideIndex:
-    await in_thread(store.expire_hides)
-    return HideIndex.of(await in_thread(store.hides))
+    return await in_thread(current_hides, store)
 
 
 async def count_unchecked(store, event_filter: EventFilter, scan: Scan, split: Split) -> tuple[int, int]:
