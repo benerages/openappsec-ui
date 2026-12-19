@@ -213,7 +213,8 @@ def test_the_hidden_tab_needs_the_policy(client):
 
 
 def test_the_tab_counts_do_not_depend_on_the_tab(client, policy, monkeypatch):
-    """Group hides of older, unchecked groups leave the Open count on every tab."""
+    """An older, unchecked group with a group hide counts under Hidden, not Open, on every tab;
+    together the tabs count what "All" lists."""
     monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     older = ev(path="/older", minutes_ago=30)
     add(client, ev(path="/new", minutes_ago=5), ev(path="/old", minutes_ago=20), older)
@@ -221,8 +222,40 @@ def test_the_tab_counts_do_not_depend_on_the_tab(client, policy, monkeypatch):
     for tab in ("1", "0", "h"):
         html = client.get(f"/events?open={tab}").text
         assert 'Open <span class="n">2</span>' in html, tab
-        assert 'All <span class="n">2</span>' in html, tab
+        assert 'Hidden <span class="n">1</span>' in html, tab
+        assert 'All <span class="n">3</span>' in html, tab
         assert "Only the newest 1 groups were checked" in html, tab
+    listed = client.get("/events").text
+    assert listed.count('<div class="grp') == 3
+    assert listed.count("Hidden: Noise") == 1  # the older group, by its group hide
+
+
+def test_the_all_tab_marks_groups_hidden_by_their_source(client, policy):
+    add(client, ev(path="/a", source_ip="203.0.113.5"), ev(path="/b"))
+    csrf_post(client, "/events/hides/source", {"source_ip": "203.0.113.5", "reason": "bad_actor"})
+    html = client.get("/events").text
+    assert html.count("Hidden: Bad actor") == 1
+    row = html[html.index("<code>/a</code>") :]
+    assert "Hidden: Bad actor" in row[: row.index("</div>")]
+
+
+def test_the_all_tab_does_not_mark_a_covered_group(client, policy):
+    from test_exceptions_web import sha
+
+    e = ev(path="/a")
+    [eid] = add(client, e)
+    csrf_post(client, "/events/hides", {"only": key(e), "reason": "noise"})
+    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
+    assert r.status_code == 303
+    html = client.get("/events").text
+    assert "<code>/a</code>" in html and "Hidden: Noise" not in html  # an exception beats a hide
+
+
+def test_without_the_policy_the_all_tab_marks_group_hides(client):
+    e = ev(path="/a")
+    add(client, e)
+    client.app.state.store.add_hide("group", tuple(json.loads(key(e))), "", "noise", TEST_USER)
+    assert "Hidden: Noise" in client.get("/events").text
 
 
 def test_a_hidden_group_with_too_many_variants_leaves_no_note(client, policy, monkeypatch):

@@ -13,6 +13,7 @@ from openappsec_ui import open_groups
 from openappsec_ui.db import SCHEMA_VERSION, EventFilter, Store
 from openappsec_ui.open_groups import (
     HideIndex,
+    count_unchecked,
     load_hides,
     open_groups_page,
     scan_groups,
@@ -264,7 +265,8 @@ def test_a_group_hide_also_takes_an_unchecked_group_out_of_the_count(store, monk
     scan, split = scan_and_split(store)
     assert scan.unchecked == 1
     assert asyncio.run(summarize(store, PERIOD, scan, split)).total == 1
-    groups, total, _totals, unchecked, _page = asyncio.run(open_groups_page(store, PERIOD, scan, split, 1, 50))
+    assert asyncio.run(count_unchecked(store, PERIOD, scan, split)) == (0, 1)
+    groups, total, _totals, unchecked, _page = asyncio.run(open_groups_page(store, PERIOD, scan, split, 0, 1, 50))
     assert [g.path for g in groups] == ["/new"] and (total, unchecked) == (1, 0)
 
 

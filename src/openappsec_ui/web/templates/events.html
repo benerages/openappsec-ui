@@ -129,7 +129,7 @@
   {% for g in s.groups %}
   {% set names = covered.get(g.latest_id, []) %}
   {% set query = '?n=' ~ g.count ~ '&back=' ~ back_q %}
-  {% set mark = hide_index.for_group(g) if hide_index and segment == 'all' else none %}
+  {% set mark = marks.get(g.latest_id) %}
   {% set row_hide = row_hides.get(g.latest_id) %}
   {% set back_hide = came_back.get(g.latest_id) if segment == 'open' else none %}
   <div class="grp{{ ' has-exception' if names }}{{ ' pickable' if can_hide }}{{ ' selected' if pane and pane.event.id == g.latest_id }}">

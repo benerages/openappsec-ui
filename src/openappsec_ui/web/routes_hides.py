@@ -84,6 +84,7 @@ def hide_source(
     back: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
+    """Hide a source address: its groups leave "Open" when all their open events come from hidden addresses."""
     verify_csrf(request, csrf)
     reason = _reason(reason)
     try:

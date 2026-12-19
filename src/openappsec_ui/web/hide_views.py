@@ -6,23 +6,28 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..db import EventFilter, EventGroup
-from ..open_groups import HideIndex, Split, group_key
+from ..db import EventFilter, EventGroup, Hide
+from ..open_groups import HideIndex, Scan, Split, group_key
 from ..threads import in_thread
 
 REASON_LABELS = {"bad_actor": "Bad actor", "noise": "Noise"}
 
 
 async def hide_view(
-    store, event_filter: EventFilter, index: HideIndex | None, split: Split | None, segment: str
+    store,
+    event_filter: EventFilter,
+    index: HideIndex | None,
+    scan: Scan | None,
+    split: Split | None,
+    segment: str,
+    groups: list[EventGroup],
 ) -> dict[str, Any]:
     """What the event list shows of the hides: marks, the came-back rows and, on "Hidden", the hides."""
     view: dict[str, Any] = {
-        "hide_index": index,
         "split": split,
         "came_back": split.came_back if split else {},
         "hidden_count": len(split.hidden) if split else 0,
-        "hide_rows": [],
+        "marks": marks(index, scan, split, groups) if segment == "all" else {},
         "row_hides": {},
         "other_group_hides": [],
         "source_hides": [],
@@ -31,7 +36,6 @@ async def hide_view(
     }
     if segment != "hidden" or split is None or index is None:
         return view
-    view["hide_rows"] = split.hidden
     view["row_hides"] = {g.latest_id: hide for g, hide in split.hidden}
     listed = {group_key(g) for g, _hide in split.hidden}
     others = [h for h in index.groups.values() if h.key not in listed] + list(index.expired_groups.values())
@@ -42,6 +46,23 @@ async def hide_view(
     counts = await in_thread(store.count_by_source, event_filter, [h.source_ip for h in sources])
     view["source_hides"] = [(h, counts.get(h.source_ip, 0)) for h in sources]
     return view
+
+
+def marks(index: HideIndex | None, scan: Scan | None, split: Split | None, groups: list[EventGroup]) -> dict[int, Hide]:
+    """Latest id -> the hide, for the listed groups that "Hidden" has: the checked groups a hide
+    covers (an exception beats it), and older groups with a group hide. Without a check (the
+    policy cannot be read), every group with a group hide."""
+    if index is None:
+        return {}
+    hidden = {group_key(g): hide for g, hide in split.hidden} if split else {}
+    checked = set(scan.keys) if scan else set()
+    found = {}
+    for g in groups:
+        key = group_key(g)
+        hide = hidden.get(key) or (index.for_group(g) if key not in checked else None)
+        if hide is not None:
+            found[g.latest_id] = hide
+    return found
 
 
 def group_key_json(g: EventGroup) -> str:

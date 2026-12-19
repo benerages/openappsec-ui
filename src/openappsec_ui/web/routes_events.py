@@ -15,6 +15,7 @@ from .. import open_groups
 from ..db import EventFilter
 from ..open_groups import (
     cached_scan,
+    count_unchecked,
     covered_by,
     covered_groups_page,
     hidden_groups_page,
@@ -22,7 +23,6 @@ from ..open_groups import (
     open_groups_page,
     open_variants_capped,
     split_hidden,
-    unchecked_open,
 )
 from ..policy import DEFAULT_HOST
 from ..threads import in_thread
@@ -146,26 +146,33 @@ async def events_page(request: Request, page: int = 1) -> Response:
     scan_capped = variants_capped = False
     totals = counts = None
     hide_index = await load_hides(store) if view != "list" else None
-    split = None
-    if view == "list":
-        events, total = await in_thread(store.query_events, event_filter, page, per_page)
-    elif segment != "all" and exceptions is not None and hide_index is not None:
+    scan = split = None
+    if hide_index is not None and exceptions is not None:
+        # every grouped tab: "All" marks the groups that "Hidden" lists
         state = request.app.state
         scan = await cached_scan(state.open_lock, state.open_cache, store, event_filter, exceptions, sha256)
         split = split_hidden(scan, hide_index)
+    if view == "list":
+        events, total = await in_thread(store.query_events, event_filter, page, per_page)
+    elif segment != "all" and scan is not None and split is not None:
+        # the same on every tab: the older groups that were not checked, those no group hide covers first
+        unchecked, unchecked_all = await count_unchecked(store, event_filter, scan, split)
         if only_open:
             groups, total, totals, _unchecked, page = await open_groups_page(
-                store, event_filter, scan, split, page, per_page
+                store, event_filter, scan, split, unchecked, page, per_page
             )
         elif segment == "covered":
             groups, total, totals, _unchecked, page = covered_groups_page(scan, page, per_page)
         else:
             groups, total, totals, _unchecked, page = hidden_groups_page(split, page, per_page)
         open_scan = (scan.covered, scan.incomplete)
-        # the same on every tab: the older groups that were not checked and no group hide covers
-        unchecked = await unchecked_open(store, event_filter, scan, split)
         scan_capped, variants_capped = unchecked > 0, open_variants_capped(scan, split)
-        counts = {"open": len(split.open) + unchecked, "covered": len(scan.covered_groups), "hidden": len(split.hidden)}
+        counts = {
+            "open": len(split.open) + unchecked,
+            "covered": len(scan.covered_groups),
+            # older groups with a group hide are listed under "Hidden" too, with the other hides
+            "hidden": len(split.hidden) + unchecked_all - unchecked,
+        }
         counts["all"] = sum(counts.values())
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
@@ -270,7 +277,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             ({}, False) if exceptions is None else await in_thread(covered_by, checked, exceptions)
         )
     back = safe_back(f"/events?{request.url.query}")
-    hides = await hide_view(store, event_filter, hide_index, split, segment)
+    hides = await hide_view(store, event_filter, hide_index, scan, split, segment, groups)
     others_base = [(k, v) for k, v in base if k != "open"]
     pane = None  # the first group, shown next to the list
     if groups:
