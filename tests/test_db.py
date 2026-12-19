@@ -971,8 +971,8 @@ def test_the_sums_per_site_and_hour_are_filled_from_an_older_database(tmp_path):
     store._db.execute("DROP TABLE traffic_site_hour")
     store._db.execute("PRAGMA user_version = 3")
     store.close()
-    assert db_module.SCHEMA_VERSION == 4
+    assert db_module.SCHEMA_VERSION >= 4
     store = Store(path)
-    assert store._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert store._db.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
     assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC)) == expected
     store.close()
