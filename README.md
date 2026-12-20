@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/benerages/openappsec-ui/releases/latest"><img src="https://img.shields.io/github/v/release/benerages/openappsec-ui?style=for-the-badge&label=Release&color=8ea4ff&labelColor=221f1d" alt="Latest release"></a>
   <a href="https://github.com/benerages/openappsec-ui/pkgs/container/openappsec-ui"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fbenerages%2Fopenappsec-ui&query=%24.downloadCount&label=Docker%20Pulls&style=for-the-badge&color=5ec8a4&labelColor=221f1d&logo=docker&logoColor=ffffff" alt="Docker pulls"></a>
+  <a href="https://chaschnutze.ch/en/openappsec-ui"><img src="https://img.shields.io/badge/Project%20page-chaschnutze.ch-d9c7b4?style=for-the-badge&labelColor=221f1d" alt="Project page"></a>
   <a href="https://buymeacoffee.com/benerages"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdc00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=141212" alt="Buy Me a Coffee"></a>
 </p>
 
