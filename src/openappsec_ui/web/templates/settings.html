@@ -61,6 +61,17 @@ stored list, never these addresses.</div>
 </form>
 {% endif %}
 
+<h2>Countries</h2>
+{% if not geoip.enabled %}
+<p class="muted">Off. Set <code>GEOIP_DB</code> to a MaxMind DB file to show the country of each source address.</p>
+{% else %}
+{% if geoip.error %}<div class="note warn">{{ geoip.error }}{% if geoip.type %} The file read before stays in use.{% endif %}</div>{% endif %}
+{% if geoip.type %}
+<p>Source addresses show their country from <code>{{ geoip.path }}</code> ({{ geoip.type }}, built {{ geoip.built }}). Lookups stay on this host.</p>
+{% if geoip.credit %}<p class="muted small-text">{{ geoip.credit }}</p>{% endif %}
+{% endif %}
+{% endif %}
+
 <h2>Policy backups</h2>
 <p>A copy of the policy file is saved before every change. <a href="/settings/backups">Show backups</a></p>
 

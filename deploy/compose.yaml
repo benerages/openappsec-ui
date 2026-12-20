@@ -182,9 +182,13 @@ services:
       # attach the UI to a network that reaches it (see README, "CrowdSec").
       CROWDSEC_LAPI_URL: ${CROWDSEC_LAPI_URL:-}
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:-}
+      # a MaxMind DB file for the country of source addresses, e.g. /geoip/GeoLite2-City.mmdb
+      # (see README, "Countries"); mount its directory below
+      GEOIP_DB: ${GEOIP_DB:-}
     volumes:
       - ./appsec/localconfig:/ext/appsec # the policy directory, writable for UID 10001
       - openappsec-ui-data:/data # database, policy backups, users
+      # - /path/to/geoip:/geoip:ro # the directory with the GEOIP_DB file, not the file alone
     networks: [ui, appsec-backend, docker-api]
 
 volumes:

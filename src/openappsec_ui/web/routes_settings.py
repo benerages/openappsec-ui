@@ -40,6 +40,7 @@ def _page(request: Request, message: str = "", status_code: int = 200, **form: s
             "override": override,
             "override_list": allowed if override else [],
             "message": message,
+            "geoip": state(request).geoip.status(),
             "form": {"network": "", "add_label": "", "edit": "", "new_network": "", "label": "", **form},
             "followers": [a.name for a, _t in read_lists(state(request).settings.proxy_access_dir) if a.follows_admins],
             "behind": [
