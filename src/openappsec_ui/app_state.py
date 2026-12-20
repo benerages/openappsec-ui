@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .config import Settings
     from .crowdsec import CrowdSecClient
     from .db import Store
+    from .geoip import GeoIP
     from .nginx_version import UpdateCheck
     from .proxy_hosts import ProxyHostFiles, Watcher
     from .traffic import AccessLogFollower
@@ -64,6 +65,11 @@ class AppState:
     @property
     def crowdsec(self) -> CrowdSecClient:
         return self._raw.crowdsec
+
+    @property
+    def geoip(self) -> GeoIP:
+        """Country lookups; off (every lookup None) without GEOIP_DB."""
+        return self._raw.geoip
 
     @property
     def proxy_files(self) -> ProxyHostFiles | None:

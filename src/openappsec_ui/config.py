@@ -57,6 +57,7 @@ class Settings:
     trusted_proxies: tuple[str, ...] = ()
     crowdsec_lapi_url: str = ""
     crowdsec_bouncer_key: str = ""
+    geoip_db: str = ""
     nginx_log_dir: str = ""
     proxy_conf_dir: str = ""
     proxy_extra_conf_dir: str = ""
@@ -113,6 +114,7 @@ class Settings:
             trusted_proxies=_networks("TRUSTED_PROXIES", env.get("TRUSTED_PROXIES", "")),
             crowdsec_lapi_url=get("CROWDSEC_LAPI_URL", "").rstrip("/"),
             crowdsec_bouncer_key=get("CROWDSEC_BOUNCER_KEY", ""),
+            geoip_db=get("GEOIP_DB", ""),
             nginx_log_dir=_dir(get("NGINX_LOG_DIR", "")),
             proxy_conf_dir=_dir(get("PROXY_CONF_DIR", "")),
             proxy_extra_conf_dir=_dir(get("PROXY_EXTRA_CONF_DIR", "")),

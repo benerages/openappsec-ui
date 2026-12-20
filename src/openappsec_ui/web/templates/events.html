@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import group_meta %}
+{% from "_macros.html" import country_code, group_meta %}
 {% block title %}Events{% endblock %}
 {% block content %}
 {% macro long_path(text, limit=24) -%}
@@ -139,7 +139,8 @@
     {{ group_meta(g, g.incident_type|attack_types) }}
     <span class="when">{{ g.last_seen|agenttime }}</span>
     <span class="state"><span class="v {{ action_label(g.last_action) }}">{{ action_label(g.last_action) }}</span>{{ exceptions_badge(names) }}
-      <span class="muted">{{ g.source_ips }} address{{ '' if g.source_ips == 1 else 'es' }}</span>
+      {%- if g.latest_source %} <span class="source">from <a href="{{ source_url(g.latest_source) }}" title="All events from this address{{ '; it sent the newest event of this group' if g.source_ips > 1 }}"><code{% if ":" not in g.latest_source %} class="addr"{% endif %}>{{ g.latest_source }}</code></a>{{ country_code(g.latest_source) }}{% if g.source_ips > 1 %} <span class="muted">and {{ g.source_ips - 1 }} more</span>{% endif %}</span>
+      {%- else %} <span class="muted">{{ g.source_ips }} address{{ '' if g.source_ips == 1 else 'es' }}</span>{% endif %}
       {%- if mark %} <span class="hide-mark">Hidden: {{ reason_labels[mark.reason] }}</span>{% endif %}
       {%- if row_hide %} <span class="hide-note">Hidden: {{ hide_who(row_hide) }}{% if row_hide.kind == 'source' %} (source <code>{{ row_hide.source_ip }}</code>){% endif %} {{ hide_post('/events/hides/remove', row_hide, 'Show again') }}</span>{% endif %}
       {%- if back_hide %} <span class="hide-note">Came back: {{ reason_labels[back_hide.reason] }}, hidden {{ back_hide.created_at|agenttime }} by {{ back_hide.created_by }}{% if back_hide.kind == 'source' %} (source <code>{{ back_hide.source_ip }}</code>){% endif %}. <a href="/events/{{ back_hide.expired_event_id }}?back={{ back_q }}">Not blocked</a> {{ hide_post('/events/hides/again', back_hide, 'Hide again') }} {{ hide_post('/events/hides/remove', back_hide, 'Remove') }}</span>{% endif %}
@@ -188,7 +189,7 @@
   <tbody>
   {% for h, n in source_hides %}
   <tr>
-    <td data-l="Address"><code>{{ h.source_ip }}</code></td>
+    <td data-l="Address"><code>{{ h.source_ip }}</code>{{ country_code(h.source_ip) }}</td>
     <td data-l="Reason">{{ reason_labels[h.reason] }}</td>
     <td data-l="Hidden">by {{ h.created_by }}, {{ h.created_at|agenttime }}</td>
     <td class="num" data-l="Events in this period">{{ n }}</td>
@@ -215,7 +216,7 @@
     <td data-l="Site">{{ e.http_host or e.host }}</td>
     <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path, 36) }} {{ exceptions_badge(names) }}{% set hide = event_hide(e) if event_hide and not names else none %}{% if hide %} <span class="hide-mark">Hidden: {{ reason_labels[hide.reason] }}</span>{% endif %}</td>
     {% set ban = bans.get(e.source_ip) if show_bans else none %}
-    <td data-l="Source"><code{% if ":" not in e.source_ip %} class="addr"{% endif %}{% if ban is sameas false %} title="not banned"{% endif %}>{{ e.source_ip }}</code>{% if ban is sameas true %} <span class="ban" title="banned by CrowdSec">banned</span>{% endif %}</td>
+    <td data-l="Source"><code{% if ":" not in e.source_ip %} class="addr"{% endif %}{% if ban is sameas false %} title="not banned"{% endif %}>{{ e.source_ip }}</code>{{ country_code(e.source_ip) }}{% if ban is sameas true %} <span class="ban" title="banned by CrowdSec">banned</span>{% endif %}</td>
     <td data-l="Attack type">{{ e.incident_type }}</td>
     <td data-l="Severity">{{ e.severity }}</td>
     <td data-l="Result"><span class="v {{ action_label(e.action) }}">{{ action_label(e.action) }}</span></td>

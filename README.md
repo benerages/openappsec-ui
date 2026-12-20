@@ -21,11 +21,11 @@
 ## What it does
 
 - **Overview:** what waits for your decision, what was blocked, detected or let through by an exception, requests per hour (from the nginx access logs), the addresses with the most flagged requests and a table per site, for the last 24 hours, 7 days or 30 days.
-- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet. The list starts with the last 7 days; one click adds the older ones. Requests that an exception matched although nothing was found in them are left out; a link shows them.
+- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet. The list starts with the last 7 days; one click adds the older ones. Requests that an exception matched although nothing was found in them are left out; a link shows them. Each group shows the source address of its newest event, and with a GeoIP file every address shows its country.
 - **Hiding:** an event group or a source address can be hidden from Open as "Bad actor" or "Noise" without touching the policy. The Hidden tab lists them with "Show again". A Bad actor hide ends when a later attack from it was not blocked and not changed by an exception; the group then returns to Open, marked "came back". Noise hides stay until you remove them. Hiding never deletes events.
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Events an exception already matches are marked.
 - **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
-- **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones.
+- **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
 - **Agent:** see whether the agent runs and has loaded the policy after a change, with every line it logged in the last 30 days. Earlier versions of the policy can be restored.
 - **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users.
 
@@ -260,6 +260,16 @@ In a container, a plain `proxy_pass http://openappsec-ui:8090;` resolves the nam
 ### CrowdSec
 
 With `CROWDSEC_LAPI_URL` and `CROWDSEC_BOUNCER_KEY` the event list shows whether a source address is banned. The UI's networks in the example are internal, so it reaches only services in the same project. For a LAPI in another compose project, attach the UI to that project's network (declared as `external: true`); for a LAPI on another host, add a non-internal network to the UI. Keep `docker-api` and `appsec-backend` internal. If the LAPI cannot be reached, the column stays empty.
+
+### Countries
+
+The agent's events carry no country. With `GEOIP_DB` the UI looks up the country of each source address in a local MaxMind DB file and shows it next to the address; no address leaves the host. Any such file with country records works:
+
+- **CrowdSec's GeoLite2 City:** CrowdSec's `geoip-enrich` parser keeps `GeoLite2-City.mmdb` in its data directory (`/var/lib/crowdsec/data` in its container). Mount that directory read-only, for example at `/geoip`, and set `GEOIP_DB=/geoip/GeoLite2-City.mmdb`. The file is about 60 MB, which the UI holds in memory.
+- **DB-IP's [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite):** free and without an account, a new file every month, licensed under CC BY 4.0. Unpack the MMDB file (`gunzip`) into a directory and replace it each month.
+- **MaxMind's GeoLite2 Country:** free with a MaxMind account; `geoipupdate` keeps it current.
+
+Mount a directory, not the file itself: a file mounted on its own stays the version from the container's start when it is replaced. The UI reads the file into memory and checks once a minute whether it changed; a file that cannot be read leaves the last good one in use. The settings page shows the file in use, the day it was built and the credit its licence asks for.
 
 ### Traffic on the overview
 
@@ -543,6 +553,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `DATA_DIR/htpasswd`. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
+| `GEOIP_DB` | empty | MaxMind DB file for the country of source addresses, such as GeoLite2 Country or City or DB-IP's IP to Country Lite, see [Countries](#countries). Empty: no countries. |
 | `NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the overview. Empty: the overview shows attacks only. |
 | `PROXY_CONF_DIR` | empty | Directory the UI writes its hosts into (read-write mount, included by nginx). Empty: the Sites page shows the rules of the policy only and explains the setup. |
 | `PROXY_EXTRA_CONF_DIR` | empty | Optional second directory of existing hand-written nginx `.conf` files (for example `conf.d`) to view and, when writable for UID 10001, edit and reload via the watcher. |

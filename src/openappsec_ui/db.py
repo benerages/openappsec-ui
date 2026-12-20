@@ -208,6 +208,7 @@ class EventGroup:
     source_ips: int
     last_action: str
     latest_id: int
+    latest_source: str  # source address of the newest event
 
 
 REASONS = ("bad_actor", "noise")
@@ -528,7 +529,7 @@ class Store:
                 SELECT g.*, newest.id, max(g.last_seen) OVER (PARTITION BY g.host) AS host_last
                 FROM g JOIN newest USING ({_GROUP_KEY}))
             SELECT r.host, e.http_host, r.path, r.incident_type, r.matched_parameter, r.n, r.first_seen,
-                   r.last_seen, r.source_ips, e.action, r.id
+                   r.last_seen, r.source_ips, e.action, r.id, e.source_ip
             FROM ranked r JOIN events e ON e.id = r.id
             WHERE 1 {keep.format(t="r")}
             ORDER BY {order_by}
@@ -576,7 +577,7 @@ class Store:
                 SELECT id, {_GROUP_KEY}, event_time, source_ip FROM k JOIN events USING ({_GROUP_KEY}) {clause}),
             {_GROUPS_OF_M}
             SELECT g.host, e.http_host, g.path, g.incident_type, g.matched_parameter, g.n, g.first_seen,
-                   g.last_seen, g.source_ips, e.action, newest.id, g.first_id > ?
+                   g.last_seen, g.source_ips, e.action, newest.id, e.source_ip, g.first_id > ?
             FROM g JOIN newest USING ({_GROUP_KEY}) JOIN events e ON e.id = newest.id
             ORDER BY g.last_seen DESC, newest.id DESC"""
         rows = self._q(sql, [*params, after_id, *params, after_id])

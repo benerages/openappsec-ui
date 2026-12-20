@@ -1,8 +1,9 @@
+{% from "_macros.html" import country_name %}
 {% set e = pane.event %}
 <div class="request">{{ e.method }} {{ e.path or '(no path)' }}{% if e.matched_parameter or e.matched_sample %}<br>{{ e.matched_parameter or e.matched_location or 'matched' }} = {% if e.matched_sample %}<mark>{{ e.matched_sample }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}{% endif %}</div>
 <dl class="facts">
   <dt>Result</dt><dd><span class="v {{ action_label(e.action) }}">{{ 'blocked' if action_label(e.action) == 'blocked' else 'nothing found, not blocked' if e.harmless else 'detected, not blocked' }}</span></dd>
-  <dt>From</dt><dd><code>{{ e.source_ip or '–' }}</code>
+  <dt>From</dt><dd><code>{{ e.source_ip or '–' }}</code>{{ country_name(e.source_ip) }}
     {%- set sh = pane.source_hide %}
     {%- if sh and not sh.expired %}
     <span class="hide-note">Source hidden ({{ reason_labels[sh.reason] }})

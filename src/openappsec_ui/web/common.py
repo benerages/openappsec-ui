@@ -93,6 +93,7 @@ def make_templates(tz: str) -> Jinja2Templates:
     templates.env.filters["attack_types"] = attack_types
     templates.env.globals["asset"] = asset
     templates.env.globals["load_hint"] = LOAD_HINT
+    templates.env.globals["country"] = lambda ip: None  # create_app puts the GEOIP_DB lookup here
     return templates
 
 
