@@ -1,4 +1,5 @@
-"""Sites, tab Learning: suggestions from the local tuning service and decisions on them."""
+"""Sites, tab Learning: suggestions from the local tuning service, decisions on them and changes
+to decisions made."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from fastapi.responses import RedirectResponse, Response
 from ..app_state import state
 from ..csrf import verify_csrf
 from ..threads import in_thread
-from ..tuning import DECISIONS, TuningUnavailable
+from ..tuning import DECISIONS, REOPEN, TuningUnavailable
 from .common import policy_hosts, render_async
 from .display import learning
 
@@ -135,6 +136,7 @@ async def _page(request: Request, host: str, message: str = "", status_code: int
             "labels": DECISION_LABELS,
             "level": learning(stats),
             "decisions": DECISIONS,
+            "reopen": REOPEN,
         },
         status_code=status_code,
     )
@@ -173,24 +175,67 @@ async def tuning_logs(request: Request, host: str = "", id: str = "") -> Respons
     )
 
 
+def _same_id(item: dict, id: str) -> bool:
+    """Only a non-empty text id identifies an item: the service also matches an empty id to the
+    first stored item without one, whatever its title."""
+    item_id = item.get("id")
+    return isinstance(item_id, str) and item_id != "" and item_id == id
+
+
+async def _refusal(
+    request: Request, host: str, decision: str, csrf: str | None, allowed: tuple[str, ...], prefix: str
+) -> Response | None:
+    """The page that says why `decision` is not sent for `host`, or None if it may be."""
+    verify_csrf(request, csrf)
+    problem = await _rule_problem(request, host)
+    if problem:
+        return await _page(request, host, f"{prefix}: {problem}", 404)
+    if decision not in allowed:
+        return await _page(request, host, f"Unknown decision: {decision}", 400)
+    return None
+
+
+def _back(host: str) -> Response:
+    return RedirectResponse(f"/tuning?host={quote(host, safe='')}", status_code=303)
+
+
 @router.post("/tuning/decide")
 async def decide(
     request: Request, host: str = Form(""), id: str = Form(""), decision: str = Form(""), csrf: str | None = Form(None)
 ) -> Response:
-    verify_csrf(request, csrf)
-    problem = await _rule_problem(request, host)
-    if problem:
-        return await _page(request, host, f"Not decided: {problem}", 404)
+    """Decide on an open suggestion. Only open ones: a second click after the decision must not
+    replace a decision made meanwhile."""
+    refusal = await _refusal(request, host, decision, csrf, DECISIONS, "Not decided")
+    if refusal:
+        return refusal
     tuning = state(request).tuning
-
-    if decision not in DECISIONS:
-        return await _page(request, host, f"Unknown decision: {decision}", 400)
     try:
-        items = await tuning.suggestions(host)
-        item = next((s for s in items if str(s.get("id")) == id), None)
+        item = next((s for s in await tuning.suggestions(host) if _same_id(s, id)), None)
         if item is None:
             return await _page(request, host, "This suggestion is no longer open.", 404)
         await tuning.decide(host, item, decision)
     except TuningUnavailable as exc:
         return await _page(request, host, f"Tuning service unreachable: {exc}", 502)
-    return RedirectResponse(f"/tuning?host={quote(host, safe='')}", status_code=303)
+    return _back(host)
+
+
+@router.post("/tuning/change")
+async def change(
+    request: Request, host: str = Form(""), id: str = Form(""), decision: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
+    """Replace a decision made, or undo it with REOPEN so that the suggestion is open again."""
+    refusal = await _refusal(request, host, decision, csrf, (*DECISIONS, REOPEN), "Not changed")
+    if refusal:
+        return refusal
+    tuning = state(request).tuning
+    try:
+        item = next((s for s in await tuning.reviewed(host) if _same_id(s, id)), None)
+        if item is None:
+            return await _page(request, host, "This decision is no longer listed.", 404)
+        if decision == REOPEN or item.get("decision") != decision:
+            # only the id: the service takes the rest from the stored decision, while type and title
+            # would also match an open suggestion with the same ones and decide it a second time
+            await tuning.decide(host, {"id": item["id"]}, decision)
+    except TuningUnavailable as exc:
+        return await _page(request, host, f"Tuning service unreachable: {exc}", 502)
+    return _back(host)

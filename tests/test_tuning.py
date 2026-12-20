@@ -141,9 +141,21 @@ def test_logs_csv_error_is_unavailable(settings):
         run(client_for(settings, lambda r: httpx.Response(200, text=huge)).logs("Any", "a"))
 
 
-def test_decide_rejects_unknown_decision(settings):
+@pytest.mark.parametrize("decision", ["override", "bogus", ""])
+def test_decide_rejects_unknown_decision(settings, decision):
     with pytest.raises(ValueError):
-        run(client_for(settings, lambda r: httpx.Response(200)).decide("Any", suggestion("a"), "undecided"))
+        run(client_for(settings, lambda r: httpx.Response(200)).decide("Any", suggestion("a"), decision))
+
+
+def test_decide_can_reopen(settings):
+    posted = []
+
+    def handler(request):
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    run(client_for(settings, handler).decide("Any", {"id": "b"}, "undecided"))
+    assert posted == [[{"id": "b", "decision": "undecided"}]]
 
 
 def test_asset_quoted(settings):
@@ -523,3 +535,153 @@ def test_unreadable_policy_is_said_on_the_requests_page(client, settings):
     with_tuning(client, lambda r: httpx.Response(200, text="url\r\n/x\r\n"))
     r = client.get("/tuning/logs?host=app.example.com&id=a")  # no policy file
     assert r.status_code == 404 and "Policy file could not be read" in r.text
+
+
+# --- changing a decision -------------------------------------------------------
+
+
+def reviewed_service(items, posted, fail=None):
+    """Open suggestions empty, `items` decided; POSTs are recorded. `fail` raises for "review" or "post"."""
+
+    def handler(request):
+        if request.method == "POST":
+            if fail == "post":
+                raise httpx.ConnectError("refused")
+            posted.append(json.loads(request.content))
+            return httpx.Response(200, json={})
+        if request.url.path.endswith("/review"):
+            if fail == "review":
+                raise httpx.ConnectError("refused")
+            return httpx.Response(200, json=envelope(items))
+        if request.url.path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        return httpx.Response(200, json=envelope([]))
+
+    return handler
+
+
+def change(client, decision, id_="b", host="app.example.com"):
+    return csrf_post(client, "/tuning/change", {"host": host, "id": id_, "decision": decision})
+
+
+def test_change_posts_only_id_and_new_decision(client, policy):
+    posted = []
+    with_tuning(client, reviewed_service([suggestion("a", "benign"), suggestion("b", "benign", "/x")], posted))
+    r = change(client, "malicious")
+    assert r.status_code == 303
+    assert r.headers["location"] == "/tuning?host=app.example.com"
+    # the service takes the other fields from the stored decision; a whole item would also match an
+    # open suggestion with the same type and title
+    assert posted == [[{"id": "b", "decision": "malicious"}]]
+
+
+def test_reopen_posts_undecided(client, policy):
+    posted = []
+    with_tuning(client, reviewed_service([suggestion("b", "dismiss")], posted))
+    assert change(client, "undecided").status_code == 303
+    assert posted == [[{"id": "b", "decision": "undecided"}]]
+
+
+def test_reopen_is_sent_also_when_listed_as_undecided(client, policy):
+    posted = []
+    with_tuning(client, reviewed_service([suggestion("b", "undecided")], posted))
+    assert change(client, "undecided").status_code == 303
+    assert posted == [[{"id": "b", "decision": "undecided"}]]
+
+
+def test_change_to_the_same_decision_posts_nothing(client, policy):
+    posted = []
+    with_tuning(client, reviewed_service([suggestion("b", "benign")], posted))
+    r = change(client, "benign")
+    assert r.status_code == 303 and posted == []
+
+
+def test_change_of_a_decision_no_longer_listed(client, policy):
+    posted = []
+    with_tuning(client, reviewed_service([suggestion("a", "benign")], posted))
+    r = change(client, "malicious", id_="zzz")
+    assert r.status_code == 404 and "This decision is no longer listed." in r.text
+    assert posted == []
+
+
+@pytest.mark.parametrize("stored", [None, "", 7])
+def test_change_never_matches_a_decision_without_a_text_id(client, policy, stored):
+    posted = []
+    item = {**suggestion("x", "benign"), "id": stored}
+    with_tuning(client, reviewed_service([item], posted))
+    for sent in ["", "None", "7"]:
+        assert change(client, "malicious", id_=sent).status_code == 404
+    assert posted == []
+
+
+def test_change_without_id_field_is_not_offered(client, policy):
+    item = suggestion("x", "benign", "/no-id")
+    del item["id"]
+    with_tuning(client, reviewed_service([item, {**suggestion("y", "dismiss", "/empty-id"), "id": ""}], []))
+    r = client.get("/tuning?host=app.example.com")
+    assert "/no-id" in r.text and "/empty-id" in r.text
+    assert 'action="/tuning/change"' not in r.text
+    assert r.text.count('<td class="wide" data-l="Change"></td>') == 2  # empty, so hidden on narrow screens
+
+
+@pytest.mark.parametrize("decision", ["override", "bogus", ""])
+def test_change_rejects_unknown_decision(client, policy, decision):
+    calls = []
+    with_tuning(client, lambda r: calls.append(r) or httpx.Response(200, json=envelope([])))
+    r = change(client, decision)
+    assert r.status_code == 400 and "Unknown decision" in r.text
+    assert not [c for c in calls if c.method == "POST"]
+
+
+def test_decide_still_rejects_reopen(client, policy):
+    posted = []
+    with_tuning(client, reviewed_service([], posted))
+    r = csrf_post(client, "/tuning/decide", {"host": "app.example.com", "id": "a", "decision": "undecided"})
+    assert r.status_code == 400 and posted == []
+
+
+def test_change_requires_csrf(client, policy):
+    calls = []
+    with_tuning(client, lambda r: calls.append(r) or httpx.Response(200, json=envelope([])))
+    r = client.post(
+        "/tuning/change",
+        data={"host": "app.example.com", "id": "b", "decision": "benign"},
+        headers={"Origin": "https://appsec.example.com"},
+    )
+    assert r.status_code == 403 and calls == []
+
+
+def test_change_for_a_rule_not_in_the_policy_says_why(client, policy):
+    posted = []
+    with_tuning(client, reviewed_service([suggestion("b", "benign")], posted))
+    r = change(client, "malicious", host="gone.example.net")
+    assert r.status_code == 404 and "Not changed: The rule gone.example.net is not in the policy." in r.text
+    assert posted == []
+
+
+@pytest.mark.parametrize("fail", ["review", "post"])
+def test_change_when_the_service_fails(client, policy, fail):
+    posted = []
+    with_tuning(client, reviewed_service([suggestion("b", "benign")], posted, fail))
+    r = change(client, "malicious")
+    assert r.status_code == 502 and "Tuning service unreachable" in r.text
+    assert posted == []
+
+
+def test_decided_rows_offer_the_other_decisions_and_reopen(client, policy):
+    with_tuning(client, reviewed_service([suggestion("b", "malicious", "/admin")], []))
+    r = client.get("/tuning?host=app.example.com")
+    row = r.text[r.text.index("<code>/admin</code>") :]
+    row = row[: row.index("</tr>")]
+    assert 'action="/tuning/change"' in row and 'data-l="Change"' in row
+    assert 'value="benign"' in row and 'value="dismiss"' in row and 'value="undecided"' in row
+    assert 'value="malicious"' not in row
+
+
+def test_decided_row_with_an_unknown_decision_offers_all(client, policy):
+    with_tuning(client, reviewed_service([suggestion("b", "override", "/odd")], []))
+    r = client.get("/tuning?host=app.example.com")
+    row = r.text[r.text.index("<code>/odd</code>") :]
+    row = row[: row.index("</tr>")]
+    for value in ("benign", "malicious", "dismiss", "undecided"):
+        assert f'value="{value}"' in row

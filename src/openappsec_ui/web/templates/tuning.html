@@ -85,7 +85,7 @@
 {% if reviewed %}
 <div class="list scroll">
 <table class="tb">
-  <thead><tr><th>Suggestion</th><th>Type</th><th>Severity</th><th>Decision</th></tr></thead>
+  <thead><tr><th>Suggestion</th><th>Type</th><th>Severity</th><th>Decision</th><th>Change</th></tr></thead>
   <tbody>
   {% for s in reviewed %}
   <tr>
@@ -93,6 +93,19 @@
     <td data-l="Type">{{ s.eventType }}</td>
     <td data-l="Severity">{{ s.severity }}</td>
     <td data-l="Decision">{{ labels.get(s.decision, s.decision) }}</td>
+    <td class="wide" data-l="Change">
+      {%- if s.id is string and s.id %}
+      <form class="row" method="post" action="/tuning/change">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="host" value="{{ host }}">
+        <input type="hidden" name="id" value="{{ s.id }}">
+        {% if s.decision != 'benign' %}<button type="submit" name="decision" value="benign" class="quiet small" title="Legitimate traffic: stop treating it as an attack">Benign</button>{% endif %}
+        {% if s.decision != 'malicious' %}<button type="submit" name="decision" value="malicious" class="danger quiet small" title="Confirmed attack">Malicious</button>{% endif %}
+        {% if s.decision != 'dismiss' %}<button type="submit" name="decision" value="dismiss" class="quiet small" title="Hide this suggestion">Dismiss</button>{% endif %}
+        <button type="submit" name="decision" value="{{ reopen }}" class="quiet small" title="Undo this decision and move the suggestion back to the open ones">Reopen</button>
+      </form>
+      {%- endif -%}
+    </td>
   </tr>
   {% endfor %}
   </tbody>

@@ -17,6 +17,7 @@ import httpx
 from .config import Settings
 
 DECISIONS = ("benign", "malicious", "dismiss")
+REOPEN = "undecided"  # undoes a decision: the suggestion is open again
 TIMEOUT_SECONDS = 10.0
 MAX_LOG_ROWS = 500  # requests behind a suggestion shown at most
 MAX_LOG_BYTES = 4 * 1024 * 1024
@@ -152,8 +153,10 @@ class TuningClient:
         return TuningLogs(rows, cut)
 
     async def decide(self, asset: str, event: dict, decision: str) -> None:
-        if decision not in DECISIONS:
-            raise ValueError(f"decision must be one of {', '.join(DECISIONS)}")
+        """Decide on `event`. The service matches it to an open suggestion or an earlier decision by
+        id, or by eventType and eventTitle; an earlier decision is replaced, REOPEN undoes it."""
+        if decision not in (*DECISIONS, REOPEN):
+            raise ValueError(f"decision must be one of {', '.join((*DECISIONS, REOPEN))}")
         response = await self._request("POST", self._url(asset, "tuning"), json=[{**event, "decision": decision}])
         if response is None:
             raise TuningUnavailable("suggestion not found (HTTP 404)")
