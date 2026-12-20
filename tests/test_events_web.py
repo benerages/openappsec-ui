@@ -498,3 +498,29 @@ def test_extreme_dates_and_pages_do_not_fail(client):
     assert client.get("/events?from=0001-01-01&to=9999-12-31").status_code == 200
     assert client.get("/events?view=list&page=999999999999").status_code == 200
     assert client.get("/agent?page=999999999999").status_code == 200
+
+
+def group_row(html, path):
+    row = html[html.index(f"<code>{path}</code>") :]
+    return row[: row.index('<div class="grp')] if '<div class="grp' in row else row[: row.index("</section>")]
+
+
+def test_groups_show_the_newest_source_address(client):
+    add(
+        client,
+        ev(path="/one", source_ip="198.51.100.9", minutes_ago=30),
+        ev(path="/many", source_ip="192.0.2.1", minutes_ago=50),
+        ev(path="/many", source_ip="192.0.2.2", minutes_ago=40),
+        ev(path="/many", source_ip="2001:db8::7", minutes_ago=20),
+    )
+    html = client.get("/events").text
+    one = group_row(html, "/one")
+    link = re.search(r'<a href="(/events\?view=list[^"]*)"[^>]*><code[^>]*>198\.51\.100\.9</code></a>', one)
+    assert link and html_unescape(link[1]).endswith("&ip=198.51.100.9")
+    assert "more" not in one
+    many = group_row(html, "/many")
+    assert ">2001:db8::7</code></a>" in many and "and 2 more" in many and "192.0.2.1" not in many
+    # the other filters stay, the address filter is replaced
+    html = client.get("/events?host=app.example.com&ip=2001:db8::7").text
+    link = re.search(r'<a href="(/events\?view=list[^"]*)"[^>]*><code[^>]*>2001:db8::7</code></a>', html)
+    assert link and "host=app.example.com" in link[1] and link[1].count("ip=") == 1

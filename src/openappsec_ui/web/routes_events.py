@@ -234,6 +234,11 @@ async def events_page(request: Request, page: int = 1) -> Response:
         others = [(k, v) for k, v in base if k != "host"]
         return url([("view", "list"), *others, ("host", host) if host else ("asset", ""), *site])
 
+    def source_url(ip: str) -> str:
+        """Single events from one source address, with the other filters kept."""
+        others = [(k, v) for k, v in base if k not in ("ip", "open")]
+        return url([("view", "list"), *others, ("ip", ip), *site])
+
     def group_url(g) -> str:
         """Single events of exactly this group: its host, path, attack type and parameter."""
         others = [(k, v) for k, v in base if k != "host"]
@@ -331,6 +336,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "view": view,
             "exact": exact,
             "group_url": group_url,
+            "source_url": source_url,
             "pane": pane,
             "event_hide": list_hides.for_event if list_hides else None,
             "advanced": any(filters[k] for k in ("type", "severity", "action")),

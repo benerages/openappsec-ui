@@ -158,7 +158,7 @@ def test_groups_count_and_latest(store):
     first, second = groups
     assert (first.path, first.count, first.source_ips) == ("/search", 3, 2)
     assert (first.first_seen, first.last_seen) == ("2026-12-13T10:00:00.000", "2026-12-13T12:00:00.000")
-    assert first.latest_id == 2 and first.last_action == "Prevent"
+    assert first.latest_id == 2 and first.last_action == "Prevent" and first.latest_source == "192.0.2.8"
     assert first.http_host == "a.example.com" and first.incident_type == "SQL Injection"
     assert (second.path, second.count, second.latest_id) == ("/other", 1, 4)
 
@@ -311,7 +311,7 @@ _OLD_GROUPS = """
     ),
     ips AS (SELECT {key}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {key})
     SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
-           event_time AS last_seen, source_ips, action, id
+           event_time AS last_seen, source_ips, action, id, ranked.source_ip
     FROM ranked JOIN ips USING ({key})
     WHERE rn = 1
     ORDER BY {order}"""

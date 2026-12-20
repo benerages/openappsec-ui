@@ -263,7 +263,7 @@ h2.host-head a { margin-left: auto; }
 .grp.pickable { grid-template-columns: auto minmax(0, 1fr) auto; }
 .grp .pick { grid-row: 1 / 3; align-self: start; position: relative; z-index: 1; margin: 0.25rem 0 0; }
 .grp.pickable .state { grid-column: 2 / -1; }
-.grp .hide-one, .hide-note, .hide-mark { position: relative; z-index: 1; }
+.grp .hide-one, .hide-note, .hide-mark, .grp .source a { position: relative; z-index: 1; }
 .grp .hide-one { margin-left: auto; }
 .hide-note, .hide-mark { color: var(--muted); }
 .pane { padding: 1.1rem 1.15rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
