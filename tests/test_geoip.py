@@ -65,13 +65,54 @@ def test_status_names_the_database_and_its_terms(db, tmp_path):
     status = GeoIP(str(db)).status()
     assert status["enabled"] and status["error"] == ""
     assert status["type"] == "GeoLite2-Country" and status["built"] == "2025-12-06"
-    assert "MaxMind" in status["credit"]
+    assert status["loaded"] and status["credit"][2] == "https://www.maxmind.com"
     path = tmp_path / "dbip.mmdb"
     write(path, NETWORKS, ip_version=6, database_type="DBIP-Country-Lite")
-    assert "DB-IP" in GeoIP(str(path)).status()["credit"]
+    assert GeoIP(str(path)).status()["credit"][2] == "https://db-ip.com"
     path = tmp_path / "other.mmdb"
     write(path, NETWORKS, ip_version=6, database_type="Something-Else")
-    assert GeoIP(str(path)).status()["credit"] == ""
+    assert GeoIP(str(path)).status()["credit"] is None
+
+
+def test_status_of_a_file_without_type_or_with_an_impossible_build_time(tmp_path):
+    path = tmp_path / "plain.mmdb"
+    write(path, NETWORKS, ip_version=6, database_type="", build_epoch=1 << 50)
+    status = GeoIP(str(path)).status()
+    assert status["loaded"] and status["type"] == "MaxMind DB" and status["built"] == ""
+
+
+def test_ipv4_mapped_addresses(db, tmp_path):
+    assert GeoIP(str(db)).country("::ffff:203.0.113.9") == Country("CH", "Switzerland")
+    path = tmp_path / "v4.mmdb"
+    write(path, {"203.0.113.0/24": country("CH", "Switzerland")})
+    assert GeoIP(str(path)).country("::ffff:203.0.113.9") == Country("CH", "Switzerland")
+
+
+def test_a_damaged_record_gives_no_country(db, monkeypatch):
+    import maxminddb
+
+    lookup = GeoIP(str(db))
+    assert lookup.status()["loaded"]
+
+    def broken(_address):
+        raise maxminddb.InvalidDatabaseError("bad pointer")
+
+    monkeypatch.setattr(lookup._reader, "get", broken)
+    assert lookup.country("203.0.113.9") is None
+
+
+def test_the_error_clears_when_the_file_comes_back(db, tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(geoip, "_now", lambda: clock[0])
+    lookup = GeoIP(str(db))
+    assert lookup.country("203.0.113.9") == Country("CH", "Switzerland")
+    away = tmp_path / "away.mmdb"
+    os.replace(db, away)
+    clock[0] += geoip.CHECK_SECONDS + 1
+    assert lookup.status()["error"] and lookup.status()["loaded"]
+    os.replace(away, db)  # the same file again: same time, size and inode
+    clock[0] += geoip.CHECK_SECONDS + 1
+    assert lookup.status()["error"] == ""
 
 
 def test_missing_or_broken_file_says_why_and_shows_nothing(tmp_path):
@@ -126,7 +167,7 @@ def test_answers_are_cached_and_the_cache_is_bounded(db, monkeypatch):
 # --- pages ----------------------------------------------------------------
 
 
-def test_pages_show_the_country(make_client, db):
+def test_pages_show_the_country(make_client, db, policy):
     from support import add, ev
 
     client = make_client(geoip_db=str(db))
@@ -138,6 +179,23 @@ def test_pages_show_the_country(make_client, db):
     assert tag in client.get("/dashboard").text
     detail = client.get("/events/1").text
     assert '<span class="cc">Switzerland</span>' in detail
+    assert '<span class="cc">Switzerland</span>' in client.get("/events/1/pane").text
+    client.app.state.store.add_hide("source", None, "203.0.113.9", "noise", "admin")
+    hidden = client.get("/events?open=h").text
+    assert '<code>203.0.113.9</code> <abbr class="cc" title="Switzerland">CH</abbr>' in hidden
+
+
+def test_country_names_from_the_file_are_escaped(make_client, tmp_path):
+    from support import add, ev
+
+    path = tmp_path / "evil.mmdb"
+    write(path, {"203.0.113.0/24": country("<b>", "<script>x</script>")})
+    client = make_client(geoip_db=str(path))
+    add(client, ev(source_ip="203.0.113.9"))
+    for address in ("/events", "/events?view=list", "/events/1"):
+        html = client.get(address).text
+        assert "<script>x</script>" not in html and "&lt;script&gt;x&lt;/script&gt;" in html
+        assert "<b>" not in html
 
 
 def test_pages_without_geoip_db_show_no_country(client):
@@ -152,5 +210,18 @@ def test_pages_without_geoip_db_show_no_country(client):
 def test_settings_page_tells_the_database_and_credit(make_client, db, tmp_path):
     html = make_client(geoip_db=str(db)).get("/settings").text
     assert "GeoLite2-Country, built 2025-12-06" in html and "created by MaxMind" in html
+    assert '<a href="https://www.maxmind.com" rel="noopener noreferrer">maxmind.com</a>' in html
     html = make_client(geoip_db=str(tmp_path / "missing.mmdb")).get("/settings").text
-    assert "missing.mmdb cannot be read" in html
+    assert "missing.mmdb cannot be read" in html and "stays in use" not in html
+
+
+def test_settings_page_says_the_last_good_file_stays(make_client, db, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(geoip, "_now", lambda: clock[0])
+    client = make_client(geoip_db=str(db))
+    assert "GeoLite2-Country" in client.get("/settings").text
+    db.write_bytes(b"half written")
+    clock[0] += geoip.CHECK_SECONDS + 1
+    html = client.get("/settings").text
+    assert "is not a readable MaxMind DB file" in html and "The file read before stays in use." in html
+    assert "GeoLite2-Country, built 2025-12-06" in html

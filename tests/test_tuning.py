@@ -685,3 +685,19 @@ def test_decided_row_with_an_unknown_decision_offers_all(client, policy):
     row = row[: row.index("</tr>")]
     for value in ("benign", "malicious", "dismiss", "undecided"):
         assert f'value="{value}"' in row
+
+
+def test_open_suggestion_without_id_offers_no_decision(client, policy):
+    item = suggestion("x", title="/no-id")
+    del item["id"]
+
+    def handler(request):
+        if request.url.path.endswith("/review"):
+            return httpx.Response(200, json=envelope([]))
+        if request.url.path.endswith("/statistics"):
+            return httpx.Response(200, json={"statistics": STATS})
+        return httpx.Response(200, json=envelope([item, {**suggestion("y", title="/ok")}]))
+
+    with_tuning(client, handler)
+    html = client.get("/tuning?host=app.example.com").text
+    assert "/no-id" in html and html.count('action="/tuning/decide"') == 1 and html.count(">Requests</a>") == 1

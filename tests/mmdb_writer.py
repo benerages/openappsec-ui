@@ -35,7 +35,13 @@ def encode(value) -> bytes:
     raise TypeError(type(value))
 
 
-def write(path, networks: dict[str, dict], ip_version: int = 4, database_type: str = "Test-Country") -> None:
+def write(
+    path,
+    networks: dict[str, dict],
+    ip_version: int = 4,
+    database_type: str = "Test-Country",
+    build_epoch: int = 1765000000,
+) -> None:
     """Write `networks` (CIDR to record) to `path`."""
     bits = 32 if ip_version == 4 else 128
     nodes: list[list] = [[None, None]]
@@ -75,7 +81,7 @@ def write(path, networks: dict[str, dict], ip_version: int = 4, database_type: s
     metadata = {
         "binary_format_major_version": 2,
         "binary_format_minor_version": 0,
-        "build_epoch": 1765000000,
+        "build_epoch": build_epoch,
         "database_type": database_type,
         "description": {"en": "test"},
         "ip_version": ip_version,

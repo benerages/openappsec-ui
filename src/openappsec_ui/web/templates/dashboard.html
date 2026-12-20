@@ -58,7 +58,7 @@
       <div class="panel">
         <div class="hbars">
         {% for r in top_ips %}
-          <a href="{{ r.url }}"><code>{{ r.ip }}</code>{{ country_code(r.ip) }}</a>{% if r.banned %}<span class="ban">banned</span>{% else %}<span></span>{% endif %}
+          <span><a href="{{ r.url }}"><code>{{ r.ip }}</code></a>{{ country_code(r.ip) }}</span>{% if r.banned %}<span class="ban">banned</span>{% else %}<span></span>{% endif %}
           <svg class="track" aria-hidden="true" focusable="false"><rect class="fill" width="{{ [r.pct, 0.5]|max }}%" height="100%"></rect></svg><span class="n">{{ r.count }}</span>
         {% endfor %}
         </div>

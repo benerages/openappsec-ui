@@ -65,10 +65,10 @@ stored list, never these addresses.</div>
 {% if not geoip.enabled %}
 <p class="muted">Off. Set <code>GEOIP_DB</code> to a MaxMind DB file to show the country of each source address.</p>
 {% else %}
-{% if geoip.error %}<div class="note warn">{{ geoip.error }}{% if geoip.type %} The file read before stays in use.{% endif %}</div>{% endif %}
-{% if geoip.type %}
-<p>Source addresses show their country from <code>{{ geoip.path }}</code> ({{ geoip.type }}, built {{ geoip.built }}). Lookups stay on this host.</p>
-{% if geoip.credit %}<p class="muted small-text">{{ geoip.credit }}</p>{% endif %}
+{% if geoip.error %}<div class="note warn">{{ geoip.error }}{% if geoip.loaded %} The file read before stays in use.{% endif %}</div>{% endif %}
+{% if geoip.loaded %}
+<p>Source addresses show their country from <code>{{ geoip.path }}</code> ({{ geoip.type }}{% if geoip.built %}, built {{ geoip.built }}{% endif %}). Lookups stay on this host.</p>
+{% if geoip.credit %}{% set before, label, link, after = geoip.credit %}<p class="muted small-text">{{ before }}<a href="{{ link }}" rel="noopener noreferrer">{{ label }}</a>{{ after }}</p>{% endif %}
 {% endif %}
 {% endif %}
 

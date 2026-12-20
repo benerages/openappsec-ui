@@ -524,3 +524,9 @@ def test_groups_show_the_newest_source_address(client):
     html = client.get("/events?host=app.example.com&ip=2001:db8::7").text
     link = re.search(r'<a href="(/events\?view=list[^"]*)"[^>]*><code[^>]*>2001:db8::7</code></a>', html)
     assert link and "host=app.example.com" in link[1] and link[1].count("ip=") == 1
+
+
+def test_group_whose_newest_event_has_no_address_counts_them(client):
+    add(client, ev(path="/n", source_ip="192.0.2.1", minutes_ago=50), ev(path="/n", source_ip="", minutes_ago=10))
+    row = group_row(client.get("/events").text, "/n")
+    assert "2 addresses" in row and "from <a" not in row

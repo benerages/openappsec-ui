@@ -20,11 +20,20 @@ import maxminddb
 CHECK_SECONDS = 60.0  # how often the file is checked for a new version
 CACHE_SIZE = 4096  # answers kept; the cache starts over when full
 
-# credit some databases ask for wherever their data is shown, by the start of their type
+# credit some databases ask for, with a link, by the start of their type: text before the link,
+# link text, address, text after it
 CREDITS = (
-    ("GeoLite2", "This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com."),
-    ("GeoIP2", "Country data from MaxMind GeoIP2 (https://www.maxmind.com)."),
-    ("DBIP", "IP Geolocation by DB-IP (https://db-ip.com), licensed under CC BY 4.0."),
+    (
+        "GeoLite2",
+        (
+            "This product includes GeoLite2 data created by MaxMind, available from ",
+            "maxmind.com",
+            "https://www.maxmind.com",
+            ".",
+        ),
+    ),
+    ("GeoIP2", ("Country data from MaxMind GeoIP2, ", "maxmind.com", "https://www.maxmind.com", ".")),
+    ("DBIP", ("", "IP Geolocation by DB-IP", "https://db-ip.com", ", licensed under CC BY 4.0.")),
 )
 
 
@@ -79,17 +88,19 @@ class GeoIP:
             return
         self._checked = now
         try:
-            st = os.stat(self.path)
+            # the stamp comes from the opened file, so it is the one of the file read
+            with open(self.path, "rb") as f:
+                st = os.fstat(f.fileno())
+                stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+                if stamp == self._stamp and not self._error:
+                    return
+                try:
+                    reader = maxminddb.open_database(f, maxminddb.MODE_FD)  # read into memory
+                except (ValueError, RuntimeError) as exc:  # InvalidDatabaseError is a RuntimeError
+                    self._error = f"{self.path} is not a readable MaxMind DB file: {exc}"
+                    return
         except OSError as exc:
             self._error = f"{self.path} cannot be read: {exc.strerror or exc}"
-            return
-        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
-        if stamp == self._stamp:
-            return
-        try:
-            reader = maxminddb.open_database(self.path, maxminddb.MODE_MEMORY)
-        except (OSError, ValueError, RuntimeError) as exc:  # InvalidDatabaseError is a RuntimeError
-            self._error = f"{self.path} is not a readable MaxMind DB file: {exc}"
             return
         old, self._reader, self._stamp, self._error = self._reader, reader, stamp, ""
         self._cache.clear()
@@ -101,8 +112,12 @@ class GeoIP:
             return None
         try:
             address = ipaddress.ip_address(ip)
+            if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+                address = address.ipv4_mapped  # the files keep IPv4 under ::/96, not ::ffff:0:0/96
             record = self._reader.get(address)
         except ValueError:  # not an address, or IPv6 in a file with IPv4 only
+            return None
+        except RuntimeError:  # InvalidDatabaseError: a damaged part of the file, which loads fine
             return None
         return _country(record)
 
@@ -127,13 +142,19 @@ class GeoIP:
         with self._lock:
             self._refresh()
             meta = self._reader.metadata() if self._reader is not None else None
-            kind = str(meta.database_type) if meta else ""
-            built = datetime.fromtimestamp(meta.build_epoch, UTC).date().isoformat() if meta else ""
+            kind = str(meta.database_type or "") if meta else ""
+            built = ""
+            if meta:
+                try:
+                    built = datetime.fromtimestamp(meta.build_epoch, UTC).date().isoformat()
+                except (OverflowError, OSError, ValueError):  # a build time no date can hold
+                    pass
             return {
                 "enabled": True,
+                "loaded": meta is not None,
                 "path": self.path,
                 "error": self._error,
-                "type": kind,
+                "type": kind or "MaxMind DB",
                 "built": built,
-                "credit": next((text for start, text in CREDITS if kind.startswith(start)), ""),
+                "credit": next((parts for start, parts in CREDITS if kind.startswith(start)), None),
             }

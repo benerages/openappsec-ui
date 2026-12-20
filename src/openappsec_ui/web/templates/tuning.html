@@ -55,12 +55,14 @@
   <tbody>
   {% for s in suggestions %}
   <tr>
-    <td class="wide"><code>{{ s.eventTitle }}</code><br><a href="/tuning/logs?host={{ host|urlencode }}&amp;id={{ s.id|urlencode }}">Requests</a></td>
+    {% set known = s.id is string and s.id %}{# without an id it can be neither shown nor decided #}
+    <td class="wide"><code>{{ s.eventTitle }}</code>{% if known %}<br><a href="/tuning/logs?host={{ host|urlencode }}&amp;id={{ s.id|urlencode }}">Requests</a>{% endif %}</td>
     <td data-l="Type">{{ s.eventType }}</td>
     <td data-l="Severity">{{ s.severity }}</td>
     <td data-l="Seen">{% for m in s.metrics or [] %}{{ m.count }} {{ m.metric }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
     <td data-l="Attack types">{{ (s.attackTypes or [])|join(', ') }}</td>
     <td class="wide">
+      {%- if known %}
       <form class="row" method="post" action="/tuning/decide">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ host }}">
@@ -69,6 +71,7 @@
         <button type="submit" name="decision" value="malicious" class="danger" title="Confirmed attack">Malicious</button>
         <button type="submit" name="decision" value="dismiss" class="quiet" title="Hide this suggestion">Dismiss</button>
       </form>
+      {%- endif -%}
     </td>
   </tr>
   {% endfor %}

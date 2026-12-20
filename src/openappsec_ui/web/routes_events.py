@@ -236,7 +236,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
     def source_url(ip: str) -> str:
         """Single events from one source address, with the other filters kept."""
-        others = [(k, v) for k, v in base if k not in ("ip", "open")]
+        others = [(k, v) for k, v in base if k != "ip"]
         return url([("view", "list"), *others, ("ip", ip), *site])
 
     def group_url(g) -> str:
