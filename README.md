@@ -265,11 +265,21 @@ With `CROWDSEC_LAPI_URL` and `CROWDSEC_BOUNCER_KEY` the event list shows whether
 
 The agent's events carry no country. With `GEOIP_DB` the UI looks up the country of each source address in a local MaxMind DB file and shows it next to the address; no address leaves the host. Any such file with country records works:
 
-- **CrowdSec's GeoLite2 City:** CrowdSec's `geoip-enrich` parser keeps `GeoLite2-City.mmdb` in its data directory (`/var/lib/crowdsec/data` in its container). Mount that directory read-only, for example at `/geoip`, and set `GEOIP_DB=/geoip/GeoLite2-City.mmdb`. The file is about 60 MB, which the UI holds in memory.
+- **CrowdSec's GeoLite2 City:** CrowdSec's `geoip-enrich` parser keeps `GeoLite2-City.mmdb` in its data directory (`/var/lib/crowdsec/data` in its container). CrowdSec writes it readable for root only, and the directory also holds CrowdSec's own database, so do not mount that directory into the UI. Copy the file into a directory of its own instead, mount that one read-only at `/geoip`, set `GEOIP_DB=/geoip/GeoLite2-City.mmdb`, and refresh the copy once a day, for example with `/etc/cron.daily/openappsec-ui-geoip`. Make it executable and keep the name without a dot (Debian's `run-parts` skips names with dots, such as `.sh`), and run it once by hand so that the file is there before the UI starts:
+
+  ```sh
+  #!/bin/sh
+  # copy CrowdSec's GeoLite2 City for the UI when it changed; the copy is renamed into place,
+  # so the UI never reads a half-written file
+  src=/path/to/crowdsec/data/GeoLite2-City.mmdb
+  dir=/path/to/openappsec-ui/geoip
+  dst=$dir/GeoLite2-City.mmdb
+  cmp -s "$src" "$dst" || { install -d -m 0755 "$dir" && install -m 0644 "$src" "$dst.new" && mv -f "$dst.new" "$dst"; }
+  ```
 - **DB-IP's [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite):** free and without an account, a new file every month, licensed under CC BY 4.0. Unpack the MMDB file (`gunzip`) into a directory and replace it each month.
 - **MaxMind's GeoLite2 Country:** free with a MaxMind account; `geoipupdate` keeps it current.
 
-Mount a directory, not the file itself: a file mounted on its own stays the version from the container's start when it is replaced. The UI reads the file into memory and checks once a minute whether it changed; a file that cannot be read leaves the last good one in use. The settings page shows the file in use, the day it was built and the credit its licence asks for.
+Mount a directory, not the file itself: a file mounted on its own stays the version from the container's start when it is replaced. The UI (UID 10001) must be able to read the file and enter its directory, for example with mode 0644 for the file and 0755 for the directory. It reads the file into memory and checks once a minute whether it changed; a file that cannot be read leaves the last good one in use. The UI holds the file in memory, twice for a moment while it reads a new version: GeoLite2 City is about 50 MB, so give a container with a memory limit about 128 MB more; a country-only file is much smaller. The settings page shows the file in use, the day it was built and the credit its licence asks for.
 
 ### Traffic on the overview
 
