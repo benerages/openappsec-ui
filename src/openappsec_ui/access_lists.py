@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
+from .errors import ChangeRefused
 from .textfiles import read_file
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,60}")
@@ -159,6 +160,61 @@ def with_admins(access: AccessList, admins: Sequence[tuple[str, str]]) -> Access
     """The list as it should be when it follows these (network, label) entries."""
     entries = [Entry("allow", network, _one_line(label)[:MAX_NOTE]) for network, label in admins]
     return replace(access, entries=entries, default="deny", follows_admins=True)
+
+
+def _effective_entries(access: AccessList) -> list[Entry]:
+    """Entries that can still match before any 'all' entry."""
+    found: list[Entry] = []
+    for entry in access.entries:
+        if entry.address == "all":
+            break
+        found.append(entry)
+    return found
+
+
+def combine(lists: Sequence[AccessList]) -> AccessList:
+    """Merge multiple access lists into one effective list of allow/deny rules.
+
+    Multiple allowlists (everyone_else == "deny") combine as a union with a single trailing
+    "deny all;". Explicit deny rules from all lists are placed before allow rules so deny always
+    wins regardless of list order (blocklists subtract from allowlists). A blocklist that also
+    contains allow entries cannot be combined with other lists."""
+    if not lists:
+        raise ValueError("at least one access list is required")
+    if len(lists) == 1:
+        return lists[0]
+    blocklists = [a for a in lists if a.everyone_else != "deny"]
+    allowlists = [a for a in lists if a.everyone_else == "deny"]
+    for block in blocklists:
+        if any(e.action == "allow" for e in _effective_entries(block)):
+            raise ChangeRefused(
+                f"access list {block.name!r} allows everyone else and contains allow rules, so it cannot be "
+                "combined with other lists"
+            )
+    default = "deny" if allowlists else "allow"
+    denies: list[Entry] = []
+    allows_list: list[Entry] = []
+    seen_deny: set[str] = set()
+    seen_allow: set[str] = set()
+    for access in lists:
+        for entry in _effective_entries(access):
+            if entry.action == "deny":
+                if entry.address not in seen_deny:
+                    seen_deny.add(entry.address)
+                    denies.append(entry)
+            elif entry.address not in seen_allow:
+                seen_allow.add(entry.address)
+                allows_list.append(entry)
+    entries = [*denies, *(e for e in allows_list if e.address not in seen_deny)]
+    if len(entries) > MAX_ENTRIES:
+        raise ChangeRefused(f"combined access lists exceed {MAX_ENTRIES} entries")
+    names = ", ".join(_one_line(a.name) for a in lists)
+    return AccessList(
+        name="+".join(a.name for a in lists),
+        entries=entries,
+        default=default,
+        description=f"Combined access lists: {names}",
+    )
 
 
 def read_lists(directory: str) -> list[tuple[AccessList, str]]:

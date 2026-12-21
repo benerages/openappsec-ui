@@ -6,18 +6,32 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any
 
 from jinja2.sandbox import SandboxedEnvironment
 
+from .. import access_lists
+from ..access_lists import AccessList
 from ..config import Settings
 from ..errors import ChangeRefused
 from ..nginx_syntax import ParseError, Statement, marks_default, parse
 from ..sign_in import directives as sign_in_directives
 from ..site_text import Found, SiteText, expanded, normalize_custom_config, without
-from .model import FRAME, HSTS, MARKER, MARKER_CONT, MAX_CUSTOM_LEN, NOTE, OFF, access_choices, client_cas, sign_ins
+from .model import (
+    FRAME,
+    HSTS,
+    MARKER,
+    MARKER_CONT,
+    MAX_CUSTOM_LEN,
+    NOTE,
+    OFF,
+    access_choices,
+    client_cas,
+    combine_access,
+    sign_ins,
+)
 
 log = logging.getLogger(__name__)
 
@@ -155,7 +169,13 @@ class ProxyHost:
     client_cert_optional: bool = False  # let requests without one through, and tell the application
     http3: str = ""  # "on": also listen for QUIC, and tell browsers
     adopted: bool = False  # taken over from an existing file, see adopt.py
+    extra_access: list[str] = field(default_factory=list)  # further access choices when more than one is picked
     rev: str = field(default="", compare=False)  # new with every save, so no two saved files are the same
+
+    @property
+    def accesses(self) -> list[str]:
+        """All selected access keys in order, without duplicates."""
+        return list(dict.fromkeys(k for k in (self.access, *self.extra_access) if k))
 
     @classmethod
     def from_form(
@@ -163,7 +183,7 @@ class ProxyHost:
         host: str,
         upstream: str,
         cert: str,
-        access: str,
+        access: str | Sequence[str],
         redirect_http: bool = True,
         websockets: bool = True,
         max_body: str = "",
@@ -171,11 +191,19 @@ class ProxyHost:
         custom_server: str = "",
         **switches: Any,  # the other fields by name, each with its own type
     ) -> ProxyHost:
+        raw = [access] if isinstance(access, str) else list(access)
+        keys = list(dict.fromkeys(k.strip() for k in raw if k.strip()))
+        primary = keys[0] if keys else ""
+        if "extra_access" in switches:
+            if len(keys) > 1:
+                raise ValueError("pass either multiple values in access or extra_access, not both")
+        else:
+            switches["extra_access"] = keys[1:]
         return cls(
             host.strip().lower().rstrip("."),
             upstream.strip(),
             cert.strip(),
-            access.strip(),
+            primary,
             redirect_http,
             websockets,
             max_body.strip(),
@@ -433,16 +461,30 @@ def written(h: ProxyHost, settings: Settings) -> dict[str, Found]:
     return result
 
 
-def _access_lines(h: ProxyHost, settings: Settings) -> str:
-    """The access directives of the host's choice. Only the choice "public" has none: a choice that is
-    not offered (any more), say an access list removed meanwhile, must not turn into a public site."""
-    lines = next((a.lines for a in access_choices(settings) if a.key == h.access), None)
-    if lines is None:
-        raise ChangeRefused(f"the access choice {h.access!r} is not offered (any more); pick another one")
-    return lines
+def _access_lines(
+    h: ProxyHost,
+    settings: Settings,
+    access_overrides: Mapping[str, AccessList] | None = None,
+) -> str:
+    """The access directives of the host's choice(s). Only the choice "public" has none: a choice that is
+    not offered (any more), say an access list removed meanwhile, must not turn into a public site.
+    When more than one list is selected, their allow/deny rules are combined into one block."""
+    keys = h.accesses
+    if not keys:
+        raise ChangeRefused("no access choice is selected; pick at least one")
+    choices = {a.key: a for a in access_choices(settings)}
+    if len(keys) == 1:
+        if keys[0] not in choices:
+            raise ChangeRefused(f"the access choice {keys[0]!r} is not offered (any more); pick another one")
+        return choices[keys[0]].lines
+    return access_lists.render(combine_access(keys, settings, access_overrides, choices)).rstrip("\n")
 
 
-def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
+def switch_directives(
+    h: ProxyHost,
+    settings: Settings,
+    access_overrides: Mapping[str, AccessList] | None = None,
+) -> dict[str, str]:
     """What the switches of the form add: directives for the server block, for location /, and the
     Host header for the upstream. A ValueError for a choice that is not offered (any more): a site
     must not lose its sign-in because a setting is gone."""
@@ -479,7 +521,7 @@ def switch_directives(h: ProxyHost, settings: Settings) -> dict[str, str]:
         # people who are not on the list must reach the sign-in if one of the two is enough
         satisfy = in_location.named("satisfy") or in_server.named("satisfy")
         either = any(f.values[-1].lower() == "any" for f in satisfy)
-        d = sign_in_directives(service, h.host, "" if either else _access_lines(h, settings))
+        d = sign_in_directives(service, h.host, "" if either else _access_lines(h, settings, access_overrides))
         server += [*d.ask, *d.remember, *d.blocks]
         add += d.headers
         # see below; an error page of one's own for 401 stays the only one
@@ -542,6 +584,7 @@ _MARKER_OMIT_DEFAULT = {
     "client_ca": "",
     "client_cert_optional": False,
     "http3": "",
+    "extra_access": [],
 }
 
 
@@ -552,7 +595,11 @@ def _encode_marker(payload: str) -> str:
     return "\n".join(lines)
 
 
-def render(h: ProxyHost, settings: Settings) -> str:
+def render(
+    h: ProxyHost,
+    settings: Settings,
+    access_overrides: Mapping[str, AccessList] | None = None,
+) -> str:
     """The file for a host: the marker line(s) with its settings, a note, the server blocks."""
     h = settled(h, settings)
     context = {
@@ -560,15 +607,16 @@ def render(h: ProxyHost, settings: Settings) -> str:
         "upstream": h.upstream,
         "cert_path": f"{settings.proxy_cert_path or settings.proxy_cert_dir}/{h.cert}",
         "log_dir": settings.proxy_log_dir,
-        "access": _access_lines(h, settings),
+        "access": _access_lines(h, settings, access_overrides),
         "access_key": h.access,
+        "access_keys": h.accesses,
         "redirect_http": h.redirect_http,
         "websockets": h.websockets,
         "max_body": h.max_body,
         "http3": h.http3 == "on",
         "custom_location": h.custom_location,
         "custom_server": h.custom_server,
-        **switch_directives(h, settings),
+        **switch_directives(h, settings, access_overrides),
     }
     env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     try:
@@ -605,35 +653,40 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
         h = ProxyHost(**{f.name: data[f.name] for f in fields(ProxyHost) if f.name in data})
     except (ValueError, TypeError, AttributeError):
         return None
-    types_ok = all(
-        isinstance(getattr(h, f), str)
-        for f in (
-            "host",
-            "upstream",
-            "cert",
-            "access",
-            "max_body",
-            "custom_location",
-            "custom_server",
-            "rev",
-            "hsts",
-            "frame",
-            "sign_in",
-            "client_ca",
-            "http3",
+    types_ok = (
+        all(
+            isinstance(getattr(h, f), str)
+            for f in (
+                "host",
+                "upstream",
+                "cert",
+                "access",
+                "max_body",
+                "custom_location",
+                "custom_server",
+                "rev",
+                "hsts",
+                "frame",
+                "sign_in",
+                "client_ca",
+                "http3",
+            )
         )
-    ) and all(
-        isinstance(getattr(h, f), bool)
-        for f in (
-            "redirect_http",
-            "websockets",
-            "adopted",
-            "noindex",
-            "request_buffering",
-            "response_buffering",
-            "upstream_host",
-            "client_cert_optional",
+        and all(
+            isinstance(getattr(h, f), bool)
+            for f in (
+                "redirect_http",
+                "websockets",
+                "adopted",
+                "noindex",
+                "request_buffering",
+                "response_buffering",
+                "upstream_host",
+                "client_cert_optional",
+            )
         )
+        and isinstance(h.extra_access, list)
+        and all(isinstance(k, str) and bool(k) for k in h.extra_access)
     )
     if (
         not types_ok

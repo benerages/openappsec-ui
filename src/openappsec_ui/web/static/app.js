@@ -340,6 +340,16 @@ document.addEventListener("change", function (event) {
     event.target.dataset.picked = "1";
     event.target.form.elements.cert_picked.value = "1"; // sent along, so an error page keeps the choice
   }
+  if (event.target.name === "access" && event.target.type === "checkbox" && event.target.checked &&
+      event.target.closest && event.target.closest("#access-choices")) {
+    var group = event.target.closest("#access-choices");
+    var exclusive = event.target.dataset.exclusive === "1";
+    group.querySelectorAll('input[name="access"]').forEach(function (box) {
+      if (box !== event.target && (exclusive || box.dataset.exclusive === "1")) {
+        box.checked = false;
+      }
+    });
+  }
 });
 
 // Lists with a search field: show the rows that contain every word.

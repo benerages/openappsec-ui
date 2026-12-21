@@ -41,14 +41,12 @@
     <td class="wide"><div class="links">
       {% if i.writable %}
       <a href="/nginx/access/edit?name={{ a.name|urlencode }}">Edit</a>
-      {% if not i.usage.files %}
-      <form class="inline" method="post" action="/nginx/access/delete" data-confirm="Remove the access list {{ a.name }}?">
+      <form class="inline" method="post" action="/nginx/access/delete"{% if not i.usage.files %} data-confirm="Remove the access list {{ a.name }}?"{% endif %}>
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="name" value="{{ a.name }}">
         <input type="hidden" name="version" value="{{ i.version }}">
-        <button type="submit" class="link danger">Remove</button>
+        <button type="submit" class="link danger"{% if i.usage.files %} title="Used by {{ i.usage.files|join(', ') }}"{% endif %}>Remove</button>
       </form>
-      {% endif %}
       {% endif %}
     </div></td>
   </tr>
@@ -60,6 +58,6 @@
 <p class="muted">No access lists yet. Add one, then pick it under Access in a site.</p>
 {% endif %}
 <p class="muted">These are the files in <code>{{ directory }}</code> that hold nothing but <code>allow</code> and
-  <code>deny</code> lines. A list that a site uses cannot be removed.</p>
+  <code>deny</code> lines. A list that a site uses cannot be removed until it is removed from those sites.</p>
 {% endif %}
 {% endblock %}

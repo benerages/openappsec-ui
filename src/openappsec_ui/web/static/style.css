@@ -167,6 +167,10 @@ legend { padding: 0 0.35rem; font-weight: 650; }
 .form-stack input, .form-stack select, .form-stack textarea { width: 100%; }
 .form-stack input[type="checkbox"], .form-stack input[type="radio"] { width: 1.2rem; }
 .form-stack p { margin: 0; }
+.field-group { display: grid; gap: 0.3rem; }
+.field-label { color: var(--muted); font-size: 0.92rem; }
+.access-picks { display: grid; gap: 0.15rem; padding: 0.45rem 0.75rem; background: var(--surface); border: 1px solid var(--control); border-radius: var(--radius); }
+.access-picks label.check { margin: 0.2rem 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 1rem 0; }
 textarea.conf-editor { width: 100%; line-height: 1.5; tab-size: 4; resize: vertical; }
 details.advanced, details.more { margin: 0 0 1.2rem; padding: 0.8rem 1.15rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }

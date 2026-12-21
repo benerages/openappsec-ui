@@ -5,9 +5,10 @@ from __future__ import annotations
 import ipaddress
 import os
 import posixpath
+import secrets
 import stat
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 
 from . import access_lists
@@ -16,15 +17,20 @@ from .errors import ChangeRefused
 from .nginx_syntax import ParseError, Statement, parse
 from .proxy_hosts import (
     MAP_FILE,
+    Access,
     FileChange,
     ProxyHostChanged,
     ProxyHostFiles,
     Watcher,
+    access_choices,
     apply_changes,
     blocked,
     covers_host_config,
     directives,
     file_version,
+    parse_host_file,
+    render,
+    resolved_access,
 )
 from .site_text import MAX_SNIPPET
 from .textfiles import read_file, read_regular
@@ -39,8 +45,10 @@ class LockoutRisk(ChangeRefused):
 
 @dataclass
 class Usage:
-    files: list[str] = field(default_factory=list)  # names of the sites and snippets that include the list
+    files: list[str] = field(default_factory=list)  # names of the sites and snippets that use the list
     by_ui: bool = False  # one of them serves the UI itself
+    included: bool = False  # at least one file includes the list directly or through a snippet
+    by_ui_include: bool = False  # the UI's own site includes the list directly or through a snippet
 
 
 @dataclass
@@ -123,13 +131,25 @@ def used_by_host(text: str, host: str, paths: Sequence[str]) -> bool:
     return any(map(concerns, top))
 
 
+def _norm_host(host: str) -> str:
+    return host.strip().lower().rstrip(".")
+
+
+def _choice_keys(files: ProxyHostFiles, name: str, choices: Sequence[Access] | None = None) -> set[str]:
+    """Access choice keys that correspond to the access list `name` in PROXY_ACCESS_DIR."""
+    all_choices = access_choices(files.settings) if choices is None else choices
+    return {c.key for c in all_choices if c.list_name == name} | {f"file:{name}"}
+
+
 def usage(
     files: ProxyHostFiles,
     name: str,
     ui_host: str,
     sites: Sequence[tuple[str, str]] | None = None,
     snippets: Sequence[tuple[str, str]] | None = None,
+    choices: Sequence[Access] | None = None,
 ) -> Usage:
+    ui_host = _norm_host(ui_host)
     root = files.settings.proxy_access_path
     result = Usage()
     rest = {f: text for f, text in (snippet_files(files) if snippets is None else snippets) if f != f"{name}.conf"}
@@ -140,21 +160,39 @@ def usage(
         for f in new:
             del rest[f]
             result.files.append(f.removesuffix(".conf"))
+            result.included = True
+    choice_keys = _choice_keys(files, name, choices)
     for site, text in site_texts(files) if sites is None else sites:
-        if any(includes(text, path) for path in paths):
-            result.files.append(site)
-            result.by_ui |= used_by_host(text, ui_host, paths)
+        is_included = any(includes(text, path) for path in paths)
+        host = parse_host_file(text, site)
+        in_marker = host is not None and bool(set(host.accesses) & choice_keys)
+        if is_included or in_marker:
+            if site not in result.files:
+                result.files.append(site)
+            if is_included:
+                result.included = True
+                ui_inc = used_by_host(text, ui_host, paths)
+                result.by_ui |= ui_inc
+                result.by_ui_include |= ui_inc
+            if (
+                in_marker
+                and ui_host
+                and host is not None
+                and (host.host == ui_host or covers_host_config(text, ui_host))
+            ):
+                result.by_ui = True
     return result
 
 
 def list_items(files: ProxyHostFiles, ui_host: str) -> list[ListItem]:
     sites, snippets = site_texts(files), snippet_files(files)
+    choices = access_choices(files.settings)
     return [
         ListItem(
             access,
             file_version(text),
             files.is_writable(files.access_dir, os.path.join(files.access_dir, f"{access.name}.conf")),
-            usage(files, access.name, ui_host, sites, snippets),
+            usage(files, access.name, ui_host, sites, snippets, choices),
         )
         for access, text in access_lists.read_lists(files.access_dir)
     ]
@@ -162,6 +200,77 @@ def list_items(files: ProxyHostFiles, ui_host: str) -> list[ListItem]:
 
 def list_item(files: ProxyHostFiles, name: str, ui_host: str) -> ListItem | None:
     return next((item for item in list_items(files, ui_host) if item.access.name == name), None)
+
+
+def _ui_still_allowed(
+    files: ProxyHostFiles,
+    name: str,
+    access: AccessList,
+    ui_host: str,
+    used: Usage,
+    client: IPAddress,
+    choices: Sequence[Access] | None = None,
+) -> bool | None:
+    """Whether `client` is still allowed on the UI's own site after replacing `name` with `access`.
+
+    Returns True if allowed, False if denied, or None if a combined UI site references another list
+    whose rules the UI cannot read."""
+    ui_host = _norm_host(ui_host)
+    if used.by_ui_include and not access_lists.allows(access, client):
+        return False
+    if ui_host:
+        all_choices = access_choices(files.settings) if choices is None else choices
+        by_key = {c.key: c for c in all_choices}
+        keys = _choice_keys(files, name, all_choices)
+        for site, text in site_texts(files):
+            host = parse_host_file(text, site)
+            if host is None or len(host.accesses) < 2 or not (set(host.accesses) & keys):
+                continue
+            if host.host != ui_host and not covers_host_config(text, ui_host):
+                continue
+            try:
+                combined = resolved_access(host.accesses, files.settings, overrides={name: access}, choices=by_key)
+            except ChangeRefused as exc:
+                raise ChangeRefused(
+                    f"{host.host} combines {name} with other lists and cannot be updated: {exc}"
+                ) from exc
+            if combined is None:
+                return None
+            if not access_lists.allows(combined, client):
+                return False
+    return True
+
+
+def _affected_site_changes(
+    files: ProxyHostFiles,
+    name: str,
+    access: AccessList,
+    choices: Sequence[Access] | None = None,
+) -> list[FileChange]:
+    """Managed multi-list sites that use `name` and need to be re-rendered with its new rules."""
+    if not os.path.isdir(files.dir):
+        return []
+    keys = _choice_keys(files, name, choices)
+    changes: list[FileChange] = []
+    for host, _version in files.entries():
+        if len(host.accesses) < 2 or not (set(host.accesses) & keys):
+            continue
+        old_text = files.read_raw(host.host)
+        if old_text is None:
+            continue
+        try:
+            probe = render(host, files.settings, access_overrides={name: access})
+        except ChangeRefused as exc:
+            raise ChangeRefused(f"{host.host} combines {name} with other lists and cannot be updated: {exc}") from exc
+        if probe == old_text:
+            continue
+        updated = replace(host, rev=secrets.token_hex(8))
+        try:
+            new_text = render(updated, files.settings, access_overrides={name: access})
+        except ChangeRefused as exc:
+            raise ChangeRefused(f"{host.host} combines {name} with other lists and cannot be updated: {exc}") from exc
+        changes.append(FileChange(files.dir, f"{host.host}.conf", old_text, new_text))
+    return changes
 
 
 async def apply_access_change(
@@ -182,7 +291,8 @@ async def apply_access_change(
 
     With `client`, a change is refused if it would deny that address and the UI's own site uses the
     list. Otherwise it raises LockoutRisk, unless the client `confirmed`: the site may be configured
-    where the UI does not see it."""
+    where the UI does not see it. Managed sites that combine this list with others are updated in
+    the same atomic change."""
     async with files.lock:
         if reason := await blocked(files, reloader, test_only):
             return False, reason
@@ -204,16 +314,32 @@ async def apply_access_change(
             if not await in_thread(files.is_writable, files.access_dir, path):
                 raise PermissionError(f"{filename} is read-only")
             mode = await in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode) or 0o644)
-        used = await in_thread(usage, files, name, ui_host)
+        choices = await in_thread(access_choices, files.settings)
+        used = await in_thread(usage, files, name, ui_host, None, None, choices)
         if access is None and used.files:
-            raise ChangeRefused(f"{name} is still used by {', '.join(used.files)}")
-        if access is not None and client is not None and not access_lists.allows(access, client):
+            sites = ", ".join(used.files)
+            raise ChangeRefused(
+                f"{name} is still used by {sites}; remove it there first before deleting this access list"
+            )
+        if access is not None and client is not None:
             if used.by_ui:
-                raise ChangeRefused(
-                    f"this would lock you out: the site of this UI uses {name}, and your address "
-                    f"{client} would no longer be allowed"
-                )
-            if current is not None and access_lists.allows(current, client) and not confirmed:
+                allowed = await in_thread(_ui_still_allowed, files, name, access, ui_host, used, client, choices)
+                if allowed is False:
+                    raise ChangeRefused(
+                        f"this would lock you out: the site of this UI uses {name}, and your address "
+                        f"{client} would no longer be allowed"
+                    )
+                if allowed is None and not confirmed:
+                    raise LockoutRisk(
+                        f"The site of this UI combines {name} with another access list whose rules the UI cannot "
+                        f"read. If the combined rules do not allow your address {client}, this would lock you out."
+                    )
+            elif (
+                not access_lists.allows(access, client)
+                and current is not None
+                and access_lists.allows(current, client)
+                and not confirmed
+            ):
                 raise LockoutRisk(
                     f"Your address {client} would no longer be allowed by {name}. The UI does not "
                     "see that its own site uses this list, but it may be configured somewhere else. "
@@ -226,9 +352,12 @@ async def apply_access_change(
             old,
             text,
             mode,
-            need="unused" if access is None else "loaded" if used.files else "any",
+            need="unused" if access is None else "loaded" if used.included else "any",
         )
-        return await apply_changes(files, reloader, name, [change], test_only=test_only, guard=guard)
+        site_changes = (
+            await in_thread(_affected_site_changes, files, name, access, choices) if access is not None else []
+        )
+        return await apply_changes(files, reloader, name, [change, *site_changes], test_only=test_only, guard=guard)
 
 
 def behind(directory: str, admins: Sequence[tuple[str, str]]) -> list[tuple[AccessList, str]]:

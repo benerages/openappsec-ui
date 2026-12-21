@@ -71,13 +71,21 @@ def test_setup_note_without_a_directory(client):
     assert client.get("/nginx/access/edit?name=lan").status_code == 404
 
 
-def test_the_lists_and_where_they_are_used(c):
+def test_the_lists_and_where_they_are_used(c, dirs):
     html = c.get("/nginx/access").text
     assert "192.0.2.0/24" in html and "office" in html and "Internal" in html
     lan = re.search(r'data-list="lan">(.*?)</tr>', html, re.S).group(1)
     spare = re.search(r'data-list="spare">(.*?)</tr>', html, re.S).group(1)
-    assert "<code>ui</code>" in lan and "/nginx/access/delete" not in lan
-    assert "not used" in spare and "/nginx/access/delete" in spare
+    assert "<code>ui</code>" in lan and "/nginx/access/delete" in lan and "data-confirm" not in lan
+    assert "not used" in spare and "/nginx/access/delete" in spare and "data-confirm" in spare
+    # attempting to delete an actively used list aborts with the sites using it
+    r = csrf_post(
+        c,
+        "/nginx/access/delete",
+        {"name": "lan", "version": file_version((dirs / "snippets" / "lan.conf").read_bytes().decode("utf-8"))},
+    )
+    assert r.status_code == 400 and "still used by ui" in r.text and "remove it there first" in r.text
+    assert (dirs / "snippets" / "lan.conf").exists()
 
 
 def test_edit_a_list(c, dirs):
@@ -590,3 +598,136 @@ def test_admin_allow_override_never_reaches_the_lists_that_follow_the_admin_list
     assert path.read_text() == before and "0.0.0.0/0" not in before
     assert "keep following the stored list" in c.get("/nginx/access").text
     assert "keep following the" in c.get("/settings").text
+
+
+def test_multi_access_lists_on_site_and_delete_guard(c, dirs):
+    form = {
+        "host": "app.example.com",
+        "upstream": "http://127.0.0.1:3000",
+        "cert": "wild",
+        "access": ["file:lan", "file:spare"],
+    }
+    r = csrf_post(c, "/nginx", form)
+    assert r.status_code == 303
+    site_path = dirs / "proxy" / "app.example.com.conf"
+    text = site_path.read_text(encoding="utf-8")
+    assert "allow 192.0.2.0/24;" in text and "allow 198.51.100.1;" in text and text.count("deny all;") == 1
+    saved = parse_host_file(text)
+    assert saved is not None and saved.access == "file:lan" and saved.extra_access == ["file:spare"]
+
+    # Sites table shows both labels; edit form checks both boxes
+    assert "lan, spare" in c.get("/sites").text
+    edit_html = c.get("/nginx/edit?host=app.example.com").text
+    assert 'value="file:lan" checked' in edit_html and 'value="file:spare" checked' in edit_html
+
+    # Access lists page lists app.example.com as using both lists
+    access_html = c.get("/nginx/access").text
+    spare_row = re.search(r'data-list="spare">(.*?)</tr>', access_html, re.S).group(1)
+    assert "<code>app.example.com</code>" in spare_row
+
+    # Deleting spare aborts with a clear message naming app.example.com
+    spare_text = (dirs / "snippets" / "spare.conf").read_bytes().decode("utf-8")
+    r_del = csrf_post(c, "/nginx/access/delete", {"name": "spare", "version": file_version(spare_text)})
+    assert r_del.status_code == 400 and "still used by app.example.com" in r_del.text
+    assert "remove it there first" in r_del.text and (dirs / "snippets" / "spare.conf").exists()
+
+    # Editing spare updates app.example.com.conf automatically
+    r_edit = csrf_post(
+        c,
+        "/nginx/access/edit",
+        {
+            **data(dirs, "spare", [("allow", "198.51.100.1", ""), ("allow", "198.51.100.77", "monitor")]),
+            "version": file_version(spare_text),
+        },
+    )
+    assert r_edit.status_code == 303
+    assert "allow 198.51.100.77; # monitor" in site_path.read_text(encoding="utf-8")
+
+    # Removing spare from app.example.com restores single include and allows deleting spare
+    r_site = csrf_post(
+        c,
+        "/nginx/edit",
+        {**form, "access": ["file:lan"], "version": file_version(site_path.read_bytes().decode("utf-8"))},
+    )
+    assert r_site.status_code == 303
+    assert "include /etc/nginx/snippets/lan.conf;" in site_path.read_text(encoding="utf-8")
+    spare_text = (dirs / "snippets" / "spare.conf").read_bytes().decode("utf-8")
+    assert (
+        csrf_post(c, "/nginx/access/delete", {"name": "spare", "version": file_version(spare_text)}).status_code == 303
+    )
+    assert not (dirs / "snippets" / "spare.conf").exists()
+
+
+def test_multi_access_lists_validation_and_proxy_access_alias(make_client, dirs):
+    (dirs / "conf.d" / "ui.conf").unlink()
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_extra_conf_dir=str(dirs / "conf.d"),
+        proxy_access_dir=str(dirs / "snippets"),
+        proxy_access="LAN only=/etc/nginx/snippets/lan.conf; External=/etc/nginx/other.conf",
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+    )
+    c.app.state.reloader = FakeReloader()
+    base = {"host": "app.example.com", "upstream": "http://127.0.0.1:3000", "cert": "wild"}
+
+    # empty access or mixing with Public / non-combinable external snippet is refused
+    assert csrf_post(c, "/nginx", base).status_code == 400
+    r_pub = csrf_post(c, "/nginx", {**base, "access": ["lan-only", "public"]})
+    assert r_pub.status_code == 400 and "Public cannot be combined" in r_pub.text
+    r_ext = csrf_post(c, "/nginx", {**base, "access": ["external", "file:spare"]})
+    assert r_ext.status_code == 400 and "cannot be combined" in r_ext.text
+
+    # PROXY_ACCESS pointing into PROXY_ACCESS_DIR (lan-only) IS combinable, blocks delete, and syncs on edit
+    assert csrf_post(c, "/nginx", {**base, "access": ["lan-only", "file:spare"]}).status_code == 303
+    assert "LAN only, spare" in c.get("/sites").text
+    lan_text = (dirs / "snippets" / "lan.conf").read_bytes().decode("utf-8")
+    r_del_alias = csrf_post(c, "/nginx/access/delete", {"name": "lan", "version": file_version(lan_text)})
+    assert r_del_alias.status_code == 400 and "still used by app.example.com" in r_del_alias.text
+    assert (
+        csrf_post(
+            c,
+            "/nginx/access/edit",
+            {
+                **data(dirs, "lan", [*OFFICE, ("allow", "203.0.113.5", "extra")]),
+                "version": file_version(lan_text),
+            },
+        ).status_code
+        == 303
+    )
+    assert "allow 203.0.113.5; # extra" in (dirs / "proxy" / "app.example.com.conf").read_text(encoding="utf-8")
+
+    # UI host with multiple lists refuses removing the list that allows client IP
+    c_sign = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_extra_conf_dir=str(dirs / "conf.d"),
+        proxy_access_dir=str(dirs / "snippets"),
+        proxy_access="LAN only=/etc/nginx/snippets/lan.conf; External=/etc/nginx/other.conf",
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+        proxy_sign_in="Login=authelia http://authelia:9091",
+    )
+    c_sign.app.state.reloader = FakeReloader()
+    ui_form = {
+        "host": "appsec.example.com",
+        "upstream": "http://127.0.0.1:8090",
+        "cert": "wild",
+        "access": ["lan-only", "file:spare"],
+    }
+    assert csrf_post(c_sign, "/nginx", ui_form).status_code == 303
+    ui_path = dirs / "proxy" / "appsec.example.com.conf"
+    r_lock = csrf_post(
+        c_sign,
+        "/nginx/edit",
+        {**ui_form, "access": ["file:spare"], "version": file_version(ui_path.read_bytes().decode("utf-8"))},
+    )
+    assert r_lock.status_code == 400 and "lock you out" in r_lock.text
+
+    # LockoutRisk confirmation resubmits a multi-list selection intact
+    risk_form = {**ui_form, "sign_in": "login", "version": file_version(ui_path.read_bytes().decode("utf-8"))}
+    r_risk = csrf_post(c_sign, "/nginx/edit", risk_form)
+    assert r_risk.status_code == 400 and 'name="confirmed"' in r_risk.text
+    assert 'value="lan-only" checked' in r_risk.text and 'value="file:spare" checked' in r_risk.text
+    assert csrf_post(c_sign, "/nginx/edit", {**risk_form, "confirmed": "1"}).status_code == 303
+    saved_ui = parse_host_file(ui_path.read_text(encoding="utf-8"))
+    assert saved_ui is not None and saved_ui.accesses == ["lan-only", "file:spare"] and saved_ui.sign_in == "login"

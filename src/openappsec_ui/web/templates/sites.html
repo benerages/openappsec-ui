@@ -81,7 +81,7 @@
       {% if s.learning and s.learning.advice %}<div class="under"{% if s.learning.advice_tip %} title="{{ s.learning.advice_tip }}"{% endif %}><a href="/tuning?host={{ s.rule|urlencode }}">{{ s.learning.advice }}</a></div>{% endif %}{% endif %}</td>
     {% if enabled %}
     <td data-l="Access">
-      {% if s.kind == 'form' %}{{ labels.get(r.access, r.access) }}
+      {% if s.kind == 'form' %}{% for key in r.accesses %}{{ labels.get(key, key) }}{% if not loop.last %}, {% endif %}{% endfor %}
       <div class="under">certificate {{ r.cert }}</div>
       {% set options = [('sign-in with ' ~ sign_in_labels.get(r.sign_in, r.sign_in)) if r.sign_in, ('client certificate' ~ (' (optional)' if r.client_cert_optional else '')) if r.client_ca, 'HTTP/3' if r.http3, 'HTTP → HTTPS' if r.redirect_http, 'websockets' if r.websockets, ('max. body ' ~ r.max_body) if r.max_body, 'moved from a file' if r.adopted, 'custom location' if r.custom_location and not r.adopted, 'custom server (own access rules)' if r.custom_server and not r.adopted]|select|join(', ') %}
       {% if options %}<div class="under">{{ options }}</div>{% endif %}
