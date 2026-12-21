@@ -8,9 +8,18 @@ import pytest
 
 from openappsec_ui import access_lists
 from openappsec_ui.access_changes import LockoutRisk, apply_access_change, follow_admins, includes, list_items
-from openappsec_ui.access_lists import AccessList, Entry, allows, from_rows, parse, render
+from openappsec_ui.access_lists import AccessList, Entry, allows, combine, from_rows, parse, render
 from openappsec_ui.config import Settings
-from openappsec_ui.proxy_hosts import FileChange, ProxyHostChanged, ProxyHostFiles, access_choices, file_version
+from openappsec_ui.errors import ChangeRefused
+from openappsec_ui.proxy_hosts import (
+    FileChange,
+    ProxyHost,
+    ProxyHostChanged,
+    ProxyHostFiles,
+    access_choices,
+    file_version,
+)
+from openappsec_ui.proxy_hosts import render as render_host
 from support import FakeReloader
 
 LAN = """# Internal networks only
@@ -313,3 +322,192 @@ def test_an_address_removed_during_the_test_is_not_let_in(files):
     assert path.read_text() == before and files.unsettled() is None
     assert asyncio.run(follow_admins(files, FakeReloader(), lambda: admins)) == {}
     assert "192.0.2.6" not in path.read_text()
+
+
+def test_combine_allowlists_and_blocklists():
+    a = AccessList("admin", [Entry("allow", "192.0.2.5", "laptop")], "deny")
+    b = AccessList("mon", [Entry("allow", "192.0.2.5", "dup"), Entry("allow", "198.51.100.10", "prom")], "deny")
+    merged = combine([a, b])
+    assert merged.default == "deny"
+    assert [(e.action, e.address) for e in merged.entries] == [("allow", "192.0.2.5"), ("allow", "198.51.100.10")]
+    assert render(merged).count("deny all;") == 1
+    assert (
+        allows(merged, IP("192.0.2.5")) and allows(merged, IP("198.51.100.10")) and not allows(merged, IP("192.0.2.6"))
+    )
+
+    # blocklist + allowlist: denies come before allows, trailing deny all
+    block = AccessList("blocked", [Entry("deny", "192.0.2.9", "bad")], "allow")
+    lan = AccessList("lan", [Entry("allow", "192.0.2.0/24")], "deny")
+    mixed = combine([lan, block])
+    assert mixed.default == "deny"
+    assert [(e.action, e.address) for e in mixed.entries] == [("deny", "192.0.2.9"), ("allow", "192.0.2.0/24")]
+    assert (
+        not allows(mixed, IP("192.0.2.9")) and allows(mixed, IP("192.0.2.8")) and not allows(mixed, IP("198.51.100.1"))
+    )
+
+    # blocklist + blocklist: trailing allow all
+    block2 = AccessList("blocked2", [Entry("deny", "198.51.100.9")], "allow")
+    both_blocks = combine([block, block2])
+    assert both_blocks.default == "allow"
+    assert not allows(both_blocks, IP("192.0.2.9")) and not allows(both_blocks, IP("198.51.100.9"))
+    assert allows(both_blocks, IP("203.0.113.1"))
+
+    # blocklist with allow entries cannot be combined with allowlists OR other blocklists
+    ambiguous = AccessList("amb", [Entry("allow", "203.0.113.5"), Entry("deny", "203.0.113.0/24")], "allow")
+    with pytest.raises(ChangeRefused, match="cannot be combined"):
+        combine([lan, ambiguous])
+    with pytest.raises(ChangeRefused, match="cannot be combined"):
+        combine([ambiguous, block])
+
+    # allowlists with explicit denies: deny wins regardless of list order
+    x = AccessList("x", [Entry("deny", "10.0.0.5"), Entry("allow", "10.0.0.0/8")], "deny")
+    y = AccessList("y", [Entry("allow", "10.0.0.5")], "deny")
+    xy, yx = combine([x, y]), combine([y, x])
+    for merged_xy in (xy, yx):
+        assert [(e.action, e.address) for e in merged_xy.entries] == [("deny", "10.0.0.5"), ("allow", "10.0.0.0/8")]
+        assert not allows(merged_xy, IP("10.0.0.5")) and allows(merged_xy, IP("10.0.0.6"))
+
+    # combined entries capped at MAX_ENTRIES
+    big1 = AccessList("b1", [Entry("allow", f"10.0.{i // 256}.{i % 256}") for i in range(1500)], "deny")
+    big2 = AccessList("b2", [Entry("allow", f"10.1.{i // 256}.{i % 256}") for i in range(600)], "deny")
+    with pytest.raises(ChangeRefused, match="exceed"):
+        combine([big1, big2])
+
+
+def test_multi_list_site_usage_sync_and_delete_guard(files):
+    Path(files.extra_dir, "ui.conf").unlink()
+    Path(files.access_dir, "spare.conf").write_text("allow 198.51.100.1;\ndeny all;\n", newline="\n")
+    Path(files.access_dir, "other.conf").write_text("allow 203.0.113.1;\ndeny all;\n", newline="\n")
+    site = ProxyHost(
+        host="app.example.com",
+        upstream="http://127.0.0.1:3000",
+        cert="wild",
+        access="file:lan",
+        extra_access=["file:spare"],
+    )
+    single_site = ProxyHost(
+        host="single.example.com", upstream="http://127.0.0.1:3001", cert="wild", access="file:spare"
+    )
+    unrelated_site = ProxyHost(
+        host="other.example.com",
+        upstream="http://127.0.0.1:3002",
+        cert="wild",
+        access="file:lan",
+        extra_access=["file:other"],
+    )
+    site_path = Path(files.dir, "app.example.com.conf")
+    single_path = Path(files.dir, "single.example.com.conf")
+    unrelated_path = Path(files.dir, "other.example.com.conf")
+    site_path.write_text(render_host(site, files.settings), newline="\n")
+    single_path.write_text(render_host(single_site, files.settings), newline="\n")
+    unrelated_path.write_text(render_host(unrelated_site, files.settings), newline="\n")
+    assert "include /etc/nginx/snippets/" not in site_path.read_text()
+    assert site_path.read_text().count("deny all;") == 1
+
+    items = {i.access.name: i for i in list_items(files, "ui.example.com")}
+    assert items["lan"].usage.files == ["app.example.com", "other.example.com"] and not items["lan"].usage.included
+    assert items["spare"].usage.files == ["app.example.com", "single.example.com"] and items["spare"].usage.included
+
+    with pytest.raises(ChangeRefused, match="still used by app.example.com, single.example.com; remove it there first"):
+        change(files, "spare", None)
+
+    # editing spare updates spare.conf and app.example.com.conf, leaving single-list and unaffected sites untouched
+    before_single, before_unrelated = single_path.read_text(), unrelated_path.read_text()
+    reloader = FakeReloader()
+    updated_spare = AccessList("spare", [Entry("allow", "198.51.100.1"), Entry("allow", "198.51.100.2")], "deny")
+    assert change(files, "spare", updated_spare, reloader)[0]
+    assert [c.filename for c in reloader.checked] == ["spare.conf", "app.example.com.conf"]
+    assert [c.need for c in reloader.checked] == ["loaded", "loaded"]
+    assert "allow 198.51.100.2;" in site_path.read_text()
+    assert single_path.read_text() == before_single and unrelated_path.read_text() == before_unrelated
+
+    # removing single_site makes spare un-included, so spare.conf uses need=any
+    single_path.unlink()
+    reloader2 = FakeReloader()
+    assert change(files, "spare", AccessList("spare", [Entry("allow", "198.51.100.3")], "deny"), reloader2)[0]
+    assert [c.need for c in reloader2.checked] == ["any", "loaded"]
+
+    # refused change rolls back both files
+    before_site = site_path.read_text()
+    before_spare = Path(files.access_dir, "spare.conf").read_text()
+    assert (
+        change(files, "spare", AccessList("spare", [Entry("allow", "203.0.113.1")], "deny"), FakeReloader(False))[0]
+        is False
+    )
+    assert site_path.read_text() == before_site
+    assert Path(files.access_dir, "spare.conf").read_text() == before_spare
+
+    # follow_admins also syncs multi-list sites
+    Path(files.access_dir, "lan.conf").write_text(render(replace(parse("lan", LAN), follows_admins=True)), newline="\n")
+    assert asyncio.run(follow_admins(files, FakeReloader(), lambda: [("203.0.113.42", "admin")])) == {}
+    assert "allow 203.0.113.42;" in site_path.read_text()
+
+    # a broken multi-list site reports which site blocked the edit
+    Path(files.access_dir, "other.conf").unlink()
+    with pytest.raises(ChangeRefused, match="other.example.com combines lan with other lists and cannot be updated"):
+        change(files, "lan", AccessList("lan", [Entry("allow", "192.0.2.1")], "deny"))
+
+
+def test_multi_list_ui_site_lockout_protection(files):
+    Path(files.extra_dir, "ui.conf").unlink()
+    Path(files.access_dir, "spare.conf").write_text("allow 198.51.100.1;\ndeny all;\n", newline="\n")
+    Path(files.access_dir, "blocked.conf").write_text("deny 203.0.113.9;\nallow all;\n", newline="\n")
+    ui_site = ProxyHost(
+        host="ui.example.com",
+        upstream="http://127.0.0.1:8090",
+        cert="wild",
+        access="file:lan",
+        extra_access=["file:spare", "file:blocked"],
+    )
+    Path(files.dir, "ui.example.com.conf").write_text(render_host(ui_site, files.settings), newline="\n")
+
+    # editing spare (which does not include 192.0.2.1) is allowed because lan still allows 192.0.2.1
+    assert change(
+        files,
+        "spare",
+        AccessList("spare", [Entry("allow", "198.51.100.2")], "deny"),
+        client=IP("192.0.2.1"),
+    )[0]
+
+    # editing lan to drop 192.0.2.1 would lock client out -> refused (even with trailing dot on ui_host)
+    with pytest.raises(ChangeRefused, match="lock you out"):
+        asyncio.run(
+            apply_access_change(
+                files,
+                FakeReloader(),
+                "lan",
+                AccessList("lan", [Entry("allow", "198.51.100.9")], "deny"),
+                ui_host="UI.EXAMPLE.COM.",
+                client=IP("192.0.2.1"),
+                confirmed=True,
+            )
+        )
+
+    # adding client IP to combined blocklist would lock client out -> refused
+    with pytest.raises(ChangeRefused, match="lock you out"):
+        change(
+            files,
+            "blocked",
+            AccessList("blocked", [Entry("deny", "192.0.2.1")], "allow"),
+            client=IP("192.0.2.1"),
+            confirmed=True,
+        )
+
+    # if another list in the UI's combination is unreadable, raise LockoutRisk instead of a false hard lockout
+    Path(files.access_dir, "spare.conf").unlink()
+    with pytest.raises(LockoutRisk, match="cannot read"):
+        change(
+            files,
+            "lan",
+            AccessList("lan", [Entry("allow", "192.0.2.1")], "deny"),
+            client=IP("192.0.2.1"),
+            confirmed=False,
+        )
+    with pytest.raises(ChangeRefused, match="ui.example.com combines lan with other lists and cannot be updated"):
+        change(
+            files,
+            "lan",
+            AccessList("lan", [Entry("allow", "192.0.2.1")], "deny"),
+            client=IP("192.0.2.1"),
+            confirmed=True,
+        )

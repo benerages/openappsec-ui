@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from ..config import Settings
+from ..errors import ChangeRefused
 from ..nginx_syntax import ParseError
 from ..sign_in import SERVICES
 from ..site_text import SiteText
@@ -19,6 +20,7 @@ from .model import (
     access_choices,
     certificates,
     client_cas,
+    combine_access,
     sign_ins,
     template_custom_support,
     template_variables,
@@ -83,8 +85,17 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         )
     if h.cert not in {c.name for c in certificates(settings)}:
         errors.append("Certificate: pick one of the listed certificates.")
-    if h.access not in {a.key for a in access_choices(settings)}:
-        errors.append("Access: pick one of the listed choices.")
+    choices = {a.key: a for a in access_choices(settings)}
+    keys = h.accesses
+    if not keys:
+        errors.append("Access: pick at least one of the listed choices.")
+    elif any(k not in choices for k in keys):
+        errors.append("Access: pick only from the listed choices.")
+    elif len(keys) > 1:
+        try:
+            combine_access(keys, settings, choices=choices)
+        except ChangeRefused as exc:
+            errors.append(f"Access: {exc}.")
     if h.max_body and not BODY_RE.fullmatch(h.max_body):
         errors.append("Maximum body size: a number with an optional k, m or g, for example 20m.")
     off = (OFF,) if h.adopted else ()
@@ -108,10 +119,17 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         )
     known = None if h.adopted else template_variables(settings)
     if known is not None:
-        plain = switch_directives(ProxyHost(h.host, h.upstream, h.cert, h.access), settings)
+        if len(keys) > 1 and "access" not in known:
+            errors.append(
+                "Access: your PROXY_TEMPLATE does not include {{ access }}, which combining multiple access lists "
+                "needs; add it to the template or pick a single access list."
+            )
+        plain = switch_directives(
+            ProxyHost(h.host, h.upstream, h.cert, h.access, extra_access=h.extra_access), settings
+        )
         try:
             missing = [k for k, v in switch_directives(h, settings).items() if v != plain[k] and k not in known]
-        except ParseError:  # reported below
+        except (ParseError, ChangeRefused):  # reported above or below
             missing = []
         if missing:
             errors.append(

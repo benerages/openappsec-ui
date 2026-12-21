@@ -6,16 +6,21 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import posixpath
 import re
 import ssl
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from jinja2 import meta as jinja_meta
 from jinja2.sandbox import SandboxedEnvironment
 
 from .. import access_lists
+from ..access_lists import AccessList
 from ..config import Settings
+from ..errors import ChangeRefused
 from ..sign_in import SignIn, labelled, sign_in_choices, slug
+from ..textfiles import read_file
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +73,8 @@ class Access:
     key: str
     label: str
     lines: str  # nginx directives for the location, "" for none
+    list_name: str = ""  # name in PROXY_ACCESS_DIR when backed by a managed access list
+    combinable: bool = False  # whether this choice can be combined with other access lists
 
 
 @dataclass
@@ -155,26 +162,106 @@ def sign_ins(settings: Settings) -> list[SignIn]:
     return sign_in_choices(settings.proxy_sign_in)
 
 
+def _norm_path(path: str) -> str:
+    return "/" + posixpath.normpath(path).lstrip("/")
+
+
 def access_choices(settings: Settings) -> list[Access]:
     """PROXY_ACCESS ("Label=/path/snippet.conf; ...") or the built-in private networks, then the other
     access lists in PROXY_ACCESS_DIR; Public last."""
+    managed = access_lists.read_lists(settings.proxy_access_dir)
+    managed_by_path = (
+        {_norm_path(f"{settings.proxy_access_path}/{a.name}.conf"): a.name for a, _text in managed}
+        if settings.proxy_access_dir
+        else {}
+    )
     choices: list[Access] = []
     for item, label, path in labelled(settings.proxy_access):
         key = slug(label) or "access"
         if not label or not SNIPPET_RE.fullmatch(path) or key == "public" or key in {c.key for c in choices}:
             log.warning("PROXY_ACCESS: ignored %r (Label=/absolute/path.conf, unique labels, not 'Public')", item)
             continue
-        choices.append(Access(key, label, f"include {path};"))
+        list_name = managed_by_path.get(_norm_path(path), "")
+        choices.append(Access(key, label, f"include {path};", list_name=list_name, combinable=bool(list_name)))
     if not choices:
         lines = "\n".join([*(f"allow {net};" for net in PRIVATE_NETWORKS), "deny all;"])
-        choices.append(Access("private", "Private networks", lines))
-    known = {c.lines for c in choices}
-    for access, _text in access_lists.read_lists(settings.proxy_access_dir):
-        lines = f"include {settings.proxy_access_path}/{access.name}.conf;"
-        if lines not in known:
-            choices.append(Access(f"file:{access.name}", access.name, lines))
+        choices.append(Access("private", "Private networks", lines, combinable=True))
+    known_names = {c.list_name for c in choices if c.list_name}
+    for access, _text in managed:
+        if access.name not in known_names:
+            lines = f"include {settings.proxy_access_path}/{access.name}.conf;"
+            choices.append(Access(f"file:{access.name}", access.name, lines, list_name=access.name, combinable=True))
     choices.append(Access("public", "Public", ""))
     return choices
+
+
+def access_rules(
+    choice: Access,
+    settings: Settings,
+    overrides: Mapping[str, AccessList] | None = None,
+) -> AccessList | None:
+    """The allow/deny rules behind an access choice, or None if the UI cannot read them."""
+    if not choice.lines:
+        return AccessList(choice.key, [], "allow")
+    if not choice.lines.startswith("include "):
+        return access_lists.parse(choice.key, choice.lines)
+    if choice.list_name:
+        if overrides is not None and choice.list_name in overrides:
+            return overrides[choice.list_name]
+        if settings.proxy_access_dir:
+            text = read_file(os.path.join(settings.proxy_access_dir, f"{choice.list_name}.conf"))
+            return access_lists.parse(choice.list_name, text) if text is not None else None
+    return None
+
+
+def combine_access(
+    keys: Sequence[str],
+    settings: Settings,
+    overrides: Mapping[str, AccessList] | None = None,
+    choices: Mapping[str, Access] | None = None,
+) -> AccessList:
+    """Resolve and combine two or more access choices, raising ChangeRefused if any cannot be combined."""
+    by_key = {a.key: a for a in access_choices(settings)} if choices is None else choices
+    if not keys:
+        raise ChangeRefused("no access choice is selected; pick at least one")
+    for key in keys:
+        if key not in by_key:
+            raise ChangeRefused(f"the access choice {key!r} is not offered (any more); pick another one")
+    if len(keys) > 1 and "public" in keys:
+        raise ChangeRefused("Public cannot be combined with other access lists")
+    rules: list[AccessList] = []
+    for key in keys:
+        choice = by_key[key]
+        rule = access_rules(choice, settings, overrides) if choice.combinable else None
+        if rule is None:
+            raise ChangeRefused(f"the access choice {choice.label!r} cannot be combined with other access lists")
+        rules.append(rule)
+    return access_lists.combine(rules)
+
+
+def resolved_access(
+    keys: Sequence[str],
+    settings: Settings,
+    overrides: Mapping[str, AccessList] | None = None,
+    choices: Mapping[str, Access] | None = None,
+) -> AccessList | None:
+    """The effective rules for one or more access choices, or None if any choice cannot be read."""
+    if not keys:
+        return None
+    by_key = {a.key: a for a in access_choices(settings)} if choices is None else choices
+    if len(keys) == 1:
+        choice = by_key.get(keys[0])
+        return access_rules(choice, settings, overrides) if choice is not None else None
+    rules: list[AccessList] = []
+    for key in keys:
+        choice = by_key.get(key)
+        if choice is None or not choice.combinable:
+            return None
+        rule = access_rules(choice, settings, overrides)
+        if rule is None:
+            return None
+        rules.append(rule)
+    return access_lists.combine(rules)
 
 
 def template_variables(settings: Settings) -> set[str] | None:

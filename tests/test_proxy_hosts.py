@@ -1850,3 +1850,49 @@ def test_a_record_moved_aside_by_another_caller_meanwhile_counts_as_gone(setting
 
     monkeypatch.setattr(os, "replace", first_moved_by_someone_else)
     assert files.unsettled() is None
+
+
+def test_multiple_access_lists_round_trip_and_single_compat(settings, tmp_path):
+    snippets = tmp_path / "snippets"
+    snippets.mkdir()
+    (snippets / "a.conf").write_text("allow 192.0.2.1;\ndeny all;\n", newline="\n")
+    (snippets / "b.conf").write_text("allow 198.51.100.1;\ndeny all;\n", newline="\n")
+    s = replace(settings, proxy_access_dir=str(snippets))
+
+    # single choice stays backwards-compatible (no extra_access in marker, single include)
+    single = ProxyHost.from_form("app.example.com", "http://127.0.0.1:3000", "wild", ["file:a"])
+    single_text = render(single, s)
+    assert "extra_access" not in single_text.splitlines()[0]
+    assert "include /etc/nginx/snippets/a.conf;" in single_text
+    assert parse_host_file(single_text) == single
+
+    # multiple choices round-trip cleanly and emit combined directives with one deny all;
+    multi = ProxyHost.from_form("app.example.com", "http://127.0.0.1:3000", "wild", ["file:a", "file:b", "file:a"])
+    assert multi.access == "file:a" and multi.extra_access == ["file:b"] and multi.accesses == ["file:a", "file:b"]
+    multi_text = render(multi, s)
+    assert "allow 192.0.2.1;" in multi_text and "allow 198.51.100.1;" in multi_text
+    assert multi_text.count("deny all;") == 1
+    assert parse_host_file(multi_text) == multi
+
+    # malformed extra_access in marker is rejected
+    bad_marker = multi_text.replace('["file:b"]', '["file:b", 123]')
+    assert parse_host_file(bad_marker) is None
+
+    # sign-in with own pages on a multi-list site receives the combined allow/deny lines
+    s_sign = replace(s, proxy_sign_in="OAuth=oauth2-proxy http://oauth2-proxy:4180")
+    with_sign = replace(multi, sign_in="oauth")
+    sign_text = render(with_sign, s_sign)
+    assert sign_text.count("allow 192.0.2.1;") == 2 and sign_text.count("allow 198.51.100.1;") == 2
+    assert sign_text.count("deny all;") == 2
+
+    # custom PROXY_TEMPLATE without {{ access }} refuses combining multiple access lists
+    tpl = tmp_path / "no-access.j2"
+    tpl.write_text("server { server_name {{ host }}; location / { proxy_pass {{ upstream }}; } }\n", newline="\n")
+    s_tpl = replace(s, proxy_template=str(tpl))
+    assert any("{{ access }}" in e for e in validate(multi, s_tpl))
+    assert validate(single, s_tpl) == []
+
+    # PROXY_ACCESS path with extra slashes or /./ does not create a duplicate file:<name> choice
+    s_norm = replace(s, proxy_access="A=//etc/nginx/snippets/./a.conf")
+    choices_norm = access_choices(s_norm)
+    assert [c.key for c in choices_norm if c.list_name == "a"] == ["a"]

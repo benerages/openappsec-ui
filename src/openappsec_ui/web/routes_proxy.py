@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import secrets
 from typing import Any
 from urllib.parse import urlencode
@@ -12,7 +11,6 @@ from fastapi.responses import RedirectResponse, Response
 
 from .. import access_lists
 from ..access_changes import IPAddress, LockoutRisk
-from ..access_lists import AccessList
 from ..adopt import adopt, apply_adoption, load_order_matters
 from ..app_state import state
 from ..config import Settings
@@ -32,13 +30,13 @@ from ..proxy_hosts import (
     normalize_manual_config,
     reload_nginx,
     render,
+    resolved_access,
     sign_ins,
     template_custom_support,
     validate,
     validate_manual_config,
     written,
 )
-from ..textfiles import read_file
 from ..threads import in_thread
 from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
@@ -54,7 +52,7 @@ def host_form(
     host: str = Form(""),
     upstream: str = Form(""),
     cert: str = Form(""),
-    access: str = Form(""),
+    access: list[str] = Form([]),
     redirect_http: str = Form(""),
     websockets: str = Form(""),
     max_body: str = Form(""),
@@ -94,35 +92,19 @@ def host_form(
     )
 
 
-def _access_of(key: str, settings: Settings) -> AccessList | None:
-    """The rules behind an access choice, None if the UI cannot read them."""
-    lines = next((a.lines for a in access_choices(settings) if a.key == key), None)
-    if lines is None:
-        return None
-    if not lines:
-        return AccessList(key, [], "allow")
-    if not lines.startswith("include "):
-        return access_lists.parse(key, lines)
-    directory, name = os.path.split(lines[len("include ") : -1])
-    if not settings.proxy_access_dir or directory != settings.proxy_access_path:
-        return None
-    text = read_file(os.path.join(settings.proxy_access_dir, name))
-    return access_lists.parse(key, text) if text is not None else None
-
-
 def _keeps_client(h: ProxyHost, settings: Settings, client: IPAddress, confirmed: bool):
     """For the host that serves the UI: refuses a save after which `client` could not open it. Runs
     while no list can change."""
 
     def guard(current: ProxyHost | None) -> None:
-        rules = _access_of(h.access, settings)
+        rules = resolved_access(h.accesses, settings)
         if rules is not None:
             if not access_lists.allows(rules, client):
                 raise ChangeRefused(
                     f"this would lock you out: {h.host} serves this UI, and your address {client} is "
                     "not allowed by the chosen access"
                 )
-        elif not confirmed and (current is None or current.access != h.access):
+        elif not confirmed and (current is None or current.accesses != h.accesses):
             raise LockoutRisk(
                 f"{h.host} serves this UI, and the UI cannot read the rules of the chosen access. If "
                 f"they do not allow your address {client}, this would lock you out."
@@ -531,7 +513,7 @@ async def _move_page(
             "old": shown,
             "new": _body(new),
             "reason": reason,
-            "access_label": labels.get(h.access, "") if h else "",
+            "access_label": ", ".join(labels.get(k, k) for k in h.accesses) if h else "",
             "errors": errors or [],
             "nginx_output": nginx_output,
             "tested": tested,
