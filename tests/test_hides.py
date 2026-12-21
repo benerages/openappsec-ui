@@ -21,6 +21,7 @@ from openappsec_ui.open_groups import (
     summarize,
 )
 from openappsec_ui.policy import PolicyException
+from support import insert_event
 from test_db import ev
 
 KEY = ("app.example.com", "/x", "SQL Injection", "id")
@@ -36,7 +37,7 @@ def store(tmp_path):
 
 def put(store, e) -> int:
     """Store an event; return its id."""
-    store.insert_event("2026-12-13T10:00:00.0Z", f"h{next(_hashes)}", e)
+    insert_event(store, "2026-12-13T10:00:00.0Z", f"h{next(_hashes)}", e)
     return store._db.execute("SELECT max(id) FROM events").fetchone()[0]
 
 

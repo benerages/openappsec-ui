@@ -354,9 +354,14 @@ class Store:
         try:
             self._migrate()
             self._fill_override()
+            # Every request reads the admin list and the state. On a connection of its own that does not
+            # wait for a long query: with WAL it sees what was committed last.
+            self._small_lock = threading.Lock()
+            self._small = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         except BaseException:
             self._db.close()
             raise
+        self._small.execute("PRAGMA query_only=ON")
 
     def _migrate(self) -> None:
         """Run the steps the database has not had yet, each in its own transaction with the version
@@ -410,12 +415,19 @@ class Store:
             self._db.execute("ROLLBACK")
 
     def close(self) -> None:
+        with self._small_lock:
+            self._small.close()
         with self._lock:
             self._db.close()
 
     def _q(self, sql: str, params: tuple | list = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._db.execute(sql, params).fetchall()
+
+    def _q_small(self, sql: str, params: tuple = ()) -> list[tuple]:
+        """A short read of what is committed, see __init__."""
+        with self._small_lock:
+            return self._small.execute(sql, params).fetchall()
 
     @contextmanager
     def _excluding(self, exclude: list[tuple[str, str, str, str]] | None):
@@ -439,16 +451,6 @@ class Store:
             self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
 
     # events
-    def insert_event(self, docker_ts: str, line_hash: str, e: Event) -> bool:
-        cols = ["docker_ts", "line_hash", *_EVENT_COLUMNS]
-        values = [docker_ts, line_hash, *(getattr(e, c) for c in _EVENT_COLUMNS)]
-        with self._lock:
-            cur = self._db.execute(
-                f"INSERT OR IGNORE INTO events ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
-                values,
-            )
-            return cur.rowcount == 1
-
     @staticmethod
     def _row(row: sqlite3.Row) -> StoredEvent:
         return StoredEvent(**{c: row[c] for c in _EVENT_COLUMNS}, id=row["id"], docker_ts=row["docker_ts"])
@@ -905,17 +907,6 @@ class Store:
                 raise
 
     # agent log
-    def insert_agent_line(
-        self, docker_ts: str, line_hash: str, log_time: str, kind: str, name: str, severity: str, raw: str
-    ) -> bool:
-        with self._lock:
-            cur = self._db.execute(
-                "INSERT OR IGNORE INTO agent_log (docker_ts, line_hash, log_time, kind, name, severity, raw) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (docker_ts, line_hash, log_time, kind, name, severity, raw),
-            )
-            return cur.rowcount == 1
-
     def query_agent_log(self, kind: str = "", page: int = 1, per_page: int = 100) -> tuple[list[AgentLine], int]:
         clause, params = ("WHERE kind = ?", [kind]) if kind else ("", [])
         total = self._q(f"SELECT count(*) FROM agent_log {clause}", params)[0][0]
@@ -985,7 +976,7 @@ class Store:
             source.close()
 
     def get_state(self, key: str) -> str | None:
-        rows = self._q("SELECT value FROM state WHERE key = ?", (key,))
+        rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))
         return rows[0][0] if rows else None
 
     def dashboard_events(self, since: datetime) -> DashboardEvents:
@@ -1083,7 +1074,8 @@ class Store:
 
     # sums come from the table per site and hour; only the number of addresses needs the one per address
     _TRAFFIC_REQUESTS = "SELECT coalesce(sum(requests), 0) FROM traffic_site_hour WHERE hour >= ?"
-    _TRAFFIC_ADDRESSES = "SELECT count(DISTINCT ip) FROM traffic WHERE hour >= ?"
+    # not count(DISTINCT ip), which takes three times as long
+    _TRAFFIC_ADDRESSES = "SELECT count(*) FROM (SELECT ip FROM traffic WHERE hour >= ? GROUP BY ip)"
     _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic_site_hour WHERE hour >= ? GROUP BY hour"
     _TRAFFIC_BY_SITE = (
         "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic_site_hour WHERE hour >= ? GROUP BY site"
@@ -1128,7 +1120,7 @@ class Store:
 
     # admin allow list
     def admin_list(self) -> list[tuple[str, str]]:
-        return [(r[0], r[1]) for r in self._q("SELECT network, label FROM admin_allow ORDER BY pos")]
+        return [(r[0], r[1]) for r in self._q_small("SELECT network, label FROM admin_allow ORDER BY pos")]
 
     def replace_admin_list(self, items: list[tuple[str, str]]) -> None:
         with self._lock:

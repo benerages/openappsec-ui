@@ -6,6 +6,7 @@ import pytest
 
 from openappsec_ui.db import SCHEMA_VERSION, EventFilter, Store
 from openappsec_ui.events import Event
+from support import insert_agent_line, insert_event
 
 
 def ev(
@@ -44,15 +45,15 @@ def store(tmp_path):
 
 
 def test_insert_dedupe(store):
-    assert store.insert_event("2026-12-13T10:00:00.1Z", "h1", ev()) is True
-    assert store.insert_event("2026-12-13T10:00:00.1Z", "h1", ev()) is False
+    assert insert_event(store, "2026-12-13T10:00:00.1Z", "h1", ev()) is True
+    assert insert_event(store, "2026-12-13T10:00:00.1Z", "h1", ev()) is False
 
 
 def test_filter_host_action_incident(store):
-    store.insert_event("t1", "h1", ev(host="a.example.com", action="Detect", incident="SQL Injection"))
-    store.insert_event("t2", "h2", ev(host="a.example.com", action="Prevent", incident="Cross Site Scripting"))
-    store.insert_event(
-        "t3", "h3", ev(host="b.example.com", action="Prevent", incident="Cross Site Scripting, SQL Injection")
+    insert_event(store, "t1", "h1", ev(host="a.example.com", action="Detect", incident="SQL Injection"))
+    insert_event(store, "t2", "h2", ev(host="a.example.com", action="Prevent", incident="Cross Site Scripting"))
+    insert_event(
+        store, "t3", "h3", ev(host="b.example.com", action="Prevent", incident="Cross Site Scripting, SQL Injection")
     )
     rows, total = store.query_events(EventFilter(None, None, host="a.example.com"))
     assert total == 2 and {r.host for r in rows} == {"a.example.com"}
@@ -65,9 +66,9 @@ def test_filter_host_action_incident(store):
 
 
 def test_filter_time_range_and_order(store):
-    store.insert_event("t1", "h1", ev(t="2026-12-10T10:00:00.000"))
-    store.insert_event("t2", "h2", ev(t="2026-12-12T10:00:00.000"))
-    store.insert_event("t3", "h3", ev(t="2026-12-13T10:00:00.000"))
+    insert_event(store, "t1", "h1", ev(t="2026-12-10T10:00:00.000"))
+    insert_event(store, "t2", "h2", ev(t="2026-12-12T10:00:00.000"))
+    insert_event(store, "t3", "h3", ev(t="2026-12-13T10:00:00.000"))
     rows, total = store.query_events(
         EventFilter(datetime(2026, 12, 11, tzinfo=UTC), datetime(2026, 12, 13, 9, tzinfo=UTC))
     )
@@ -78,13 +79,13 @@ def test_filter_time_range_and_order(store):
 
 def test_pagination_total(store):
     for i in range(120):
-        store.insert_event(f"t{i}", f"h{i}", ev(t=f"2026-12-13T10:{i // 60:02d}:{i % 60:02d}.000"))
+        insert_event(store, f"t{i}", f"h{i}", ev(t=f"2026-12-13T10:{i // 60:02d}:{i % 60:02d}.000"))
     rows, total = store.query_events(EventFilter(None, None), page=3, per_page=50)
     assert len(rows) == 20 and total == 120
 
 
 def test_get_event(store):
-    store.insert_event("t1", "h1", ev())
+    insert_event(store, "t1", "h1", ev())
     rows, _ = store.query_events(EventFilter(None, None))
     got = store.get_event(rows[0].id)
     assert got is not None and got.host == "a.example.com" and got.raw == "{}"
@@ -93,15 +94,15 @@ def test_get_event(store):
 
 def test_last_docker_ts(store):
     assert store.last_docker_ts() is None
-    store.insert_event("2026-12-13T10:00:00.000000001Z", "h1", ev())
-    store.insert_event("2026-12-13T10:00:01.000000001Z", "h2", ev())
+    insert_event(store, "2026-12-13T10:00:00.000000001Z", "h1", ev())
+    insert_event(store, "2026-12-13T10:00:01.000000001Z", "h2", ev())
     assert store.last_docker_ts() == "2026-12-13T10:00:01.000000001Z"
 
 
 def test_purge(store):
     now = datetime(2026, 12, 13, tzinfo=UTC)
-    store.insert_event("t1", "h1", ev(t=(now - timedelta(days=91)).strftime("%Y-%m-%dT%H:%M:%S.000")))
-    store.insert_event("t2", "h2", ev(t=(now - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%S.000")))
+    insert_event(store, "t1", "h1", ev(t=(now - timedelta(days=91)).strftime("%Y-%m-%dT%H:%M:%S.000")))
+    insert_event(store, "t2", "h2", ev(t=(now - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%S.000")))
     assert store.purge_older_than(90, now=now) == 1
     assert store.query_events(EventFilter(None, None))[1] == 1
 
@@ -126,7 +127,7 @@ def test_state_and_gaps(store):
 
 def test_persists_across_instances(tmp_path):
     first = Store(str(tmp_path / "p.db"))
-    first.insert_event("t1", "h1", ev())
+    insert_event(first, "t1", "h1", ev())
     first.close()
     second = Store(str(tmp_path / "p.db"))
     assert second.query_events(EventFilter(None, None))[1] == 1
@@ -142,7 +143,7 @@ def gev(t, path="/search", param="id", ip="192.0.2.7", host="a.example.com", act
 
 def fill(store, *events):
     for i, e in enumerate(events):
-        store.insert_event(f"t{i}", f"h{i}", e)
+        insert_event(store, f"t{i}", f"h{i}", e)
 
 
 def test_groups_count_and_latest(store):
@@ -196,7 +197,7 @@ def test_param_filter_empty_matches_only_empty(store):
 
 # --- agent log --------------------------------------------------------------------------------
 def agent(store, n, log_time, kind="system", name="Web AppSec Policy Loaded Successfully", raw="{}"):
-    return store.insert_agent_line(f"d{n}", f"a{n}", log_time, kind, name, "Info", raw)
+    return insert_agent_line(store, f"d{n}", f"a{n}", log_time, kind, name, "Info", raw)
 
 
 def test_agent_log_insert_dedupe_query_kind_filter(store):
@@ -587,7 +588,7 @@ def test_override_column_added_and_filled_for_old_databases(tmp_path):
 
     path = str(tmp_path / "old.db")
     store = Store(path)
-    store.insert_event("t", "h", ev())
+    insert_event(store, "t", "h", ev())
     store._db.execute("UPDATE events SET raw = ?", (json.dumps({"eventData": {"waapOverride": "Accept"}}),))
     store._db.execute("ALTER TABLE events DROP COLUMN override")
     store._db.execute("PRAGMA user_version = 0")  # versions before 0.15 do not set it
@@ -604,10 +605,10 @@ def test_override_filled_for_rows_an_older_version_wrote(tmp_path):
 
     path = str(tmp_path / "old.db")
     store = Store(path)
-    store.insert_event("t", "h", ev())
+    insert_event(store, "t", "h", ev())
     store.close()
     store = Store(path)
-    store.insert_event("t", "h2", ev(t="2026-12-13T11:00:00.000"))  # as written by 0.5: no override
+    insert_event(store, "t", "h2", ev(t="2026-12-13T11:00:00.000"))  # as written by 0.5: no override
     store._db.execute(
         "UPDATE events SET raw = ?, override = ''", (json.dumps({"eventData": {"waapOverride": "Accept"}}),)
     )
@@ -700,16 +701,16 @@ def test_requests_without_a_finding_can_be_left_out(store):
     from dataclasses import replace
 
     empty = replace(ev(incident="", sev="Info"), path="/fine")
-    store.insert_event("t1", "h1", replace(empty, override="Accept"))
-    store.insert_event("t2", "h2", replace(empty, override="None"))
-    store.insert_event(
-        "t3", "h3", replace(empty, path="/skipped-attack", override="Ignore")
+    insert_event(store, "t1", "h1", replace(empty, override="Accept"))
+    insert_event(store, "t2", "h2", replace(empty, override="None"))
+    insert_event(
+        store, "t3", "h3", replace(empty, path="/skipped-attack", override="Ignore")
     )  # the agent had found something
-    store.insert_event(
-        "t4", "h4", replace(empty, path="/dropped", override="Drop", action="Prevent", severity="Medium")
+    insert_event(
+        store, "t4", "h4", replace(empty, path="/dropped", override="Drop", action="Prevent", severity="Medium")
     )
-    store.insert_event("t5", "h5", replace(empty, path="/parameter", matched_parameter="q"))
-    store.insert_event("t6", "h6", replace(ev(), path="/attack"))
+    insert_event(store, "t5", "h5", replace(empty, path="/parameter", matched_parameter="q"))
+    insert_event(store, "t6", "h6", replace(ev(), path="/attack"))
     # anything that does not look exactly like it stays in the lists
     for i, other in enumerate(
         (
@@ -719,7 +720,7 @@ def test_requests_without_a_finding_can_be_left_out(store):
             {"matched_location": "header", "override": "Accept"},
         )
     ):
-        store.insert_event(f"o{i}", f"o{i}", replace(empty, path=f"/other{i}", **other))
+        insert_event(store, f"o{i}", f"o{i}", replace(empty, path=f"/other{i}", **other))
     flagged = EventFilter(None, None, flagged_only=True)
     rows, total = store.query_events(flagged)
     assert total == 8 and "/fine" not in {r.path for r in rows}
@@ -834,10 +835,10 @@ def test_purge_removes_in_batches(store, monkeypatch):
 
     monkeypatch.setattr(db_module, "PURGE_BATCH", 2)
     for i in range(5):
-        store.insert_event("t", f"h{i}", ev(t=f"2026-01-0{i + 1}T10:00:00.000"))
-    store.insert_event("t", "new", ev(t="2026-12-13T10:00:00.000"))
+        insert_event(store, "t", f"h{i}", ev(t=f"2026-01-0{i + 1}T10:00:00.000"))
+    insert_event(store, "t", "new", ev(t="2026-12-13T10:00:00.000"))
     for i in range(5):
-        store.insert_agent_line("t", f"a{i}", f"2026-01-0{i + 1}T10:00:00.000", "text", "", "", "x")
+        insert_agent_line(store, "t", f"a{i}", f"2026-01-0{i + 1}T10:00:00.000", "text", "", "", "x")
     store.add_traffic({(f"2026-01-0{i + 1}T10", "a.example.com", "192.0.2.1"): (1, 0, 0) for i in range(5)}, {})
     now = datetime(2026, 12, 14, tzinfo=UTC)
     assert store.purge_older_than(30, now=now) == 5
@@ -866,7 +867,7 @@ def test_ingest_stores_a_chunk_in_one_transaction(store):
 def test_health_check_and_snapshot(store, tmp_path):
     store.check_health()
     assert store.get_state("health_checked_at")
-    store.insert_event("t", "h", ev())
+    insert_event(store, "t", "h", ev())
     target = tmp_path / "copy.db"
     store.snapshot(str(target))
     copy = Store(str(target))
@@ -895,21 +896,21 @@ def test_similar_requests_are_looked_for_around_the_event(store):
     from dataclasses import replace
 
     base = replace(ev(t="2026-12-13T10:00:00.000"), path="/api/one", matched_parameter="id")
-    store.insert_event("t", "h1", base)
+    insert_event(store, "t", "h1", base)
     assert not store.has_similar(base)
-    store.insert_event("t", "h2", replace(base, path="/api/old", event_time="2026-10-01T10:00:00.000"))
+    insert_event(store, "t", "h2", replace(base, path="/api/old", event_time="2026-10-01T10:00:00.000"))
     assert not store.has_similar(base)  # more than 30 days before the event
     assert [p for p, _n in store.similar_paths(base.host, base.http_host, "id", "", event_time=base.event_time)] == [
         "/api/one"
     ]
-    store.insert_event("t", "h3", replace(base, path="/api/two", event_time="2026-12-01T10:00:00.000"))
+    insert_event(store, "t", "h3", replace(base, path="/api/two", event_time="2026-12-01T10:00:00.000"))
     assert store.has_similar(base)
     other_param = replace(base, matched_parameter="name", path="/api/one", event_time="2026-12-12T10:00:00.000")
     lone = replace(base, path="/api/lone", host="b.example.com", http_host="b.example.com")
-    store.insert_event("t", "h4", lone)
+    insert_event(store, "t", "h4", lone)
     assert not store.has_similar(lone)
-    store.insert_event(
-        "t", "h5", replace(other_param, host="b.example.com", http_host="b.example.com", path="/api/lone")
+    insert_event(
+        store, "t", "h5", replace(other_param, host="b.example.com", http_host="b.example.com", path="/api/lone")
     )
     assert store.has_similar(lone)  # another parameter on the same path
 

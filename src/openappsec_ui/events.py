@@ -62,6 +62,7 @@ def _load(text: str) -> Any:
 
 
 def _event(doc: Any, line: str) -> Event | PolicyLoaded | None:
+    """An Event, a PolicyLoaded marker, or None for any other line."""
     if not isinstance(doc, dict) or doc.get("eventAudience") != "Security":
         return None
     name = doc.get("eventName")
@@ -95,6 +96,8 @@ def _event(doc: Any, line: str) -> Event | PolicyLoaded | None:
 
 
 def _kind(doc: Any) -> tuple[str, str, str]:
+    """(kind, event name, severity) of any agent log line: "security" for web request events,
+    "system" for other JSON events, "text" for everything else."""
     if not isinstance(doc, dict):
         return "text", "", ""
     name, severity = _s(doc.get("eventName")), _s(doc.get("eventSeverity"))
@@ -103,18 +106,7 @@ def _kind(doc: Any) -> tuple[str, str, str]:
     return "system", name, severity
 
 
-def parse_line(line: str) -> Event | PolicyLoaded | None:
-    """Return an Event, a PolicyLoaded marker or None. Never raises."""
-    return _event(_load(line), line)
-
-
-def classify_line(text: str) -> tuple[str, str, str]:
-    """(kind, event name, severity) of any agent log line: "security" for web request events,
-    "system" for other JSON events, "text" for everything else."""
-    return _kind(_load(text))
-
-
 def read_line(text: str) -> tuple[tuple[str, str, str], Event | PolicyLoaded | None]:
-    """classify_line and parse_line of one line, reading its JSON once."""
+    """What kind of line it is and the event in it, see _kind and _event. Never raises."""
     doc = _load(text)
     return _kind(doc), _event(doc, text)

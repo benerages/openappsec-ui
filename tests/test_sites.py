@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from openappsec_ui.tuning import TuningClient
-from support import add, ev
+from support import add, ev, insert_event
 
 VHOST = "server {{\n    listen 443 ssl;\n    server_name {names};\n    location / {{ proxy_pass http://127.0.0.1:3003; }}\n}}\n"
 
@@ -139,7 +139,7 @@ def test_menu_number_is_counted_once_per_state(client, policy, monkeypatch):
     add(client, ev(path="/a"))
     assert [count(client), count(client), client.get("/sites").status_code] == ["1", "1", 200]
     assert calls == [None]
-    client.app.state.store.insert_event("later", "later", replace(ev(path="/z"), ref_id="z"))
+    insert_event(client.app.state.store, "later", "later", replace(ev(path="/z"), ref_id="z"))
     assert count(client) == "2" and len(calls) == 2 and calls[1] is not None
 
 
@@ -207,7 +207,7 @@ def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatc
     count(client)
     count(client)
     assert len(calls) == 1  # a slow pattern does not cost its time again on every page
-    client.app.state.store.insert_event("later", "later", replace(ev(path="/z"), ref_id="z"))
+    insert_event(client.app.state.store, "later", "later", replace(ev(path="/z"), ref_id="z"))
     assert count(client) == "2" and len(calls) == 2 and calls[1] is not None  # only the new group
     now[0] += open_groups.INCOMPLETE_SECONDS + 1
     count(client)

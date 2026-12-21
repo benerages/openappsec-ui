@@ -10,6 +10,7 @@ import stat
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
+from functools import lru_cache
 
 from . import access_lists
 from .access_lists import AccessList
@@ -107,9 +108,15 @@ def include_matches(include: str, path: str) -> bool:
     return all(map(fnmatchcase, reversed(parts), reversed(patterns)))  # * does not match a slash
 
 
+@lru_cache(maxsize=512)
+def include_arguments(text: str) -> tuple[str, ...]:
+    """What a configuration includes. Kept, as every list is looked for in the same files."""
+    return tuple(d[1] for d in directives(text) if d[0] == "include" and len(d) == 2)
+
+
 def includes(text: str, path: str) -> bool:
     """Whether a configuration includes this file."""
-    return any(d[0] == "include" and len(d) == 2 and include_matches(d[1], path) for d in directives(text))
+    return any(include_matches(argument, path) for argument in include_arguments(text))
 
 
 def used_by_host(text: str, host: str, paths: Sequence[str]) -> bool:
@@ -168,7 +175,6 @@ def usage(
         for f in new:
             del rest[f]
             result.files.append(f.removesuffix(".conf"))
-            result.included = True
     all_choices = access_choices(files.settings) if choices is None else choices
     choice_keys = _choice_keys(files, name, all_choices)
     for site, text in site_texts(files) if sites is None else sites:

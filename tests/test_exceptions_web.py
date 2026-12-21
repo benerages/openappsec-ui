@@ -10,6 +10,7 @@ from openappsec_ui.events import Event
 from openappsec_ui.policy import PolicyWriteError
 from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.web.exception_views import safe_back
+from support import insert_event
 
 
 def sha(path):
@@ -37,8 +38,11 @@ def add_event(client, **kw):
     )
     base.update(kw)
     store = client.app.state.store
-    store.insert_event(
-        "ts-" + base["path"], "h-" + base["path"] + base["host"] + base["event_time"] + base["source_ip"], Event(**base)
+    insert_event(
+        store,
+        "ts-" + base["path"],
+        "h-" + base["path"] + base["host"] + base["event_time"] + base["source_ip"],
+        Event(**base),
     )
     return max(e.id for e in store.query_events(_all(), per_page=500)[0])
 

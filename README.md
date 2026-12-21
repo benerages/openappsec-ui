@@ -549,8 +549,8 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BASE_URL` | (required) | Public URL of the UI, e.g. `https://appsec.example.com`. Forms are only accepted from this origin. |
-| `ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Seeded into the settings on first start, then managed on the settings page. An entry that is not an address or network stops the start, as in `ADMIN_ALLOW_OVERRIDE` and `TRUSTED_PROXIES`. |
+| `BASE_URL` | (required) | Public address of the UI, e.g. `https://appsec.example.com`: scheme and host, a port if it is not the usual one, and no path. Forms are only accepted from this origin. Another value stops the start, also `http://` for anything but the computer itself, because browsers keep the UI's cookies only over HTTPS. |
+| `ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Taken over into the settings as long as the list there is empty, so on the first start; then managed on the settings page. An entry that is not an address or network stops the start, as in `ADMIN_ALLOW_OVERRIDE` and `TRUSTED_PROXIES`. |
 | `ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list for the UI. Use it to regain access. nginx access lists that follow the admin list keep following the stored list. |
 | `TRUSTED_PROXIES` | empty | Addresses or networks of reverse proxies whose `X-Real-IP` header is trusted. |
 | `POLICY_PATH` | `/ext/appsec/local_policy.yaml` | Policy file. |
@@ -642,6 +642,7 @@ docker compose stop openappsec-ui &&
     rm -f /data/openappsec-ui.db-wal /data/openappsec-ui.db-shm
     cp "$copy/openappsec-ui.db" /data/openappsec-ui.db
     if [ -f "$copy/htpasswd" ]; then cp "$copy/htpasswd" /data/htpasswd; fi
+    rm -f /data/session.key    # ends every session: the copy does not know who signed out since
     chmod 600 /data/openappsec-ui.db /data/htpasswd 2>/dev/null || true' &&
   docker compose up -d --wait openappsec-ui
 ```

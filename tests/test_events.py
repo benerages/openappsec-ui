@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from openappsec_ui.events import Event, PolicyLoaded, classify_line, parse_line
+from openappsec_ui.events import Event, PolicyLoaded
+from support import classify_line, parse_line
 
 NAMES = ["web_request", "policy_loaded", "nano_started", "broken"]
 

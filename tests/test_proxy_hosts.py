@@ -1901,3 +1901,24 @@ def test_multiple_access_lists_round_trip_and_single_compat(settings, tmp_path):
     s_norm = replace(s, proxy_access="A=//etc/nginx/snippets/./a.conf")
     choices_norm = access_choices(s_norm)
     assert [c.key for c in choices_norm if c.list_name == "a"] == ["a"]
+
+
+def test_custom_directives_reach_nginx_as_typed():
+    from openappsec_ui.proxy_hosts.site import indent
+
+    text = (
+        'location = /robots.txt {\n    return 200 "User-agent: *\nDisallow: /\n";\n}\n\n# see\u2028ticket 5\x0cx\x85y\n'
+    )
+    assert indent(text) == (
+        'location = /robots.txt {\n        return 200 "User-agent: *\nDisallow: /\n";\n    }\n\n'
+        "    # see\u2028ticket 5\x0cx\x85y\n"
+    )
+    assert indent("a 'x\r\ny';\r\nb;", 2) == "a 'x\ny';\n  b;"
+    assert indent("# it's one line\nb;\n# and it's\nc;", 2) == "# it's one line\n  b;\n  # and it's\n  c;"
+    assert indent("a;\n\nb;", 2, first=True, blank=True) == "  a;\n  \n  b;"  # the options of Jinja's own
+
+
+def test_both_templates_use_that_indent(settings):
+    text = 'return 200 "one\ntwo";'
+    for kw in ({}, {"adopted": True}):
+        assert '"one\ntwo";' in render(host(custom_server=text, **kw), settings)

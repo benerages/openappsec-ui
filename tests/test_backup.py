@@ -10,6 +10,7 @@ from openappsec_ui import backup
 from openappsec_ui.db import EventFilter, Store
 from openappsec_ui.events import Event
 from openappsec_ui.web.app import run_backup
+from support import insert_event
 
 
 def ev():
@@ -41,7 +42,7 @@ def store(tmp_path):
 
 
 def test_backup_copies_database_and_users_and_keeps_the_newest(store, tmp_path):
-    store.insert_event("t", "h", ev())
+    insert_event(store, "t", "h", ev())
     users = tmp_path / "htpasswd"
     users.write_text("admin:$2b$04$x\n")
     directory = str(tmp_path / "backups")

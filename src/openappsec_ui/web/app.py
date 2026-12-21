@@ -10,8 +10,9 @@ import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from .. import backup
 from ..access import AccessMiddleware
@@ -44,7 +45,7 @@ from . import (
     routes_status,
     routes_tuning,
 )
-from .common import STATIC_DIR, make_templates
+from .common import STATIC_DIR, asset, make_templates
 from .errors import install_error_pages
 from .security import SecurityHeadersMiddleware
 
@@ -65,6 +66,18 @@ def configure_logging() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
+
+
+class VersionedFiles(StaticFiles):
+    """Static files that the browser keeps without asking again, if it asks for this very content:
+    the address asset() gives a file changes with it."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        version = scope["query_string"].decode("latin-1")
+        if version and response.status_code in (200, 304) and asset(path).endswith(f"?{version}"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 def users_path(settings: Settings) -> str:
@@ -205,7 +218,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.add_middleware(AccessMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)  # added last: wraps every answer, also the 403 page
     install_error_pages(app)
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.mount("/static", VersionedFiles(directory=str(STATIC_DIR)), name="static")
     app.state.tuning = TuningClient(settings)
     app.state.crowdsec = CrowdSecClient(settings)
     app.state.geoip = GeoIP(settings.geoip_db)

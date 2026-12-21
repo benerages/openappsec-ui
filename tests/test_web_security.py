@@ -147,6 +147,40 @@ def test_double_submit_and_request_errors_are_handled_in_app_js():
     assert 'role", "alert"' in script
 
 
+def test_the_note_about_a_failed_request_goes_when_the_next_one_succeeds():
+    script = (WEB / "static" / "app.js").read_text()
+    handler = script[script.index('addEventListener("htmx:afterRequest"') :]
+    assert "event.detail.successful" in handler[:600] and "requestError" in handler[:600]
+
+
+def test_static_files_named_by_their_content_are_kept_by_the_browser(client):
+    from openappsec_ui.web.common import asset
+
+    kept = "public, max-age=31536000, immutable"
+    r = client.get(asset("style.css"))
+    assert r.status_code == 200 and r.headers["cache-control"] == kept
+    again = client.get(asset("style.css"), headers={"If-None-Match": r.headers["etag"]})
+    assert again.status_code == 304 and again.headers["cache-control"] == kept
+    # another version's address must not pin this version's content
+    for url in ("/static/style.css", "/static/style.css?v=0123456789", "/static/missing.css?v=0123456789"):
+        assert client.get(url).headers.get("cache-control") != kept
+
+
+def test_a_long_query_does_not_hold_up_the_access_check(client):
+    """Every request reads the admin list and the state: not on the connection the queries use."""
+    import threading
+
+    store = client.app.state.store
+    client.get("/settings")  # the first request fills the admin list
+    store.set_state("k", "v")
+    seen = []
+    with store._lock:  # as while a query runs
+        reader = threading.Thread(target=lambda: seen.append((store.get_state("k"), store.admin_list())), daemon=True)
+        reader.start()
+        reader.join(5)
+    assert seen and seen[0][0] == "v" and seen[0][1]
+
+
 @pytest.mark.parametrize("template", ["exception_new.html", "exception_edit.html", "proxy_host_form.html"])
 def test_preview_buttons_wait_for_their_answer(template):
     text = (WEB / "templates" / template).read_text()
