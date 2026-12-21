@@ -105,6 +105,7 @@ class Settings:
     proxy_http3: bool = False
     proxy_template: str = ""
     nginx_update_check: bool = True
+    update_check: bool = True
     tz: str = "Europe/Zurich"
 
     @classmethod
@@ -160,5 +161,6 @@ class Settings:
             proxy_http3=get("PROXY_HTTP3", "").lower() in ("1", "true", "yes", "on"),
             proxy_template=get("PROXY_TEMPLATE", ""),
             nginx_update_check=get("NGINX_UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
+            update_check=get("UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
             tz=_zone(get("TZ", defaults.tz)),
         )

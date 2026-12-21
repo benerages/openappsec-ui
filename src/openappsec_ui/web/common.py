@@ -112,6 +112,7 @@ def header_context(request: Request) -> dict[str, Any]:
         "client_ip": str(getattr(request.state, "client_ip", "")),
         "user": getattr(request.state, "user", ""),
         "agent_container": state(request).settings.agent_container,
+        "ui": state(request).ui_updates.status(store),
     }
 
 

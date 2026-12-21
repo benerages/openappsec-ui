@@ -10,7 +10,6 @@ import pytest
 from openappsec_ui.db import Store
 from openappsec_ui.nginx_version import (
     DOWNLOAD_PAGE,
-    MAX_PAGE,
     STATE,
     VERSION_FILE,
     UpdateCheck,
@@ -18,6 +17,7 @@ from openappsec_ui.nginx_version import (
     running,
     updates,
 )
+from openappsec_ui.releases import MAX_PAGE
 
 PAGE = """<h4>Mainline version</h4><a href="/download/nginx-1.31.11.tar.gz">nginx-1.31.11</a>
 <a href="/download/nginx-1.31.11.tar.gz.asc">pgp</a> <a href="/download/nginx-1.31.11.zip">zip</a>

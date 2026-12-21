@@ -75,6 +75,12 @@ summary { cursor: pointer; }
 .sys .who a { font-weight: 600; overflow-wrap: anywhere; }
 .sys button.link { min-height: 1.75rem; }
 .theme { margin-top: 0.3rem; }
+.sys .about { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.2rem 0.5rem; margin-top: 0.3rem; }
+.sys .about a { color: var(--muted); }
+.sys .about .update { color: var(--accent); font-weight: 650; }
+/* the colors of Buy Me a Coffee, the same in both themes */
+.coffee { display: flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.2rem; padding: 0 0.7rem; border-radius: var(--radius); background: #ffdc00; color: #141212; font-weight: 650; text-decoration: none; }
+.coffee:hover { background: #ffe640; }
 .theme button { flex: 1; min-height: 1.9rem; padding: 0 0.3rem; font-size: 0.85rem; }
 .dot { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.45rem; border-radius: 50%; background: var(--control); }
 .dot.ok { background: var(--except); }
@@ -361,7 +367,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .side:target { display: flex; position: fixed; inset: 0; z-index: 10; width: 100%; height: auto; padding: 1.1rem 1rem 2rem; border: 0; font-size: 1.05rem; }
   .side:target nav a { min-height: 3rem; }
   .side .close { display: flex; align-items: center; justify-content: center; min-height: 3rem; margin-top: 1rem; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-weight: 600; text-decoration: none; }
-  .sys { gap: 0.8rem; font-size: 1rem; } .theme button { min-height: 2.75rem; font-size: 1rem; } .sys button.link { min-height: 2.75rem; }
+  .sys { gap: 0.8rem; font-size: 1rem; } .theme button { min-height: 2.75rem; font-size: 1rem; } .sys button.link, .coffee { min-height: 2.75rem; }
   .bar { display: flex; position: fixed; inset: auto 0 0; z-index: 5; background: var(--surface); border-top: 1px solid var(--line); padding: 0.35rem 0.35rem calc(0.35rem + env(safe-area-inset-bottom)); }
   .bar a { position: relative; flex: 1; display: grid; justify-items: center; align-content: center; gap: 0.1rem; min-height: 3rem; color: var(--muted); font-size: 0.78rem; font-weight: 550; text-decoration: none; border-radius: var(--radius); }
   .bar a[aria-current] { color: var(--accent); font-weight: 700; }

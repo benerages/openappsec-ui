@@ -147,6 +147,8 @@ This does not update NGINX: its image is built on your server, see [The nginx im
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
+**New versions of the UI:** the menu shows the running version and says when GitHub has a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the newest release and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, add a network that is not `internal` to the service `openappsec-ui` in `compose.yaml` (`networks: [ui, appsec-backend, docker-api, egress]`, and `egress: {}` under `networks:` at the end). `UPDATE_CHECK=0` turns it off. The UI never updates itself.
+
 The database has a schema version. On start the UI brings an older database up to date, step by step, and refuses to start with a database a newer version has written: to go back to an older version, restore a copy of the database from before the update (see [Backups](#backups)). Versions before 0.15 do not check the schema version and work with a database of 0.15.
 
 If the UI edits your nginx sites, update the script in the nginx container too: take `contrib/nginx-reload-watcher.sh` from the same release, replace the old one and restart the nginx container, before you work with the new UI. From 0.11 on the UI needs a script that can test a change; with an older one it refuses every nginx change and says so, and nothing else is affected.
@@ -580,6 +582,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `PROXY_HTTP3` | empty | `1` offers HTTP/3 in the form, once nginx is [set up](#http3) for it. |
 | `PROXY_CLIENT_CA` | empty | Authorities for client certificates as `Label=/path/to/ca.pem; ...`, as nginx sees the files. |
 | `PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
+| `UPDATE_CHECK` | `1` | Look for a newer version of this UI on GitHub twice a day; `0` turns it off. See [Updating](#updating). |
 | `NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `PROXY_CONF_DIR` is set; `0` turns it off. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |
 

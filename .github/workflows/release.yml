@@ -32,7 +32,7 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt
           koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
-          -s busybox contrib/nginx-reload-watcher.sh
+          -s busybox contrib/nginx-reload-watcher.sh .github/scripts/smoke-test.sh
       - run: pytest
 
   image:
@@ -63,6 +63,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: openappsec-ui:test
+      - name: The image starts and has the version of the tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: .github/scripts/smoke-test.sh openappsec-ui:test "$VERSION"
+      # the same builder: what was tested comes out of its cache
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
