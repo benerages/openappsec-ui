@@ -246,7 +246,7 @@ async def dashboard(request: Request) -> Response:
 
     open_groups: dict[str, int] = {}
     for (site, _rule), groups in waiting.sites.items():
-        open_groups[site] = open_groups.get(site, 0) + groups
+        open_groups[site] = open_groups.get(site, 0) + len(groups)
     sites = []
     for name in set(ev.sites) | set(by_site):
         counts = ev.sites.get(name, {})

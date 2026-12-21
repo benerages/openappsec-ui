@@ -10,22 +10,29 @@ from urllib.parse import quote
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from .app_state import state
 from .auth import SESSION_COOKIE
 from .config import Settings
+from .csrf import COOKIE as CSRF_COOKIE
 from .db import Store
 from .threads import in_thread
 
 log = logging.getLogger(__name__)
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 OPEN_PATHS = ("/healthz",)
 OPEN_PREFIXES = ("/static/",)
 LOGIN_PATH = "/login"
 SEED_LABEL = "from ADMIN_ALLOW"
+# see _without_cookies; the link is for a browser that is told not to follow such a refresh
+REOPEN = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0"><title>openappsec-ui</title></head>
+<body><p><a href="">Open the page</a></p></body></html>
+"""
 LOG_SECONDS = 60  # a wrong proxy setup is logged once in this time, not for every request
 
 
@@ -36,10 +43,20 @@ def _parse_ip(value: str) -> IPAddress:
     return ip
 
 
-def _networks(entries: Sequence[str]) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+def _parse_network(value: str) -> IPNetwork:
+    """An address or CIDR network; IPv4 addresses written as IPv6 (::ffff:192.0.2.1) are IPv4 ones,
+    as in _parse_ip."""
+    net = ipaddress.ip_network(value.strip(), strict=False)
+    mapped = net.network_address.ipv4_mapped if isinstance(net, ipaddress.IPv6Network) else None
+    if mapped is not None and net.prefixlen >= 96:
+        return ipaddress.ip_network(f"{mapped}/{net.prefixlen - 96}")
+    return net
+
+
+def _networks(entries: Sequence[str]) -> list[IPNetwork]:
     """The networks of a list that was checked before: at start (Settings.from_env) or when it was
     stored (normalize_network). An entry that is not valid raises ValueError."""
-    return [ipaddress.ip_network(entry.strip(), strict=False) for entry in entries]
+    return [_parse_network(entry) for entry in entries]
 
 
 def client_ip(peer: str, headers: Mapping[str, str], trusted: Sequence[str]) -> IPAddress:
@@ -66,7 +83,7 @@ def normalize_network(text: str) -> str:
     value = text.strip()
     if not value:
         raise ValueError("empty")
-    net = ipaddress.ip_network(value, strict=False)
+    net = _parse_network(value)
     if net.prefixlen == net.max_prefixlen:
         return str(net.network_address)
     return str(net)
@@ -75,16 +92,19 @@ def normalize_network(text: str) -> str:
 def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
     """The allow list in force and whether ADMIN_ALLOW_OVERRIDE replaces it.
 
-    On first start the stored list is seeded once from ADMIN_ALLOW.
+    An empty stored list is seeded from ADMIN_ALLOW. That is a first start, or the first one with
+    ADMIN_ALLOW: an empty list admits nobody, so the settings page cannot have left it.
     """
-    if store.get_state("admin_seeded") is None:
-        if not store.admin_list() and settings.admin_allow:
-            # checked by Settings.from_env: an invalid entry stops the start instead of being left out
-            store.replace_admin_list([(normalize_network(entry), SEED_LABEL) for entry in settings.admin_allow])
-        store.set_state("admin_seeded", "1")
+    stored = store.admin_list()
+    if not stored and settings.admin_allow:
+        # checked by Settings.from_env: an invalid entry stops the start instead of being left out
+        # another request may have done it by now, and the list may even have been changed since
+        seed = [(normalize_network(entry), SEED_LABEL) for entry in settings.admin_allow]
+        store.replace_admin_list(seed, only_if_empty=True)
+        stored = store.admin_list()
     if settings.admin_allow_override:
         return list(settings.admin_allow_override), True
-    return [network for network, _label in store.admin_list()], False
+    return [network for network, _label in stored], False
 
 
 def _admitted(request: Request) -> tuple[IPAddress | None, bool, str | None]:
@@ -130,6 +150,20 @@ def login_url(request: Request, target: str = "") -> str:
     return f"{LOGIN_PATH}?next={quote(target, safe='')}"
 
 
+def _without_cookies(request: Request) -> bool:
+    """Whether a link on another site opened this page. The browser leaves our SameSite=Strict cookies
+    out then, so somebody who is signed in would see the login page, and its new CSRF cookie would
+    break the forms in other tabs. The page asks for itself again: that request comes from our own
+    site and brings the cookies, if there are any."""
+    return (
+        request.method == "GET"
+        and request.headers.get("sec-fetch-site") == "cross-site"
+        and request.headers.get("sec-fetch-mode") == "navigate"
+        and SESSION_COOKIE not in request.cookies
+        and CSRF_COOKIE not in request.cookies
+    )
+
+
 class AccessMiddleware(BaseHTTPMiddleware):
     """Reject every request from outside the admin allow list with 403. Requests without a
     valid session go to the login page (GET of a page) or get 401."""
@@ -160,6 +194,8 @@ class AccessMiddleware(BaseHTTPMiddleware):
             return state(request).templates.TemplateResponse(
                 request, "forbidden.html", {"ip": str(ip) if ip else peer, "problem": problem}, status_code=403
             )
+        if _without_cookies(request):
+            return HTMLResponse(REOPEN)
         request.state.client_ip = ip
         request.state.user = ""
         if path != LOGIN_PATH:

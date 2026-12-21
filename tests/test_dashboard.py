@@ -9,6 +9,7 @@ from openappsec_ui.crowdsec import CrowdSecClient
 from openappsec_ui.events import Event
 from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.web.routes_dashboard import buckets
+from support import insert_event
 
 
 def event(
@@ -38,7 +39,7 @@ def event(
 
 def add(client, *events):
     for i, e in enumerate(events):
-        client.app.state.store.insert_event(f"t{i}", f"h{i}{e.event_time}{e.source_ip}{e.http_host}", e)
+        insert_event(client.app.state.store, f"t{i}", f"h{i}{e.event_time}{e.source_ip}{e.http_host}", e)
 
 
 def hour(minutes_ago=5):

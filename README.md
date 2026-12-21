@@ -55,7 +55,7 @@ This project is not affiliated with Check Point Software Technologies or the ope
 The UI is a single container (Python, FastAPI, SQLite).
 
 - **Events:** it follows the agent container's log output (security events are JSON lines on stdout) through a read-only Docker socket proxy and keeps them in SQLite for `RETENTION_DAYS`. Every other line the agent logs (policy loads, service starts, plain text) is kept for `AGENT_LOG_RETENTION_DAYS`; on the first start after an upgrade the UI reads that far back once.
-- **Policy:** it edits `local_policy.yaml` (schema v1beta1) in place. Comments, order and formatting are kept; only the changed lines differ. Before each write it checks that the file has not changed since the page was loaded, saves a backup (the last 30 are kept), validates the result and replaces the file atomically. The agent picks up the change by itself (`autoPolicyLoad`).
+- **Policy:** it edits `local_policy.yaml` (schema v1beta1) in place. Comments, order and formatting are kept; only the changed lines differ. Before each write it checks that the file has not changed since the page was loaded, saves a backup (the last 30 are kept), validates the result and replaces the file atomically. The agent picks up the change by itself (`autoPolicyLoad`). In a policy of another schema (`apiVersion`), the UI changes modes but writes no exceptions.
 - **Tuning:** it talks to the `smartsync-tuning` service over HTTP.
 - **Traffic (optional):** with `NGINX_LOG_DIR` it reads the nginx access logs and keeps hourly request counts per site and source address for `RETENTION_DAYS`.
 - **nginx (optional):** with `PROXY_CONF_DIR` it writes nginx server blocks into a directory of its own, and with two more settings it edits existing sites and access lists; a small script in the nginx container tests and loads every change.
@@ -146,6 +146,8 @@ docker compose pull --ignore-buildable && docker compose up -d --wait
 This does not update NGINX: its image is built on your server, see [The nginx image](#the-nginx-image). It does start an NGINX image that you have built and not started yet, so finish such an update first.
 
 `OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
+
+**New versions of the UI:** the menu shows the running version and says when GitHub has a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the newest release and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, add a network that is not `internal` to the service `openappsec-ui` in `compose.yaml` (`networks: [ui, appsec-backend, docker-api, egress]`, and `egress: {}` under `networks:` at the end). `UPDATE_CHECK=0` turns it off. The UI never updates itself.
 
 The database has a schema version. On start the UI brings an older database up to date, step by step, and refuses to start with a database a newer version has written: to go back to an older version, restore a copy of the database from before the update (see [Backups](#backups)). Versions before 0.15 do not check the schema version and work with a database of 0.15.
 
@@ -549,8 +551,8 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BASE_URL` | (required) | Public URL of the UI, e.g. `https://appsec.example.com`. Forms are only accepted from this origin. |
-| `ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Seeded into the settings on first start, then managed on the settings page. An entry that is not an address or network stops the start, as in `ADMIN_ALLOW_OVERRIDE` and `TRUSTED_PROXIES`. |
+| `BASE_URL` | (required) | Public address of the UI, e.g. `https://appsec.example.com`: scheme and host, a port if it is not the usual one, and no path. Forms are only accepted from this origin. Another value stops the start, also `http://` for anything but the computer itself, because browsers keep the UI's cookies only over HTTPS. |
+| `ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Taken over into the settings as long as the list there is empty, so on the first start; then managed on the settings page. An entry that is not an address or network stops the start, as in `ADMIN_ALLOW_OVERRIDE` and `TRUSTED_PROXIES`. |
 | `ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list for the UI. Use it to regain access. nginx access lists that follow the admin list keep following the stored list. |
 | `TRUSTED_PROXIES` | empty | Addresses or networks of reverse proxies whose `X-Real-IP` header is trusted. |
 | `POLICY_PATH` | `/ext/appsec/local_policy.yaml` | Policy file. |
@@ -580,6 +582,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `PROXY_HTTP3` | empty | `1` offers HTTP/3 in the form, once nginx is [set up](#http3) for it. |
 | `PROXY_CLIENT_CA` | empty | Authorities for client certificates as `Label=/path/to/ca.pem; ...`, as nginx sees the files. |
 | `PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
+| `UPDATE_CHECK` | `1` | Look for a newer version of this UI on GitHub twice a day; `0` turns it off. See [Updating](#updating). |
 | `NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `PROXY_CONF_DIR` is set; `0` turns it off. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |
 
@@ -642,6 +645,7 @@ docker compose stop openappsec-ui &&
     rm -f /data/openappsec-ui.db-wal /data/openappsec-ui.db-shm
     cp "$copy/openappsec-ui.db" /data/openappsec-ui.db
     if [ -f "$copy/htpasswd" ]; then cp "$copy/htpasswd" /data/htpasswd; fi
+    rm -f /data/session.key    # ends every session: the copy does not know who signed out since
     chmod 600 /data/openappsec-ui.db /data/htpasswd 2>/dev/null || true' &&
   docker compose up -d --wait openappsec-ui
 ```

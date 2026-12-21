@@ -8,6 +8,7 @@ from conftest import csrf_post
 from openappsec_ui.events import Event
 from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.tuning import TuningClient
+from support import insert_event
 
 
 def sha(path):
@@ -77,9 +78,9 @@ def test_hosts_lists_rules_with_labels(client, policy):
 def test_hosts_counts_events(client, policy):
     with_tuning(client, stats_handler)
     store = client.app.state.store
-    store.insert_event("1", "h1", event("app.example.com", "Prevent"))
-    store.insert_event("2", "h2", event("app.example.com", "Detect"))
-    store.insert_event("3", "h3", event("app.example.com", "Prevent", minutes_ago=60 * 25))
+    insert_event(store, "1", "h1", event("app.example.com", "Prevent"))
+    insert_event(store, "2", "h2", event("app.example.com", "Detect"))
+    insert_event(store, "3", "h3", event("app.example.com", "Prevent", minutes_ago=60 * 25))
     html = client.get("/hosts").text
     assert "2 in 24 h (1 blocked)" in row(html, "app.example.com")
     assert "<strong>1 open</strong>" in row(html, "app.example.com")  # one group: same path, type and parameter
@@ -293,9 +294,10 @@ def test_policy_io_runs_off_the_event_loop(client, policy, monkeypatch):
 
 def test_hosts_event_count_links_single_events(client, policy):
     with_tuning(client, stats_handler)
-    client.app.state.store.insert_event("1", "h1", event("app.example.com", "Prevent"))
+    insert_event(client.app.state.store, "1", "h1", event("app.example.com", "Prevent"))
     app_row = row(client.get("/hosts").text, "app.example.com")
-    assert 'href="/events?view=list&amp;host=app.example.com"' in app_row
+    link = re.search(r'href="(/events\?view=list[^"]*)"', app_row)
+    assert link and "&amp;host=app.example.com" in link[1]
 
 
 def test_backups_show_the_time_in_the_ui_time_zone(client, policy, settings):

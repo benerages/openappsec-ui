@@ -80,6 +80,14 @@ stored list, never these addresses.</div>
 <h2>Policy backups</h2>
 <p>A copy of the policy file is saved before every change. <a href="/settings/backups">Show backups</a></p>
 
+<h2>Version</h2>
+<p>openappsec-ui <a href="{{ ui.notes }}" target="_blank" rel="noopener noreferrer">{{ ui.running }}</a>.
+  {% if not ui.enabled %}The UI does not look for newer versions (<code>UPDATE_CHECK=0</code>).
+  {% elif ui.newest %}<strong><a href="{{ ui.newest_notes }}" target="_blank" rel="noopener noreferrer">{{ ui.newest }}</a> is available.</strong> The README describes the update.
+  {% elif ui.checked %}This is the newest version.{% endif %}
+  {% if ui.checked %}Last checked {{ ui.checked|epochtime }}.{% endif %}
+  {% if ui.error %}The UI could not check GitHub for a newer version: {{ ui.error }}. It needs a network with internet access for that.{% endif %}</p>
+
 <h2>Account</h2>
 <p>Password, user name and other users are on the <a href="/account">account page</a>.</p>
 {% endblock %}

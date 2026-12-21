@@ -2,12 +2,13 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from openappsec_ui.timefmt import to_agent_ts
+from support import insert_agent_line
 
 
 def line(client, n, minutes_ago, kind="system", name="Web AppSec Policy Loaded Successfully", raw=None):
     t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
     raw = raw if raw is not None else json.dumps({"eventName": name, "eventSeverity": "Info"})
-    client.app.state.store.insert_agent_line(f"d{n}", f"h{n}", t, kind, name, "Info", raw)
+    insert_agent_line(client.app.state.store, f"d{n}", f"h{n}", t, kind, name, "Info", raw)
 
 
 def rows(html):

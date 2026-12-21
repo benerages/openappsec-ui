@@ -34,6 +34,11 @@
       <button type="button" data-theme-choice="dark">Dark</button>
       <button type="button" data-theme-choice="" title="Follow this device">Auto</button>
     </div>
+    <div class="about">
+      <a href="{{ ui.notes }}" target="_blank" rel="noopener noreferrer" title="What is new in this version">Version {{ ui.running }}</a>
+      {% if ui.newest %}<a class="update" href="{{ ui.newest_notes }}" target="_blank" rel="noopener noreferrer">{{ ui.newest }} is available</a>{% endif %}
+    </div>
+    <a class="coffee" href="https://buymeacoffee.com/benerages" target="_blank" rel="noopener noreferrer">{{ icon('coffee') }}Buy me a coffee</a>
   </div>
 </header>
 <main id="main" tabindex="-1">

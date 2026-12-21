@@ -665,3 +665,27 @@ def test_the_last_entry_of_a_blocklist_cannot_go_while_a_sign_in_relies_on_it(fi
 
     combined_site(files, "file:block2", host="three.example.com", sign_in="login")  # asks for both
     assert change(files, "block2", replace(empty, name="block2"))[0]
+
+
+def test_a_list_only_an_unused_snippet_includes_can_be_changed(files):
+    """nginx does not load it, so nothing may wait for nginx to do so."""
+    Path(files.access_dir, "both.conf").write_text("include /etc/nginx/snippets/spare.conf;\nproxy_buffering off;\n")
+    reloader = FakeReloader()
+    spare = AccessList("spare", [Entry("allow", "192.0.2.1", "")], "deny")
+    assert change(files, "spare", spare, reloader)[0] and reloader.checked[0].need == "any"
+    Path(files.extra_dir, "app.conf").write_text("server { include snippets/both.conf; }\n")
+    spare = AccessList("spare", [Entry("allow", "192.0.2.2", "")], "deny")
+    assert change(files, "spare", spare, reloader)[0] and reloader.checked[0].need == "loaded"
+
+
+def test_each_file_is_split_into_directives_once_for_all_lists(files, monkeypatch):
+    from openappsec_ui import access_changes
+
+    for i in range(10):
+        Path(files.access_dir, f"l{i}.conf").write_text(f"allow 192.0.2.{i};\ndeny all;\n")
+    seen = []
+    real = access_changes.directives
+    monkeypatch.setattr(access_changes, "directives", lambda text: seen.append(text) or real(text))
+    access_changes.include_arguments.cache_clear()
+    assert len(list_items(files, "ui.example.com")) == 12
+    assert len(seen) == len(set(seen))

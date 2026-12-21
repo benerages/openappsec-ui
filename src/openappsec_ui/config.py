@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -29,6 +30,37 @@ def _networks(name: str, value: str) -> tuple[str, ...]:
     if bad:
         raise ValueError(f"{name} has entries that are not an IP address or network: {', '.join(bad)}")
     return entries
+
+
+_ORIGIN = re.compile(r"(https?)://([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([0-9]{1,5}))?")
+_DEFAULT_PORT = {"https": 443, "http": 80}
+
+
+def _base_url(value: str) -> str:
+    """The address of the UI as browsers write an origin. Forms are accepted only from there, so with an
+    address no browser sends, every sign-in would fail with a message about a foreign origin."""
+    if not value:
+        raise ValueError("BASE_URL is required")
+    found = _ORIGIN.fullmatch(value.lower().rstrip("/"))
+    if not found:
+        raise ValueError(
+            f"BASE_URL must be the scheme and host of the UI, for example https://appsec.example.com, without "
+            f"a path (a name with other letters in its xn-- form): {value}"
+        )
+    scheme, host, port = found[1], found[2], int(found[3] or _DEFAULT_PORT[found[1]])
+    try:
+        address = ipaddress.ip_address(host.strip("[]"))
+        host = f"[{address}]" if address.version == 6 else str(address)
+        loopback = address.is_loopback
+    except ValueError as exc:
+        if host.startswith("["):
+            raise ValueError(f"BASE_URL has an invalid IPv6 address: {value}") from exc
+        loopback = host == "localhost" or host.endswith(".localhost")
+    if not 0 < port < 65536:
+        raise ValueError(f"BASE_URL has an invalid port: {value}")
+    if scheme == "http" and not loopback:
+        raise ValueError(f"BASE_URL must start with https://, browsers keep the UI's cookies only then: {value}")
+    return f"{scheme}://{host}" + ("" if port == _DEFAULT_PORT[scheme] else f":{port}")
 
 
 def _zone(value: str) -> str:
@@ -73,13 +105,12 @@ class Settings:
     proxy_http3: bool = False
     proxy_template: str = ""
     nginx_update_check: bool = True
+    update_check: bool = True
     tz: str = "Europe/Zurich"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
-        base_url = env.get("BASE_URL", "").strip().rstrip("/")
-        if not base_url:
-            raise ValueError("BASE_URL is required")
+        base_url = _base_url(env.get("BASE_URL", "").strip())
         defaults = cls(base_url=base_url)
 
         def get(name: str, default: str) -> str:
@@ -130,5 +161,6 @@ class Settings:
             proxy_http3=get("PROXY_HTTP3", "").lower() in ("1", "true", "yes", "on"),
             proxy_template=get("PROXY_TEMPLATE", ""),
             nginx_update_check=get("NGINX_UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
+            update_check=get("UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
             tz=_zone(get("TZ", defaults.tz)),
         )

@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from openappsec_ui.tuning import TuningClient
-from support import add, ev
+from support import add, ev, insert_event
 
 VHOST = "server {{\n    listen 443 ssl;\n    server_name {names};\n    location / {{ proxy_pass http://127.0.0.1:3003; }}\n}}\n"
 
@@ -139,7 +139,7 @@ def test_menu_number_is_counted_once_per_state(client, policy, monkeypatch):
     add(client, ev(path="/a"))
     assert [count(client), count(client), client.get("/sites").status_code] == ["1", "1", 200]
     assert calls == [None]
-    client.app.state.store.insert_event("later", "later", replace(ev(path="/z"), ref_id="z"))
+    insert_event(client.app.state.store, "later", "later", replace(ev(path="/z"), ref_id="z"))
     assert count(client) == "2" and len(calls) == 2 and calls[1] is not None
 
 
@@ -207,7 +207,7 @@ def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatc
     count(client)
     count(client)
     assert len(calls) == 1  # a slow pattern does not cost its time again on every page
-    client.app.state.store.insert_event("later", "later", replace(ev(path="/z"), ref_id="z"))
+    insert_event(client.app.state.store, "later", "later", replace(ev(path="/z"), ref_id="z"))
     assert count(client) == "2" and len(calls) == 2 and calls[1] is not None  # only the new group
     now[0] += open_groups.INCOMPLETE_SECONDS + 1
     count(client)
@@ -223,7 +223,7 @@ def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
 
     site = Site(name=name, names=[name], kind="file", rule="Any", events=5)
     assert site.links(view="list") == ["/events?view=list&host=Any"]
-    site.seen = {"b.example.com", "a.example.com"}
+    site.seen = {("b.example.com", ""), ("a.example.com", "")}
     assert site.links(view="list") == ["/events?view=list&site=a.example.com&site=b.example.com"]
 
 
@@ -234,7 +234,7 @@ def test_names_that_do_not_fit_in_one_address_are_split(names):
     from openappsec_ui.web.routes_events import SITES_MAX
     from openappsec_ui.web.sites_view import URL_MAX, Site
 
-    site = Site(name="_", names=["_"], kind="file", rule="Any", seen=set(names))
+    site = Site(name="_", names=["_"], kind="file", rule="Any", seen={(n, "") for n in names})
     links = site.links(view="list")
     parts = [parse_qs(urlsplit(link).query) for link in links]
     assert len(links) > 1 and all(len(link) <= URL_MAX for link in links)
@@ -369,3 +369,87 @@ def test_learning_statistics_are_asked_a_few_at_a_time(client):
     rules = [f"r{i}.example.com" for i in range(10)]
     results = asyncio.run(tuning.stats_by_rule(Slow(), rules, 5))
     assert results == {r: {} for r in rules} and most == tuning.STATS_PARALLEL
+
+
+def link(html, text):
+    found = re.search(r'href="(/events[^"]*)"[^>]*>\s*' + text, html)
+    assert found, text
+    return found.group(1).replace("&amp;", "&")
+
+
+def listed(client, url):
+    return int(re.search(r'<p class="muted">(\d+) (?:groups?|events?)', client.get(url).text).group(1))
+
+
+def test_events_of_a_rule_that_is_gone_are_found_by_the_links(client, policy):
+    gone = dict(host="old.example.org", http_host="old.example.org")
+    add(client, ev(**gone), ev(path="/any", host="Any", http_host="old.example.org", minutes_ago=9))
+    html = row(client.get("/sites").text, 'data-host="Any"')
+    assert listed(client, link(html, "2 open")) == 2 and listed(client, link(html, "2 in 24 h")) == 2
+
+
+def everything(client, html, text):
+    """The number in a cell, and how many the lists it links to have together."""
+    text = "(?:<strong>)?" + text
+    cell = html[re.search(r">\s*" + text, html).start() :].split('title="Single')[0]
+    first = link(html, text)
+    parts = [p.replace("&amp;", "&") for p in re.findall(r'<a href="(/events[^"]*)">part', cell)]
+    return sum(listed(client, url) for url in [first, *parts])
+
+
+def test_the_links_list_only_what_the_row_counts(client, policy):
+    """The default rule decided for a request of a site that has its own rule by now; and another
+    event came from a rule that is gone."""
+    add(
+        client,
+        ev(path="/gone", host="old.example.org", http_host="old.example.org"),
+        ev(path="/default", host="Any", http_host="app.example.com"),
+        ev(path="/own", host="app.example.com", http_host="app.example.com"),
+    )
+    page = client.get("/sites").text
+    default, own = row(page, 'data-host="Any"'), row(page, 'data-host="app.example.com"')
+    assert everything(client, default, "2 open") == 2 and everything(client, default, "2 in 24 h") == 2
+    assert everything(client, own, "1 open") == 1 and everything(client, own, "1 in 24 h") == 1
+
+
+def test_events_of_the_rarer_rule_are_in_the_list_too(client, policy):
+    old = dict(http_host="old.example.org")
+    text = policy.read_text().replace("mode: detect-learn", "mode: detect-learn\n    exceptions: [c]", 1)
+    policy.write_text(text + "exceptions:\n  - name: c\n    action: skip\n    url: [^/c$]\n")
+    add(
+        client,
+        ev(path="/a", host="Any", **old),
+        ev(path="/b", host="Any", **old),
+        ev(path="/c", host="old.example.org", **old),  # not open, so only the count of the day has it
+    )
+    html = row(client.get("/sites").text, 'data-host="Any"')
+    assert everything(client, html, "3 in 24 h") == 3
+
+
+def test_a_group_counts_once_for_several_names_of_a_rule(client, policy):
+    policy.write_text(policy.read_text().replace('"app.example.com"', '"*.example.com"'))
+    add(client, *(ev(host="*.example.com", http_host=f"{n}.example.com", ref_id=n) for n in "abc"))
+    html = row(client.get("/sites").text, 'data-host="*.example.com"')
+    assert listed(client, link(html, "1 open")) == 1 and count(client) == "1"
+
+
+def test_the_link_of_the_last_day_shows_yesterday_and_today(client, policy):
+    add(client, ev(), *(ev(minutes_ago=60 * 24 * 3 + i, ref_id=f"o{i}") for i in range(4)))
+    html = row(client.get("/sites").text, 'data-host="app.example.com"')
+    assert listed(client, link(html, "1 in 24 h")) == 1
+
+
+def test_the_event_list_uses_the_check_of_the_menu(client, policy, monkeypatch):
+    from openappsec_ui import open_groups
+
+    add(client, ev())
+    calls = []
+    real = open_groups.scan_groups
+
+    def scan_groups(*args, **kw):
+        calls.append(args[1])
+        return real(*args, **kw)
+
+    monkeypatch.setattr(open_groups, "scan_groups", scan_groups)
+    assert count(client) == "1"
+    assert client.get("/events?open=1").status_code == 200 and len(calls) == 1

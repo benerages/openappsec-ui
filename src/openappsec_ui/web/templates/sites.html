@@ -92,9 +92,9 @@
     </td>
     {% endif %}
     <td data-l="Events">
-      {% set n = s.open.values()|sum %}
+      {% set n = s.open_groups %}
       {% if n %}{% set links = s.links(open='1') %}<a href="{{ links[0] }}"><strong>{{ n }} open</strong></a>{{ more(links) }}{% elif open_unknown %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none open</span>{% endif %}
-      <div class="under">{% if s.events %}{% set links = s.links(view='list') %}<a href="{{ links[0] }}" title="Single events">{{ s.events }} in 24 h{% if s.blocked %} ({{ s.blocked }} blocked){% endif %}</a>{{ more(links) }}{% elif not events_error %}0 in 24 h{% endif %}</div>
+      <div class="under">{% if s.events %}{% set links = s.links(view='list', **last_day) %}<a href="{{ links[0] }}" title="Single events of yesterday and today">{{ s.events }} in 24 h{% if s.blocked %} ({{ s.blocked }} blocked){% endif %}</a>{{ more(links) }}{% elif not events_error %}0 in 24 h{% endif %}</div>
     </td>
     {% if enabled %}
     <td class="wide">

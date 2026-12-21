@@ -32,7 +32,11 @@ async def hide_view(
         "source_hides": [],
         "reason_labels": REASON_LABELS,
         "group_key_json": group_key_json,
+        "ended_events": set(),
     }
+    ended = [*index.expired_groups.values(), *index.expired_sources.values()] if index else []
+    if ended and segment in ("open", "hidden"):
+        view["ended_events"] = set(await in_thread(store.get_events, [h.expired_event_id for h in ended]))
     if segment != "hidden" or split is None or index is None:
         return view
     view["row_hides"] = {g.latest_id: hide for g, hide in split.hidden}

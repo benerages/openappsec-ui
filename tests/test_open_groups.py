@@ -14,6 +14,7 @@ from openappsec_ui.db import EventFilter, Store
 from openappsec_ui.exception_builder import MatchBudget
 from openappsec_ui.open_groups import cached_scan, scan_groups
 from openappsec_ui.policy import PolicyException
+from support import insert_event
 from test_db import ev
 
 EXCEPTIONS = [
@@ -45,7 +46,7 @@ def add(store, rng, n, paths=("/a", "/b", "/c")):
             incident_type=rng.choice(["SQLi", "XSS"]),
         )
         n = next(_hashes)
-        store.insert_event(f"t{n}", f"h{n}", e)
+        insert_event(store, f"t{n}", f"h{n}", e)
 
 
 def result(scan):
@@ -93,7 +94,7 @@ def test_only_the_changed_groups_are_checked_again(store, monkeypatch):
 
     monkeypatch.setattr(store, "group_variants", variants)
     e = replace(ev(t="2026-12-13T12:00:00.000"), path="/z")
-    store.insert_event("tz", "hz", e)
+    insert_event(store, "tz", "hz", e)
     renewed = asyncio.run(scan_groups(store, FILTER, EXCEPTIONS, kept))
     assert checked == [[("a.example.com", "/z", "SQL Injection", "")]]
     assert renewed.total == kept.total + 1 and renewed.open[0].path == "/z"
@@ -180,7 +181,7 @@ def test_an_event_filter_up_to_an_id_still_finds_events_by_time(store):
 
 def test_when_the_time_runs_out_the_newest_groups_are_decided(store, monkeypatch):
     for n in range(20):
-        store.insert_event(f"t{n}", f"n{n}", replace(ev(t=f"2026-12-12T08:{n:02d}:00.000"), path=f"/p{n}"))
+        insert_event(store, f"t{n}", f"n{n}", replace(ev(t=f"2026-12-12T08:{n:02d}:00.000"), path=f"/p{n}"))
 
     class FewMatches(MatchBudget):
         def __init__(self, seconds):
@@ -202,7 +203,9 @@ def test_when_the_time_runs_out_the_newest_groups_are_decided(store, monkeypatch
 def test_only_the_exceptions_of_the_rule_are_compared_and_only_once(store, monkeypatch):
     """Many events of a group differ in one value; what was found out about the others still holds."""
     for n in range(30):
-        store.insert_event(f"t{n}", f"o{n}", replace(ev(t="2026-12-12T08:00:00.000"), path="/a", matched_sample=str(n)))
+        insert_event(
+            store, f"t{n}", f"o{n}", replace(ev(t="2026-12-12T08:00:00.000"), path="/a", matched_sample=str(n))
+        )
     calls = []
     original = exception_builder._value_matches
     monkeypatch.setattr(exception_builder, "_value_matches", lambda *args: calls.append(args[:3]) or original(*args))
@@ -211,3 +214,16 @@ def test_only_the_exceptions_of_the_rule_are_compared_and_only_once(store, monke
     scan = asyncio.run(scan_groups(store, FILTER, [*others, *mine]))
     assert len(scan.covered_groups) == 1 and [x["name"] for x in next(iter(scan.covered.values()))] == ["mine"]
     assert calls == [("url", "^/a$", "/a")]
+
+
+def test_two_exceptions_of_one_name_do_not_stand_in_for_each_other(store, monkeypatch):
+    """A policy written by hand may name two the same: only one of these covers whole groups."""
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 2)
+    for i in range(4):
+        insert_event(store, f"t{i}", f"h{i}", replace(ev(ip=f"192.0.2.{i}"), path="/x"))
+    exceptions = [
+        PolicyException("dup", "skip", "", {"url": ["^/other$"]}, ["Any"]),
+        PolicyException("dup", "skip", "", {"url": ["^/x$"], "sourceIp": ["192.0.2.3"]}, ["Any"]),
+    ]
+    scan = asyncio.run(scan_groups(store, EventFilter(since=None, until=None), exceptions))
+    assert len(scan.open) == 1 and scan.covered_groups == []

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from ruamel.yaml import YAML
+from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import CommentMark
 from ruamel.yaml.tokens import CommentToken
@@ -37,6 +37,10 @@ KEEP_BACKUPS = 30
 _BACKUP_PREFIX = "local_policy.yaml."
 _BACKUP_RE = re.compile(r"^local_policy\.yaml\.\d{8}-\d{6}(-\d+)?$")
 _EXCEPTION_FIELDS = ("name", "action", "comment")
+SCHEMA = "v1beta1"
+# what ruamel.yaml drops: comments above a "---", and that line itself
+_HEAD_RE = re.compile(r"\ufeff?(?:[ \t]*(?:#[^\n]*)?\r?\n)*---[ \t]*(?:#[^\n]*)?\r?\n")
+UNREADABLE = "Policy file could not be read"
 
 
 class PolicyConflict(Exception):
@@ -180,7 +184,7 @@ def _put_rest(slot: Slot | None, rest: str, template: Any) -> None:
     while len(entry) <= idx:
         entry.append(None)
     if entry[idx] is None:
-        token = copy.copy(template)
+        token = copy.copy(template) if template is not None else CommentToken("", CommentMark(0), None)
         token.value = "\n" + rest
         entry[idx] = token
     else:
@@ -339,6 +343,7 @@ class PolicyFile:
         self.backup_dir = backup_dir
         self._lock = _lock_for(path)
         self._newline = "\n"
+        self._head = ""
         self._yaml = YAML(typ="rt")
         self._yaml.preserve_quotes = True
         self._yaml.width = 4096
@@ -358,19 +363,25 @@ class PolicyFile:
             return fh.read()
 
     def load_document(self, text: str | None = None) -> CommentedMap:
-        """Parse the policy; the file's indentation and line endings are kept for render()."""
+        """Parse the policy; the file's indentation, line endings and head are kept for render()."""
         text = self._text() if text is None else text
         mapping, sequence, offset = _guess_indent(text)
         self._yaml.indent(mapping=mapping, sequence=sequence, offset=offset)
         self._newline = "\r\n" if "\r\n" in text else "\n"
-        doc = self._yaml.load(text)
+        head = _HEAD_RE.match(text)
+        self._head = head.group() if head else ""
+        try:
+            doc = self._yaml.load(text[len(self._head) :].replace("\r\n", "\n"))  # comments would keep the \r
+        except YAMLError:
+            self._yaml.load(text)  # the same error, with the line in the file
+            raise
         return doc if doc is not None else CommentedMap()
 
     def render(self, doc: CommentedMap) -> str:
         buf = io.StringIO()
         self._yaml.dump(doc, buf)
         out = buf.getvalue()
-        return out.replace("\n", "\r\n") if self._newline == "\r\n" else out
+        return self._head + (out.replace("\n", "\r\n") if self._newline == "\r\n" else out)
 
     @staticmethod
     def _policies(doc: CommentedMap) -> CommentedMap:
@@ -466,7 +477,8 @@ class PolicyFile:
         """Validate, write a temporary file next to the policy, back up the old content (None: there is
         no file), replace."""
         self._validate(new_text)
-        directory = os.path.dirname(os.path.abspath(self.path))
+        target = os.path.realpath(self.path)  # a link stays one
+        directory = os.path.dirname(target)
         tmp = backup = None
         try:
             fd, tmp = tempfile.mkstemp(dir=directory, prefix=".local_policy.yaml.")
@@ -477,7 +489,7 @@ class PolicyFile:
             os.chmod(tmp, 0o644)
             if old is not None:
                 backup = self._backup(old)
-            os.replace(tmp, self.path)
+            os.replace(tmp, target)
         except OSError as exc:
             for leftover in (tmp, backup):
                 if leftover and os.path.exists(leftover):
@@ -489,10 +501,13 @@ class PolicyFile:
 
     def _change(self, expected_sha256: str, mutate: Callable[[CommentedMap], object]) -> str:
         with self._lock:
-            old_text = self._text()
-            if _sha256(old_text) != expected_sha256:
-                raise PolicyConflict("the policy file changed since it was loaded")
-            doc = self.load_document(old_text)
+            try:
+                old_text = self._text()
+                if _sha256(old_text) != expected_sha256:
+                    raise PolicyConflict("the policy file changed since it was loaded")
+                doc = self.load_document(old_text)
+            except (OSError, UnicodeDecodeError, YAMLError) as exc:
+                raise PolicyInvalid(f"{UNREADABLE}: {exc}") from exc
             mutate(doc)
             new_text = self.render(doc)
             if new_text == old_text:
@@ -518,6 +533,16 @@ class PolicyFile:
 
         return self._change(expected_sha256, mutate)
 
+    @staticmethod
+    def _check_schema(doc: CommentedMap) -> None:
+        """Later schemas write the conditions of an exception in another way."""
+        version = str(doc.get("apiVersion") or SCHEMA)
+        if version.rpartition("/")[2] != SCHEMA:
+            raise PolicyInvalid(
+                f"the policy has the schema {version}, and the UI writes exceptions only for {SCHEMA}; "
+                "change them in the policy file"
+            )
+
     @classmethod
     def _shared(cls, doc: CommentedMap, rule: CommentedMap, refs: list) -> bool:
         """True when `refs` is anchored or also used by another rule (YAML alias)."""
@@ -536,6 +561,7 @@ class PolicyFile:
             raise PolicyInvalid("an exception needs a name")
 
         def mutate(doc: CommentedMap) -> None:
+            self._check_schema(doc)
             rule = self._rule(doc, host)
             existing = doc.get("exceptions")
             if any(isinstance(i, dict) and str(i.get("name")) == exc.name for i in existing or []):
@@ -592,6 +618,11 @@ class PolicyFile:
                 return item
         raise PolicyInvalid(f"no exception named '{name}'")
 
+    @staticmethod
+    def _merged(item: CommentedMap, key: str) -> bool:
+        """Whether the value belongs to a mapping that `item` takes over with a YAML merge (<<)."""
+        return any(isinstance(m, CommentedMap) and m.get(key) is item[key] for m in item.merge)
+
     def _update_mutation(self, name: str, action: str, comment: str, conditions: dict[str, list[str]]):
         if action not in ACTIONS:
             raise PolicyInvalid(f"invalid action '{action}'")
@@ -603,6 +634,7 @@ class PolicyFile:
             raise PolicyInvalid("an exception needs at least one condition")
 
         def mutate(doc: CommentedMap) -> None:
+            self._check_schema(doc)
             item = self._find_exception(doc, name)
             if "action" not in item:
                 item.insert(list(item.keys()).index("name") + 1, "action", action)
@@ -615,13 +647,23 @@ class PolicyFile:
                     item["comment"] = comment
             elif "comment" in item:
                 _delete_key(item, "comment")
-            for key in [k for k in item if k not in _EXCEPTION_FIELDS and k not in conditions]:
+            dropped = [k for k in item if k not in _EXCEPTION_FIELDS and k not in conditions]
+            for key in dropped:
                 _delete_key(item, key)
+            if not comment and item.get("comment"):
+                dropped.append("comment")
+            if kept := [k for k in dropped if item.get(k) is not None]:
+                raise PolicyInvalid(
+                    f"{', '.join(kept)} of this exception comes from another part of the policy (<<) and cannot be "
+                    "taken out here; change it in the policy file"
+                )
             for key, values in conditions.items():
                 if key not in item:
                     _append_key(item, key, CommentedSeq(values))
                 elif _as_list(item[key]) != values:
-                    if isinstance(item[key], CommentedSeq):
+                    if self._merged(item, key):  # others may use it too: this exception gets its own
+                        item[key] = CommentedSeq(values)
+                    elif isinstance(item[key], CommentedSeq):
                         seq = item[key]
                         if seq.anchor.value is not None:
                             # an anchored list may be shared through an alias: edit a copy of
@@ -647,6 +689,7 @@ class PolicyFile:
 
     def remove_exception(self, name: str, expected_sha256: str) -> str:
         def mutate(doc: CommentedMap) -> None:
+            self._check_schema(doc)
             items = doc.get("exceptions")
             index = next(
                 (i for i, item in enumerate(items or []) if isinstance(item, dict) and str(item.get("name")) == name),
@@ -662,12 +705,12 @@ class PolicyFile:
             for _, rule in self._rule_maps(doc):
                 refs = rule.get("exceptions")
                 if isinstance(refs, list) and name in [str(r) for r in refs]:
-                    position = [str(r) for r in refs].index(name)
-                    if isinstance(refs, CommentedSeq):
-                        rest = _seq_delete(refs, position)
-                    else:
-                        del refs[position]
-                        rest = ("", None)
+                    rest: tuple[str, Any] = ("", None)
+                    while name in (names := [str(r) for r in refs]):
+                        if isinstance(refs, CommentedSeq):
+                            rest = _seq_delete(refs, names.index(name))
+                        else:
+                            del refs[names.index(name)]
                     if not refs:
                         _delete_key(rule, "exceptions", rest)
                 elif refs is not None and not isinstance(refs, list) and str(refs) == name:

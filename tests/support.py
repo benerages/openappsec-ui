@@ -9,7 +9,7 @@ import bcrypt
 from conftest import BASE_URL
 from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
 from openappsec_ui.db import EventFilter
-from openappsec_ui.events import Event
+from openappsec_ui.events import Event, read_line
 from openappsec_ui.proxy_hosts import file_version
 from openappsec_ui.timefmt import to_agent_ts
 
@@ -70,6 +70,28 @@ def login(client, password="secret-pw", user="admin", next_url="/", headers=None
     return client.post("/login", data=data, headers=headers or {"Origin": BASE_URL}, follow_redirects=False)
 
 
+def insert_event(store, docker_ts, line_hash, e):
+    """Store one event the way the log follower does; whether it was new."""
+    before = store._db.total_changes
+    store.ingest([], [(docker_ts, line_hash, e)], {})
+    return store._db.total_changes > before
+
+
+def insert_agent_line(store, *line):
+    """Store one agent line (docker_ts, line_hash, log_time, kind, name, severity, raw); whether it was new."""
+    before = store._db.total_changes
+    store.ingest([line], [], {})
+    return store._db.total_changes > before
+
+
+def parse_line(line):
+    return read_line(line)[1]
+
+
+def classify_line(line):
+    return read_line(line)[0]
+
+
 def ev(minutes_ago=5, **kw):
     t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=minutes_ago))
     base = dict(
@@ -100,7 +122,7 @@ def add(client, *events):
     store = client.app.state.store
     ids = []
     for i, e in enumerate(events):
-        store.insert_event(f"ts{i}{e.ref_id}{e.path}", f"h{i}{e.ref_id}{e.path}", e)
+        insert_event(store, f"ts{i}{e.ref_id}{e.path}", f"h{i}{e.ref_id}{e.path}", e)
     for e in store.query_events(EventFilter(since=None, until=None), per_page=500)[0]:
         ids.append(e.id)
     return ids

@@ -25,7 +25,9 @@
     {% elif traffic_counts %}{{ compact(requests) }} {{ plural(requests, 'request', 'requests') }} in the last {{ range_label }}. {% else %}Nothing to report for the last {{ range_label }}. {% endif %}
     {%- if totals.events and not totals.blocked %}{% if only_detects %}Nothing was blocked, because every site only detects. {% else %}Nothing was blocked. {% endif %}{% endif %}
     {%- if waiting.unchecked %}{{ compact(waiting.unchecked) }} older {{ plural(waiting.unchecked, 'group was', 'groups were') }} not checked against the exceptions and {{ plural(waiting.unchecked, 'counts', 'count') }} as open.
-    {%- elif not waiting.error and waiting.events < totals.events %}Exceptions in the policy cover {% if waiting.events %}the other {{ compact(totals.events - waiting.events) }}{% else %}{{ 'it' if totals.events == 1 else 'all of them' }}{% endif %}.{% endif -%}
+    {%- elif not waiting.error and waiting.events < totals.events %}{% set rest = totals.events - waiting.events %}
+    {%- if waiting.hidden_events %}{% if waiting.events %}The other {{ compact(rest) }}{% else %}{{ 'It' if rest == 1 else 'All of them' }}{% endif %} {{ plural(rest, 'is', 'are') }} hidden{{ ' or covered by exceptions in the policy' if waiting.covered_events }}.
+    {%- else %}Exceptions in the policy cover {% if waiting.events %}the other {{ compact(rest) }}{% else %}{{ 'it' if rest == 1 else 'all of them' }}{% endif %}.{% endif %}{% endif -%}
   </p>
   {% if totals.events %}
   {%- set strip = namespace(x=0.0, total=0) %}{% for key, label, css in verdicts %}{% set strip.total = strip.total + totals[key] %}{% endfor %}
@@ -50,7 +52,7 @@
         </div>
         {% endfor %}
       </div>
-      {% else %}<div class="panel"><p class="muted">{{ 'Not known while the policy cannot be read.' if waiting.error else 'The newest groups are covered by exceptions; older ones were not checked.' if waiting.unchecked else 'Every flagged request of this period is covered by an exception.' if totals.events else 'Flagged requests that no exception covers appear here.' }}</p></div>{% endif %}
+      {% else %}<div class="panel"><p class="muted">{{ 'Not known while the policy cannot be read.' if waiting.error else 'The newest groups are covered by exceptions; older ones were not checked.' if waiting.unchecked else ('Every flagged request of this period is ' ~ ('covered by an exception' if not waiting.hidden_events else 'hidden or covered by an exception' if waiting.covered_events else 'hidden') ~ '.') if totals.events else 'Flagged requests that no exception covers appear here.' }}</p></div>{% endif %}
     </section>
     <section aria-labelledby="addresses">
       <div class="section-head"><h2 id="addresses">Addresses with the most flagged requests</h2></div>

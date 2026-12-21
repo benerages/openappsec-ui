@@ -185,6 +185,8 @@ services:
       # a MaxMind DB file for the country of source addresses, e.g. /geoip/GeoLite2-City.mmdb
       # (see README, "Countries"); mount its directory below
       GEOIP_DB: ${GEOIP_DB:-}
+      # looking for newer versions of the UI needs a network with internet access (see README, "Updating")
+      UPDATE_CHECK: ${UPDATE_CHECK:-1}
     volumes:
       - ./appsec/localconfig:/ext/appsec # the policy directory, writable for UID 10001
       - openappsec-ui-data:/data # database, policy backups, users

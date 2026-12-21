@@ -21,6 +21,7 @@ from openappsec_ui.open_groups import (
     summarize,
 )
 from openappsec_ui.policy import PolicyException
+from support import insert_event
 from test_db import ev
 
 KEY = ("app.example.com", "/x", "SQL Injection", "id")
@@ -36,7 +37,7 @@ def store(tmp_path):
 
 def put(store, e) -> int:
     """Store an event; return its id."""
-    store.insert_event("2026-12-13T10:00:00.0Z", f"h{next(_hashes)}", e)
+    insert_event(store, "2026-12-13T10:00:00.0Z", f"h{next(_hashes)}", e)
     return store._db.execute("SELECT max(id) FROM events").fetchone()[0]
 
 
@@ -337,47 +338,38 @@ def test_a_group_hide_also_takes_an_unchecked_group_out_of_the_count(store, monk
     assert [g.path for g in groups] == ["/new"] and (total, unchecked) == (1, 0)
 
 
-def test_count_groups_counts_both_numbers_without_listing_groups(store):
+def test_count_existing_counts_the_groups_with_matching_events(store):
     put(store, key_event())
     put(store, replace(key_event(), path="/b"))
-    put(store, replace(key_event(), path="/c"))
-    b, c = replace_key(path="/b"), replace_key(path="/c")
-    assert store.count_groups(PERIOD, [KEY], [b]) == (1, 2)
-    assert store.count_groups(PERIOD, [KEY]) == (2, 2)
-    assert store.count_groups(PERIOD, [], [b, c]) == (1, 3)
-    assert store.count_groups(PERIOD, []) == (3, 3)
+    put(store, replace(key_event(t="2026-12-01T10:00:00.000"), path="/old"))
+    keys = [KEY, *(replace_key(path=p) for p in ("/b", "/old", "/none"))]
+    assert store.count_existing(PERIOD, keys) == 2 and store.count_existing(PERIOD, []) == 0
+    many = [replace_key(path=f"/n{i}") for i in range(3000)]
+    assert store.count_existing(PERIOD, [*many, *keys]) == 2
+    before_b = replace(PERIOD, upto_id=1)
+    assert store.count_existing(before_b, keys) == 1
 
 
 def replace_key(path):
     return (KEY[0], path, KEY[2], KEY[3])
 
 
-def test_unchecked_groups_are_counted_without_the_list_query(store, monkeypatch):
-    """Both numbers come from one count under one lock: two queries could see different events."""
+def test_unchecked_groups_are_counted_from_the_check(store, monkeypatch):
+    """The check knows how many groups it left out; grouping all events again would take longer."""
     monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     put(store, key_event(t="2026-12-13T09:00:00.000"))
     put(store, replace(key_event(t="2026-12-13T10:00:00.000"), path="/b"))
     put(store, replace(key_event(t="2026-12-13T11:00:00.000"), path="/new"))
     store.add_hide("group", KEY, "", "noise", "admin")
+    store.add_hide("group", replace_key("/new"), "", "noise", "admin")  # was checked
+    store.add_hide("group", replace_key("/gone"), "", "noise", "admin")  # has no events
     scan, split = scan_and_split(store)
-    calls = []
-    real = store.count_groups
-
-    def count_groups(*args):
-        calls.append(args)
-        return real(*args)
-
-    def no_list(*args, **kwargs):
-        raise AssertionError("query_groups lists groups; only their number is needed")
-
-    monkeypatch.setattr(store, "query_groups", no_list)
-    monkeypatch.setattr(store, "count_groups", count_groups)
+    statements = []
+    store._db.set_trace_callback(statements.append)
     assert asyncio.run(count_unchecked(store, PERIOD, scan, split)) == (1, 2)
-    assert len(calls) == 1
-    calls.clear()
     summary = asyncio.run(summarize(store, PERIOD, scan, split))
-    assert (summary.total, summary.unchecked) == (2, 1)
-    assert len(calls) == 1 and len(calls[0]) == 2  # the open number only: no hidden keys, one count
+    assert (summary.total, summary.unchecked) == (1, 1)
+    assert not [sql for sql in statements if "GROUP BY" in sql]
 
 
 def test_the_summary_counts_only_open_groups_and_their_sites(store):
@@ -387,6 +379,7 @@ def test_the_summary_counts_only_open_groups_and_their_sites(store):
     scan, split = scan_and_split(store)
     summary = asyncio.run(summarize(store, PERIOD, scan, split))
     assert (summary.total, summary.events, summary.unchecked) == (1, 1, 0)
+    assert (summary.covered_events, summary.hidden_events) == (0, 1)
     assert list(summary.sites) == [("app.example.com", "b.example.com")]
 
 
@@ -409,3 +402,38 @@ def test_the_summary_leaves_hidden_groups_out_of_the_variant_note(store, monkeyp
     store.add_hide("group", KEY, "", "noise", "admin")
     scan, split = scan_and_split(store)
     assert not asyncio.run(summarize(store, PERIOD, scan, split)).variants_capped
+
+
+def scanner(store, n=5, ip=BAD, **kw):
+    """Another value with every request: more variants than are looked at."""
+    for i in range(n):
+        put(store, replace(key_event(ip=ip), matched_sample=f"payload {i}", **kw))
+
+
+def test_a_source_hide_covers_a_scanner_with_many_values(store, monkeypatch):
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 3)
+    put(store, key_event(ip="203.0.113.6"))
+    scanner(store)
+    hide_id = store.add_hide("source", None, BAD, "noise", "admin")
+    scan, split = scan_and_split(store)
+    assert len(split.open) == 1  # the other address is not among the variants looked at, but known
+    store.add_hide("source", None, "203.0.113.6", "noise", "admin")
+    scan, split = scan_and_split(store)
+    assert scan.checks[KEY].variants > len(scan.checks[KEY].ids)
+    assert split.open == [] and [h.id for _g, h in split.hidden] == [hide_id]
+    # new events of the group are checked with all of its addresses, too
+    put(store, key_event(ip=OTHER))
+    renewed = asyncio.run(scan_groups(store, PERIOD, [], scan))
+    assert len(split_hidden(renewed, asyncio.run(load_hides(store))).open) == 1
+
+
+def test_an_exception_on_the_path_and_parameter_covers_every_value(store, monkeypatch):
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 3)
+    scanner(store)
+    whole = PolicyException("whole", "skip", "", {"url": ["^/x$"], "paramName": ["^id$"]}, ["Any"])
+    one = PolicyException("one", "skip", "", {"url": ["^/x$"], "sourceIp": [BAD]}, ["Any"])
+    assert KEY[3] == "id"
+    assert [g.path for g in scan_and_split(store, [whole])[0].covered_groups] == ["/x"]
+    assert scan_and_split(store, [one])[0].covered_groups == []  # another variant may come from elsewhere
+    other = replace(whole, conditions={"url": ["^/y$"]})
+    assert scan_and_split(store, [other])[0].covered_groups == []

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .proxy_hosts import ProxyHostFiles, Watcher
     from .traffic import AccessLogFollower
     from .tuning import TuningClient
+    from .ui_version import UiUpdateCheck
     from .users import UserFile
 
 
@@ -84,6 +85,10 @@ class AppState:
     @property
     def nginx_updates(self) -> UpdateCheck:
         return self._raw.nginx_updates
+
+    @property
+    def ui_updates(self) -> UiUpdateCheck:
+        return self._raw.ui_updates
 
     @property
     def access_log_follower(self) -> AccessLogFollower | None:

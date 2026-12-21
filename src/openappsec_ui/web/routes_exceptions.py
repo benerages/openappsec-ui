@@ -37,7 +37,15 @@ from ..exception_builder import (
     suggest_url_patterns,
     validate_conditions,
 )
-from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicyWriteError
+from ..policy import (
+    DEFAULT_HOST,
+    UNREADABLE,
+    PolicyConflict,
+    PolicyException,
+    PolicyInvalid,
+    PolicySnapshot,
+    PolicyWriteError,
+)
 from .common import policy_file, render, ui_host
 from .display import readable
 from .exception_views import (
@@ -68,6 +76,16 @@ EDIT_ACTION_CHOICES = {
     "still is. Without a parameter, nothing in the request is inspected. Still logged.",
 }
 NEED_FIELD = "Select at least one field."
+EDIT_KEYS = [key for key, _label, _getter in FIELDS]
+EDIT_LABELS = {key: label for key, label, _getter in FIELDS}
+
+
+def _read(request: Request) -> PolicySnapshot:
+    """The policy; whatever is wrong with the file becomes a message."""
+    try:
+        return policy_file(request).read()
+    except Exception as exc:
+        raise PolicyInvalid(f"{UNREADABLE}: {exc}") from exc
 
 
 def _quoted(values: list[str]) -> list[dict[str, str]]:
@@ -97,6 +115,8 @@ def overlooked_note(exc: PolicyException, on_its_page: bool = False) -> str:
     """A warning for an exception that the agent reads differently from how it is written."""
     label = ACTION_LABELS.get(exc.action, exc.action)
     edit = "" if on_its_page else " Edit it to fix that."
+    if any(key not in EDIT_KEYS for key in exc.conditions):
+        edit = " Change it in the policy file to fix that."
     instead = " Or choose Skip inspection, which checks everything." if exc.action == "accept" else ""
     if ignored := overlooked_fields(exc):
         return (
@@ -175,6 +195,10 @@ NO_EVENT_MATCH = (
     "These conditions do not match this event. Host, URL, parameter and value regexes "
     "are matched against the whole value (for example ^/path/.*$)."
 )
+RAW_VALUE = (
+    "The event shows the value in lower case and decoded. The agent also compares the value as it was sent, which "
+    "the UI cannot check."
+)
 
 
 def _split_form_lines(text: str) -> list[str]:
@@ -223,7 +247,7 @@ def _build(
     expected_sha256, raises PolicyConflict when the policy read here is another version, so
     that the checks made here hold for the version that is written."""
     comment = comment.strip() or f"From event {event.event_time} ({event.incident_type or 'unknown type'})"
-    snapshot = policy_file(request).read()
+    snapshot = _read(request)
     if expected_sha256 is not None and snapshot.sha256 != expected_sha256:
         raise PolicyConflict("the policy changed since the form was loaded")
     overrides = (
@@ -281,14 +305,14 @@ def _form(
             }
         )
     try:
-        snapshot = policy_file(request).read()
+        snapshot = _read(request)
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
         budget = MatchBudget()
         existing = covering_details(event, snapshot.exceptions, budget)
         match_incomplete = budget.incomplete
-    except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
+    except PolicyInvalid as exc:
         sha256, hosts, existing, match_incomplete = "", [], [], False
-        message = message or f"Policy file could not be read: {exc}"
+        message = message or str(exc)
     target = event.host if event.host in hosts else DEFAULT_HOST
     suggestions = _suggestions(request, event)
     return render(
@@ -352,7 +376,7 @@ def preview(
         warnings.append(f"{AVOIDABLE} {AVOIDABLE_PATTERN}")
     budget = MatchBudget()
     if not matches(ev, exc, budget) and not budget.incomplete:
-        warnings.append(NO_EVENT_MATCH)
+        warnings.append(f"{NO_EVENT_MATCH} {RAW_VALUE}" if "paramValue" in exc.conditions else NO_EVENT_MATCH)
     return render(request, "_exception_preview.html", {"diff": diff, "error": "", "warnings": warnings})
 
 
@@ -402,8 +426,8 @@ def create(
 
 def _list(request: Request, host: str = "", message: str = "", status_code: int = 200, updated: str = "") -> Response:
     try:
-        snapshot = policy_file(request).read()
-    except Exception as exc:  # noqa: BLE001
+        snapshot = _read(request)
+    except PolicyInvalid as exc:
         return render(
             request,
             "exceptions.html",
@@ -416,11 +440,12 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
                 "updated": "",
                 "broad": set(),
                 "wide": [],
-                "message": message or f"Policy file could not be read: {exc}",
+                "message": message or str(exc),
             },
             status_code=status_code,
         )
     hosts = [r.host for r in snapshot.rules]
+    host = host if host in hosts else ""
     items = [e for e in snapshot.exceptions if not host or host in e.hosts]
     return render(
         request,
@@ -428,7 +453,7 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
         {
             "exceptions": [(e, sentence(e)) for e in items],
             "sha256": snapshot.sha256,
-            "host": host if host in hosts else "",
+            "host": host,
             "hosts": hosts,
             "labels": ACTION_LABELS,
             "message": message,
@@ -467,12 +492,8 @@ def delete(
 
 
 # --- edit -----------------------------------------------------------------------------------
-EDIT_KEYS = [key for key, _label, _getter in FIELDS]
-EDIT_LABELS = {key: label for key, label, _getter in FIELDS}
-
-
 def _existing(request: Request, name: str) -> tuple[PolicyException, str]:
-    snapshot = policy_file(request).read()
+    snapshot = _read(request)
     for item in snapshot.exceptions:
         if item.name == name:
             return item, snapshot.sha256
@@ -553,7 +574,10 @@ def _check_edit(
 
 @router.get("/exceptions/edit")
 def edit_exception(request: Request, name: str) -> Response:
-    exc, sha256 = _existing(request, name)
+    try:
+        exc, sha256 = _existing(request, name)
+    except PolicyInvalid as err:
+        return _list(request, message=str(err), status_code=500)
     return _edit_form(request, exc, sha256)
 
 
@@ -571,7 +595,10 @@ def edit_preview(
     csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
-    exc, _sha = _existing(request, name)
+    try:
+        exc, _sha = _existing(request, name)
+    except PolicyInvalid as err:
+        return render(request, "_exception_preview.html", {"error": str(err)})
     texts = {
         "hostName": cond_hostName,
         "url": cond_url,
@@ -612,7 +639,10 @@ def edit_save(
     csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
-    exc, current_sha = _existing(request, name)
+    try:
+        exc, current_sha = _existing(request, name)
+    except PolicyInvalid as err:
+        return _list(request, message=str(err), status_code=500)
     texts = {
         "hostName": cond_hostName,
         "url": cond_url,
@@ -634,6 +664,8 @@ def edit_save(
             current, current_sha = _existing(request, name)
         except HTTPException:
             return _list(request, message=CONFLICT, status_code=409)
+        except PolicyInvalid as err:
+            return _list(request, message=str(err), status_code=409)
         return _edit_form(request, current, current_sha, message=EDIT_CONFLICT, status_code=409)
     except (ValueError, PolicyInvalid) as err:
         return _edit_form(request, exc, sha256, **kept, message=f"Not saved: {err}", status_code=400)

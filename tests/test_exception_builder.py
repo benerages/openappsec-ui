@@ -766,3 +766,15 @@ def test_many_patterns_are_compiled_once(ev):
     for _event in range(2):
         covering(ev, many, MatchBudget(60))
     assert _compiled.cache_info().misses - before == 3000
+
+
+def test_a_netmask_becomes_the_prefix_the_agent_was_tested_with(ev):
+    def cleaned(value):
+        return validate_conditions({"sourceIp": [value]})["sourceIp"]
+
+    assert cleaned("198.51.100.0/255.255.255.0") == ["198.51.100.0/24"]
+    assert cleaned("198.51.100.7/24") == ["198.51.100.7/24"] and cleaned("2001:db8::/32") == ["2001:db8::/32"]
+    # one from the policy file is not known to work, so the event stays open
+    mask = PolicyException("n", "skip", "", {"sourceIp": ["192.0.2.0/255.255.255.0"]}, ["Any"])
+    assert not matches(ev, mask)
+    assert matches(ev, replace(mask, conditions={"sourceIp": ["192.0.2.0/24"]}))

@@ -100,3 +100,47 @@ def test_unknown_time_zone_stops_the_start():
     with pytest.raises(ValueError, match="TZ"):
         Settings.from_env({"BASE_URL": "https://a.example.com", "TZ": "Europe/Nowhere"})
     assert Settings.from_env({"BASE_URL": "https://a.example.com", "TZ": "UTC"}).tz == "UTC"
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [
+        ("https://Appsec.Example.com", "https://appsec.example.com"),
+        ("HTTPS://appsec.example.com:443/", "https://appsec.example.com"),
+        ("https://appsec.example.com:8443", "https://appsec.example.com:8443"),
+        ("https://[2001:DB8::1]:8443", "https://[2001:db8::1]:8443"),
+        ("http://127.0.0.1:8090", "http://127.0.0.1:8090"),
+        ("http://localhost:80", "http://localhost"),
+        ("http://[::1]:8090", "http://[::1]:8090"),
+    ],
+)
+def test_base_url_is_stored_as_browsers_write_an_origin(value, stored):
+    assert Settings.from_env({"BASE_URL": value}).base_url == stored
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "appsec.example.com",
+        "appsec.example.com:8443",
+        "//appsec.example.com",
+        "ftp://appsec.example.com",
+        "https://",
+        "https://appsec.example.com/ui",
+        "https://appsec.example.com/?a=1",
+        "https://appsec.example.com?",
+        "https://appsec.example.com#top",
+        "https://admin@appsec.example.com",
+        "https://appsec.example.com:port",
+        "https://appsec.example.com:0",
+        "https://appsec.example.com:99999",
+        "https://[2001:db8::1",
+        "https://app sec.example.com",
+        "https://bücher.example",
+        "http://appsec.example.com",
+        "http://192.0.2.1:8090",
+    ],
+)
+def test_a_base_url_nobody_could_sign_in_with_stops_the_start(value):
+    with pytest.raises(ValueError, match="BASE_URL"):
+        Settings.from_env({"BASE_URL": value})

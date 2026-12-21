@@ -23,8 +23,9 @@ from .web.exception_views import describe
 OPEN_SCAN_LIMIT = 2000
 OPEN_BUDGET_SECONDS = 2.0
 # a group counts as covered only if every variant (site, source address, value) is; groups with
-# more variants are judged by their newest ones
+# more variants stay open, unless an exception on what all of its events share covers it
 VARIANT_LIMIT = 50
+GROUP_CONDITIONS = {"url", "paramName"}  # part of the group's key, so the same for all of its events
 CACHED = 8  # periods kept: the overview's three, the menu's and those of the event list
 INCOMPLETE_SECONDS = 60  # an incomplete check is done again after this time, not on every page
 
@@ -47,7 +48,8 @@ class GroupCheck:
     sites: set[tuple[str, str]]  # (site, rule) of its open events, if open
     sources: frozenset[str] = (
         frozenset()
-    )  # source addresses of the uncovered events looked at; "" if one was not loaded
+    )  # source addresses of the uncovered events, "" if one was not loaded; with more variants than were
+    # looked at those of all its events, and none if they are too many as well
 
 
 @dataclass
@@ -96,13 +98,27 @@ async def _check(
     loaded = await in_thread(store.events_for_matching, order)
     events = [loaded[i] for i in order if i in loaded]
     covered, incomplete = await in_thread(covered_by, events, exceptions, OPEN_BUDGET_SECONDS)
+    # by name, as in `covered`; a policy written by hand may have two exceptions of one name
+    whole = {exc.name for exc in exceptions if exc.conditions.keys() <= GROUP_CONDITIONS}
+    whole -= {exc.name for exc in exceptions if not exc.conditions.keys() <= GROUP_CONDITIONS}
+    capped = {
+        key
+        for g, key in zip(groups, keys, strict=True)
+        if members[key][1] > len(members[key][0]) and g.source_ips <= VARIANT_LIMIT
+    }
+    addresses = await in_thread(store.group_sources, event_filter, list(capped)) if capped else {}
     checks = {}
     for g, key in zip(groups, keys, strict=True):
         ids, count = members[key]
         uncovered = [i for i in ids if not covered.get(i)]
         is_open = bool(uncovered or count > len(ids))
+        if is_open and any(exc["name"] in whole for i in ids for exc in covered.get(i, ())):
+            is_open = False
         sites: set[tuple[str, str]] = set()
-        sources = frozenset(loaded[i].source_ip if i in loaded else "" for i in uncovered)
+        if count > len(ids):
+            sources = frozenset(addresses.get(key, ()))
+        else:
+            sources = frozenset(loaded[i].source_ip if i in loaded else "" for i in uncovered)
         if is_open:
             sites = {(e.http_host or e.host, e.host) for i in uncovered if (e := loaded.get(i))} or {
                 (g.http_host or g.host, g.host)
@@ -216,7 +232,9 @@ class OpenSummary:
     events: int = 0  # of the checked groups
     unchecked: int = 0  # older groups that were not checked; part of the total
     variants_capped: bool = False  # some groups had too many events to look at each; they count as open
-    sites: dict[tuple[str, str], int] = field(default_factory=dict)  # (site, rule) -> groups
+    sites: dict[tuple[str, str], set[int]] = field(default_factory=dict)  # (site, rule) -> latest ids of its groups
+    covered_events: int = 0  # of the checked groups that exceptions cover
+    hidden_events: int = 0  # of the checked groups that a hide covers
     error: str = ""  # why the policy could not be read; nothing is counted then
 
     @property
@@ -269,9 +287,9 @@ class Split:
 
 
 def split_hidden(scan: Scan, index: HideIndex) -> Split:
-    """Groups that a hide covers leave "Open". A source hide counts only when every uncovered event
-    that was looked at is from a hidden address and none was left unchecked. Covered groups are
-    never looked at: an exception beats a hide."""
+    """Groups that a hide covers leave "Open". A source hide counts only when every uncovered event is
+    from a hidden address, see GroupCheck.sources. Covered groups are never looked at: an exception
+    beats a hide."""
     open_groups: list[EventGroup] = []
     hidden: list[tuple[EventGroup, Hide]] = []
     came_back: dict[int, Hide] = {}
@@ -279,7 +297,7 @@ def split_hidden(scan: Scan, index: HideIndex) -> Split:
         key = group_key(g)
         c = scan.checks[key]
         hide = index.groups.get(key)
-        if hide is None and c.sources and c.variants <= len(c.ids) and all(a in index.sources for a in c.sources):
+        if hide is None and c.sources and all(a in index.sources for a in c.sources):
             hide = index.sources[min(c.sources)]
         if hide is not None:
             hidden.append((g, hide))
@@ -287,7 +305,7 @@ def split_hidden(scan: Scan, index: HideIndex) -> Split:
         open_groups.append(g)
         ended = index.expired_groups.get(key)
         # by a source hide only if the ended hides, with the active ones, would have hidden it: as above
-        if ended is None and c.sources and c.variants <= len(c.ids):
+        if ended is None and c.sources:
             if all(a in index.sources or a in index.expired_sources for a in c.sources):
                 ended = index.expired_sources[min(a for a in c.sources if a in index.expired_sources)]
         if ended is not None:
@@ -307,11 +325,12 @@ async def load_hides(store) -> HideIndex:
 
 async def count_unchecked(store, event_filter: EventFilter, scan: Scan, split: Split) -> tuple[int, int]:
     """The older groups that were not checked: those no group hide covers, which count as open, and
-    all of them. Counted again by key: groups that arrived since the scan are unchecked too. One
-    count under one lock, so the second is never below the first."""
+    all of them. The check counted them; only the hides are looked up, as of the same moment."""
     if not scan.unchecked:
         return 0, 0
-    return await in_thread(store.count_groups, event_filter, scan.keys, split.group_keys)
+    older = [key for key in split.group_keys if key not in scan.checks]
+    hidden = await in_thread(store.count_existing, replace(event_filter, upto_id=scan.upto), older)
+    return max(0, scan.unchecked - hidden), scan.unchecked
 
 
 def open_variants_capped(scan: Scan, split: Split) -> bool:
@@ -320,14 +339,11 @@ def open_variants_capped(scan: Scan, split: Split) -> bool:
 
 
 async def summarize(store, event_filter: EventFilter, scan: Scan, split: Split) -> OpenSummary:
-    sites: dict[tuple[str, str], int] = {}
+    sites: dict[tuple[str, str], set[int]] = {}
     for g in split.open:
         for place in scan.sites.get(g.latest_id, ()):
-            sites[place] = sites.get(place, 0) + 1
-    # only the open number: the older groups that a group hide covers do not matter here
-    unchecked = (
-        (await in_thread(store.count_groups, event_filter, scan.keys + split.group_keys))[0] if scan.unchecked else 0
-    )
+            sites.setdefault(place, set()).add(g.latest_id)
+    unchecked, _all = await count_unchecked(store, event_filter, scan, split)
     return OpenSummary(
         split.open,
         len(split.open) + unchecked,
@@ -335,6 +351,8 @@ async def summarize(store, event_filter: EventFilter, scan: Scan, split: Split) 
         unchecked,
         open_variants_capped(scan, split),
         sites,
+        covered_events=sum(g.count for g in scan.covered_groups),
+        hidden_events=sum(g.count for g, _hide in split.hidden),
     )
 
 
@@ -346,7 +364,9 @@ async def open_groups_page(
     The checked groups come first, in the usual host order; older groups follow unchecked, newest
     first: a group leaves "Open" only when a check found it covered, or by a group hide. `unchecked`
     is the first number of count_unchecked. Returns groups, total, host totals, unchecked, page.
+    Everything is as of the check: a group that arrives meanwhile waits for the next one.
     """
+    event_filter = replace(event_filter, upto_id=scan.upto)
     checked_open = by_host(split.open)
     skipped = scan.keys + split.group_keys
     total = len(checked_open) + unchecked

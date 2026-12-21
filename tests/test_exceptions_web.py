@@ -10,6 +10,7 @@ from openappsec_ui.events import Event
 from openappsec_ui.policy import PolicyWriteError
 from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.web.exception_views import safe_back
+from support import insert_event
 
 
 def sha(path):
@@ -37,8 +38,11 @@ def add_event(client, **kw):
     )
     base.update(kw)
     store = client.app.state.store
-    store.insert_event(
-        "ts-" + base["path"], "h-" + base["path"] + base["host"] + base["event_time"] + base["source_ip"], Event(**base)
+    insert_event(
+        store,
+        "ts-" + base["path"],
+        "h-" + base["path"] + base["host"] + base["event_time"] + base["source_ip"],
+        Event(**base),
     )
     return max(e.id for e in store.query_events(_all(), per_page=500)[0])
 
@@ -960,7 +964,10 @@ def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy
 
     add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
     eid = add_event(client, source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
+    # the site can differ within a group, so each variant has to be looked at
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept", "sha256": sha(policy)}
+    )
     assert r.status_code == 303  # covers both variants
     assert client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text.count('<div class="grp') == 0
     monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
@@ -1049,7 +1056,7 @@ def test_open_filter_policy_note_follows_the_agent(client, policy):
     assert "hx-get" not in fragment
 
 
-def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, monkeypatch):
+def test_open_filter_leaves_groups_that_arrive_after_the_scan_to_the_next_one(client, policy, monkeypatch):
     """A new group arriving between the scan and the fetch must not push an unchecked group off the last page."""
     from openappsec_ui import open_groups
     from openappsec_ui.db import Store
@@ -1070,7 +1077,7 @@ def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, mo
 
     monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
     html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
-    assert "/newer</code>" in html and "page=2" in html  # /old is on the next page
+    assert "/old</code>" in html and "/newer</code>" not in html and "page=2" not in html
 
 
 def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy):
@@ -1765,3 +1772,74 @@ def test_a_drop_exception_is_listed_as_drop():
 
     exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={"sourceIp": ["192.0.2.1"]})
     assert sentence(exc)["verb"] == "Drop"
+
+
+def test_a_policy_that_cannot_be_read_is_reported_on_every_page(client, policy):
+    eid, before = add_event(client), sha(policy)
+    policy.write_text("policies: [\n")
+    form = {"event": eid, "fields": ["url"], "action": "accept", "sha256": before}
+    r = csrf_post(client, "/exceptions", form)
+    assert r.status_code == 400 and "Policy file could not be read" in r.text
+    r = csrf_post(client, "/exceptions/preview", form)
+    assert r.status_code == 200 and "Policy file could not be read" in r.text
+    r = client.get("/exceptions/edit?name=x")
+    assert r.status_code == 500 and "Policy file could not be read" in r.text
+    edit = {"name": "x", "action": "skip", "cond_url": "^/a$", "sha256": before}
+    r = csrf_post(client, "/exceptions/edit", edit)
+    assert r.status_code == 500 and "Policy file could not be read" in r.text
+    assert "Policy file could not be read" in csrf_post(client, "/exceptions/edit/preview", edit).text
+
+
+@pytest.mark.parametrize("content", [b"policies: [\n", b"policies: \xff\n", None])
+def test_a_change_of_a_policy_that_cannot_be_read_says_why(client, policy, content):
+    if content is None:
+        policy.unlink()
+    else:
+        policy.write_bytes(content)
+    sha256 = hashlib.sha256(content or b"").hexdigest()
+    for url, form in (
+        ("/exceptions/delete", {"name": "x", "sha256": sha256}),
+        ("/rules/mode", {"host": "Any", "mode": "prevent-learn", "sha256": sha256}),
+    ):
+        r = csrf_post(client, url, form)
+        assert r.status_code == 400 and "Policy file could not be read" in r.text, url
+
+
+def test_a_policy_that_breaks_while_an_exception_is_saved(client, policy, monkeypatch):
+    from openappsec_ui.policy import PolicyConflict, PolicyFile
+
+    policy.write_text(policy.read_text() + "exceptions:\n  - name: h\n    action: skip\n    url: [^/health$]\n")
+
+    def breaks(self, *args):
+        policy.write_text("policies: [\n")
+        raise PolicyConflict("changed")
+
+    monkeypatch.setattr(PolicyFile, "update_exception", breaks)
+    form = {"name": "h", "action": "skip", "cond_url": "^/b$", "sha256": sha(policy)}
+    r = csrf_post(client, "/exceptions/edit", form)
+    assert r.status_code == 409 and "Policy file could not be read" in r.text
+
+
+def test_the_exceptions_of_an_unknown_rule_are_those_of_all(client, policy):
+    policy.write_text(policy.read_text() + "exceptions:\n  - name: h\n    action: skip\n    url: [^/health$]\n")
+    html = client.get("/exceptions?host=gone.example.com").text
+    assert "/health" in html and "No exceptions yet" not in html
+
+
+def test_an_exception_the_ui_cannot_edit_is_not_offered_for_that(client, policy):
+    policy.write_text(
+        policy.read_text() + "exceptions:\n  - name: h\n    action: accept\n    countryCode: [CH]\n"
+        "    hostName: [a.example.com]\n    url: [^/health$]\n"
+    )
+    html = client.get("/exceptions").text
+    assert "Edit it to fix that" not in html and "Change it in the policy file" in html
+
+
+def test_a_value_in_capitals_may_match_the_request_itself(client, policy):
+    """The event shows the value as the agent compares it; the agent accepts the raw one as well."""
+    form = {"event": add_event(client), "action": "skip"}
+    raw = {**form, "fields": ["paramValue"], "cond_paramValue": "1' OR 1=1--"}
+    text = html_unescape(csrf_post(client, "/exceptions/preview", raw).text)
+    assert "do not match this event" in text and "also compares the value as it was sent" in text
+    text = html_unescape(csrf_post(client, "/exceptions/preview", {**form, "fields": ["url"], "cond_url": "^/x$"}).text)
+    assert "do not match this event" in text and "as it was sent" not in text

@@ -9,6 +9,7 @@ import pytest
 from openappsec_ui.config import Settings
 from openappsec_ui.db import EventFilter, Store
 from openappsec_ui.ingest import LogFollower, StreamDecoder, split_ts
+from support import insert_event
 
 WEB = json.dumps(
     {
@@ -121,7 +122,7 @@ def test_ingests_and_dedupes(store):
     assert store.get_state("policy_loaded_at") == "2026-12-13T21:43:40.075"
     assert store.get_state("agent_container_id") == "cid1"
     expected = hashlib.sha256(f"2026-12-13T21:44:34.800000000Z {WEB}".encode()).hexdigest()
-    assert store.insert_event("x", expected, rows[1]) is False
+    assert insert_event(store, "x", expected, rows[1]) is False
 
     asyncio.run(follower.run_once())
     assert store.query_events(EventFilter(None, None))[1] == 2

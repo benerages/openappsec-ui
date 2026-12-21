@@ -16,7 +16,7 @@ from .. import access_lists
 from ..access_lists import AccessList
 from ..config import Settings
 from ..errors import ChangeRefused
-from ..nginx_syntax import ParseError, Statement, marks_default, parse
+from ..nginx_syntax import TOKEN, ParseError, Statement, marks_default, parse
 from ..sign_in import directives as sign_in_directives
 from ..site_text import Found, SiteText, expanded, normalize_custom_config, without
 from .model import (
@@ -147,6 +147,22 @@ server {
     }
 }
 """
+
+
+def indent(text: str, width: int | str = 4, first: bool = False, blank: bool = False) -> str:
+    """Jinja's filter of that name for nginx: only a line feed ends a line (not U+2028 or a form feed,
+    after which the rest of a comment would become a directive), and quoted text that spans lines
+    stays as it is."""
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    inside = [m.span() for m in TOKEN.finditer(text) if "\n" in m[0]]
+    lines, start = [], 0
+    for m in re.finditer("\n", text):
+        if not any(a <= m.start() < b for a, b in inside):
+            lines.append(text[start : m.start()])
+            start = m.end()
+    lines.append(text[start:])
+    space = width if isinstance(width, str) else " " * width
+    return "\n".join(space + line if (line or blank) and (i or first) else line for i, line in enumerate(lines))
 
 
 @dataclass
@@ -661,6 +677,7 @@ def render(
         **switch_directives(h, settings, access_overrides, offered),
     }
     env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    env.filters["indent"] = indent
     try:
         if h.adopted:
             source = ADOPTED_TEMPLATE

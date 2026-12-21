@@ -219,11 +219,24 @@ function showRequestError(event) {
     if (old) {
       old.remove();
     }
-    message.dataset.requestError = "1";
+    message.dataset.requestError = requestKey(target);
     if (main) {
       main.prepend(message);
     }
   }
+}
+
+// ... and stops saying so once the same part loads again.
+document.addEventListener("htmx:afterRequest", function (event) {
+  var target = event.detail.target;
+  var main = document.getElementById("main");
+  var note = main && main.querySelector(":scope > .note[data-request-error]");
+  if (event.detail.successful && target && note && note.dataset.requestError === requestKey(target)) {
+    note.remove();
+  }
+});
+function requestKey(target) {
+  return target.id || target.tagName;
 }
 
 // A preview shows one set of inputs: clear it as soon as the exception form changes.

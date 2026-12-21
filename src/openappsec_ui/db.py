@@ -336,6 +336,7 @@ class DashboardEvents:
     top_ips: list[tuple[str, int]]
     sites: dict[str, dict[str, int]]
     rules: dict[str, str]  # site -> the rule most of its events matched
+    by_rule: dict[tuple[str, str], dict[str, int]]  # (site, rule) -> the same numbers as in sites
 
 
 PURGE_BATCH = 5000
@@ -354,6 +355,15 @@ class Store:
         try:
             self._migrate()
             self._fill_override()
+            # Every request reads the admin list and the state. On a connection of its own that does not
+            # wait for a long query: with WAL it sees what was committed last.
+            self._small_lock = threading.Lock()
+            self._small = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+            try:
+                self._small.execute("PRAGMA query_only=ON")
+            except BaseException:
+                self._small.close()
+                raise
         except BaseException:
             self._db.close()
             raise
@@ -410,12 +420,19 @@ class Store:
             self._db.execute("ROLLBACK")
 
     def close(self) -> None:
+        with self._small_lock:
+            self._small.close()
         with self._lock:
             self._db.close()
 
     def _q(self, sql: str, params: tuple | list = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._db.execute(sql, params).fetchall()
+
+    def _q_small(self, sql: str, params: tuple = ()) -> list[tuple]:
+        """A short read of what is committed, see __init__."""
+        with self._small_lock:
+            return self._small.execute(sql, params).fetchall()
 
     @contextmanager
     def _excluding(self, exclude: list[tuple[str, str, str, str]] | None):
@@ -439,16 +456,6 @@ class Store:
             self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
 
     # events
-    def insert_event(self, docker_ts: str, line_hash: str, e: Event) -> bool:
-        cols = ["docker_ts", "line_hash", *_EVENT_COLUMNS]
-        values = [docker_ts, line_hash, *(getattr(e, c) for c in _EVENT_COLUMNS)]
-        with self._lock:
-            cur = self._db.execute(
-                f"INSERT OR IGNORE INTO events ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
-                values,
-            )
-            return cur.rowcount == 1
-
     @staticmethod
     def _row(row: sqlite3.Row) -> StoredEvent:
         return StoredEvent(**{c: row[c] for c in _EVENT_COLUMNS}, id=row["id"], docker_ts=row["docker_ts"])
@@ -540,29 +547,40 @@ class Store:
             rows = self._db.execute(rows_sql, rows_params).fetchall()
         return [EventGroup(*r) for r in rows], total
 
-    def count_groups(
-        self,
-        f: EventFilter,
-        exclude: list[tuple[str, str, str, str]],
-        hidden: list[tuple[str, str, str, str]] | None = None,
-    ) -> tuple[int, int]:
-        """The number of groups of matching events in neither `exclude` nor `hidden`, and of those
-        not in `exclude`. Both are counted under one lock, so no event can come or go between
-        them and the second is never below the first; without `hidden` they are one count."""
+    def count_existing(self, f: EventFilter, keys: list[tuple[str, str, str, str]]) -> int:
+        """How many of these groups have matching events."""
         clause, params = _where(f)
+        count = 0
+        for start in range(0, len(keys), 500):  # stay below SQLite's limit on terms in VALUES
+            part = keys[start : start + 500]
+            rows = self._q(
+                f"""
+                WITH k(h, p, i, m) AS (VALUES {", ".join(["(?, ?, ?, ?)"] * len(part))})
+                SELECT count(*) FROM k WHERE EXISTS (
+                    SELECT 1 FROM events INDEXED BY events_group {clause or "WHERE 1"}
+                    AND host = h AND path = p AND incident_type = i AND matched_parameter = m)""",
+                [*[v for key in part for v in key], *params],
+            )
+            count += rows[0][0]
+        return count
 
-        def sql(keys: list[tuple[str, str, str, str]]) -> str:
-            return f"""
-                WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
-                SELECT count(*) FROM g WHERE 1 {_keep(keys).format(t="g")}"""
-
-        both = [*exclude, *(hidden or [])]
-        with self._excluding(both):
-            shown = self._db.execute(sql(both), params).fetchone()[0]
-            if not hidden:
-                return shown, shown
-            self._set_excluded(exclude)
-            return shown, self._db.execute(sql(exclude), params).fetchone()[0]
+    def group_sources(
+        self, f: EventFilter, keys: list[tuple[str, str, str, str]]
+    ) -> dict[tuple[str, str, str, str], set[str]]:
+        """For the given groups (host, path, attack type, parameter): the source addresses of their events."""
+        clause, params = _where(f)
+        result: dict[tuple[str, str, str, str], set[str]] = {}
+        for start in range(0, len(keys), 500):
+            part = keys[start : start + 500]
+            rows = self._q(
+                f"""
+                WITH k({_GROUP_KEY}) AS (VALUES {", ".join(["(?, ?, ?, ?)"] * len(part))})
+                SELECT DISTINCT {_GROUP_KEY}, source_ip FROM events JOIN k USING ({_GROUP_KEY}) {clause}""",
+                [*[v for key in part for v in key], *params],
+            )
+            for host, path, itype, param, source in rows:
+                result.setdefault((host, path, itype, param), set()).add(source)
+        return result
 
     def changed_groups(self, f: EventFilter, after_id: int) -> tuple[list[EventGroup], int]:
         """The groups that matching events with an id above after_id belong to, as query_groups
@@ -894,17 +912,6 @@ class Store:
                 raise
 
     # agent log
-    def insert_agent_line(
-        self, docker_ts: str, line_hash: str, log_time: str, kind: str, name: str, severity: str, raw: str
-    ) -> bool:
-        with self._lock:
-            cur = self._db.execute(
-                "INSERT OR IGNORE INTO agent_log (docker_ts, line_hash, log_time, kind, name, severity, raw) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (docker_ts, line_hash, log_time, kind, name, severity, raw),
-            )
-            return cur.rowcount == 1
-
     def query_agent_log(self, kind: str = "", page: int = 1, per_page: int = 100) -> tuple[list[AgentLine], int]:
         clause, params = ("WHERE kind = ?", [kind]) if kind else ("", [])
         total = self._q(f"SELECT count(*) FROM agent_log {clause}", params)[0][0]
@@ -974,7 +981,7 @@ class Store:
             source.close()
 
     def get_state(self, key: str) -> str | None:
-        rows = self._q("SELECT value FROM state WHERE key = ?", (key,))
+        rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))
         return rows[0][0] if rows else None
 
     def dashboard_events(self, since: datetime) -> DashboardEvents:
@@ -982,8 +989,7 @@ class Store:
         Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
 
         Every number comes out of SQL in one statement, which reads the events once: per hour and
-        kind, per site and kind, the most frequent rule per site, the five busiest addresses and the
-        number of addresses. Nothing grows with the number of addresses on the way to Python."""
+        kind, per site, rule and kind, the five busiest addresses and the number of addresses. Nothing grows with the number of addresses on the way to Python."""
         rows = self._q(
             f"""
             WITH m AS MATERIALIZED (
@@ -993,44 +999,41 @@ class Store:
                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
                             ELSE 'detected' END AS kind
                 FROM events WHERE event_time >= ? AND NOT {_HARMLESS})
-            SELECT 'hour', hour, kind, count(*) FROM m GROUP BY hour, kind
+            SELECT 'hour', hour, '', kind, count(*) FROM m GROUP BY hour, kind
             UNION ALL
-            SELECT 'site', site, kind, count(*) FROM m GROUP BY site, kind
+            SELECT 'site', site, host, kind, count(*) FROM m GROUP BY site, host, kind
             UNION ALL
-            SELECT 'rule', site, host, n FROM (
-                SELECT site, host, n, row_number() OVER (PARTITION BY site ORDER BY n DESC, host) AS rn
-                FROM (SELECT site, host, count(*) AS n FROM m GROUP BY site, host))
-            WHERE rn = 1
-            UNION ALL
-            SELECT * FROM (SELECT 'ip', source_ip, '', count(*) AS n FROM m GROUP BY source_ip
+            SELECT * FROM (SELECT 'ip', source_ip, '', '', count(*) AS n FROM m GROUP BY source_ip
                            ORDER BY n DESC, source_ip LIMIT 5)
             UNION ALL
-            SELECT 'ips', '', '', count(DISTINCT source_ip) FROM m""",
+            SELECT 'ips', '', '', '', count(DISTINCT source_ip) FROM m""",
             (to_agent_ts(since),),
         )
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}
         top_ips: list[tuple[str, int]] = []
         sites: dict[str, dict[str, int]] = {}
-        rules: dict[str, str] = {}
-        for tag, a, b, n in rows:
+        by_rule: dict[tuple[str, str], dict[str, int]] = {}
+        for tag, a, rule, kind, n in rows:
             if tag == "hour":
-                by_hour[(a, b)] = n
+                by_hour[(a, kind)] = n
                 totals["events"] += n
-                totals[b] += n
+                totals[kind] += n
             elif tag == "site":
-                row = sites.setdefault(a, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
-                row["events"] += n
-                row[b] += n
-            elif tag == "rule":
-                rules[a] = b
+                none = {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0}
+                for row in (sites.setdefault(a, dict(none)), by_rule.setdefault((a, rule), none)):
+                    row["events"] += n
+                    row[kind] += n
             elif tag == "ip":
                 top_ips.append((a, n))
             else:
                 totals["ips"] = n
         totals["sites"] = len(sites)
         top_ips.sort(key=lambda item: (-item[1], item[0]))  # the order of a part of UNION ALL is not kept
-        return DashboardEvents(totals, by_hour, top_ips, sites, rules)
+        rules: dict[str, str] = {}
+        for site, rule in sorted(by_rule, key=lambda key: (-by_rule[key]["events"], key[1])):
+            rules.setdefault(site, rule)
+        return DashboardEvents(totals, by_hour, top_ips, sites, rules, by_rule)
 
     # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
     def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
@@ -1072,7 +1075,8 @@ class Store:
 
     # sums come from the table per site and hour; only the number of addresses needs the one per address
     _TRAFFIC_REQUESTS = "SELECT coalesce(sum(requests), 0) FROM traffic_site_hour WHERE hour >= ?"
-    _TRAFFIC_ADDRESSES = "SELECT count(DISTINCT ip) FROM traffic WHERE hour >= ?"
+    # not count(DISTINCT ip), which takes three times as long
+    _TRAFFIC_ADDRESSES = "SELECT count(*) FROM (SELECT ip FROM traffic WHERE hour >= ? GROUP BY ip)"
     _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic_site_hour WHERE hour >= ? GROUP BY hour"
     _TRAFFIC_BY_SITE = (
         "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic_site_hour WHERE hour >= ? GROUP BY site"
@@ -1117,12 +1121,15 @@ class Store:
 
     # admin allow list
     def admin_list(self) -> list[tuple[str, str]]:
-        return [(r[0], r[1]) for r in self._q("SELECT network, label FROM admin_allow ORDER BY pos")]
+        return [(r[0], r[1]) for r in self._q_small("SELECT network, label FROM admin_allow ORDER BY pos")]
 
-    def replace_admin_list(self, items: list[tuple[str, str]]) -> None:
+    def replace_admin_list(self, items: list[tuple[str, str]], only_if_empty: bool = False) -> None:
         with self._lock:
-            self._db.execute("BEGIN")
+            self._db.execute("BEGIN IMMEDIATE")
             try:
+                if only_if_empty and self._db.execute("SELECT 1 FROM admin_allow LIMIT 1").fetchone():
+                    self._db.execute("COMMIT")
+                    return
                 self._db.execute("DELETE FROM admin_allow")
                 unique: dict[str, str] = {}
                 for network, label in items:
