@@ -14,7 +14,7 @@ from ..exception_builder import (
     ACTION_LABELS,
     PARAM_KEYS,
     MatchBudget,
-    covering,
+    Matcher,
     default_condition_text,
     overlooked_fields,
     reaching,
@@ -54,8 +54,7 @@ def too_wide(exceptions: list[PolicyException]) -> list[PolicyException]:
 def covering_details(
     event: Event, exceptions: list[PolicyException], budget: MatchBudget | None = None
 ) -> list[dict[str, str]]:
-    by_name = {e.name: e for e in exceptions}
-    return [describe(by_name[name]) for name in covering(event, exceptions, budget)]
+    return [describe(exc) for exc in Matcher(exceptions, budget or MatchBudget()).covering(event)]
 
 
 EVENTS = "/events"

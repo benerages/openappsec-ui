@@ -561,12 +561,12 @@ def test_events_fold_long_paths(client, policy):
 def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch):
     import asyncio
 
-    from openappsec_ui.web import exception_views
+    from openappsec_ui.exception_builder import Matcher
 
     eid = add_event(client)
     _save(client, eid)
     on_loop = []
-    real = exception_views.covering
+    real = Matcher.covering
 
     def spy(*args):
         try:
@@ -576,7 +576,7 @@ def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch)
             on_loop.append(False)
         return real(*args)
 
-    monkeypatch.setattr(exception_views, "covering", spy)
+    monkeypatch.setattr(Matcher, "covering", spy)
     for view in ("", "&view=list"):
         client.get(f"/events?from=2026-12-01&to=2026-12-31{view}")
     assert on_loop and not any(on_loop)

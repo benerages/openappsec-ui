@@ -13,10 +13,10 @@ from dataclasses import dataclass, field, replace
 from time import monotonic
 
 from .db import EventFilter, EventGroup, Hide
-from .exception_builder import MatchBudget
+from .exception_builder import MatchBudget, Matcher
 from .policy import PolicyException
 from .threads import in_thread
-from .web.exception_views import covering_details
+from .web.exception_views import describe
 
 # every group is checked on the server: at most this many groups, the newest first, and for at
 # most this long in total
@@ -75,11 +75,13 @@ def covered_by(
     match could not be decided (a pattern took too long, or the budget ran out). The budget
     starts here, in the worker thread, not while the call waits for one."""
     budget = MatchBudget() if seconds is None else MatchBudget(seconds)
+    matcher = Matcher(exceptions, budget)
+    described = {id(exc): describe(exc) for exc in exceptions}
     covered = {}
     for e in events:
         if budget.exhausted:
             break
-        covered[e.id] = covering_details(e, exceptions, budget)
+        covered[e.id] = [described[id(exc)] for exc in matcher.covering(e)]
     return covered, budget.incomplete
 
 
@@ -90,8 +92,10 @@ async def _check(
     keys = [group_key(g) for g in groups]
     variants = await in_thread(store.group_variants, event_filter, VARIANT_LIMIT, keys)
     members = {key: variants.get(key, ([g.latest_id], 1)) for g, key in zip(groups, keys, strict=True)}
-    loaded = await in_thread(store.events_for_matching, sorted({i for ids, _n in members.values() for i in ids}))
-    covered, incomplete = await in_thread(covered_by, list(loaded.values()), exceptions, OPEN_BUDGET_SECONDS)
+    order = list(dict.fromkeys(i for key in keys for i in members[key][0]))  # the newest groups first
+    loaded = await in_thread(store.events_for_matching, order)
+    events = [loaded[i] for i in order if i in loaded]
+    covered, incomplete = await in_thread(covered_by, events, exceptions, OPEN_BUDGET_SECONDS)
     checks = {}
     for g, key in zip(groups, keys, strict=True):
         ids, count = members[key]
@@ -100,8 +104,9 @@ async def _check(
         sites: set[tuple[str, str]] = set()
         sources = frozenset(loaded[i].source_ip if i in loaded else "" for i in uncovered)
         if is_open:
-            events = [loaded[i] for i in uncovered if i in loaded]
-            sites = {(e.http_host or e.host, e.host) for e in events} or {(g.http_host or g.host, g.host)}
+            sites = {(e.http_host or e.host, e.host) for i in uncovered if (e := loaded.get(i))} or {
+                (g.http_host or g.host, g.host)
+            }
         checks[key] = GroupCheck(g, ids, count, {i: covered[i] for i in ids if i in covered}, is_open, sites, sources)
     return checks, incomplete
 
