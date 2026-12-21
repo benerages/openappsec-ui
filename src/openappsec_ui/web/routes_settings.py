@@ -41,6 +41,7 @@ def _page(request: Request, message: str = "", status_code: int = 200, **form: s
             "override_list": allowed if override else [],
             "message": message,
             "geoip": state(request).geoip.status(),
+            "backup_error": state(request).backup_error,
             "form": {"network": "", "add_label": "", "edit": "", "new_network": "", "label": "", **form},
             "followers": [a.name for a, _t in read_lists(state(request).settings.proxy_access_dir) if a.follows_admins],
             "behind": [
@@ -133,7 +134,7 @@ def _backups_page(request: Request, message: str = "", status_code: int = 200) -
     pf = policy_file(request)
     try:
         sha256 = pf.sha256()
-    except OSError as exc:
+    except OSError as exc:  # also a file that is gone: a copy can still be restored
         sha256, message = "", message or f"Policy file could not be read: {exc}"
     backups = [(name, pf.backup_time(name)) for name in pf.backups()]
     return render(

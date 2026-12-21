@@ -103,6 +103,15 @@ class AppState:
     def follow_failed(self, value: dict[str, str]) -> None:
         self._raw.follow_failed = value
 
+    @property
+    def backup_error(self) -> str:
+        """Why the last daily copy of the database failed, "" if it did not."""
+        return self._raw.backup_error
+
+    @backup_error.setter
+    def backup_error(self, value: str) -> None:
+        self._raw.backup_error = value
+
 
 def app_state(app: FastAPI) -> AppState:
     return AppState(app)

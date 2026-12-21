@@ -15,7 +15,8 @@ log = logging.getLogger(__name__)
 CACHE_SECONDS = 60
 CACHE_SIZE = 4096  # addresses remembered at most
 PARALLEL = 8  # requests to the local API at a time
-TIMEOUT_SECONDS = 5.0
+TIMEOUT_SECONDS = 2.0  # it is close by, and a page waits for the answer
+PAUSE_SECONDS = 30  # without questions after one that got no answer: a page has many addresses
 
 
 class CrowdSecClient:
@@ -30,6 +31,7 @@ class CrowdSecClient:
         self._client: httpx.AsyncClient | None = None
         self._limit: asyncio.Semaphore | None = None
         self._logged = float("-inf")
+        self._paused_until = float("-inf")
         self.last_error = ""
 
     @property
@@ -74,6 +76,8 @@ class CrowdSecClient:
             self._limit = asyncio.Semaphore(PARALLEL)
         try:
             async with self._limit:
+                if time.monotonic() < self._paused_until:
+                    return None
                 response = await self._http().get(
                     f"{self._url}/v1/decisions", params={"ip": ip}, headers={"X-Api-Key": self._key}
                 )
@@ -85,6 +89,7 @@ class CrowdSecClient:
                 return None
             decisions = response.json()
         except httpx.HTTPError as exc:
+            self._paused_until = time.monotonic() + PAUSE_SECONDS
             self._failed(f"{exc.__class__.__name__}: {exc}" if str(exc) else exc.__class__.__name__)
             return None
         except ValueError:

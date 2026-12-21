@@ -957,6 +957,11 @@ class Store:
         finally:
             db.close()
 
+    def size(self) -> int:
+        """Bytes a copy of the database takes: its pages without the free ones."""
+        pages, free, page = (self._q(f"PRAGMA {name}")[0][0] for name in ("page_count", "freelist_count", "page_size"))
+        return (pages - free) * page
+
     def snapshot(self, target: str) -> None:
         """Write a consistent copy of the database to `target` (which must not exist). A connection
         of its own reads it, so the copy does not hold the lock: with WAL, writing goes on meanwhile."""

@@ -627,7 +627,7 @@ The UI keeps its session key in `DATA_DIR/session.key`.
 
 ### Backups
 
-Once a day the UI copies its database and, when it keeps its own users (no `AUTH_FILE`), `htpasswd` into `DATA_DIR/backups/<time in UTC>/`, and keeps the newest `BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. Policy changes are backed up separately, before each change, in `DATA_DIR/policy-backups`.
+Once a day the UI copies its database and, when it keeps its own users (no `AUTH_FILE`), `htpasswd` into `DATA_DIR/backups/<time in UTC>/`, and keeps the newest `BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. If the volume has no room for a new copy, the oldest ones make place for it, but never the newest; if that is not enough, the Settings page says that the copy failed. Policy changes are backed up separately, before each change, in `DATA_DIR/policy-backups`.
 
 The copies lie on the same volume as the data, so they do not help when the volume is lost. Copy `backups/` somewhere else as well, for example with your host's backup or snapshots of the volume.
 

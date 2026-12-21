@@ -8,8 +8,17 @@
 <body>
 <div class="alone">
   <h1>Access denied for {{ ip }}</h1>
+  {% if problem == 'untrusted' %}
+  <p>The request names a client address, as a reverse proxy does, but <code>{{ ip }}</code> is not one of the
+  <code>TRUSTED_PROXIES</code>. If it is your proxy, add it there. Do not add it to the admin list: that would let in
+  everyone who comes through the proxy.</p>
+  {% elif problem %}
+  <p>This is one of the <code>TRUSTED_PROXIES</code>, but it did not say who the client is. Let it send the header
+  <code>X-Real-IP</code>, in nginx with <code>proxy_set_header X-Real-IP $remote_addr;</code></p>
+  {% else %}
   <p>This address is not on the admin list. Ask an administrator to add it, or set
   <code>ADMIN_ALLOW_OVERRIDE</code> on the container to regain access.</p>
+  {% endif %}
 </div>
 </body>
 </html>

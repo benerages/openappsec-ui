@@ -350,8 +350,12 @@ class PolicyFile:
             return fh.read()
 
     def sha256(self) -> str:
-        """Hash of the current file content, also when it is not valid YAML."""
-        return _sha256(self._text())
+        """Hash of the current file content, also when it is not valid YAML or not even text."""
+        return hashlib.sha256(self._bytes()).hexdigest()
+
+    def _bytes(self) -> bytes:
+        with open(self.path, "rb") as fh:
+            return fh.read()
 
     def load_document(self, text: str | None = None) -> CommentedMap:
         """Parse the policy; the file's indentation and line endings are kept for render()."""
@@ -438,7 +442,7 @@ class PolicyFile:
                 raise PolicyInvalid(f"{rule.host} references unknown exceptions: {', '.join(missing)}")
 
     # --- writing -------------------------------------------------------------------------
-    def _backup(self, text: str) -> str:
+    def _backup(self, content: bytes) -> str:
         os.makedirs(self.backup_dir, exist_ok=True)
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         name, n = f"{_BACKUP_PREFIX}{stamp}", 0
@@ -446,8 +450,8 @@ class PolicyFile:
             n += 1
             name = f"{_BACKUP_PREFIX}{stamp}-{n}"
         path = os.path.join(self.backup_dir, name)
-        with open(path, "w", encoding="utf-8", newline="") as fh:
-            fh.write(text)
+        with open(path, "wb") as fh:
+            fh.write(content)
         return path
 
     def _prune_backups(self) -> None:
@@ -458,8 +462,9 @@ class PolicyFile:
             except OSError:
                 log.warning("could not remove old backup %s", old)
 
-    def _write(self, new_text: str, old_text: str) -> str:
-        """Validate, write a temporary file next to the policy, back up the old text, replace."""
+    def _write(self, new_text: str, old: bytes | None) -> str:
+        """Validate, write a temporary file next to the policy, back up the old content (None: there is
+        no file), replace."""
         self._validate(new_text)
         directory = os.path.dirname(os.path.abspath(self.path))
         tmp = backup = None
@@ -470,7 +475,8 @@ class PolicyFile:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.chmod(tmp, 0o644)
-            backup = self._backup(old_text)
+            if old is not None:
+                backup = self._backup(old)
             os.replace(tmp, self.path)
         except OSError as exc:
             for leftover in (tmp, backup):
@@ -491,7 +497,7 @@ class PolicyFile:
             new_text = self.render(doc)
             if new_text == old_text:
                 return expected_sha256  # nothing to change: no write, no backup
-            return self._write(new_text, old_text)
+            return self._write(new_text, old_text.encode())
 
     def _rule(self, doc: CommentedMap, host: str) -> CommentedMap:
         for rule_host, mapping in self._rule_maps(doc):
@@ -692,14 +698,26 @@ class PolicyFile:
             return None
 
     def restore(self, name: str, expected_sha256: str) -> str:
+        """Put a backup in the place of the policy, whatever state that is in: `expected_sha256` is ""
+        for a file that is gone."""
         if not _BACKUP_RE.match(name) or name not in self.backups():
             raise PolicyInvalid(f"unknown backup '{name}'")
-        with open(os.path.join(self.backup_dir, name), encoding="utf-8", newline="") as fh:
+        with open(os.path.join(self.backup_dir, name), "rb") as fh:
             content = fh.read()
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            raise PolicyInvalid(f"'{name}' is not a UTF-8 text file") from None
         with self._lock:
-            old_text = self._text()
-            if _sha256(old_text) != expected_sha256:
+            old: bytes | None
+            try:
+                old = self._bytes()
+            except FileNotFoundError:
+                old = None
+            except OSError as exc:
+                raise PolicyWriteError(f"{exc.strerror or exc} ({self.path})") from exc
+            if (hashlib.sha256(old).hexdigest() if old is not None else "") != expected_sha256:
                 raise PolicyConflict("the policy file changed since it was loaded")
-            if content == old_text:
+            if content == old:
                 return expected_sha256
-            return self._write(content, old_text)
+            return self._write(text, old)

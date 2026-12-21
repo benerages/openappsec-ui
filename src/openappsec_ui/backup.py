@@ -7,6 +7,7 @@ The newest `keep` copies stay. They lie on the same volume as the data: copy the
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
@@ -56,13 +57,37 @@ def _sync(path: str) -> None:
         os.close(fd)
 
 
+def _size(directory: str) -> int:
+    return sum(entry.stat().st_size for entry in os.scandir(directory) if entry.is_file())
+
+
+def _make_room(directory: str, needed: int) -> None:
+    """Remove old copies if the new one needs their space, but never the newest one, and none if that
+    would not be enough."""
+    missing = needed - shutil.disk_usage(directory).free
+    old = []
+    for name in backups(directory)[:-1]:
+        if missing <= 0:
+            break
+        old.append(name)
+        missing -= _size(os.path.join(directory, name))
+    if missing > 0:
+        raise OSError(errno.ENOSPC, f"not enough space for a copy of {needed / 1e6:.0f} MB", directory)
+    for name in old:
+        log.warning("removing the backup %s early to make room for a new one", name)
+        shutil.rmtree(os.path.join(directory, name))
+
+
 def make_backup(store: Store, users_file: str | None, directory: str, keep: int, now: datetime | None = None) -> str:
     """Write a copy and remove all but the newest `keep`; returns the new copy's path."""
     os.makedirs(directory, mode=0o700, exist_ok=True)
     name = (now or datetime.now(UTC)).strftime(_FORMAT)
     final = os.path.join(directory, name)
     partial = os.path.join(directory, f".{name}.partial")
-    shutil.rmtree(partial, ignore_errors=True)  # left by a copy that was interrupted
+    for left in os.listdir(directory):  # by copies that were interrupted; only one is made at a time
+        if left.startswith(".") and _NAME.fullmatch(left[1:].removesuffix(".partial")):
+            shutil.rmtree(os.path.join(directory, left), ignore_errors=True)
+    _make_room(directory, store.size())
     os.mkdir(partial, 0o700)
     try:
         database = os.path.join(partial, DATABASE)

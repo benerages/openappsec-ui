@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
+import time
 from collections.abc import Mapping, Sequence
 from urllib.parse import quote
 
@@ -16,12 +18,15 @@ from .config import Settings
 from .db import Store
 from .threads import in_thread
 
+log = logging.getLogger(__name__)
+
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 OPEN_PATHS = ("/healthz",)
 OPEN_PREFIXES = ("/static/",)
 LOGIN_PATH = "/login"
 SEED_LABEL = "from ADMIN_ALLOW"
+LOG_SECONDS = 60  # a wrong proxy setup is logged once in this time, not for every request
 
 
 def _parse_ip(value: str) -> IPAddress:
@@ -100,6 +105,24 @@ def _admitted(request: Request) -> tuple[IPAddress | None, bool, str | None]:
     return ip, True, app.auth.verify(request.cookies.get(SESSION_COOKIE, ""))
 
 
+def _proxy_problem(request: Request, ip: IPAddress | None) -> str:
+    """What about the proxy in front keeps a client out: "untrusted" if it is not in TRUSTED_PROXIES,
+    "no address" if it is and does not name the client; "" if it is about the client itself."""
+    if ip is None:
+        return "no address"
+    trusted = is_allowed(ip, state(request).settings.trusted_proxies)
+    named = any(header in request.headers for header in ("x-real-ip", "x-forwarded-for"))
+    return "untrusted" if named and not trusted and str(ip) == _peer(request) else ""
+
+
+def _peer(request: Request) -> str:
+    peer = request.client.host if request.client else ""
+    try:
+        return str(_parse_ip(peer))
+    except ValueError:
+        return peer
+
+
 def login_url(request: Request, target: str = "") -> str:
     """The login page, coming back to `target` (default: this page)."""
     if not target:
@@ -111,6 +134,18 @@ class AccessMiddleware(BaseHTTPMiddleware):
     """Reject every request from outside the admin allow list with 403. Requests without a
     valid session go to the login page (GET of a page) or get 401."""
 
+    _logged = float("-inf")
+
+    def _log(self, peer: str, problem: str) -> None:
+        now = time.monotonic()
+        if now - self._logged < LOG_SECONDS:
+            return
+        self._logged = now
+        if problem == "untrusted":
+            log.warning("refused a request from %s, which names a client but is not in TRUSTED_PROXIES", peer)
+        else:
+            log.warning("refused a request from %s, a trusted proxy that sent no valid X-Real-IP", peer)
+
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
         if path in OPEN_PATHS or path.startswith(OPEN_PREFIXES):
@@ -119,9 +154,11 @@ class AccessMiddleware(BaseHTTPMiddleware):
         # database statement in another thread would otherwise stop for every request
         ip, allowed, user = await in_thread(_admitted, request)
         if not allowed:
-            peer = request.client.host if request.client else ""
+            peer, problem = _peer(request) or "unknown", _proxy_problem(request, ip)
+            if problem:
+                self._log(peer, problem)
             return state(request).templates.TemplateResponse(
-                request, "forbidden.html", {"ip": str(ip) if ip else peer or "unknown"}, status_code=403
+                request, "forbidden.html", {"ip": str(ip) if ip else peer, "problem": problem}, status_code=403
             )
         request.state.client_ip = ip
         request.state.user = ""
