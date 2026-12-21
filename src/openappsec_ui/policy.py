@@ -40,6 +40,7 @@ _EXCEPTION_FIELDS = ("name", "action", "comment")
 SCHEMA = "v1beta1"
 # what ruamel.yaml drops: comments above a "---", and that line itself
 _HEAD_RE = re.compile(r"\ufeff?(?:[ \t]*(?:#[^\n]*)?\r?\n)*---[ \t]*(?:#[^\n]*)?\r?\n")
+UNREADABLE = "Policy file could not be read"
 
 
 class PolicyConflict(Exception):
@@ -500,10 +501,13 @@ class PolicyFile:
 
     def _change(self, expected_sha256: str, mutate: Callable[[CommentedMap], object]) -> str:
         with self._lock:
-            old_text = self._text()
-            if _sha256(old_text) != expected_sha256:
-                raise PolicyConflict("the policy file changed since it was loaded")
-            doc = self.load_document(old_text)
+            try:
+                old_text = self._text()
+                if _sha256(old_text) != expected_sha256:
+                    raise PolicyConflict("the policy file changed since it was loaded")
+                doc = self.load_document(old_text)
+            except (OSError, UnicodeDecodeError, YAMLError) as exc:
+                raise PolicyInvalid(f"{UNREADABLE}: {exc}") from exc
             mutate(doc)
             new_text = self.render(doc)
             if new_text == old_text:
@@ -614,6 +618,11 @@ class PolicyFile:
                 return item
         raise PolicyInvalid(f"no exception named '{name}'")
 
+    @staticmethod
+    def _merged(item: CommentedMap, key: str) -> bool:
+        """Whether the value belongs to a mapping that `item` takes over with a YAML merge (<<)."""
+        return any(isinstance(m, CommentedMap) and m.get(key) is item[key] for m in item.merge)
+
     def _update_mutation(self, name: str, action: str, comment: str, conditions: dict[str, list[str]]):
         if action not in ACTIONS:
             raise PolicyInvalid(f"invalid action '{action}'")
@@ -641,6 +650,8 @@ class PolicyFile:
             dropped = [k for k in item if k not in _EXCEPTION_FIELDS and k not in conditions]
             for key in dropped:
                 _delete_key(item, key)
+            if not comment and item.get("comment"):
+                dropped.append("comment")
             if kept := [k for k in dropped if item.get(k) is not None]:
                 raise PolicyInvalid(
                     f"{', '.join(kept)} of this exception comes from another part of the policy (<<) and cannot be "
@@ -650,7 +661,9 @@ class PolicyFile:
                 if key not in item:
                     _append_key(item, key, CommentedSeq(values))
                 elif _as_list(item[key]) != values:
-                    if isinstance(item[key], CommentedSeq):
+                    if self._merged(item, key):  # others may use it too: this exception gets its own
+                        item[key] = CommentedSeq(values)
+                    elif isinstance(item[key], CommentedSeq):
                         seq = item[key]
                         if seq.anchor.value is not None:
                             # an anchored list may be shared through an alias: edit a copy of
@@ -676,6 +689,7 @@ class PolicyFile:
 
     def remove_exception(self, name: str, expected_sha256: str) -> str:
         def mutate(doc: CommentedMap) -> None:
+            self._check_schema(doc)
             items = doc.get("exceptions")
             index = next(
                 (i for i, item in enumerate(items or []) if isinstance(item, dict) and str(item.get("name")) == name),

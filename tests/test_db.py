@@ -540,7 +540,7 @@ def _old_dashboard_events(store, since):
         (to_agent_ts(since),),
     )
     totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
-    by_hour, ips, sites, rule_counts = {}, {}, {}, {}
+    by_hour, ips, sites, rule_counts, by_rule = {}, {}, {}, {}, {}
     for site, ip, hour, blocked, by_exception, rule, n in rows:
         per_rule = rule_counts.setdefault(site, {})
         per_rule[rule] = per_rule.get(rule, 0) + n
@@ -552,9 +552,12 @@ def _old_dashboard_events(store, since):
         row = sites.setdefault(site, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
         row["events"] += n
         row[kind] += n
+        both = by_rule.setdefault((site, rule), {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
+        both["events"] += n
+        both[kind] += n
     totals["sites"], totals["ips"] = len(sites), len(ips)
     rules = {site: top(counts, 1)[0][0] for site, counts in rule_counts.items()}
-    return DashboardEvents(totals, by_hour, top(ips), sites, rules)
+    return DashboardEvents(totals, by_hour, top(ips), sites, rules, by_rule)
 
 
 @pytest.mark.parametrize("seed", range(5))

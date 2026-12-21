@@ -149,7 +149,7 @@ server {
 """
 
 
-def indent(text: str, width: int = 4, first: bool = False, blank: bool = False) -> str:
+def indent(text: str, width: int | str = 4, first: bool = False, blank: bool = False) -> str:
     """Jinja's filter of that name for nginx: only a line feed ends a line (not U+2028 or a form feed,
     after which the rest of a comment would become a directive), and quoted text that spans lines
     stays as it is."""
@@ -161,7 +161,7 @@ def indent(text: str, width: int = 4, first: bool = False, blank: bool = False) 
             lines.append(text[start : m.start()])
             start = m.end()
     lines.append(text[start:])
-    space = " " * width
+    space = width if isinstance(width, str) else " " * width
     return "\n".join(space + line if (line or blank) and (i or first) else line for i, line in enumerate(lines))
 
 

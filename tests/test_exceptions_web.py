@@ -1790,6 +1790,36 @@ def test_a_policy_that_cannot_be_read_is_reported_on_every_page(client, policy):
     assert "Policy file could not be read" in csrf_post(client, "/exceptions/edit/preview", edit).text
 
 
+@pytest.mark.parametrize("content", [b"policies: [\n", b"policies: \xff\n", None])
+def test_a_change_of_a_policy_that_cannot_be_read_says_why(client, policy, content):
+    if content is None:
+        policy.unlink()
+    else:
+        policy.write_bytes(content)
+    sha256 = hashlib.sha256(content or b"").hexdigest()
+    for url, form in (
+        ("/exceptions/delete", {"name": "x", "sha256": sha256}),
+        ("/rules/mode", {"host": "Any", "mode": "prevent-learn", "sha256": sha256}),
+    ):
+        r = csrf_post(client, url, form)
+        assert r.status_code == 400 and "Policy file could not be read" in r.text, url
+
+
+def test_a_policy_that_breaks_while_an_exception_is_saved(client, policy, monkeypatch):
+    from openappsec_ui.policy import PolicyConflict, PolicyFile
+
+    policy.write_text(policy.read_text() + "exceptions:\n  - name: h\n    action: skip\n    url: [^/health$]\n")
+
+    def breaks(self, *args):
+        policy.write_text("policies: [\n")
+        raise PolicyConflict("changed")
+
+    monkeypatch.setattr(PolicyFile, "update_exception", breaks)
+    form = {"name": "h", "action": "skip", "cond_url": "^/b$", "sha256": sha(policy)}
+    r = csrf_post(client, "/exceptions/edit", form)
+    assert r.status_code == 409 and "Policy file could not be read" in r.text
+
+
 def test_the_exceptions_of_an_unknown_rule_are_those_of_all(client, policy):
     policy.write_text(policy.read_text() + "exceptions:\n  - name: h\n    action: skip\n    url: [^/health$]\n")
     html = client.get("/exceptions?host=gone.example.com").text

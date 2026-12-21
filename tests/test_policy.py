@@ -471,6 +471,7 @@ def test_exceptions_are_written_only_in_the_schema_the_ui_knows(pf, version, fin
         lambda: pf.add_exception("app.example.com", exc(), pf.read().sha256),
         lambda: pf.preview_exception("app.example.com", exc()),
         lambda: pf.update_exception("x", "accept", "", {"url": ["^/a$"]}, pf.read().sha256),
+        lambda: pf.remove_exception("x", pf.read().sha256),
     ):
         with pytest.raises(PolicyInvalid, match="v1beta2.*v1beta1"):
             write()
@@ -508,6 +509,23 @@ def test_a_condition_that_cannot_be_taken_out_is_reported(pf):
     assert path.read_text() == before
     pf.update_exception("merged", "skip", "", {"url": ["^/a$"], "paramName": ["q"]}, pf.read().sha256)
     assert pf.read().exceptions[0].conditions == {"url": ["^/a$"], "paramName": ["q"]}
+
+
+def test_an_exception_made_from_a_template_changes_alone(pf):
+    """Two exceptions take their values from the same mapping with a YAML merge."""
+    path = Path(pf.path)
+    template = "common: &common\n  url: [^/a$]\n  comment: shared\n"
+    one = "  - <<: *common\n    name: {0}\n    action: skip\n    paramName: [{0}]\n"
+    path.write_text(path.read_text() + template + "exceptions:\n" + one.format("m1") + one.format("m2"))
+    pf.update_exception("m1", "skip", "own", {"url": ["^/b$"], "paramName": ["m1"]}, pf.read().sha256)
+    m1, m2 = pf.read().exceptions
+    assert (m1.conditions["url"], m1.comment) == (["^/b$"], "own")
+    assert (m2.conditions["url"], m2.comment) == (["^/a$"], "shared")
+    assert template in path.read_text()
+    before = path.read_text()
+    with pytest.raises(PolicyInvalid, match="comment.*<<"):
+        pf.update_exception("m2", "skip", "", {"url": ["^/a$"], "paramName": ["m2"]}, pf.read().sha256)
+    assert path.read_text() == before
 
 
 def test_a_link_to_the_policy_stays_a_link(pf):

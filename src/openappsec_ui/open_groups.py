@@ -98,7 +98,9 @@ async def _check(
     loaded = await in_thread(store.events_for_matching, order)
     events = [loaded[i] for i in order if i in loaded]
     covered, incomplete = await in_thread(covered_by, events, exceptions, OPEN_BUDGET_SECONDS)
+    # by name, as in `covered`; a policy written by hand may have two exceptions of one name
     whole = {exc.name for exc in exceptions if exc.conditions.keys() <= GROUP_CONDITIONS}
+    whole -= {exc.name for exc in exceptions if not exc.conditions.keys() <= GROUP_CONDITIONS}
     capped = {
         key
         for g, key in zip(groups, keys, strict=True)

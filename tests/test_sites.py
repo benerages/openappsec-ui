@@ -223,7 +223,7 @@ def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
 
     site = Site(name=name, names=[name], kind="file", rule="Any", events=5)
     assert site.links(view="list") == ["/events?view=list&host=Any"]
-    site.seen = {"b.example.com", "a.example.com"}
+    site.seen = {("b.example.com", ""), ("a.example.com", "")}
     assert site.links(view="list") == ["/events?view=list&site=a.example.com&site=b.example.com"]
 
 
@@ -234,7 +234,7 @@ def test_names_that_do_not_fit_in_one_address_are_split(names):
     from openappsec_ui.web.routes_events import SITES_MAX
     from openappsec_ui.web.sites_view import URL_MAX, Site
 
-    site = Site(name="_", names=["_"], kind="file", rule="Any", seen=set(names))
+    site = Site(name="_", names=["_"], kind="file", rule="Any", seen={(n, "") for n in names})
     links = site.links(view="list")
     parts = [parse_qs(urlsplit(link).query) for link in links]
     assert len(links) > 1 and all(len(link) <= URL_MAX for link in links)
@@ -386,6 +386,44 @@ def test_events_of_a_rule_that_is_gone_are_found_by_the_links(client, policy):
     add(client, ev(**gone), ev(path="/any", host="Any", http_host="old.example.org", minutes_ago=9))
     html = row(client.get("/sites").text, 'data-host="Any"')
     assert listed(client, link(html, "2 open")) == 2 and listed(client, link(html, "2 in 24 h")) == 2
+
+
+def everything(client, html, text):
+    """The number in a cell, and how many the lists it links to have together."""
+    text = "(?:<strong>)?" + text
+    cell = html[re.search(r">\s*" + text, html).start() :].split('title="Single')[0]
+    first = link(html, text)
+    parts = [p.replace("&amp;", "&") for p in re.findall(r'<a href="(/events[^"]*)">part', cell)]
+    return sum(listed(client, url) for url in [first, *parts])
+
+
+def test_the_links_list_only_what_the_row_counts(client, policy):
+    """The default rule decided for a request of a site that has its own rule by now; and another
+    event came from a rule that is gone."""
+    add(
+        client,
+        ev(path="/gone", host="old.example.org", http_host="old.example.org"),
+        ev(path="/default", host="Any", http_host="app.example.com"),
+        ev(path="/own", host="app.example.com", http_host="app.example.com"),
+    )
+    page = client.get("/sites").text
+    default, own = row(page, 'data-host="Any"'), row(page, 'data-host="app.example.com"')
+    assert everything(client, default, "2 open") == 2 and everything(client, default, "2 in 24 h") == 2
+    assert everything(client, own, "1 open") == 1 and everything(client, own, "1 in 24 h") == 1
+
+
+def test_events_of_the_rarer_rule_are_in_the_list_too(client, policy):
+    old = dict(http_host="old.example.org")
+    text = policy.read_text().replace("mode: detect-learn", "mode: detect-learn\n    exceptions: [c]", 1)
+    policy.write_text(text + "exceptions:\n  - name: c\n    action: skip\n    url: [^/c$]\n")
+    add(
+        client,
+        ev(path="/a", host="Any", **old),
+        ev(path="/b", host="Any", **old),
+        ev(path="/c", host="old.example.org", **old),  # not open, so only the count of the day has it
+    )
+    html = row(client.get("/sites").text, 'data-host="Any"')
+    assert everything(client, html, "3 in 24 h") == 3
 
 
 def test_a_group_counts_once_for_several_names_of_a_rule(client, policy):

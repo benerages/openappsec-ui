@@ -6,7 +6,7 @@ on:
   workflow_dispatch:  # for a release whose run failed for a reason outside of the repository
     inputs:
       tag:
-        description: Existing tag to build, for example v0.13.0 (also becomes "latest")
+        description: Existing tag to build, v0.20.0 or newer (also becomes "latest")
         required: true
 
 permissions:
@@ -69,6 +69,10 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: openappsec-ui:test
+          labels: &labels |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.licenses=MIT
       - name: The image starts and has the version of the tag
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -82,7 +86,4 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/openappsec-ui:${{ steps.version.outputs.version }}
             ghcr.io/${{ github.repository_owner }}/openappsec-ui:latest
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-            org.opencontainers.image.licenses=MIT
+          labels: *labels

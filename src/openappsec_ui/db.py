@@ -336,6 +336,7 @@ class DashboardEvents:
     top_ips: list[tuple[str, int]]
     sites: dict[str, dict[str, int]]
     rules: dict[str, str]  # site -> the rule most of its events matched
+    by_rule: dict[tuple[str, str], dict[str, int]]  # (site, rule) -> the same numbers as in sites
 
 
 PURGE_BATCH = 5000
@@ -358,10 +359,14 @@ class Store:
             # wait for a long query: with WAL it sees what was committed last.
             self._small_lock = threading.Lock()
             self._small = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+            try:
+                self._small.execute("PRAGMA query_only=ON")
+            except BaseException:
+                self._small.close()
+                raise
         except BaseException:
             self._db.close()
             raise
-        self._small.execute("PRAGMA query_only=ON")
 
     def _migrate(self) -> None:
         """Run the steps the database has not had yet, each in its own transaction with the version
@@ -984,8 +989,7 @@ class Store:
         Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
 
         Every number comes out of SQL in one statement, which reads the events once: per hour and
-        kind, per site and kind, the most frequent rule per site, the five busiest addresses and the
-        number of addresses. Nothing grows with the number of addresses on the way to Python."""
+        kind, per site, rule and kind, the five busiest addresses and the number of addresses. Nothing grows with the number of addresses on the way to Python."""
         rows = self._q(
             f"""
             WITH m AS MATERIALIZED (
@@ -995,44 +999,41 @@ class Store:
                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
                             ELSE 'detected' END AS kind
                 FROM events WHERE event_time >= ? AND NOT {_HARMLESS})
-            SELECT 'hour', hour, kind, count(*) FROM m GROUP BY hour, kind
+            SELECT 'hour', hour, '', kind, count(*) FROM m GROUP BY hour, kind
             UNION ALL
-            SELECT 'site', site, kind, count(*) FROM m GROUP BY site, kind
+            SELECT 'site', site, host, kind, count(*) FROM m GROUP BY site, host, kind
             UNION ALL
-            SELECT 'rule', site, host, n FROM (
-                SELECT site, host, n, row_number() OVER (PARTITION BY site ORDER BY n DESC, host) AS rn
-                FROM (SELECT site, host, count(*) AS n FROM m GROUP BY site, host))
-            WHERE rn = 1
-            UNION ALL
-            SELECT * FROM (SELECT 'ip', source_ip, '', count(*) AS n FROM m GROUP BY source_ip
+            SELECT * FROM (SELECT 'ip', source_ip, '', '', count(*) AS n FROM m GROUP BY source_ip
                            ORDER BY n DESC, source_ip LIMIT 5)
             UNION ALL
-            SELECT 'ips', '', '', count(DISTINCT source_ip) FROM m""",
+            SELECT 'ips', '', '', '', count(DISTINCT source_ip) FROM m""",
             (to_agent_ts(since),),
         )
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}
         top_ips: list[tuple[str, int]] = []
         sites: dict[str, dict[str, int]] = {}
-        rules: dict[str, str] = {}
-        for tag, a, b, n in rows:
+        by_rule: dict[tuple[str, str], dict[str, int]] = {}
+        for tag, a, rule, kind, n in rows:
             if tag == "hour":
-                by_hour[(a, b)] = n
+                by_hour[(a, kind)] = n
                 totals["events"] += n
-                totals[b] += n
+                totals[kind] += n
             elif tag == "site":
-                row = sites.setdefault(a, {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0})
-                row["events"] += n
-                row[b] += n
-            elif tag == "rule":
-                rules[a] = b
+                none = {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0}
+                for row in (sites.setdefault(a, dict(none)), by_rule.setdefault((a, rule), none)):
+                    row["events"] += n
+                    row[kind] += n
             elif tag == "ip":
                 top_ips.append((a, n))
             else:
                 totals["ips"] = n
         totals["sites"] = len(sites)
         top_ips.sort(key=lambda item: (-item[1], item[0]))  # the order of a part of UNION ALL is not kept
-        return DashboardEvents(totals, by_hour, top_ips, sites, rules)
+        rules: dict[str, str] = {}
+        for site, rule in sorted(by_rule, key=lambda key: (-by_rule[key]["events"], key[1])):
+            rules.setdefault(site, rule)
+        return DashboardEvents(totals, by_hour, top_ips, sites, rules, by_rule)
 
     # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
     def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
@@ -1122,10 +1123,13 @@ class Store:
     def admin_list(self) -> list[tuple[str, str]]:
         return [(r[0], r[1]) for r in self._q_small("SELECT network, label FROM admin_allow ORDER BY pos")]
 
-    def replace_admin_list(self, items: list[tuple[str, str]]) -> None:
+    def replace_admin_list(self, items: list[tuple[str, str]], only_if_empty: bool = False) -> None:
         with self._lock:
-            self._db.execute("BEGIN")
+            self._db.execute("BEGIN IMMEDIATE")
             try:
+                if only_if_empty and self._db.execute("SELECT 1 FROM admin_allow LIMIT 1").fetchone():
+                    self._db.execute("COMMIT")
+                    return
                 self._db.execute("DELETE FROM admin_allow")
                 unique: dict[str, str] = {}
                 for network, label in items:

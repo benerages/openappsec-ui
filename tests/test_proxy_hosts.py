@@ -1916,6 +1916,7 @@ def test_custom_directives_reach_nginx_as_typed():
     assert indent("a 'x\r\ny';\r\nb;", 2) == "a 'x\ny';\n  b;"
     assert indent("# it's one line\nb;\n# and it's\nc;", 2) == "# it's one line\n  b;\n  # and it's\n  c;"
     assert indent("a;\n\nb;", 2, first=True, blank=True) == "  a;\n  \n  b;"  # the options of Jinja's own
+    assert indent("a;\nb;", "\t") == "a;\n\tb;"
 
 
 def test_both_templates_use_that_indent(settings):

@@ -98,7 +98,9 @@ def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
     stored = store.admin_list()
     if not stored and settings.admin_allow:
         # checked by Settings.from_env: an invalid entry stops the start instead of being left out
-        store.replace_admin_list([(normalize_network(entry), SEED_LABEL) for entry in settings.admin_allow])
+        # another request may have done it by now, and the list may even have been changed since
+        seed = [(normalize_network(entry), SEED_LABEL) for entry in settings.admin_allow]
+        store.replace_admin_list(seed, only_if_empty=True)
         stored = store.admin_list()
     if settings.admin_allow_override:
         return list(settings.admin_allow_override), True

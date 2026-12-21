@@ -37,7 +37,15 @@ from ..exception_builder import (
     suggest_url_patterns,
     validate_conditions,
 )
-from ..policy import DEFAULT_HOST, PolicyConflict, PolicyException, PolicyInvalid, PolicySnapshot, PolicyWriteError
+from ..policy import (
+    DEFAULT_HOST,
+    UNREADABLE,
+    PolicyConflict,
+    PolicyException,
+    PolicyInvalid,
+    PolicySnapshot,
+    PolicyWriteError,
+)
 from .common import policy_file, render, ui_host
 from .display import readable
 from .exception_views import (
@@ -70,9 +78,6 @@ EDIT_ACTION_CHOICES = {
 NEED_FIELD = "Select at least one field."
 EDIT_KEYS = [key for key, _label, _getter in FIELDS]
 EDIT_LABELS = {key: label for key, label, _getter in FIELDS}
-
-
-UNREADABLE = "Policy file could not be read"
 
 
 def _read(request: Request) -> PolicySnapshot:
@@ -659,6 +664,8 @@ def edit_save(
             current, current_sha = _existing(request, name)
         except HTTPException:
             return _list(request, message=CONFLICT, status_code=409)
+        except PolicyInvalid as err:
+            return _list(request, message=str(err), status_code=409)
         return _edit_form(request, current, current_sha, message=EDIT_CONFLICT, status_code=409)
     except (ValueError, PolicyInvalid) as err:
         return _edit_form(request, exc, sha256, **kept, message=f"Not saved: {err}", status_code=400)

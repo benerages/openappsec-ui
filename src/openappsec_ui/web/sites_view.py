@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
@@ -65,9 +66,9 @@ class Site:
     own_rule: bool = False  # not the default rule
     mode: str = ""
     exceptions: int = 0
-    open: dict[str, set[int]] = field(default_factory=dict)  # request host name -> open groups
-    seen: set[str] = field(default_factory=set)  # request host names of the events in the last 24 hours
-    foreign: bool = False  # some of the events counted here matched another rule, one that is gone
+    # (request host name, rule) -> open groups; the rule is "" if all events of the name count here
+    open: dict[tuple[str, str], set[int]] = field(default_factory=dict)
+    seen: set[tuple[str, str]] = field(default_factory=set)  # the same for the events in the last 24 hours
     events: int = 0  # how many those are
     blocked: int = 0
     learning: dict | None = None
@@ -79,24 +80,27 @@ class Site:
         return len(set().union(*self.open.values()))
 
     def links(self, **params: str) -> list[str]:
-        """The event list for this row: the host names counted in it, and the rule for a row without
-        a server block. Several lists if one address cannot hold all names; the rule alone if there are none."""
-        sites = sorted(self.open if params.get("open") else self.seen)
-        rule = {"host": self.rule} if self.rule and not (self.foreign and sites) else {}
-        if not self.kind and rule and sites == [self.rule]:
-            sites = []  # the rule says it already
-        if not sites:
-            return ["/events?" + urlencode({**params, **rule})]
-        base = "/events?" + urlencode({**params, **({} if self.kind else rule)})
+        """The event lists for this row: the host names counted in it, with the rule if other events of
+        the name count in another row. Several if one address cannot hold all of them; the rule alone
+        if there are none."""
+        counted = self.open if params.get("open") else self.seen
+        by_rule: dict[str, list[str]] = {}
+        for site, rule in sorted(counted, key=lambda key: (key[1] != self.rule, key[1], key[0])):
+            by_rule.setdefault(rule, []).append(site)
         found: list[str] = []
-        names = 0
-        for site in sites:
-            part = ("" if base.endswith("?") else "&") + urlencode({"site": site})
-            if not found or names == SITES_MAX or len(found[-1]) + len(part) > URL_MAX:
+        for rule, sites in (by_rule or {self.rule: []}).items():
+            base = "/events?" + urlencode({**params, **({"host": rule} if rule else {})})
+            if not sites or (not self.kind and sites == [rule]):  # the rule says it already
                 found.append(base)
-                names = 0
-            found[-1] += part
-            names += 1
+                continue
+            names = SITES_MAX
+            for site in sites:
+                part = ("" if base.endswith("?") else "&") + urlencode({"site": site})
+                if names == SITES_MAX or len(found[-1]) + len(part) > URL_MAX:
+                    found.append(base)
+                    names = 0
+                found[-1] += part
+                names += 1
         return found
 
 
@@ -142,6 +146,22 @@ def _row_for(rows: list[Site], name: str, rule: str) -> Site | None:
         or next((r for r in rows if r.kind and r.own_rule and r.rule == rule), None)
         or next((r for r in rows if r.rule == DEFAULT_HOST and not r.kind), None)
     )
+
+
+def _places(
+    rows: list[Site], counted: Iterable[tuple[str, str]]
+) -> dict[tuple[str, str], tuple[Site, tuple[str, str]]]:
+    """(site name, rule) of events -> the row that counts them, and what its link has to ask for: the
+    name and the rule, or only the name if no other row counts events of it (see Site.links)."""
+    found = {key: row for key in counted if (row := _row_for(rows, *key)) is not None}
+    rows_of: dict[str, set[int]] = {}
+    for (name, _rule), row in found.items():
+        rows_of.setdefault(name, set()).add(id(row))
+    foreign = {(name, id(row)) for (name, rule), row in found.items() if row.kind or rule != row.rule}
+    return {
+        (name, rule): (row, (name, "" if len(rows_of[name]) == 1 and (name, id(row)) in foreign else rule))
+        for (name, rule), row in found.items()
+    }
 
 
 def manual_covers_ui(item: ManualConfig, host: str) -> bool:
@@ -219,18 +239,13 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     events_error = next((str(r) or type(r).__name__ for r in (day, summary) if isinstance(r, BaseException)), "")
     if events_error:  # nginx and the modes can be managed without them, also after a change just made
         log.warning("cannot count the events of the sites: %s", events_error)
-    for name, counts in ({} if events_error else day.sites).items():
-        row = _row_for(rows, name, day.rules.get(name, ""))
-        if row is not None:
-            row.seen.add(name)
-            row.foreign |= day.rules.get(name, "") != row.rule
-            row.events += counts["events"]
-            row.blocked += counts["blocked"]
-    for (name, rule), groups in ({} if events_error else summary.sites).items():
-        row = _row_for(rows, name, rule)
-        if row is not None:
-            row.open.setdefault(name, set()).update(groups)
-            row.foreign |= rule != row.rule
+    if not events_error:
+        for key, (row, asked_for) in _places(rows, day.by_rule).items():
+            row.seen.add(asked_for)
+            row.events += day.by_rule[key]["events"]
+            row.blocked += day.by_rule[key]["blocked"]
+        for key, (row, asked_for) in _places(rows, summary.sites).items():
+            row.open.setdefault(asked_for, set()).update(summary.sites[key])
     today = datetime.now(ZoneInfo(state(request).settings.tz)).date()
     for row in rows:
         answer = stats.get(row.rule)

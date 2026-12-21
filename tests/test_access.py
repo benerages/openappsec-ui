@@ -193,3 +193,21 @@ def test_only_a_page_opened_without_cookies_is_asked_for_again(make_client):
     assert stranger.post("/events/hides", headers=CROSS_SITE, follow_redirects=False).status_code == 401
     outside = make_client(ip="203.0.113.9", signed_in=False)
     assert outside.get("/events", headers=CROSS_SITE).status_code == 403
+
+
+def test_a_late_seeding_does_not_undo_a_change_of_the_list(settings, tmp_path, monkeypatch):
+    """Two requests see the empty list; the list is changed before the second one seeds it."""
+    store = Store(str(tmp_path / "ui.db"))
+    real, first = store.admin_list, []
+
+    def slow():
+        found = real()
+        if not first:
+            first.append(1)
+            effective_allow(settings, store)
+            store.replace_admin_list([("192.0.2.0/24", ""), ("198.51.100.7", "laptop")])
+        return found
+
+    monkeypatch.setattr(store, "admin_list", slow)
+    assert effective_allow(settings, store) == (["192.0.2.0/24", "198.51.100.7"], False)
+    store.close()

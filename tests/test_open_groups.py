@@ -214,3 +214,16 @@ def test_only_the_exceptions_of_the_rule_are_compared_and_only_once(store, monke
     scan = asyncio.run(scan_groups(store, FILTER, [*others, *mine]))
     assert len(scan.covered_groups) == 1 and [x["name"] for x in next(iter(scan.covered.values()))] == ["mine"]
     assert calls == [("url", "^/a$", "/a")]
+
+
+def test_two_exceptions_of_one_name_do_not_stand_in_for_each_other(store, monkeypatch):
+    """A policy written by hand may name two the same: only one of these covers whole groups."""
+    monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 2)
+    for i in range(4):
+        insert_event(store, f"t{i}", f"h{i}", replace(ev(ip=f"192.0.2.{i}"), path="/x"))
+    exceptions = [
+        PolicyException("dup", "skip", "", {"url": ["^/other$"]}, ["Any"]),
+        PolicyException("dup", "skip", "", {"url": ["^/x$"], "sourceIp": ["192.0.2.3"]}, ["Any"]),
+    ]
+    scan = asyncio.run(scan_groups(store, EventFilter(since=None, until=None), exceptions))
+    assert len(scan.open) == 1 and scan.covered_groups == []
