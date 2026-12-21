@@ -9,8 +9,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from openappsec_ui import open_groups
+from openappsec_ui import exception_builder, open_groups
 from openappsec_ui.db import EventFilter, Store
+from openappsec_ui.exception_builder import MatchBudget
 from openappsec_ui.open_groups import cached_scan, scan_groups
 from openappsec_ui.policy import PolicyException
 from test_db import ev
@@ -175,3 +176,38 @@ def test_an_event_filter_up_to_an_id_still_finds_events_by_time(store):
     assert store.query_events(replace(FILTER, upto_id=4), 1, 50)[1] == len(
         [e for e in store.query_events(FILTER, 1, 50)[0] if e.id <= 4]
     )
+
+
+def test_when_the_time_runs_out_the_newest_groups_are_decided(store, monkeypatch):
+    for n in range(20):
+        store.insert_event(f"t{n}", f"n{n}", replace(ev(t=f"2026-12-12T08:{n:02d}:00.000"), path=f"/p{n}"))
+
+    class FewMatches(MatchBudget):
+        def __init__(self, seconds):
+            super().__init__(60)
+            self.left = 5
+
+        @property
+        def exhausted(self):
+            self.left -= 1
+            return self.left < 0
+
+    monkeypatch.setattr(open_groups, "MatchBudget", FewMatches)
+    everything = [PolicyException("all", "skip", "", {"url": ["^/p[0-9]+$"]}, ["Any"])]
+    scan = asyncio.run(scan_groups(store, FILTER, everything))
+    covered = [g.path for g in scan.covered_groups]
+    assert scan.incomplete and covered and covered == [f"/p{19 - n}" for n in range(len(covered))]
+
+
+def test_only_the_exceptions_of_the_rule_are_compared_and_only_once(store, monkeypatch):
+    """Many events of a group differ in one value; what was found out about the others still holds."""
+    for n in range(30):
+        store.insert_event(f"t{n}", f"o{n}", replace(ev(t="2026-12-12T08:00:00.000"), path="/a", matched_sample=str(n)))
+    calls = []
+    original = exception_builder._value_matches
+    monkeypatch.setattr(exception_builder, "_value_matches", lambda *args: calls.append(args[:3]) or original(*args))
+    mine = [PolicyException("mine", "skip", "", {"url": ["^/a$"]}, [ev().host])]
+    others = [PolicyException(f"o{n}", "skip", "", {"url": ["^/a$"]}, ["other.example.com"]) for n in range(50)]
+    scan = asyncio.run(scan_groups(store, FILTER, [*others, *mine]))
+    assert len(scan.covered_groups) == 1 and [x["name"] for x in next(iter(scan.covered.values()))] == ["mine"]
+    assert calls == [("url", "^/a$", "/a")]

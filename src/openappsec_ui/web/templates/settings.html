@@ -72,6 +72,11 @@ stored list, never these addresses.</div>
 {% endif %}
 {% endif %}
 
+{% if backup_error %}
+<h2>Database backups</h2>
+<div class="note error" role="alert">The last daily copy of the database failed: {{ backup_error }}. The UI tries again every hour.</div>
+{% endif %}
+
 <h2>Policy backups</h2>
 <p>A copy of the policy file is saved before every change. <a href="/settings/backups">Show backups</a></p>
 

@@ -123,13 +123,14 @@ async def apply_change(
     files: ProxyHostFiles,
     reloader: Watcher,
     host: str,
-    text: str | None,
+    content: str | Callable[[], str] | None,
     new: bool = False,
     expected: str | None = None,
     test_only: bool = False,
     guard: Callable[[ProxyHost | None], None] | None = None,
 ) -> tuple[bool, str]:
-    """Write (or with text None remove) a host's file, see apply_changes.
+    """Write (or with content None remove) a host's file, see apply_changes. A function is asked for the
+    text under the lock: what it reads, such as access lists, cannot change until the file is written.
 
     Checked under the lock: an earlier change must be settled; with `new` the host must not exist
     yet; otherwise it must be a file the UI wrote, and with `expected` (see file_version) still the
@@ -152,6 +153,7 @@ async def apply_change(
                 raise ProxyHostChanged(f"{host} was changed since this page was opened")
         if guard is not None:
             await in_thread(guard, current)
+        text = await in_thread(content) if callable(content) else content
         changes = [FileChange(files.dir, f"{host}.conf", old, text)]
         if text is not None:
             changes = [*files.map_change(), *changes]

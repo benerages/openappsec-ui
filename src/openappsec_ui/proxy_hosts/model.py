@@ -166,12 +166,15 @@ def _norm_path(path: str) -> str:
     return "/" + posixpath.normpath(path).lstrip("/")
 
 
-def access_choices(settings: Settings) -> list[Access]:
+def access_choices(settings: Settings, writing: str = "") -> list[Access]:
     """PROXY_ACCESS ("Label=/path/snippet.conf; ...") or the built-in private networks, then the other
-    access lists in PROXY_ACCESS_DIR; Public last."""
-    managed = access_lists.read_lists(settings.proxy_access_dir)
+    access lists in PROXY_ACCESS_DIR; Public last. `writing`: a list that is being written and counts
+    as there already."""
+    managed = {access.name for access, _text in access_lists.read_lists(settings.proxy_access_dir)}
+    if writing:
+        managed.add(writing)
     managed_by_path = (
-        {_norm_path(f"{settings.proxy_access_path}/{a.name}.conf"): a.name for a, _text in managed}
+        {_norm_path(f"{settings.proxy_access_path}/{name}.conf"): name for name in managed}
         if settings.proxy_access_dir
         else {}
     )
@@ -187,10 +190,9 @@ def access_choices(settings: Settings) -> list[Access]:
         lines = "\n".join([*(f"allow {net};" for net in PRIVATE_NETWORKS), "deny all;"])
         choices.append(Access("private", "Private networks", lines, combinable=True))
     known_names = {c.list_name for c in choices if c.list_name}
-    for access, _text in managed:
-        if access.name not in known_names:
-            lines = f"include {settings.proxy_access_path}/{access.name}.conf;"
-            choices.append(Access(f"file:{access.name}", access.name, lines, list_name=access.name, combinable=True))
+    for name in sorted(managed - known_names):
+        lines = f"include {settings.proxy_access_path}/{name}.conf;"
+        choices.append(Access(f"file:{name}", name, lines, list_name=name, combinable=True))
     choices.append(Access("public", "Public", ""))
     return choices
 
@@ -276,6 +278,23 @@ def template_variables(settings: Settings) -> set[str] | None:
         return jinja_meta.find_undeclared_variables(env.parse(source))
     except Exception:  # noqa: BLE001 - let render() report unreadable/broken templates
         return None
+
+
+def template_lacks_access(settings: Settings, several: bool) -> str:
+    """Why a site with access rules would lose them in PROXY_TEMPLATE, "" if it does not. A template may
+    also write the rules itself, by the key of the choice, but not those of several lists."""
+    known = template_variables(settings)
+    if known is None or "access" in known or (not several and known & {"access_key", "access_keys"}):
+        return ""
+    if several:
+        return (
+            "your PROXY_TEMPLATE does not include {{ access }}, which combining multiple access lists needs; "
+            "add it to the template or pick a single access list"
+        )
+    return (
+        "your PROXY_TEMPLATE does not include {{ access }}, so the chosen access would have no effect; add it to "
+        "the template, or pick Public if the template has rules of its own"
+    )
 
 
 def template_custom_support(settings: Settings) -> tuple[bool, bool]:

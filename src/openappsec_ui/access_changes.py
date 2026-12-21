@@ -19,6 +19,7 @@ from .proxy_hosts import (
     MAP_FILE,
     Access,
     FileChange,
+    ProxyHost,
     ProxyHostChanged,
     ProxyHostFiles,
     Watcher,
@@ -26,8 +27,10 @@ from .proxy_hosts import (
     apply_changes,
     blocked,
     covers_host_config,
+    current_access,
     directives,
     file_version,
+    open_to_all,
     parse_host_file,
     render,
     resolved_access,
@@ -141,6 +144,11 @@ def _choice_keys(files: ProxyHostFiles, name: str, choices: Sequence[Access] | N
     return {c.key for c in all_choices if c.list_name == name} | {f"file:{name}"}
 
 
+def _site(text: str, name: str, choices: Sequence[Access]) -> ProxyHost | None:
+    host = parse_host_file(text, name)
+    return current_access(host, choices) if host is not None else None
+
+
 def usage(
     files: ProxyHostFiles,
     name: str,
@@ -161,10 +169,11 @@ def usage(
             del rest[f]
             result.files.append(f.removesuffix(".conf"))
             result.included = True
-    choice_keys = _choice_keys(files, name, choices)
+    all_choices = access_choices(files.settings) if choices is None else choices
+    choice_keys = _choice_keys(files, name, all_choices)
     for site, text in site_texts(files) if sites is None else sites:
         is_included = any(includes(text, path) for path in paths)
-        host = parse_host_file(text, site)
+        host = _site(text, site, all_choices)
         in_marker = host is not None and bool(set(host.accesses) & choice_keys)
         if is_included or in_marker:
             if site not in result.files:
@@ -223,8 +232,8 @@ def _ui_still_allowed(
         by_key = {c.key: c for c in all_choices}
         keys = _choice_keys(files, name, all_choices)
         for site, text in site_texts(files):
-            host = parse_host_file(text, site)
-            if host is None or len(host.accesses) < 2 or not (set(host.accesses) & keys):
+            host = _site(text, site, all_choices)
+            if host is None or not host.holds_rules or not (set(host.accesses) & keys):
                 continue
             if host.host != ui_host and not covers_host_config(text, ui_host):
                 continue
@@ -245,32 +254,54 @@ def _affected_site_changes(
     files: ProxyHostFiles,
     name: str,
     access: AccessList,
-    choices: Sequence[Access] | None = None,
-) -> list[FileChange]:
-    """Managed multi-list sites that use `name` and need to be re-rendered with its new rules."""
+    choices: Sequence[Access],
+) -> tuple[list[FileChange], list[str]]:
+    """Managed multi-list sites that use `name` and need to be re-rendered with its new rules; and why
+    others cannot be. `choices` must offer the list itself, also if it is only being created."""
     if not os.path.isdir(files.dir):
-        return []
+        return [], []
     keys = _choice_keys(files, name, choices)
     changes: list[FileChange] = []
-    for host, _version in files.entries():
-        if len(host.accesses) < 2 or not (set(host.accesses) & keys):
+    refused: list[str] = []
+    for host, _version in files.entries(choices):
+        if not host.holds_rules or not (set(host.accesses) & keys):
             continue
         old_text = files.read_raw(host.host)
         if old_text is None:
             continue
         try:
-            probe = render(host, files.settings, access_overrides={name: access})
-        except ChangeRefused as exc:
-            raise ChangeRefused(f"{host.host} combines {name} with other lists and cannot be updated: {exc}") from exc
-        if probe == old_text:
+            if render(host, files.settings, {name: access}, choices) == old_text:
+                continue
+            new_text = render(replace(host, rev=secrets.token_hex(8)), files.settings, {name: access}, choices)
+        except ValueError as exc:
+            refused.append(f"{host.host} combines {name} with other lists and cannot be updated: {exc}")
             continue
-        updated = replace(host, rev=secrets.token_hex(8))
-        try:
-            new_text = render(updated, files.settings, access_overrides={name: access})
-        except ChangeRefused as exc:
-            raise ChangeRefused(f"{host.host} combines {name} with other lists and cannot be updated: {exc}") from exc
         changes.append(FileChange(files.dir, f"{host.host}.conf", old_text, new_text))
-    return changes
+    return changes, refused
+
+
+def _opened_sites(files: ProxyHostFiles, written: AccessList, choices: Sequence[Access]) -> list[str]:
+    """Managed sites whose sign-in would ask nobody any more with this list, see open_to_all."""
+    if written.everyone_else != "allow":
+        return []
+    keys, by_key = _choice_keys(files, written.name, choices), {c.key: c for c in choices}
+    return [
+        host.host
+        for host, _version in files.entries(choices)
+        if set(host.accesses) & keys and open_to_all(host, files.settings, by_key, {written.name: written})
+    ]
+
+
+def _outdated_sites(files: ProxyHostFiles, access: AccessList) -> tuple[bool, list[str]]:
+    """Whether a site that combines this unchanged list has other rules than it should; and why sites
+    cannot be updated. Only the rules count: a new version of the UI does not rewrite every site."""
+
+    def rules(text: str) -> list[list[str]]:
+        return [d for d in directives(text) if d[0] in ("allow", "deny")]
+
+    choices = access_choices(files.settings)
+    changes, refused = _affected_site_changes(files, access.name, access, choices)
+    return any(rules(c.old or "") != rules(c.new or "") for c in changes), refused
 
 
 async def apply_access_change(
@@ -286,13 +317,15 @@ async def apply_access_change(
     confirmed: bool = False,
     test_only: bool = False,
     guard: Callable[[], None] | None = None,
+    left_out: list[str] | None = None,
 ) -> tuple[bool, str]:
     """Create, change or (with access None) remove an access list, see apply_changes.
 
     With `client`, a change is refused if it would deny that address and the UI's own site uses the
     list. Otherwise it raises LockoutRisk, unless the client `confirmed`: the site may be configured
     where the UI does not see it. Managed sites that combine this list with others are updated in
-    the same atomic change."""
+    the same atomic change. One that cannot be updated refuses it, or with `left_out` keeps its rules
+    and is named there."""
     async with files.lock:
         if reason := await blocked(files, reloader, test_only):
             return False, reason
@@ -314,7 +347,7 @@ async def apply_access_change(
             if not await in_thread(files.is_writable, files.access_dir, path):
                 raise PermissionError(f"{filename} is read-only")
             mode = await in_thread(lambda: stat.S_IMODE(os.stat(path).st_mode) or 0o644)
-        choices = await in_thread(access_choices, files.settings)
+        choices = await in_thread(access_choices, files.settings, name if access is not None else "")
         used = await in_thread(usage, files, name, ui_host, None, None, choices)
         if access is None and used.files:
             sites = ", ".join(used.files)
@@ -346,6 +379,13 @@ async def apply_access_change(
                     "Then this would lock you out."
                 )
         text = access_lists.render(access) if access is not None else None
+        written = access_lists.parse(name, text) if text is not None else None
+        if written is not None and (opened := await in_thread(_opened_sites, files, written, choices)):
+            raise ChangeRefused(
+                f"{', '.join(opened)} would let everyone in without signing in: with satisfy any, the access list is "
+                f"enough there, and without entries {name} allows everyone. Keep an entry, or take the list or "
+                "satisfy any out of the site first"
+            )
         change = FileChange(
             files.access_dir,
             filename,
@@ -354,9 +394,13 @@ async def apply_access_change(
             mode,
             need="unused" if access is None else "loaded" if used.included else "any",
         )
-        site_changes = (
-            await in_thread(_affected_site_changes, files, name, access, choices) if access is not None else []
-        )
+        site_changes: list[FileChange] = []
+        if access is not None:
+            site_changes, refused = await in_thread(_affected_site_changes, files, name, access, choices)
+            if refused and left_out is None:
+                raise ChangeRefused("; ".join(refused))
+            if left_out is not None:
+                left_out += refused
         return await apply_changes(files, reloader, name, [change, *site_changes], test_only=test_only, guard=guard)
 
 
@@ -382,17 +426,34 @@ async def follow_admins(
         if list(admins_now()) != list(admins):
             raise ProxyHostChanged("the admin list was changed meanwhile")
 
-    for access, text in await in_thread(behind, files.access_dir, admins):
-        if not admins:
-            failed[access.name] = "The admin list is empty. The list was left as it is, or it would deny everyone."
+    for access, text in await in_thread(access_lists.read_lists, files.access_dir):
+        if not access.follows_admins:
             continue
         wanted = access_lists.with_admins(access, admins)
+        if wanted == access:
+            outdated, refused = await in_thread(_outdated_sites, files, access)
+            if refused:
+                failed[access.name] = "\n".join(refused)
+            if not outdated:
+                continue
+        elif not admins:
+            failed[access.name] = "The admin list is empty. The list was left as it is, or it would deny everyone."
+            continue
+        left_out: list[str] = []
         try:
             ok, output = await apply_access_change(
-                files, reloader, access.name, wanted, expected=file_version(text), guard=still_wanted
+                files,
+                reloader,
+                access.name,
+                wanted,
+                expected=file_version(text),
+                guard=still_wanted,
+                left_out=left_out,
             )
         except (OSError, ValueError) as exc:
             ok, output = False, str(exc)
         if not ok:
             failed[access.name] = output
+        elif left_out:
+            failed[access.name] = "\n".join(left_out)
     return failed

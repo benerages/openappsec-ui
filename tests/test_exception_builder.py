@@ -754,3 +754,15 @@ def test_the_rule_that_decides_for_a_host():
     assert rule_for_host(rules, "ui.example.com") == "*.example.com"
     assert rule_for_host(rules, "shop.example.org") == "shop.*"
     assert rule_for_host(rules, "example.org") == "Any"
+
+
+def test_many_patterns_are_compiled_once(ev):
+    """Every event is compared with the same patterns in the same order, so a cache that is too small
+    would never hold the next one."""
+    from openappsec_ui.exception_builder import MatchBudget, _compiled
+
+    many = [_exc({"url": [f"^/many/{n}$"]}, hosts=["Any"]) for n in range(3000)]
+    before = _compiled.cache_info().misses
+    for _event in range(2):
+        covering(ev, many, MatchBudget(60))
+    assert _compiled.cache_info().misses - before == 3000

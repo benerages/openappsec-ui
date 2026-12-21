@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from dataclasses import replace
 from typing import Any
 from urllib.parse import urlencode
 
@@ -28,6 +29,7 @@ from ..proxy_hosts import (
     lifted,
     manual_refusal,
     normalize_manual_config,
+    open_to_all,
     reload_nginx,
     render,
     resolved_access,
@@ -246,15 +248,17 @@ async def _save(
                 await in_thread(files.check_free, h.host)
             except ValueError as exc:
                 errors.append(f"{exc}.")
-    text = ""
-    if not errors:
-        h.rev = secrets.token_hex(8)
-        try:
-            text = await in_thread(render, h, settings)
-        except ValueError as exc:
-            errors.append(f"Not saved: {exc}.")
     if errors:
         return await _form(request, h, editing, errors, status_code=400, **again)
+
+    def text() -> str:
+        if reason := open_to_all(h, settings):  # the list may have changed since it was checked above
+            raise ChangeRefused(reason)
+        try:
+            return render(replace(h, rev=secrets.token_hex(8)), settings)
+        except ValueError as exc:
+            raise ChangeRefused(str(exc)) from exc
+
     guard = _keeps_client(h, settings, request.state.client_ip, confirmed) if h.host == ui_host(request) else None
     result = await attempt(
         files,

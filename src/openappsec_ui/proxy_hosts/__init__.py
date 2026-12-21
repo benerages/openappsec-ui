@@ -54,7 +54,7 @@ from .model import (
     template_custom_support,
 )
 from .reload import CHANGE_SECONDS, CHECK_FILE, MIN_SECONDS_TO_APPLY, REQUEST_FILE, Reloader, Watcher, time_limit
-from .site import ProxyHost, lifted, parse_host_file, render, written
+from .site import ProxyHost, current_access, lifted, parse_host_file, render, written
 from .text import (
     covers_host_config,
     directives,
@@ -65,7 +65,7 @@ from .text import (
     server_names,
     validate_manual_config,
 )
-from .validation import validate
+from .validation import open_to_all, validate
 
 __all__ = [
     "BODY_RE",
@@ -103,12 +103,14 @@ __all__ = [
     "client_cas",
     "covers",
     "covers_host_config",
+    "current_access",
     "directives",
     "file_version",
     "has_default_server",
     "lifted",
     "nginx_name_matches",
     "normalize_manual_config",
+    "open_to_all",
     "parse_host_file",
     "parse_manual_config",
     "reload_nginx",

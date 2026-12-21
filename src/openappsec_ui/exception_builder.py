@@ -403,7 +403,9 @@ class MatchBudget:
         return self.undecided or self.exhausted
 
 
-@functools.lru_cache(maxsize=512)
+# More than the patterns of any policy: all events are compared with the same patterns in the same
+# order, so a cache that is too small would never hold the next one.
+@functools.lru_cache(maxsize=8192)
 def _compiled(pattern: str) -> regex.Pattern | None:
     try:
         return regex.compile(pattern)
@@ -430,6 +432,72 @@ def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> b
         return False  # too costly to tell: show the event as open rather than covered
 
 
+class Matcher:
+    """Exceptions as they are compared with many events. An event is compared only with those attached
+    to its rule or to the default rule, and a condition only once with each value: the events of a
+    group have most values in common."""
+
+    KNOWN = 200_000  # results kept; events come group by group, so older ones are hardly needed
+
+    def __init__(self, exceptions: Iterable[PolicyException], budget: MatchBudget) -> None:
+        self.budget = budget
+        self._everywhere = []  # (position in the policy, exception, conditions)
+        self._by_host: dict[str, list] = {}
+        self._selected: dict[str, list] = {}
+        self._known: dict[tuple[str, tuple[str, ...], str], bool] = {}
+        for number, exc in enumerate(exceptions):
+            conditions = self._conditions(exc)
+            if conditions is None:
+                continue
+            entry = (number, exc, conditions)
+            if DEFAULT_HOST in exc.hosts:
+                self._everywhere.append(entry)
+            else:
+                for host in set(exc.hosts):
+                    self._by_host.setdefault(host, []).append(entry)
+
+    @staticmethod
+    def _conditions(exc: PolicyException) -> list[tuple[str, Callable[[Event], str], tuple[str, ...]]] | None:
+        """What must match, None if nothing can."""
+        getters = {key: getter for key, _label, getter in FIELDS}
+        if not exc.conditions or not getters.keys() >= exc.conditions.keys():
+            return None
+        lost = overlooked_values(exc)
+        return [
+            (key, getters[key], tuple(values[:AGENT_READS] if key in lost else values))
+            for key, values in exc.conditions.items()
+        ]
+
+    def _for(self, host: str) -> list:
+        if host not in self._selected:
+            self._selected[host] = sorted([*self._everywhere, *self._by_host.get(host, [])], key=lambda x: x[0])
+        return self._selected[host]
+
+    def _condition(self, key: str, patterns: tuple[str, ...], value: str) -> bool:
+        if key == "hostName" and not value:
+            return False  # the agent got no host name (HTTP/3): no pattern matches
+        asked = (key, patterns, value)
+        known = self._known.get(asked)
+        if known is None:
+            known = any(_value_matches(key, p, value, self.budget) for p in patterns)
+            if len(self._known) >= self.KNOWN:
+                self._known.clear()
+            # also if a pattern took too long: the budget remembers that not all was decided
+            self._known[asked] = known
+        return known
+
+    def covering(self, e: Event) -> list[PolicyException]:
+        """The exceptions that match the event. Once the budget is spent, nothing more is checked:
+        the event then shows as open rather than covered."""
+        found = []
+        for _number, exc, conditions in self._for(e.host):
+            if self.budget.exhausted:
+                break
+            if all(self._condition(key, patterns, getter(e)) for key, getter, patterns in conditions):
+                found.append(exc)
+        return found
+
+
 def matches(e: Event, exc: PolicyException, budget: MatchBudget | None = None) -> bool:
     """Whether the exception is meant for this event and the agent would apply it, as far as the
     UI can tell. For events the agent applies it to by mistake, see reaching.
@@ -439,38 +507,12 @@ def matches(e: Event, exc: PolicyException, budget: MatchBudget | None = None) -
     an exception without conditions, count as no match: better to show a group as open
     than as covered.
     """
-    if DEFAULT_HOST not in exc.hosts and e.host not in exc.hosts:
-        return False
-    if not exc.conditions:
-        return False
-    budget = budget or MatchBudget()
-    getters = {key: getter for key, _label, getter in FIELDS}
-    lost = overlooked_values(exc)
-    for key, patterns in exc.conditions.items():
-        if key in lost:
-            patterns = patterns[:AGENT_READS]
-        getter = getters.get(key)
-        if getter is None:
-            return False
-        value = getter(e)
-        if key == "hostName" and not value:
-            return False  # the agent got no host name (HTTP/3): no pattern matches
-        if not any(_value_matches(key, p, value, budget) for p in patterns):
-            return False
-    return True
+    return bool(Matcher([exc], budget or MatchBudget()).covering(e))
 
 
 def covering(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudget | None = None) -> list[str]:
-    """Names of the exceptions that match the event. Once the budget is spent, nothing more
-    is checked: the event then shows as open rather than covered."""
-    budget = budget or MatchBudget()
-    names = []
-    for exc in exceptions:
-        if budget.exhausted:
-            break
-        if matches(e, exc, budget):
-            names.append(exc.name)
-    return names
+    """Names of the exceptions that match the event, see Matcher."""
+    return [exc.name for exc in Matcher(exceptions, budget or MatchBudget()).covering(e)]
 
 
 def reaching(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudget | None = None) -> list[str]:

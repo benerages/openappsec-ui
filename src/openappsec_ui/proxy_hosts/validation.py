@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 
+from ..access_lists import AccessList
 from ..config import Settings
 from ..errors import ChangeRefused
 from ..nginx_syntax import ParseError
@@ -17,12 +19,15 @@ from .model import (
     MAX_CUSTOM_LEN,
     OFF,
     UPSTREAM_RE,
+    Access,
     access_choices,
     certificates,
     client_cas,
     combine_access,
+    resolved_access,
     sign_ins,
     template_custom_support,
+    template_lacks_access,
     template_variables,
 )
 from .site import ProxyHost, switch_directives
@@ -73,6 +78,47 @@ def _clashes(h: ProxyHost, settings: Settings) -> list[str]:
     return errors
 
 
+def open_to_all(
+    h: ProxyHost,
+    settings: Settings,
+    choices: Mapping[str, Access] | None = None,
+    overrides: Mapping[str, AccessList] | None = None,
+) -> str:
+    """Why a sign-in would ask nobody, or "": with "satisfy any" the access rules are enough, and a list that
+    ends with "allow all" lets everyone in. Versions before 0.19.1 wrote that line into every blocklist.
+    `overrides`: lists as their files will say, by name."""
+    keys = h.accesses
+    if keys == ["public"]:  # has no rules, so it is up to the sign-in
+        return ""
+    if choices is None:
+        choices = {a.key: a for a in access_choices(settings)}
+    try:
+        server, location = SiteText(h.custom_server, settings), SiteText(h.custom_location, settings)
+        rules = resolved_access(keys, settings, overrides, choices)
+    except (ParseError, ChangeRefused):
+        return ""  # reported as such
+    satisfy = location.named("satisfy") or server.named("satisfy")
+    asks = h.sign_in or any(
+        f.values[0] in ("auth_request", "auth_basic") and f.values[1:] != ["off"]
+        for f in (*server.found, *location.found)
+    )
+    if (
+        not asks
+        or rules is None
+        or rules.everyone_else != "allow"
+        or (len(keys) > 1 and rules.entries)  # combined rules are written without that line
+        or not any(f.values[-1].lower() == "any" for f in satisfy)
+    ):
+        return ""
+    way_out = "Open that access list and save it, which takes the line out, or pick another one"
+    if not rules.entries:
+        way_out = "It has no entries: add one, or pick another access list or Public"
+    return (
+        f"with satisfy any, nobody would have to sign in, because {choices[keys[0]].label} ends with "
+        f"“allow all;”. {way_out}"
+    )
+
+
 def validate(h: ProxyHost, settings: Settings) -> list[str]:
     errors = []
     if not HOST_RE.fullmatch(h.host):
@@ -113,17 +159,16 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     if service is not None and h.upstream.rstrip("/").lower() == service.address.lower():
         errors.append(f"This site is {service.label} itself. Behind its own sign-in, nobody could sign in any more.")
     errors += _clashes(h, settings)
+    if reason := open_to_all(h, settings, choices):
+        errors.append(f"Access: {reason}.")
     if h.hsts == "preload" and not h.redirect_http and not h.adopted:
         errors.append(
             "HSTS with preload needs the redirect from HTTP to HTTPS: browsers' lists accept a site only with it."
         )
     known = None if h.adopted else template_variables(settings)
     if known is not None:
-        if len(keys) > 1 and "access" not in known:
-            errors.append(
-                "Access: your PROXY_TEMPLATE does not include {{ access }}, which combining multiple access lists "
-                "needs; add it to the template or pick a single access list."
-            )
+        if keys != ["public"] and (reason := template_lacks_access(settings, len(keys) > 1)):
+            errors.append(f"Access: {reason}.")
         plain = switch_directives(
             ProxyHost(h.host, h.upstream, h.cert, h.access, extra_access=h.extra_access), settings
         )

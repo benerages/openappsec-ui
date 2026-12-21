@@ -416,3 +416,25 @@ def test_read_parses_the_file_again_only_when_it_changed(tmp_path, monkeypatch):
     assert pf.read().exceptions == second.exceptions
     path.write_text(path.read_text() + "\n# changed\n")
     assert pf.read().sha256 != second.sha256 and len(parsed) == 2
+
+
+def test_restore_replaces_a_policy_that_is_gone_or_not_text(pf, tmp_path):
+    """Exactly then a backup is needed."""
+    good = Path(pf.path).read_text()
+    pf.set_mode("app.example.com", "prevent", pf.read().sha256)
+    (name,) = pf.backups()
+
+    os.remove(pf.path)
+    pf.restore(name, "")
+    assert Path(pf.path).read_text() == good and pf.backups() == [name]  # there was nothing to save
+
+    latin = b"# caf\xe9\npolicies:\n"
+    Path(pf.path).write_bytes(latin)
+    with pytest.raises(PolicyConflict):
+        pf.restore(name, "")
+    pf.restore(name, pf.sha256())
+    assert Path(pf.path).read_text() == good
+    saved = next(n for n in pf.backups() if n != name)
+    assert (tmp_path / "backups" / saved).read_bytes() == latin
+    with pytest.raises(PolicyInvalid, match="UTF-8"):
+        pf.restore(saved, pf.sha256())

@@ -98,3 +98,32 @@ def test_crowdsec_cache_is_bounded(settings, monkeypatch):
 
     asyncio.run(go())
     assert list(c._cache) == ["192.0.2.2", "192.0.2.3", "192.0.2.4"]
+
+
+def test_crowdsec_that_does_not_answer_is_left_alone_for_a_while(settings, monkeypatch):
+    """A page asks for many addresses: it must not wait for the time limit again and again."""
+    from openappsec_ui import crowdsec
+
+    calls, clock = [], [1000.0]
+    monkeypatch.setattr(crowdsec.time, "monotonic", lambda: clock[0])
+
+    async def handler(request):
+        calls.append(request)
+        if clock[0] > 1000:
+            return httpx.Response(200, text="[]")
+        await asyncio.sleep(0)
+        raise httpx.ConnectTimeout("no answer")
+
+    c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(handler))
+
+    async def page():
+        return await asyncio.gather(*(c.is_banned(f"192.0.2.{i}") for i in range(50)))
+
+    async def go():
+        assert await page() == [None] * 50 and len(calls) == crowdsec.PARALLEL
+        assert await page() == [None] * 50 and len(calls) == crowdsec.PARALLEL
+        assert "ConnectTimeout" in c.last_error
+        clock[0] += crowdsec.PAUSE_SECONDS + 1
+        assert await page() == [False] * 50 and c.last_error == ""
+
+    asyncio.run(go())

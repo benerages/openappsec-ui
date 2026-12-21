@@ -102,17 +102,26 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
         await asyncio.sleep(PURGE_INTERVAL_SECONDS)
 
 
-async def _backup_loop(store: Store, settings: Settings) -> None:
-    """A copy of the database and the built-in users once a day, see backup.py."""
+async def run_backup(app: FastAPI) -> None:
+    """A copy of the database and the built-in users if it is time, see backup.py."""
+    settings = app_state(app).settings
     directory = os.path.join(settings.data_dir, backup.DIRECTORY)
     users = None if settings.auth_file else users_path(settings)
+    try:
+        if await in_thread(backup.due, directory):
+            path = await in_thread(
+                backup.make_backup, app_state(app).store, users, directory, settings.backup_keep_days
+            )
+            log.info("backed up the database to %s", path)
+        app_state(app).backup_error = ""
+    except Exception as exc:
+        log.exception("backing up the database failed")
+        app_state(app).backup_error = str(exc)  # for the settings page
+
+
+async def _backup_loop(app: FastAPI) -> None:
     while True:
-        try:
-            if await in_thread(backup.due, directory):
-                path = await in_thread(backup.make_backup, store, users, directory, settings.backup_keep_days)
-                log.info("backed up the database to %s", path)
-        except Exception:
-            log.exception("backing up the database failed")
+        await run_backup(app)
         await asyncio.sleep(BACKUP_CHECK_SECONDS)
 
 
@@ -164,7 +173,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
             if settings.backup_keep_days:
-                tasks.append(asyncio.create_task(_backup_loop(store, settings)))
+                tasks.append(asyncio.create_task(_backup_loop(app)))
             if settings.nginx_log_dir:
                 app.state.access_log_follower = AccessLogFollower(settings, store)
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
@@ -209,6 +218,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.open_lock = asyncio.Lock()
     app.state.open_cache = {}  # see open_groups.py
     app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
+    app.state.backup_error = ""
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)

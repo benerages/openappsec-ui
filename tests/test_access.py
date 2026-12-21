@@ -120,3 +120,18 @@ def test_proxy_header_through_trusted_proxy(make_client):
     c = make_client("203.0.113.1", trusted_proxies=("203.0.113.1/32",))
     assert c.get("/settings", headers={"X-Real-IP": "192.0.2.10"}).status_code == 200
     assert c.get("/settings", headers={"X-Real-IP": "198.51.100.9"}).status_code == 403
+
+
+def test_the_forbidden_page_does_not_suggest_to_admit_a_proxy(make_client, caplog):
+    """The proxy's address on the admin list would let in everyone who comes through it."""
+    c = make_client("203.0.113.1")
+    r = c.get("/", headers={"X-Real-IP": "192.0.2.10"})
+    assert r.status_code == 403 and "TRUSTED_PROXIES" in r.text and "Ask an administrator" not in r.text
+    assert "TRUSTED_PROXIES" in caplog.text
+    c.get("/", headers={"X-Real-IP": "192.0.2.10"})
+    assert caplog.text.count("TRUSTED_PROXIES") == 1  # not for every request
+
+    c = make_client("203.0.113.1", trusted_proxies=("203.0.113.1/32",))
+    for headers in ({}, {"X-Real-IP": "nonsense"}):
+        r = c.get("/", headers=headers)
+        assert r.status_code == 403 and "X-Real-IP" in r.text and "Ask an administrator" not in r.text

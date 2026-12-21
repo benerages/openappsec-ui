@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import socket
 import struct
 from dataclasses import replace
@@ -26,6 +27,10 @@ INSPECT_TIMEOUT = httpx.Timeout(10.0)
 # The log stream may be idle for hours, so reading it has no time limit. A connection that died
 # without being closed is found by TCP keepalive and by the check every HEARTBEAT_SECONDS.
 STREAM_TIMEOUT = httpx.Timeout(10.0, read=None)
+# a read position further ahead than this comes from a clock that was wrong
+CLOCK_TOLERANCE = timedelta(minutes=1)
+FUTURE_REPLAY = timedelta(days=1)  # how far back to read again then
+_PART_TS = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) ")
 KEEPALIVE = (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4))
 
 
@@ -50,16 +55,32 @@ def keepalive_transport() -> httpx.AsyncHTTPTransport:
 
 class StreamDecoder:
     """Incrementally decode Docker log streams into text lines. Each chunk is copied once: frames
-    are read at an offset, and what is left is kept for the next chunk."""
+    are read at an offset, and what is left is kept for the next chunk.
+
+    Docker cuts a line over 16 KB into several frames, each with a timestamp of its own. Only the
+    first belongs to the line. Lines of stdout and stderr can be cut at the same time."""
 
     def __init__(self, tty: bool) -> None:
         self.tty = tty
         self._raw = bytearray()
-        self._text = bytearray()
+        self._text: dict[int, bytearray] = {}  # the unfinished line of each stream
+
+    def _add(self, stream: int, payload: bytes | bytearray, lines: list[str]) -> None:
+        text = self._text.setdefault(stream, bytearray())
+        if text and not self.tty and (stamp := _PART_TS.match(payload)):
+            payload = payload[stamp.end() :]
+        start = len(text)
+        text += payload
+        cut = text.rfind(b"\n", start)
+        if cut < 0:
+            return
+        lines += [line.decode("utf-8", "replace").rstrip("\r") for line in bytes(text[:cut]).split(b"\n")]
+        del text[: cut + 1]
 
     def feed(self, chunk: bytes) -> list[str]:
+        lines: list[str] = []
         if self.tty:
-            self._text += chunk
+            self._add(0, chunk, lines)
         else:
             self._raw += chunk
             pos = 0
@@ -68,20 +89,16 @@ class StreamDecoder:
                 end = pos + 8 + length
                 if len(self._raw) < end:
                     break
-                self._text += self._raw[pos + 8 : end]
+                self._add(self._raw[pos], self._raw[pos + 8 : end], lines)
                 pos = end
             del self._raw[:pos]
-        cut = self._text.rfind(b"\n")
-        if cut < 0:
-            return []
-        lines = bytes(self._text[:cut]).split(b"\n")
-        del self._text[: cut + 1]
-        return [line.decode("utf-8", "replace").rstrip("\r") for line in lines]
+        return lines
 
 
 def split_ts(line: str) -> tuple[str, str]:
+    """Docker's timestamp and the line itself. Docker's own messages have none ("Error grabbing logs")."""
     ts, sep, rest = line.partition(" ")
-    if not sep:
+    if not sep or "T" not in ts or not normalize_ts(ts):
         return "", line
     return ts, rest
 
@@ -123,15 +140,17 @@ class LogFollower:
         resume = self._resume_from() if backfilling else None  # before this batch moves it
         cutoff = to_agent_ts(now - timedelta(days=self.settings.retention_days))
         agent_cutoff = to_agent_ts(now - timedelta(days=self.settings.agent_log_retention_days))
+        horizon = to_agent_ts(now + CLOCK_TOLERANCE)
         progress = ""
         policy_loaded = get("policy_loaded_at") or ""
         agent_lines: list[tuple[str, str, str, str, str, str, str]] = []
         events: list[tuple[str, str, Event]] = []
         for line in lines:
             docker_ts, rest = split_ts(line)
-            progress = max(progress, docker_ts)
             line_hash = hashlib.sha256(line.encode()).hexdigest()
             log_time = normalize_ts(docker_ts) or to_agent_ts(now)
+            if log_time <= horizon:
+                progress = max(progress, docker_ts)
             (kind, name, severity), parsed = read_line(rest)
             if rest.strip() and log_time >= agent_cutoff:
                 agent_lines.append((docker_ts, line_hash, log_time, kind, name, severity, rest))
@@ -153,7 +172,8 @@ class LogFollower:
                 state["agent_log_backfilled"] = "1"
             elif progress > (get("agent_backfill_ts") or ""):
                 state["agent_backfill_ts"] = progress
-        if progress and progress > (get("last_docker_ts") or ""):
+        position = normalize_ts(get("last_docker_ts") or "")
+        if progress and (normalize_ts(progress) >= position or position > horizon):
             state["last_docker_ts"] = progress
         self.store.ingest(agent_lines, events, state)
 
@@ -164,9 +184,17 @@ class LogFollower:
             self._handle_lines(lines)
 
     def _resume_from(self) -> str | None:
-        """Docker timestamp to resume from; kept apart from the events, which retention deletes."""
-        candidates = [ts for ts in (self.store.get_state("last_docker_ts"), self.store.last_docker_ts()) if ts]
-        return max(candidates) if candidates else None
+        """Docker timestamp to resume from; kept apart from the events, which retention deletes. Docker
+        leaves out everything before it, so one in the future would hide the lines until then."""
+        ts = self.store.get_state("last_docker_ts") or ""
+        if not normalize_ts(ts):
+            ts = self.store.last_docker_ts() or ""
+        if not normalize_ts(ts):
+            return None
+        now = _utcnow()
+        if normalize_ts(ts) > to_agent_ts(now + CLOCK_TOLERANCE):
+            return (now - FUTURE_REPLAY).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return ts
 
     def _since(self) -> str | None:
         """Where to start reading. Until the agent log was filled once, go back as far as it

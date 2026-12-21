@@ -23,11 +23,12 @@ from .model import (
     MAP_TEXT,
     MAP_VARIABLE,
     PENDING_FILE,
+    Access,
     ManualConfig,
     access_choices,
     file_version,
 )
-from .site import ProxyHost, parse_host_file
+from .site import ProxyHost, current_access, parse_host_file
 from .text import parse_manual_config
 
 log = logging.getLogger(__name__)
@@ -90,20 +91,23 @@ class ProxyHostFiles:
             raise ChangeRefused(f"not a valid configuration file name: {filename!r}")
         return os.path.join(self.extra_dir, filename)
 
-    def entries(self) -> list[tuple[ProxyHost, str]]:
+    def entries(self, choices: Sequence[Access] | None = None) -> list[tuple[ProxyHost, str]]:
         """The UI's hosts, each with the version of its file."""
+        choices = access_choices(self.settings) if choices is None else choices
         names = (
             name[: -len(".conf")]
             for name in sorted(os.listdir(self.dir))
             if name.endswith(".conf") and name != MAP_FILE
         )
-        return [entry for entry in map(self.entry, names) if entry is not None]
+        return [entry for name in names if (entry := self.entry(name, choices)) is not None]
 
-    def entry(self, host: str) -> tuple[ProxyHost, str] | None:
+    def entry(self, host: str, choices: Sequence[Access] | None = None) -> tuple[ProxyHost, str] | None:
         text = self.read_raw(host) if HOST_RE.fullmatch(host) else None
         if text is None:
             return None
         h = parse_host_file(text, host)
+        if h is not None and h.access_files:
+            h = current_access(h, access_choices(self.settings) if choices is None else choices)
         return (h, file_version(text)) if h is not None else None
 
     def get(self, host: str) -> ProxyHost | None:

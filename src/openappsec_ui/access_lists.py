@@ -76,10 +76,13 @@ def parse(name: str, text: str) -> AccessList | None:
 
 
 def render(access: AccessList) -> str:
+    """The file for a list. That everyone else is allowed is not written: nginx does that anyway, and an
+    "allow all" would switch off the rules after it, and the sign-in of a site with "satisfy any". Only a
+    list of nothing else says so, for example against the rules of the server block."""
     lines = [FOLLOWS_ADMINS] if access.follows_admins else []
     lines += [f"# {line}".rstrip() for line in access.description.split("\n") if line.strip()]
     lines += [f"{e.action} {e.address};" + (f" # {e.note}" if e.note else "") for e in access.entries]
-    if access.default:
+    if access.default == "deny" or (access.default and not access.entries):
         lines.append(f"{access.default} all;")
     return "\n".join(lines) + "\n"
 
