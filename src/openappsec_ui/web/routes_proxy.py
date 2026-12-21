@@ -29,6 +29,7 @@ from ..proxy_hosts import (
     lifted,
     manual_refusal,
     normalize_manual_config,
+    open_to_all,
     reload_nginx,
     render,
     resolved_access,
@@ -251,6 +252,8 @@ async def _save(
         return await _form(request, h, editing, errors, status_code=400, **again)
 
     def text() -> str:
+        if reason := open_to_all(h, settings):  # the list may have changed since it was checked above
+            raise ChangeRefused(reason)
         try:
             return render(replace(h, rev=secrets.token_hex(8)), settings)
         except ValueError as exc:

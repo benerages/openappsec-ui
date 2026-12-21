@@ -24,6 +24,7 @@ USERS = "htpasswd"
 EVERY = timedelta(days=1)
 _FORMAT = "%Y-%m-%dT%H%M%SZ"
 _NAME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{6}Z")
+_PARTIAL = re.compile(rf"\.{_NAME.pattern}\.partial")
 
 
 def backups(directory: str) -> list[str]:
@@ -85,9 +86,10 @@ def make_backup(store: Store, users_file: str | None, directory: str, keep: int,
     final = os.path.join(directory, name)
     partial = os.path.join(directory, f".{name}.partial")
     for left in os.listdir(directory):  # by copies that were interrupted; only one is made at a time
-        if left.startswith(".") and _NAME.fullmatch(left[1:].removesuffix(".partial")):
+        if _PARTIAL.fullmatch(left):
             shutil.rmtree(os.path.join(directory, left), ignore_errors=True)
-    _make_room(directory, store.size())
+    users_size = os.path.getsize(users_file) if users_file and os.path.isfile(users_file) else 0
+    _make_room(directory, store.size() + users_size)
     os.mkdir(partial, 0o700)
     try:
         database = os.path.join(partial, DATABASE)

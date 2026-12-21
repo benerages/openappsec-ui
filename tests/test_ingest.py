@@ -103,6 +103,7 @@ def test_split_ts():
     assert split_ts('2026-12-13T21:44:34.718000000Z {"x": 1}') == ("2026-12-13T21:44:34.718000000Z", '{"x": 1}')
     assert split_ts("no-space") == ("", "no-space")
     assert split_ts("Error grabbing logs: EOF") == ("", "Error grabbing logs: EOF")
+    assert split_ts("2026-12-13 cannot read the log") == ("", "2026-12-13 cannot read the log")
 
 
 def test_ingests_and_dedupes(store):

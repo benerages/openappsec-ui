@@ -65,7 +65,7 @@ from .text import (
     server_names,
     validate_manual_config,
 )
-from .validation import validate
+from .validation import open_to_all, validate
 
 __all__ = [
     "BODY_RE",
@@ -110,6 +110,7 @@ __all__ = [
     "lifted",
     "nginx_name_matches",
     "normalize_manual_config",
+    "open_to_all",
     "parse_host_file",
     "parse_manual_config",
     "reload_nginx",

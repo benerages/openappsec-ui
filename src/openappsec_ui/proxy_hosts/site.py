@@ -181,6 +181,11 @@ class ProxyHost:
         """All selected access keys in order, without duplicates."""
         return list(dict.fromkeys(k for k in (self.access, *self.extra_access) if k))
 
+    @property
+    def holds_rules(self) -> bool:
+        """Whether the file has the rules of several access lists in it instead of including one."""
+        return len(self.accesses) > 1 or len(self.access_files) > 1
+
     @classmethod
     def from_form(
         cls,
@@ -574,17 +579,24 @@ def switch_directives(
     }
 
 
+_BUILT_IN = "built-in private networks"  # no key of a choice has blanks, so this one is never offered
+
+
 def current_access(h: ProxyHost, choices: Sequence[Access]) -> ProxyHost:
     """The host with the choices that stand for its access lists today. A site that combines lists holds
-    their rules itself, so the names of the lists count: the labels in PROXY_ACCESS may have changed."""
+    their rules itself, so the names of the lists count: the labels in PROXY_ACCESS may have changed.
+    The built-in private networks have no list; a list that has their key now does not stand for them."""
     if len(h.access_files) != len(h.accesses):  # one choice, or written before 0.19.1
         return h
     list_of = {a.key: a.list_name for a in choices}
     key_of = {a.list_name: a.key for a in choices if a.list_name}
-    keys = [
-        key if not name or list_of.get(key) == name else key_of.get(name, f"file:{name}")
-        for key, name in zip(h.accesses, h.access_files, strict=True)
-    ]
+
+    def today(key: str, name: str) -> str:
+        if not name:
+            return _BUILT_IN if list_of.get(key) else key
+        return key if list_of.get(key) == name else key_of.get(name, f"file:{name}")
+
+    keys = [today(key, name) for key, name in zip(h.accesses, h.access_files, strict=True)]
     return h if keys == h.accesses else replace(h, access=keys[0], extra_access=keys[1:])
 
 

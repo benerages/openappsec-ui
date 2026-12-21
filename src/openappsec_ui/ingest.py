@@ -98,7 +98,7 @@ class StreamDecoder:
 def split_ts(line: str) -> tuple[str, str]:
     """Docker's timestamp and the line itself. Docker's own messages have none ("Error grabbing logs")."""
     ts, sep, rest = line.partition(" ")
-    if not sep or not normalize_ts(ts):
+    if not sep or "T" not in ts or not normalize_ts(ts):
         return "", line
     return ts, rest
 

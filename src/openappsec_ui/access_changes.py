@@ -30,6 +30,7 @@ from .proxy_hosts import (
     current_access,
     directives,
     file_version,
+    open_to_all,
     parse_host_file,
     render,
     resolved_access,
@@ -232,7 +233,7 @@ def _ui_still_allowed(
         keys = _choice_keys(files, name, all_choices)
         for site, text in site_texts(files):
             host = _site(text, site, all_choices)
-            if host is None or len(host.accesses) < 2 or not (set(host.accesses) & keys):
+            if host is None or not host.holds_rules or not (set(host.accesses) & keys):
                 continue
             if host.host != ui_host and not covers_host_config(text, ui_host):
                 continue
@@ -263,7 +264,7 @@ def _affected_site_changes(
     changes: list[FileChange] = []
     refused: list[str] = []
     for host, _version in files.entries(choices):
-        if len(host.accesses) < 2 or not (set(host.accesses) & keys):
+        if not host.holds_rules or not (set(host.accesses) & keys):
             continue
         old_text = files.read_raw(host.host)
         if old_text is None:
@@ -277,6 +278,18 @@ def _affected_site_changes(
             continue
         changes.append(FileChange(files.dir, f"{host.host}.conf", old_text, new_text))
     return changes, refused
+
+
+def _opened_sites(files: ProxyHostFiles, written: AccessList, choices: Sequence[Access]) -> list[str]:
+    """Managed sites whose sign-in would ask nobody any more with this list, see open_to_all."""
+    if written.everyone_else != "allow":
+        return []
+    keys, by_key = _choice_keys(files, written.name, choices), {c.key: c for c in choices}
+    return [
+        host.host
+        for host, _version in files.entries(choices)
+        if set(host.accesses) & keys and open_to_all(host, files.settings, by_key, {written.name: written})
+    ]
 
 
 def _outdated_sites(files: ProxyHostFiles, access: AccessList) -> tuple[bool, list[str]]:
@@ -366,6 +379,13 @@ async def apply_access_change(
                     "Then this would lock you out."
                 )
         text = access_lists.render(access) if access is not None else None
+        written = access_lists.parse(name, text) if text is not None else None
+        if written is not None and (opened := await in_thread(_opened_sites, files, written, choices)):
+            raise ChangeRefused(
+                f"{', '.join(opened)} would let everyone in without signing in: with satisfy any, the access list is "
+                f"enough there, and without entries {name} allows everyone. Keep an entry, or take the list or "
+                "satisfy any out of the site first"
+            )
         change = FileChange(
             files.access_dir,
             filename,

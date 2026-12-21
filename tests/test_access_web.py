@@ -765,7 +765,7 @@ def test_satisfy_any_with_a_list_that_lets_everyone_in_is_refused(make_client, d
         "custom_location": "satisfy any;",
     }
     r = csrf_post(c, "/nginx", form)
-    assert r.status_code == 400 and "nobody would have to sign in" in r.text
+    assert r.status_code == 400 and "nobody would have to sign in" in r.text and "save it" in r.text
     assert csrf_post(c, "/nginx", {**form, "custom_location": ""}).status_code == 303
     block.write_text("deny 203.0.113.9;\n")
     assert csrf_post(c, "/nginx", {**form, "host": "two.example.com"}).status_code == 303
@@ -773,21 +773,27 @@ def test_satisfy_any_with_a_list_that_lets_everyone_in_is_refused(make_client, d
     (dirs / "snippets" / "block2.conf").write_text("deny 203.0.113.10;\n")
     assert csrf_post(c, "/nginx", combined).status_code == 303
     assert "allow all;" not in (dirs / "proxy" / "three.example.com.conf").read_text()
+    (dirs / "snippets" / "empty.conf").write_text("allow all;\n")  # saving it again would not help
+    r = csrf_post(c, "/nginx", {**form, "host": "four.example.com", "access": ["file:empty"]})
+    assert r.status_code == 400 and "nobody would have to sign in" in r.text and "save it" not in r.text
+
+
+class SlowCheck(FakeReloader):
+    """Holds the first change until `go`, so that a second one has to wait for it."""
+
+    def __init__(self):
+        super().__init__()
+        self.inside, self.go = threading.Event(), threading.Event()
+
+    async def check(self, files, changes, names=()):
+        if not self.inside.is_set():
+            self.inside.set()
+            await asyncio.to_thread(self.go.wait, 5)
+        return await super().check(files, changes, names)
 
 
 def test_a_site_saved_while_its_list_changes_gets_the_new_rules(c, dirs):
     """The site waits for the change of the list, and is written with the rules as they are then."""
-
-    class SlowCheck(FakeReloader):
-        def __init__(self):
-            super().__init__()
-            self.inside, self.go = threading.Event(), threading.Event()
-
-        async def check(self, files, changes, names=()):
-            if not self.inside.is_set():
-                self.inside.set()
-                await asyncio.to_thread(self.go.wait, 5)
-            return await super().check(files, changes, names)
 
     reloader = c.app.state.reloader = SlowCheck()
     (dirs / "snippets" / "vpn.conf").write_text("allow 198.51.100.0/24;\nallow 203.0.113.66;\ndeny all;\n")
@@ -829,3 +835,34 @@ def test_the_form_shows_a_renamed_choice(make_client, dirs):
     html = c.get("/nginx/edit?host=app.example.com").text
     assert 'value="office" checked' in html and 'value="file:spare" checked' in html and 'value="lan"' not in html
     assert "Office, spare" in c.get("/sites").text
+
+
+def test_a_site_saved_while_its_list_opens_is_checked_again(make_client, dirs):
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_access_dir=str(dirs / "snippets"),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+        proxy_sign_in="Login=authelia http://authelia:9091",
+    )
+    reloader = c.app.state.reloader = SlowCheck()
+    block = dirs / "snippets" / "block.conf"
+    block.write_text("deny 203.0.113.9;\n")
+    site = {
+        "host": "app.example.com",
+        "upstream": "http://127.0.0.1:3000",
+        "cert": "wild",
+        "access": ["file:block"],
+        "sign_in": "login",
+        "custom_location": "satisfy any;",
+    }
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(csrf_post, c, "/nginx/access/edit", data(dirs, "block", [], "allow"))
+        assert reloader.inside.wait(5)
+        second = pool.submit(csrf_post, c, "/nginx", site)
+        time.sleep(0.5)  # until it waits for the lock
+        reloader.go.set()
+        assert first.result(10).status_code == 303 and block.read_text().endswith("allow all;\n")
+        r = second.result(10)
+    assert r.status_code == 400 and "nobody would have to sign in" in r.text
+    assert not (dirs / "proxy" / "app.example.com.conf").exists()

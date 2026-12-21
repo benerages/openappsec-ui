@@ -608,3 +608,60 @@ def test_a_lost_list_of_a_combined_site_can_be_added_again(files):
     Path(files.access_dir, "vpn.conf").unlink()
     assert change(files, "vpn", AccessList("vpn", [Entry("allow", "198.51.100.3")], "deny"), new=True)[0]
     assert "allow 198.51.100.3;" in path.read_text()
+
+
+BLOCK = "deny 203.0.113.9;\n"
+
+
+def test_another_choice_of_the_same_name_does_not_replace_the_private_networks(files):
+    """PROXY_ACCESS set up later may have a choice "Private" of its own."""
+    Path(files.access_dir, "block.conf").write_text(BLOCK)
+    Path(files.access_dir, "other.conf").write_text("deny 198.51.100.1;\n")
+    path = combined_site(files, "private", "file:block")
+    before = path.read_text()
+    assert "allow 10.0.0.0/8;" in before and "deny all;" in before
+    for target in ("other", "block"):
+        after = with_settings(files, proxy_access=f"Private=/etc/nginx/snippets/{target}.conf")
+        host, _version = after.entry("app.example.com")
+        assert len(host.accesses) == 2 and "private" not in host.accesses[:1]
+        with pytest.raises(ChangeRefused, match="built-in private networks.* is not offered"):
+            change(after, "block", AccessList("block", [Entry("deny", "203.0.113.10")], "allow"))
+        assert path.read_text() == before
+
+
+def test_a_site_whose_two_choices_became_one_still_follows_its_list(files):
+    path = "/etc/nginx/snippets/lan.conf"
+    site = combined_site(with_settings(files, proxy_access=f"LAN={path}; Office={path}"), "lan", "office")
+    assert "allow 192.0.2.0/24;" in site.read_text()
+    after = with_settings(files, proxy_access=f"LAN={path}")
+    wanted = AccessList("lan", [Entry("allow", "192.0.2.77")], "deny")
+    ui = dict(ui_host="app.example.com", client=IP("192.0.2.1"))
+    with pytest.raises(ChangeRefused, match="lock you out"):
+        asyncio.run(apply_access_change(after, FakeReloader(), "lan", wanted, **ui))
+    assert change(after, "lan", wanted)[0]
+    assert "192.0.2.0/24" not in site.read_text() and f"include {path};" in site.read_text()
+
+
+def test_the_last_entry_of_a_blocklist_cannot_go_while_a_sign_in_relies_on_it(files):
+    """An empty list says "allow all", which is enough for a site with "satisfy any"."""
+    files = with_settings(files, proxy_sign_in="Login=authelia http://authelia:9091")
+    for name in ("block", "block2"):
+        Path(files.access_dir, f"{name}.conf").write_text(BLOCK)
+    kw = dict(sign_in="login", custom_location="satisfy any;")
+    empty = AccessList("block", [], "allow")
+    one = combined_site(files, "file:block", host="one.example.com", **kw)
+    with pytest.raises(ChangeRefused, match="one.example.com.*without signing in"):
+        change(files, "block", empty)
+    assert Path(files.access_dir, "block.conf").read_text() == BLOCK
+    one.unlink()
+
+    two = combined_site(files, "file:block", "file:block2", host="two.example.com", **kw)
+    assert change(files, "block", empty)[0]  # the other list still has an entry
+    assert "allow all;" not in two.read_text()
+    with pytest.raises(ChangeRefused, match="two.example.com.*without signing in"):
+        change(files, "block2", replace(empty, name="block2"))
+    assert "allow all;" not in two.read_text()
+    two.unlink()
+
+    combined_site(files, "file:block2", host="three.example.com", sign_in="login")  # asks for both
+    assert change(files, "block2", replace(empty, name="block2"))[0]

@@ -89,8 +89,9 @@ def test_what_an_interrupted_backup_left_is_removed(store, tmp_path):
     left.mkdir(parents=True)
     (left / "openappsec-ui.db").write_text("half")
     (directory / "mine.partial").mkdir()
+    (directory / ".2026-12-02T000000Z").mkdir()
     backup.make_backup(store, None, str(directory), keep=3, now=datetime(2026, 12, 14, 3, tzinfo=UTC))
-    assert sorted(os.listdir(directory)) == ["2026-12-14T030000Z", "mine.partial"]
+    assert sorted(os.listdir(directory)) == [".2026-12-02T000000Z", "2026-12-14T030000Z", "mine.partial"]
 
 
 def test_old_copies_make_room_for_a_new_one(store, tmp_path, monkeypatch):
@@ -115,6 +116,15 @@ def test_old_copies_make_room_for_a_new_one(store, tmp_path, monkeypatch):
     with pytest.raises(OSError, match="not enough space"):
         backup.make_backup(store, None, directory, keep=3, now=start + timedelta(days=5))
     assert len(backup.backups(directory)) == 3
+
+
+def test_the_users_file_needs_room_too(store, tmp_path, monkeypatch):
+    directory, users = str(tmp_path / "backups"), tmp_path / "htpasswd"
+    users.write_text("x" * 5000)
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: SimpleNamespace(free=store.size() + 4000))
+    with pytest.raises(OSError, match="not enough space"):
+        backup.make_backup(store, str(users), directory, keep=3)
+    backup.make_backup(store, None, directory, keep=3)
 
 
 def test_the_settings_page_says_that_backups_fail(client, monkeypatch):
