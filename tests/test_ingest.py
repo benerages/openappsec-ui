@@ -69,11 +69,30 @@ def decode(chunks, tty):
 
 
 def test_decode_multiplex_across_chunks():
-    data = frame(b"line one\nline two\n") + frame(b"tail", 2) + frame(b"ed\n")
+    data = frame(b"line one\nline two\n") + frame(b"tail") + frame(b"ed\n")
     chunks = [data[:5], data[5:13], data[13:30], data[30:]]
     assert decode(chunks, tty=False) == ["line one", "line two", "tailed"]
     assert decode([data[i : i + 1] for i in range(len(data))], tty=False) == ["line one", "line two", "tailed"]
     assert decode([data + frame(b"no newline yet")], tty=False) == ["line one", "line two", "tailed"]
+
+
+def test_decode_joins_the_parts_docker_cuts_a_long_line_into():
+    """Docker cuts lines over 16 KB and puts a timestamp before every part."""
+    stamp = b"2026-12-13T21:44:34.%dZ "
+    data = (
+        frame(stamp % 1 + b"first ")
+        + frame(b"2026-12-13T21:44:34.5Z an error\n", 2)  # another stream in between
+        + frame(stamp % 2 + b"second ")
+        + frame(stamp % 3 + b"2026-12-13T21:44:34.9Z third\n")
+        + frame(stamp % 4 + b"next\n")
+    )
+    expected = [
+        "2026-12-13T21:44:34.5Z an error",
+        "2026-12-13T21:44:34.1Z first second 2026-12-13T21:44:34.9Z third",
+        "2026-12-13T21:44:34.4Z next",
+    ]
+    assert decode([data], tty=False) == expected
+    assert decode([data[i : i + 1] for i in range(len(data))], tty=False) == expected
 
 
 def test_decode_tty_raw():
@@ -83,6 +102,7 @@ def test_decode_tty_raw():
 def test_split_ts():
     assert split_ts('2026-12-13T21:44:34.718000000Z {"x": 1}') == ("2026-12-13T21:44:34.718000000Z", '{"x": 1}')
     assert split_ts("no-space") == ("", "no-space")
+    assert split_ts("Error grabbing logs: EOF") == ("", "Error grabbing logs: EOF")
 
 
 def test_ingests_and_dedupes(store):
@@ -526,3 +546,48 @@ def test_the_docker_connection_sends_keepalives():
     transport = keepalive_transport()
     options = transport._pool._socket_options
     assert (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1) in options
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        WEB.replace("app.example.com", "\\ud800"),  # half of a surrogate pair, which SQLite cannot store
+        WEB.replace('"Prevent"', "[" * 200_000 + "]" * 200_000),
+        WEB.replace("2026-12-13T21:44:34.718", "0001-01-01T00:00:00+10:00"),
+    ],
+    ids=["surrogate", "deep", "time"],
+)
+def test_an_odd_line_does_not_stop_the_lines_after_it(store, line):
+    docker = FakeDocker(
+        body=log_body(f"2026-12-13T21:44:34.800000000Z {line}", f"2026-12-13T21:45:00.100000000Z {WEB2}")
+    )
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    assert store.get_state("ingest_status") == "disconnected: log stream ended"
+    assert store.get_state("last_docker_ts") == "2026-12-13T21:45:00.100000000Z"
+    assert "2026-12-13T21:45:00.000" in [e.event_time for e in store.query_events(EventFilter(None, None))[0]]
+    assert store.query_agent_log()[1] == 2
+
+
+def test_an_error_of_docker_is_not_a_read_position(store):
+    store.set_state("last_docker_ts", "Error")  # as versions before 0.19.1 stored it
+    docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}", "Error grabbing logs: unexpected EOF"))
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    assert store.get_state("last_docker_ts") == "2026-12-13T21:44:34.800000000Z"
+    assert "Error grabbing logs: unexpected EOF" in [line.raw for line in store.query_agent_log()[0]]
+
+
+def test_a_read_position_in_the_future_does_not_hide_new_lines(store):
+    """The clock was ahead while the agent logged, and was put right since: Docker would leave out
+    every line before the position."""
+    ahead = "2026-12-14T01:00:00.000000000Z"  # now is midnight
+    store.set_state("agent_log_backfilled", "1")
+    store.set_state("last_docker_ts", ahead)
+    docker = FakeDocker(body=log_body(f"{ahead} logged with the wrong clock"))
+    follower = LogFollower(settings(), store, transport=httpx.MockTransport(docker))
+    asyncio.run(follower.run_once())
+    since = [r.url.params["since"] for r in docker.requests if r.url.path.endswith("/logs")]
+    assert float(since[0]) == 1797206400 - 86400  # far enough back; lines read twice are ignored
+    docker.body = log_body(f"{ahead} logged with the wrong clock", f"2026-12-13T23:59:59.000000000Z {WEB}")
+    asyncio.run(follower.run_once())
+    assert store.get_state("last_docker_ts") == "2026-12-13T23:59:59.000000000Z"
+    assert store.query_agent_log()[1] == 2 and store.query_events(EventFilter(None, None))[1] == 1

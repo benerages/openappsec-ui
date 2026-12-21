@@ -41,8 +41,6 @@ def normalize_ts(value: str) -> str:
         text = f"{head}.{(digits + '000000')[:6]}{rest}"
     try:
         dt = datetime.fromisoformat(text)
-    except ValueError:
+        return to_agent_ts(dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC))
+    except (ValueError, OverflowError):  # an offset can lead out of the years there are
         return ""
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return to_agent_ts(dt)

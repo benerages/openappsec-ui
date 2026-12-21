@@ -50,13 +50,14 @@ class PolicyLoaded:
 
 
 def _s(value: Any) -> str:
-    return "" if value is None else str(value)
+    # JSON can name half of a surrogate pair, which is no text that can be stored
+    return "" if value is None else str(value).encode("utf-8", "replace").decode()
 
 
 def _load(text: str) -> Any:
     try:
         return json.loads(text)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):  # nested too deeply
         return None
 
 
