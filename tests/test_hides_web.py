@@ -441,3 +441,44 @@ def test_a_row_hide_button_is_locked_while_its_form_is_sent(client):
     assert "clicked.disabled = true" in js
     restore = js[js.index('addEventListener("pageshow"') :]
     assert 'document.querySelectorAll("[data-locked]")' in restore
+
+
+def words(html):
+    return " ".join(re.sub(r"<[^>]+>", "", html).split())
+
+
+def test_hidden_requests_are_not_called_covered(client, policy):
+    a = ev(path="/a")
+    add(client, a, ev(path="/b", ref_id="r-2"))
+    csrf_post(client, "/events/hides", {"only": key(a), "reason": "noise"})
+    t = words(client.get("/dashboard").text)
+    assert "The other 1 is hidden." in t and "cover" not in t.split("Waiting for a decision")[0]
+    csrf_post(client, "/events/hides", {"only": key(ev(path="/b")), "reason": "noise"})
+    t = words(client.get("/dashboard").text)
+    assert "All of them are hidden." in t and "Every flagged request of this period is hidden." in t
+    t = words(client.get("/events?open=1").text)
+    assert "every group that matches these filters is hidden or covered by an exception, or there is none" in t
+    policy.write_text(
+        policy.read_text().replace("  default:\n", "  default:\n    exceptions: [b]\n", 1)
+        + "\nexceptions:\n  - name: b\n    action: skip\n    url: [^/b$]\n"
+    )
+    t = words(client.get("/dashboard").text)
+    assert "All of them are hidden or covered by exceptions in the policy." in t
+    assert "Every flagged request of this period is hidden or covered by an exception." in t
+
+
+def test_the_event_that_ended_a_hide_is_linked_only_while_it_exists(client, policy):
+    e = ev(path="/scan", action="Detect")
+    csrf_post(client, "/events/hides", {"only": key(e), "reason": "bad_actor"})
+    hide_source(client)
+    add(client, ev(path="/scan", action="Detect", minutes_ago=60 * 24 * 3, source_ip="203.0.113.5"))
+    html = client.get("/events?open=h").text
+    ended = store(client).hides()[0].expired_event_id
+    assert ended and html.count(f'<a href="/events/{ended}?') == 2
+    assert f'<a href="/events/{ended}?' in client.get("/events?open=1").text
+    store(client).purge_older_than(1)
+    add(client, ev(path="/scan"))  # the group is there again
+    html = client.get("/events?open=h").text
+    assert f"/events/{ended}?" not in html and html.count("not blocked") == 2
+    html = client.get("/events?open=1").text
+    assert "Came back" in html and "Not blocked" in html and f"/events/{ended}?" not in html

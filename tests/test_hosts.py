@@ -295,7 +295,8 @@ def test_hosts_event_count_links_single_events(client, policy):
     with_tuning(client, stats_handler)
     client.app.state.store.insert_event("1", "h1", event("app.example.com", "Prevent"))
     app_row = row(client.get("/hosts").text, "app.example.com")
-    assert 'href="/events?view=list&amp;host=app.example.com"' in app_row
+    link = re.search(r'href="(/events\?view=list[^"]*)"', app_row)
+    assert link and "&amp;host=app.example.com" in link[1]
 
 
 def test_backups_show_the_time_in_the_ui_time_zone(client, policy, settings):

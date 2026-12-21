@@ -9,6 +9,7 @@ import os
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from fastapi import Request
 from fastapi.responses import Response
@@ -64,19 +65,25 @@ class Site:
     own_rule: bool = False  # not the default rule
     mode: str = ""
     exceptions: int = 0
-    open: dict[str, int] = field(default_factory=dict)  # request host name -> open groups
+    open: dict[str, set[int]] = field(default_factory=dict)  # request host name -> open groups
     seen: set[str] = field(default_factory=set)  # request host names of the events in the last 24 hours
+    foreign: bool = False  # some of the events counted here matched another rule, one that is gone
     events: int = 0  # how many those are
     blocked: int = 0
     learning: dict | None = None
     learning_error: bool = False
 
+    @property
+    def open_groups(self) -> int:
+        """A group with events for several names counts once."""
+        return len(set().union(*self.open.values()))
+
     def links(self, **params: str) -> list[str]:
         """The event list for this row: the host names counted in it, and the rule for a row without
         a server block. Several lists if one address cannot hold all names; the rule alone if there are none."""
         sites = sorted(self.open if params.get("open") else self.seen)
-        rule = {"host": self.rule} if self.rule else {}
-        if not self.kind and sites == [self.rule]:
+        rule = {"host": self.rule} if self.rule and not (self.foreign and sites) else {}
+        if not self.kind and rule and sites == [self.rule]:
             sites = []  # the rule says it already
         if not sites:
             return ["/events?" + urlencode({**params, **rule})]
@@ -216,12 +223,15 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         row = _row_for(rows, name, day.rules.get(name, ""))
         if row is not None:
             row.seen.add(name)
+            row.foreign |= day.rules.get(name, "") != row.rule
             row.events += counts["events"]
             row.blocked += counts["blocked"]
     for (name, rule), groups in ({} if events_error else summary.sites).items():
         row = _row_for(rows, name, rule)
         if row is not None:
-            row.open[name] = row.open.get(name, 0) + groups
+            row.open.setdefault(name, set()).update(groups)
+            row.foreign |= rule != row.rule
+    today = datetime.now(ZoneInfo(state(request).settings.tz)).date()
     for row in rows:
         answer = stats.get(row.rule)
         row.learning_error = isinstance(answer, BaseException)
@@ -231,6 +241,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         "sites.html",
         {
             "rows": rows,
+            "last_day": {"from": (today - timedelta(days=1)).isoformat(), "to": today.isoformat()},
             "sha256": sha256,
             "modes": MODES,
             "default": DEFAULT_HOST,

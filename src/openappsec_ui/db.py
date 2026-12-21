@@ -540,29 +540,40 @@ class Store:
             rows = self._db.execute(rows_sql, rows_params).fetchall()
         return [EventGroup(*r) for r in rows], total
 
-    def count_groups(
-        self,
-        f: EventFilter,
-        exclude: list[tuple[str, str, str, str]],
-        hidden: list[tuple[str, str, str, str]] | None = None,
-    ) -> tuple[int, int]:
-        """The number of groups of matching events in neither `exclude` nor `hidden`, and of those
-        not in `exclude`. Both are counted under one lock, so no event can come or go between
-        them and the second is never below the first; without `hidden` they are one count."""
+    def count_existing(self, f: EventFilter, keys: list[tuple[str, str, str, str]]) -> int:
+        """How many of these groups have matching events."""
         clause, params = _where(f)
+        count = 0
+        for start in range(0, len(keys), 500):  # stay below SQLite's limit on terms in VALUES
+            part = keys[start : start + 500]
+            rows = self._q(
+                f"""
+                WITH k(h, p, i, m) AS (VALUES {", ".join(["(?, ?, ?, ?)"] * len(part))})
+                SELECT count(*) FROM k WHERE EXISTS (
+                    SELECT 1 FROM events INDEXED BY events_group {clause or "WHERE 1"}
+                    AND host = h AND path = p AND incident_type = i AND matched_parameter = m)""",
+                [*[v for key in part for v in key], *params],
+            )
+            count += rows[0][0]
+        return count
 
-        def sql(keys: list[tuple[str, str, str, str]]) -> str:
-            return f"""
-                WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
-                SELECT count(*) FROM g WHERE 1 {_keep(keys).format(t="g")}"""
-
-        both = [*exclude, *(hidden or [])]
-        with self._excluding(both):
-            shown = self._db.execute(sql(both), params).fetchone()[0]
-            if not hidden:
-                return shown, shown
-            self._set_excluded(exclude)
-            return shown, self._db.execute(sql(exclude), params).fetchone()[0]
+    def group_sources(
+        self, f: EventFilter, keys: list[tuple[str, str, str, str]]
+    ) -> dict[tuple[str, str, str, str], set[str]]:
+        """For the given groups (host, path, attack type, parameter): the source addresses of their events."""
+        clause, params = _where(f)
+        result: dict[tuple[str, str, str, str], set[str]] = {}
+        for start in range(0, len(keys), 500):
+            part = keys[start : start + 500]
+            rows = self._q(
+                f"""
+                WITH k({_GROUP_KEY}) AS (VALUES {", ".join(["(?, ?, ?, ?)"] * len(part))})
+                SELECT DISTINCT {_GROUP_KEY}, source_ip FROM events JOIN k USING ({_GROUP_KEY}) {clause}""",
+                [*[v for key in part for v in key], *params],
+            )
+            for host, path, itype, param, source in rows:
+                result.setdefault((host, path, itype, param), set()).add(source)
+        return result
 
     def changed_groups(self, f: EventFilter, after_id: int) -> tuple[list[EventGroup], int]:
         """The groups that matching events with an id above after_id belong to, as query_groups

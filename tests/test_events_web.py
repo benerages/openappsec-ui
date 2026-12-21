@@ -530,3 +530,27 @@ def test_group_whose_newest_event_has_no_address_counts_them(client):
     add(client, ev(path="/n", source_ip="192.0.2.1", minutes_ago=50), ev(path="/n", source_ip="", minutes_ago=10))
     row = group_row(client.get("/events").text, "/n")
     assert "2 addresses" in row and "from <a" not in row
+
+
+def test_a_page_past_the_end_is_the_last_one(client, policy):
+    add(client, *(ev(path=f"/p{i}", ref_id=f"r{i}") for i in range(60)))
+    for url in ("/events", "/events?view=list"):
+        html = client.get(f"{url}{'&' if '?' in url else '?'}page=9").text
+        assert "page 2 of 2" in html and "No events match" not in html, url
+        assert len(set(re.findall(r'href="/events/(\d+)\?', html))) >= 10
+
+
+def test_an_hour_that_comes_twice_before_midnight_belongs_to_its_day(make_client, policy):
+    c = make_client(tz="America/Santiago")  # 4 April 2026, 24:00 becomes 23:00
+    add(
+        c,
+        ev(event_time="2026-04-05T02:30:00.000", path="/first"),
+        ev(event_time="2026-04-05T03:30:00.000", path="/second"),
+        ev(event_time="2026-04-05T04:00:00.000", path="/next"),
+    )
+
+    def day(n):
+        html = c.get(f"/events?view=list&from=2026-04-0{n}&to=2026-04-0{n}").text
+        return [p for p in ("/first", "/second", "/next") if p in html]
+
+    assert day(4) == ["/first", "/second"] and day(5) == ["/next"]

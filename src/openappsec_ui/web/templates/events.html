@@ -118,6 +118,8 @@
 </form>
 {% endif %}
 
+{# the event that ended a hide, as a link while it exists: the hide outlives it #}
+{% macro ended_by(hide, text) %}{% if hide.expired_event_id in ended_events %}<a href="/events/{{ hide.expired_event_id }}?back={{ back_q }}">{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
 {% if groups %}
 <div class="events">
 <div>
@@ -143,7 +145,7 @@
       {%- else %} <span class="muted">{{ g.source_ips }} address{{ '' if g.source_ips == 1 else 'es' }}</span>{% endif %}
       {%- if mark %} <span class="hide-mark">Hidden: {{ reason_labels[mark.reason] }}</span>{% endif %}
       {%- if row_hide %} <span class="hide-note">Hidden: {{ hide_who(row_hide) }}{% if row_hide.kind == 'source' %} (source <code>{{ row_hide.source_ip }}</code>){% endif %} {{ hide_post('/events/hides/remove', row_hide, 'Show again') }}</span>{% endif %}
-      {%- if back_hide %} <span class="hide-note">Came back: {{ reason_labels[back_hide.reason] }}, hidden {{ back_hide.created_at|agenttime }} by {{ back_hide.created_by }}{% if back_hide.kind == 'source' %} (source <code>{{ back_hide.source_ip }}</code>){% endif %}. <a href="/events/{{ back_hide.expired_event_id }}?back={{ back_q }}">Not blocked</a> {{ hide_post('/events/hides/again', back_hide, 'Hide again') }} {{ hide_post('/events/hides/remove', back_hide, 'Remove') }}</span>{% endif %}
+      {%- if back_hide %} <span class="hide-note">Came back: {{ reason_labels[back_hide.reason] }}, hidden {{ back_hide.created_at|agenttime }} by {{ back_hide.created_by }}{% if back_hide.kind == 'source' %} (source <code>{{ back_hide.source_ip }}</code>){% endif %}. {{ ended_by(back_hide, 'Not blocked') }} {{ hide_post('/events/hides/again', back_hide, 'Hide again') }} {{ hide_post('/events/hides/remove', back_hide, 'Remove') }}</span>{% endif %}
       {%- if can_hide %} <button type="submit" class="link hide-one" form="hide-form" name="only" value="{{ group_key_json(g) }}">Hide</button>{% endif %}</span>
   </div>
   {% endfor %}
@@ -154,7 +156,7 @@
 <aside class="pane" id="pane" aria-label="Chosen group">{% if pane %}{% include "_event_pane.html" %}{% endif %}</aside>
 </div>
 {% elif view != 'list' %}
-<p class="panel">{% if segment == 'hidden' %}{{ 'No checked group of this period is hidden; the older hidden groups that were not checked are listed below.' if hidden_unchecked else 'No group of this period is hidden.' if other_group_hides or source_hides else 'Nothing is hidden.' }}{% elif segment == 'open' %}Nothing waits for a decision here: an exception covers every group that matches these filters, or there is none.{% elif segment == 'covered' %}No exception covers a group that matches these filters.{% else %}No events match these filters. Events appear here as soon as the agent reports an attack.{% endif %}</p>
+<p class="panel">{% if segment == 'hidden' %}{{ 'No checked group of this period is hidden; the older hidden groups that were not checked are listed below.' if hidden_unchecked else 'No group of this period is hidden.' if other_group_hides or source_hides else 'Nothing is hidden.' }}{% elif segment == 'open' %}Nothing waits for a decision here: {{ 'every group that matches these filters is hidden or covered by an exception' if hidden_count else 'an exception covers every group that matches these filters' }}, or there is none.{% elif segment == 'covered' %}No exception covers a group that matches these filters.{% else %}No events match these filters. Events appear here as soon as the agent reports an attack.{% endif %}</p>
 {% endif %}
 
 {% if other_group_hides %}
@@ -172,7 +174,7 @@
     <td data-l="Parameter"><code>{{ h.matched_parameter or '(none)' }}</code></td>
     <td data-l="Reason">{{ reason_labels[h.reason] }}</td>
     <td data-l="Hidden">by {{ h.created_by }}, {{ h.created_at|agenttime }}</td>
-    <td data-l="Status">{% if h.expired %}came back {{ h.expired_at|agenttime }}, <a href="/events/{{ h.expired_event_id }}?back={{ back_q }}">not blocked</a>{% else %}active{% endif %}</td>
+    <td data-l="Status">{% if h.expired %}came back {{ h.expired_at|agenttime }}, {{ ended_by(h, 'not blocked') }}{% else %}active{% endif %}</td>
     <td>{% if h.expired %}{{ hide_post('/events/hides/again', h, 'Hide again') }} {{ hide_post('/events/hides/remove', h, 'Remove') }}{% else %}{{ hide_post('/events/hides/remove', h, 'Show again') }}{% endif %}</td>
   </tr>
   {% endfor %}
@@ -193,7 +195,7 @@
     <td data-l="Reason">{{ reason_labels[h.reason] }}</td>
     <td data-l="Hidden">by {{ h.created_by }}, {{ h.created_at|agenttime }}</td>
     <td class="num" data-l="Events in this period">{{ n }}</td>
-    <td data-l="Status">{% if h.expired %}came back {{ h.expired_at|agenttime }}, <a href="/events/{{ h.expired_event_id }}?back={{ back_q }}">not blocked</a>{% else %}active{% endif %}</td>
+    <td data-l="Status">{% if h.expired %}came back {{ h.expired_at|agenttime }}, {{ ended_by(h, 'not blocked') }}{% else %}active{% endif %}</td>
     <td>{% if h.expired %}{{ hide_post('/events/hides/again', h, 'Hide again') }} {{ hide_post('/events/hides/remove', h, 'Remove') }}{% else %}{{ hide_post('/events/hides/remove', h, 'Show again') }}{% endif %}</td>
   </tr>
   {% endfor %}

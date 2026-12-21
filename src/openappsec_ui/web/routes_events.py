@@ -88,7 +88,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
     day_from = _day(q.get("from", ""), default_from)
     day_to = _day(q.get("to", ""), today)
     since = datetime.combine(day_from, time.min, tz).astimezone(UTC)
-    until = datetime.combine(day_to, time.max, tz).astimezone(UTC)
+    # Up to today means no end, as for the menu's number: both use one check. Else up to the start of the
+    # next day: where the clock is set back at midnight, the last hour of a day comes twice.
+    next_day = datetime.combine(day_to + timedelta(days=1), time.min, tz).astimezone(UTC)
+    until = None if day_to >= today else next_day - timedelta(milliseconds=1)
     filters = {
         "from": day_from.isoformat(),
         "to": day_to.isoformat(),
@@ -158,6 +161,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
     if view == "list":
         list_hides = await load_hides(store)  # for the marks on the rows
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
+        if not events and total:  # past the end, for example after old events were removed
+            page = -(-total // per_page)
+            events, total = await in_thread(store.query_events, event_filter, page, per_page)
     elif segment != "all" and scan is not None and split is not None:
         # the same on every tab: the older groups that were not checked, those no group hide covers first
         unchecked, unchecked_all = await count_unchecked(store, event_filter, scan, split)
@@ -184,6 +190,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
         counts["all"] = sum(counts.values())
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
+        if not groups and total:
+            page = -(-total // per_page)
+            groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
 
     harmless = await in_thread(store.count_harmless, event_filter) if event_filter.flagged_only else 0
 
@@ -198,7 +207,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     gaps = []
     for start, end in await in_thread(store.gaps, since):
         start_dt = parse_agent_time(start)
-        if start_dt is None or start_dt <= until:
+        if start_dt is None or until is None or start_dt <= until:
             gaps.append((start, end))
 
     crowdsec = request.app.state.crowdsec

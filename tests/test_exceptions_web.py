@@ -960,7 +960,10 @@ def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy
 
     add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
     eid = add_event(client, source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000")
-    r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
+    # the site can differ within a group, so each variant has to be looked at
+    r = csrf_post(
+        client, "/exceptions", {"event": eid, "fields": ["hostName"], "action": "accept", "sha256": sha(policy)}
+    )
     assert r.status_code == 303  # covers both variants
     assert client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text.count('<div class="grp') == 0
     monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
@@ -1049,7 +1052,7 @@ def test_open_filter_policy_note_follows_the_agent(client, policy):
     assert "hx-get" not in fragment
 
 
-def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, monkeypatch):
+def test_open_filter_leaves_groups_that_arrive_after_the_scan_to_the_next_one(client, policy, monkeypatch):
     """A new group arriving between the scan and the fetch must not push an unchecked group off the last page."""
     from openappsec_ui import open_groups
     from openappsec_ui.db import Store
@@ -1070,7 +1073,7 @@ def test_open_filter_counts_groups_that_arrive_after_the_scan(client, policy, mo
 
     monkeypatch.setattr(Store, "group_variants", variants_then_ingest)
     html = html_unescape(client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text)
-    assert "/newer</code>" in html and "page=2" in html  # /old is on the next page
+    assert "/old</code>" in html and "/newer</code>" not in html and "page=2" not in html
 
 
 def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy):

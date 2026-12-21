@@ -369,3 +369,49 @@ def test_learning_statistics_are_asked_a_few_at_a_time(client):
     rules = [f"r{i}.example.com" for i in range(10)]
     results = asyncio.run(tuning.stats_by_rule(Slow(), rules, 5))
     assert results == {r: {} for r in rules} and most == tuning.STATS_PARALLEL
+
+
+def link(html, text):
+    found = re.search(r'href="(/events[^"]*)"[^>]*>\s*' + text, html)
+    assert found, text
+    return found.group(1).replace("&amp;", "&")
+
+
+def listed(client, url):
+    return int(re.search(r'<p class="muted">(\d+) (?:groups?|events?)', client.get(url).text).group(1))
+
+
+def test_events_of_a_rule_that_is_gone_are_found_by_the_links(client, policy):
+    gone = dict(host="old.example.org", http_host="old.example.org")
+    add(client, ev(**gone), ev(path="/any", host="Any", http_host="old.example.org", minutes_ago=9))
+    html = row(client.get("/sites").text, 'data-host="Any"')
+    assert listed(client, link(html, "2 open")) == 2 and listed(client, link(html, "2 in 24 h")) == 2
+
+
+def test_a_group_counts_once_for_several_names_of_a_rule(client, policy):
+    policy.write_text(policy.read_text().replace('"app.example.com"', '"*.example.com"'))
+    add(client, *(ev(host="*.example.com", http_host=f"{n}.example.com", ref_id=n) for n in "abc"))
+    html = row(client.get("/sites").text, 'data-host="*.example.com"')
+    assert listed(client, link(html, "1 open")) == 1 and count(client) == "1"
+
+
+def test_the_link_of_the_last_day_shows_yesterday_and_today(client, policy):
+    add(client, ev(), *(ev(minutes_ago=60 * 24 * 3 + i, ref_id=f"o{i}") for i in range(4)))
+    html = row(client.get("/sites").text, 'data-host="app.example.com"')
+    assert listed(client, link(html, "1 in 24 h")) == 1
+
+
+def test_the_event_list_uses_the_check_of_the_menu(client, policy, monkeypatch):
+    from openappsec_ui import open_groups
+
+    add(client, ev())
+    calls = []
+    real = open_groups.scan_groups
+
+    def scan_groups(*args, **kw):
+        calls.append(args[1])
+        return real(*args, **kw)
+
+    monkeypatch.setattr(open_groups, "scan_groups", scan_groups)
+    assert count(client) == "1"
+    assert client.get("/events?open=1").status_code == 200 and len(calls) == 1
