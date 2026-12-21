@@ -54,7 +54,7 @@ from .model import (
     template_custom_support,
 )
 from .reload import CHANGE_SECONDS, CHECK_FILE, MIN_SECONDS_TO_APPLY, REQUEST_FILE, Reloader, Watcher, time_limit
-from .site import ProxyHost, lifted, parse_host_file, render, written
+from .site import ProxyHost, current_access, lifted, parse_host_file, render, written
 from .text import (
     covers_host_config,
     directives,
@@ -103,6 +103,7 @@ __all__ = [
     "client_cas",
     "covers",
     "covers_host_config",
+    "current_access",
     "directives",
     "file_version",
     "has_default_server",

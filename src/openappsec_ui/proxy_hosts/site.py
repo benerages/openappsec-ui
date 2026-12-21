@@ -27,10 +27,12 @@ from .model import (
     MAX_CUSTOM_LEN,
     NOTE,
     OFF,
+    Access,
     access_choices,
     client_cas,
     combine_access,
     sign_ins,
+    template_lacks_access,
 )
 
 log = logging.getLogger(__name__)
@@ -170,6 +172,8 @@ class ProxyHost:
     http3: str = ""  # "on": also listen for QUIC, and tell browsers
     adopted: bool = False  # taken over from an existing file, see adopt.py
     extra_access: list[str] = field(default_factory=list)  # further access choices when more than one is picked
+    # for several choices: the access list behind each ("" for none), written by render(), see current_access
+    access_files: list[str] = field(default_factory=list, compare=False)
     rev: str = field(default="", compare=False)  # new with every save, so no two saved files are the same
 
     @property
@@ -465,6 +469,7 @@ def _access_lines(
     h: ProxyHost,
     settings: Settings,
     access_overrides: Mapping[str, AccessList] | None = None,
+    offered: Sequence[Access] | None = None,
 ) -> str:
     """The access directives of the host's choice(s). Only the choice "public" has none: a choice that is
     not offered (any more), say an access list removed meanwhile, must not turn into a public site.
@@ -472,7 +477,7 @@ def _access_lines(
     keys = h.accesses
     if not keys:
         raise ChangeRefused("no access choice is selected; pick at least one")
-    choices = {a.key: a for a in access_choices(settings)}
+    choices = {a.key: a for a in (access_choices(settings) if offered is None else offered)}
     if len(keys) == 1:
         if keys[0] not in choices:
             raise ChangeRefused(f"the access choice {keys[0]!r} is not offered (any more); pick another one")
@@ -484,6 +489,7 @@ def switch_directives(
     h: ProxyHost,
     settings: Settings,
     access_overrides: Mapping[str, AccessList] | None = None,
+    offered: Sequence[Access] | None = None,
 ) -> dict[str, str]:
     """What the switches of the form add: directives for the server block, for location /, and the
     Host header for the upstream. A ValueError for a choice that is not offered (any more): a site
@@ -521,7 +527,8 @@ def switch_directives(
         # people who are not on the list must reach the sign-in if one of the two is enough
         satisfy = in_location.named("satisfy") or in_server.named("satisfy")
         either = any(f.values[-1].lower() == "any" for f in satisfy)
-        d = sign_in_directives(service, h.host, "" if either else _access_lines(h, settings, access_overrides))
+        access = "" if either else _access_lines(h, settings, access_overrides, offered)
+        d = sign_in_directives(service, h.host, access)
         server += [*d.ask, *d.remember, *d.blocks]
         add += d.headers
         # see below; an error page of one's own for 401 stays the only one
@@ -567,6 +574,20 @@ def switch_directives(
     }
 
 
+def current_access(h: ProxyHost, choices: Sequence[Access]) -> ProxyHost:
+    """The host with the choices that stand for its access lists today. A site that combines lists holds
+    their rules itself, so the names of the lists count: the labels in PROXY_ACCESS may have changed."""
+    if len(h.access_files) != len(h.accesses):  # one choice, or written before 0.19.1
+        return h
+    list_of = {a.key: a.list_name for a in choices}
+    key_of = {a.list_name: a.key for a in choices if a.list_name}
+    keys = [
+        key if not name or list_of.get(key) == name else key_of.get(name, f"file:{name}")
+        for key, name in zip(h.accesses, h.access_files, strict=True)
+    ]
+    return h if keys == h.accesses else replace(h, access=keys[0], extra_access=keys[1:])
+
+
 _MARKER_CHUNK = 3000  # stay well below nginx's 4096-byte comment token buffer
 # left out of the marker while they have their default, so older versions read the file too
 _MARKER_OMIT_DEFAULT = {
@@ -585,6 +606,7 @@ _MARKER_OMIT_DEFAULT = {
     "client_cert_optional": False,
     "http3": "",
     "extra_access": [],
+    "access_files": [],
 }
 
 
@@ -599,15 +621,23 @@ def render(
     h: ProxyHost,
     settings: Settings,
     access_overrides: Mapping[str, AccessList] | None = None,
+    choices: Sequence[Access] | None = None,
 ) -> str:
-    """The file for a host: the marker line(s) with its settings, a note, the server blocks."""
+    """The file for a host: the marker line(s) with its settings, a note, the server blocks. `choices`:
+    the access choices, if the caller has them (see access_choices)."""
     h = settled(h, settings)
+    offered = access_choices(settings) if choices is None else choices
+    access = _access_lines(h, settings, access_overrides, offered)
+    if access and not h.adopted and (reason := template_lacks_access(settings, len(h.accesses) > 1)):
+        raise ChangeRefused(reason)
+    lists = {a.key: a.list_name for a in offered}
+    h = replace(h, access_files=[lists[key] for key in h.accesses] if len(h.accesses) > 1 else [])
     context = {
         "host": h.host,
         "upstream": h.upstream,
         "cert_path": f"{settings.proxy_cert_path or settings.proxy_cert_dir}/{h.cert}",
         "log_dir": settings.proxy_log_dir,
-        "access": _access_lines(h, settings, access_overrides),
+        "access": access,
         "access_key": h.access,
         "access_keys": h.accesses,
         "redirect_http": h.redirect_http,
@@ -616,7 +646,7 @@ def render(
         "http3": h.http3 == "on",
         "custom_location": h.custom_location,
         "custom_server": h.custom_server,
-        **switch_directives(h, settings, access_overrides),
+        **switch_directives(h, settings, access_overrides, offered),
     }
     env = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     try:
@@ -687,6 +717,8 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
         )
         and isinstance(h.extra_access, list)
         and all(isinstance(k, str) and bool(k) for k in h.extra_access)
+        and isinstance(h.access_files, list)
+        and all(isinstance(name, str) for name in h.access_files)
     )
     if (
         not types_ok

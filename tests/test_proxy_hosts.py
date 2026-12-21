@@ -669,7 +669,7 @@ def test_server_names_follow_nginx_quoting_and_comments(text, names):
 
 def test_clash_of_another_name_in_a_template_is_explained(settings, tmp_path):
     tpl = tmp_path / "t.j2"
-    tpl.write_text("server { server_name {{ host }} www.{{ host }}; }")
+    tpl.write_text("server { server_name {{ host }} www.{{ host }}; {{ access }} }")
     files = ProxyHostFiles(settings)
     warn = 'nginx: [warn] conflicting server name "www.app.example.com" on 0.0.0.0:80, ignored'
     ok, output = apply(
@@ -1268,7 +1268,9 @@ def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
 
     # Custom PROXY_TEMPLATE detection
     tpl_without = tmp_path / "plain.j2"
-    tpl_without.write_text("server {\n    server_name {{ host }};\n    location / { proxy_pass {{ upstream }}; }\n}\n")
+    tpl_without.write_text(
+        "server {\n    server_name {{ host }};\n    location / { {{ access }} proxy_pass {{ upstream }}; }\n}\n"
+    )
     s_without = replace(settings, proxy_template=str(tpl_without))
     assert template_custom_support(s_without) == (False, False)
     errs = validate(h, s_without)
@@ -1276,7 +1278,7 @@ def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
 
     tpl_with = tmp_path / "custom.j2"
     tpl_with.write_text(
-        "server {\n    server_name {{ host }};\n    location / {\n"
+        "server {\n    server_name {{ host }};\n    location / {\n        {{ access }}\n"
         "{% if custom_location %}\n        {{ custom_location | indent(8) }}\n{% endif %}\n"
         "        proxy_pass {{ upstream }};\n    }\n"
         "{% if custom_server %}\n    {{ custom_server | indent(4) }}\n{% endif %}\n}\n"
@@ -1388,14 +1390,14 @@ def test_switch_values_are_checked(settings):
 
 def test_a_template_without_the_switches_is_not_ignored(settings, tmp_path):
     template = tmp_path / "t.j2"
-    template.write_text("server { server_name {{ host }}; location / { proxy_pass {{ upstream }}; } }")
+    template.write_text("server { server_name {{ host }}; location / { {{ access }} proxy_pass {{ upstream }}; } }")
     old = replace(settings, proxy_template=str(template))
     assert validate(host(), old) == []
     assert "server_options" in " ".join(validate(host(noindex=True), old))
     assert "location_options" in " ".join(validate(host(response_buffering=False), old))
     assert "host_header" in " ".join(validate(host(upstream_host=True), old))
     template.write_text(
-        "server { {{ server_options }} location / { {{ location_options }} "
+        "server { {{ server_options }} location / { {{ access }} {{ location_options }} "
         "proxy_set_header Host {{ host_header }}; proxy_pass {{ upstream }}; } }"
     )
     assert validate(host(noindex=True, response_buffering=False, upstream_host=True), old) == []
@@ -1609,15 +1611,17 @@ def test_http3_with_a_template_that_would_refuse_it(settings, tmp_path):
     path = tmp_path / "site.j2"
     ready = replace(settings, proxy_http3=True, proxy_template=str(path))
     check = 'set $n "$host $http_host"; if ($n !~* x) { return 400; }'
-    path.write_text("server { listen 443 ssl; {{ server_options }} " + check + " }")
+    path.write_text("server { listen 443 ssl; {{ server_options }} {{ access }} " + check + " }")
     assert "quic" not in render(host(), ready)
     with pytest.raises(ValueError, match="http_host"):
         render(host(http3="on"), ready)
-    path.write_text("server { listen 443 ssl; {{ server_options }} {% if not http3 %}" + check + "{% endif %} }")
+    path.write_text(
+        "server { listen 443 ssl; {{ server_options }} {{ access }} {% if not http3 %}" + check + "{% endif %} }"
+    )
     assert "listen 443 quic;" in render(host(http3="on"), ready)
-    path.write_text("server { listen 80; " + check + " } server { listen 443 ssl; {{ server_options }} }")
+    path.write_text("server { listen 80; " + check + " } server { listen 443 ssl; {{ server_options }} {{ access }} }")
     assert "listen 443 quic;" in render(host(http3="on"), ready)
-    path.write_text("server { listen 443 ssl; }")
+    path.write_text("server { listen 443 ssl; {{ access }} }")
     assert "server_options" in " ".join(validate(host(http3="on"), ready))
 
 
@@ -1890,7 +1894,8 @@ def test_multiple_access_lists_round_trip_and_single_compat(settings, tmp_path):
     tpl.write_text("server { server_name {{ host }}; location / { proxy_pass {{ upstream }}; } }\n", newline="\n")
     s_tpl = replace(s, proxy_template=str(tpl))
     assert any("{{ access }}" in e for e in validate(multi, s_tpl))
-    assert validate(single, s_tpl) == []
+    assert any("would have no effect" in e for e in validate(single, s_tpl))
+    assert validate(replace(single, access="public"), s_tpl) == []
 
     # PROXY_ACCESS path with extra slashes or /./ does not create a duplicate file:<name> choice
     s_norm = replace(s, proxy_access="A=//etc/nginx/snippets/./a.conf")

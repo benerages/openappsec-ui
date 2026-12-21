@@ -18,6 +18,7 @@ from openappsec_ui.proxy_hosts import (
     ProxyHostFiles,
     access_choices,
     file_version,
+    parse_host_file,
 )
 from openappsec_ui.proxy_hosts import render as render_host
 from support import FakeReloader
@@ -345,10 +346,10 @@ def test_combine_allowlists_and_blocklists():
         not allows(mixed, IP("192.0.2.9")) and allows(mixed, IP("192.0.2.8")) and not allows(mixed, IP("198.51.100.1"))
     )
 
-    # blocklist + blocklist: trailing allow all
+    # blocklist + blocklist: everyone else is allowed, without a line that says so
     block2 = AccessList("blocked2", [Entry("deny", "198.51.100.9")], "allow")
     both_blocks = combine([block, block2])
-    assert both_blocks.default == "allow"
+    assert both_blocks.default == "allow" and "allow all;" not in render(both_blocks)
     assert not allows(both_blocks, IP("192.0.2.9")) and not allows(both_blocks, IP("198.51.100.9"))
     assert allows(both_blocks, IP("203.0.113.1"))
 
@@ -511,3 +512,99 @@ def test_multi_list_ui_site_lockout_protection(files):
             client=IP("192.0.2.1"),
             confirmed=True,
         )
+
+
+def test_a_blocklist_leaves_the_rest_to_the_other_rules_of_the_site():
+    """nginx allows whoever no rule names. An "allow all" would switch off the rules after it, and
+    with "satisfy any" the sign-in as well."""
+    block, errors = from_rows("block", [("deny", "203.0.113.9", "scanner")], "allow", "")
+    assert not errors and render(block) == "deny 203.0.113.9; # scanner\n"
+    assert allows(block, IP("203.0.113.10")) and not allows(block, IP("203.0.113.9"))
+    written_before = parse("block", "deny 203.0.113.9;\nallow all;\n")
+    assert render(written_before) == "deny 203.0.113.9;\n"
+    # a list of nothing else says it on purpose, for example against the rules of the server block
+    assert render(AccessList("open", [], "allow")) == "allow all;\n"
+
+
+ACCESS_TEMPLATE = "server { server_name {{ host }}; location / {\n{{ access }}\nproxy_pass {{ upstream }}; } }\n"
+
+
+def combined_site(files, *keys, host="app.example.com", **kw):
+    site = ProxyHost(host, "http://127.0.0.1:3000", "wild", keys[0], extra_access=list(keys[1:]), **kw)
+    path = Path(files.dir, f"{host}.conf")
+    path.write_text(render_host(site, files.settings), newline="\n")
+    return path
+
+
+def with_settings(files, **kw):
+    return ProxyHostFiles(replace(files.settings, **kw))
+
+
+def test_a_renamed_choice_stays_connected_to_its_list(files):
+    Path(files.access_dir, "spare.conf").write_text("allow 198.51.100.1;\ndeny all;\n")
+    before = with_settings(files, proxy_access="LAN=/etc/nginx/snippets/lan.conf")
+    path = combined_site(before, "lan", "file:spare")
+    # another label for the same file, and the old one now stands for another file
+    after = with_settings(
+        files, proxy_access="Office=/etc/nginx/snippets/lan.conf; LAN=/etc/nginx/snippets/proxy-access.conf"
+    )
+    used = {i.access.name: i.usage.files for i in list_items(after, "")}
+    assert "app.example.com" in used["lan"] and "app.example.com" in used["spare"]
+    with pytest.raises(ChangeRefused, match="still used by"):
+        change(after, "lan", None)
+    assert change(after, "lan", AccessList("lan", [Entry("allow", "192.0.2.77")], "deny"))[0]
+    assert "allow 192.0.2.77;" in path.read_text() and "192.0.2.0/24" not in path.read_text()
+    assert parse_host_file(path.read_text()).accesses == ["office", "file:spare"]
+
+
+def test_a_template_without_the_access_rules_opens_no_site(files, tmp_path):
+    Path(files.access_dir, "spare.conf").write_text("allow 198.51.100.1;\ndeny all;\n")
+    template = tmp_path / "site.j2"
+    template.write_text(ACCESS_TEMPLATE)
+    files = with_settings(files, proxy_template=str(template))
+    path = combined_site(files, "file:lan", "file:spare")
+    before = path.read_text()
+    template.write_text(ACCESS_TEMPLATE.replace("{{ access }}", ""))
+    with pytest.raises(ChangeRefused, match="does not include {{ access }}"):
+        change(files, "lan", AccessList("lan", [Entry("allow", "192.0.2.7")], "deny"))
+    assert path.read_text() == before
+    one = ProxyHost("one.example.com", "http://127.0.0.1:3000", "wild", "file:lan")
+    with pytest.raises(ChangeRefused, match="does not include {{ access }}"):
+        render_host(one, files.settings)
+    render_host(replace(one, access="public"), files.settings)  # has no rules to lose
+    # a template of one's own may turn the choice into rules itself
+    template.write_text(ACCESS_TEMPLATE.replace("{{ access }}", "include /etc/nginx/{{ access_key }};"))
+    render_host(one, files.settings)
+
+
+def test_a_site_that_cannot_be_updated_does_not_hold_up_the_list_that_follows_the_admins(files):
+    Path(files.access_dir, "spare.conf").write_text("allow 198.51.100.1;\ndeny all;\n")
+    Path(files.access_dir, "vpn.conf").write_text("allow 198.51.100.2;\ndeny all;\n")
+    lan = Path(files.access_dir, "lan.conf")
+    lan.write_text(render(replace(parse("lan", LAN), follows_admins=True)))
+    broken = combined_site(files, "file:lan", "file:vpn")
+    fine = combined_site(files, "file:lan", "file:spare", host="fine.example.com")
+    Path(files.access_dir, "vpn.conf").rename(tmp := Path(files.access_dir, "vpn.off"))
+
+    def follow():
+        return asyncio.run(follow_admins(files, FakeReloader(), lambda: [("203.0.113.42", "admin")]))
+
+    for _again in range(2):  # it is still reported when only that site is left
+        failed = follow()
+        assert list(failed) == ["lan"] and "app.example.com combines lan" in failed["lan"]
+        assert "allow 203.0.113.42;" in lan.read_text() and "allow 203.0.113.42;" in fine.read_text()
+        assert "203.0.113.42" not in broken.read_text()
+    tmp.rename(Path(files.access_dir, "vpn.conf"))
+    reloader = FakeReloader()
+    assert asyncio.run(follow_admins(files, reloader, lambda: [("203.0.113.42", "admin")])) == {}
+    assert "allow 203.0.113.42;" in broken.read_text() and reloader.calls == 1
+    assert asyncio.run(follow_admins(files, reloader, lambda: [("203.0.113.42", "admin")])) == {}
+    assert reloader.calls == 1
+
+
+def test_a_lost_list_of_a_combined_site_can_be_added_again(files):
+    Path(files.access_dir, "vpn.conf").write_text("allow 198.51.100.2;\ndeny all;\n")
+    path = combined_site(files, "file:lan", "file:vpn")
+    Path(files.access_dir, "vpn.conf").unlink()
+    assert change(files, "vpn", AccessList("vpn", [Entry("allow", "198.51.100.3")], "deny"), new=True)[0]
+    assert "allow 198.51.100.3;" in path.read_text()
