@@ -438,3 +438,82 @@ def test_restore_replaces_a_policy_that_is_gone_or_not_text(pf, tmp_path):
     assert (tmp_path / "backups" / saved).read_bytes() == latin
     with pytest.raises(PolicyInvalid, match="UTF-8"):
         pf.restore(saved, pf.sha256())
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_what_stands_above_the_start_of_the_document_is_kept(pf, newline):
+    head = "# Owner: ops team\n\n# ask before changes\n---  # policy\n"
+    old = (head + FIXTURE.read_text()).replace("\n", newline)
+    Path(pf.path).write_bytes(old.encode())
+    assert pf.render(pf.load_document()) == old
+    pf.set_mode("shop.example.com", "prevent-learn", pf.read().sha256)
+    new = Path(pf.path).read_bytes().decode()
+    assert new.startswith(head.replace("\n", newline))
+    assert changed_lines(old, new) == ["-      mode: detect-learn", "+      mode: prevent-learn"]
+
+
+def test_an_error_names_the_line_in_the_file(pf):
+    Path(pf.path).write_text("# one\n# two\n---\npolicies:\n  default: [\n")
+    with pytest.raises(YAMLError) as error:
+        pf.read()
+    assert "line 6" in str(error.value) or "line 5" in str(error.value)
+
+
+@pytest.mark.parametrize("version, fine", [("v1beta1", True), ("v1beta2", False)])
+def test_exceptions_are_written_only_in_the_schema_the_ui_knows(pf, version, fine):
+    Path(pf.path).write_text(f"apiVersion: {version}\n" + FIXTURE.read_text())
+    pf.set_mode("shop.example.com", "prevent-learn", pf.read().sha256)  # is the same in both
+    before = Path(pf.path).read_text()
+    if fine:
+        pf.add_exception("app.example.com", exc(), pf.read().sha256)
+        return
+    for write in (
+        lambda: pf.add_exception("app.example.com", exc(), pf.read().sha256),
+        lambda: pf.preview_exception("app.example.com", exc()),
+        lambda: pf.update_exception("x", "accept", "", {"url": ["^/a$"]}, pf.read().sha256),
+    ):
+        with pytest.raises(PolicyInvalid, match="v1beta2.*v1beta1"):
+            write()
+    assert Path(pf.path).read_text() == before
+
+
+def test_the_only_exception_can_be_deleted(pf):
+    head = "policies:\n  default:\n    mode: detect-learn\n"
+    text = head + "    exceptions: [health]\nexceptions:\n  - name: health\n    action: skip\n    url: [^/health$]\n"
+    Path(pf.path).write_text(text + "\n# the practices\npractices: []\n")
+    pf.remove_exception("health", pf.read().sha256)
+    assert Path(pf.path).read_text() == head + "\n# the practices\npractices: []\n"
+
+
+def test_an_exception_a_rule_names_twice_can_be_deleted(pf):
+    pf.add_exception("app.example.com", exc("a"), pf.read().sha256)
+    pf.add_exception("app.example.com", exc("b"), pf.read().sha256)
+    path = Path(pf.path)
+    path.write_text(path.read_text().replace("[a, b]", "[a, b, a]"))
+    pf.remove_exception("a", pf.read().sha256)
+    assert [e.name for e in pf.read().exceptions] == ["b"] and "exceptions: [b]" in path.read_text()
+
+
+def test_a_condition_that_cannot_be_taken_out_is_reported(pf):
+    """One that comes from a YAML merge stays in force when it is left empty in the form."""
+    path = Path(pf.path)
+    path.write_text(
+        path.read_text()
+        + "common: &common\n  url: [^/a$]\nexceptions:\n  - <<: *common\n    name: merged\n    action: skip\n"
+        + "    paramName: [id]\n"
+    )
+    before = path.read_text()
+    with pytest.raises(PolicyInvalid, match="url.*<<"):
+        pf.update_exception("merged", "skip", "", {"paramName": ["id"]}, pf.read().sha256)
+    assert path.read_text() == before
+    pf.update_exception("merged", "skip", "", {"url": ["^/a$"], "paramName": ["q"]}, pf.read().sha256)
+    assert pf.read().exceptions[0].conditions == {"url": ["^/a$"], "paramName": ["q"]}
+
+
+def test_a_link_to_the_policy_stays_a_link(pf):
+    path = Path(pf.path)
+    target = path.with_name("prod.yaml")
+    path.rename(target)
+    path.symlink_to("prod.yaml")
+    pf.set_mode("Any", "prevent", pf.read().sha256)
+    assert path.is_symlink() and "mode: prevent\n" in target.read_text() and pf.read().rules[0].mode == "prevent"

@@ -1765,3 +1765,44 @@ def test_a_drop_exception_is_listed_as_drop():
 
     exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={"sourceIp": ["192.0.2.1"]})
     assert sentence(exc)["verb"] == "Drop"
+
+
+def test_a_policy_that_cannot_be_read_is_reported_on_every_page(client, policy):
+    eid, before = add_event(client), sha(policy)
+    policy.write_text("policies: [\n")
+    form = {"event": eid, "fields": ["url"], "action": "accept", "sha256": before}
+    r = csrf_post(client, "/exceptions", form)
+    assert r.status_code == 400 and "Policy file could not be read" in r.text
+    r = csrf_post(client, "/exceptions/preview", form)
+    assert r.status_code == 200 and "Policy file could not be read" in r.text
+    r = client.get("/exceptions/edit?name=x")
+    assert r.status_code == 500 and "Policy file could not be read" in r.text
+    edit = {"name": "x", "action": "skip", "cond_url": "^/a$", "sha256": before}
+    r = csrf_post(client, "/exceptions/edit", edit)
+    assert r.status_code == 500 and "Policy file could not be read" in r.text
+    assert "Policy file could not be read" in csrf_post(client, "/exceptions/edit/preview", edit).text
+
+
+def test_the_exceptions_of_an_unknown_rule_are_those_of_all(client, policy):
+    policy.write_text(policy.read_text() + "exceptions:\n  - name: h\n    action: skip\n    url: [^/health$]\n")
+    html = client.get("/exceptions?host=gone.example.com").text
+    assert "/health" in html and "No exceptions yet" not in html
+
+
+def test_an_exception_the_ui_cannot_edit_is_not_offered_for_that(client, policy):
+    policy.write_text(
+        policy.read_text() + "exceptions:\n  - name: h\n    action: accept\n    countryCode: [CH]\n"
+        "    hostName: [a.example.com]\n    url: [^/health$]\n"
+    )
+    html = client.get("/exceptions").text
+    assert "Edit it to fix that" not in html and "Change it in the policy file" in html
+
+
+def test_a_value_in_capitals_may_match_the_request_itself(client, policy):
+    """The event shows the value as the agent compares it; the agent accepts the raw one as well."""
+    form = {"event": add_event(client), "action": "skip"}
+    raw = {**form, "fields": ["paramValue"], "cond_paramValue": "1' OR 1=1--"}
+    text = html_unescape(csrf_post(client, "/exceptions/preview", raw).text)
+    assert "do not match this event" in text and "also compares the value as it was sent" in text
+    text = html_unescape(csrf_post(client, "/exceptions/preview", {**form, "fields": ["url"], "cond_url": "^/x$"}).text)
+    assert "do not match this event" in text and "as it was sent" not in text
