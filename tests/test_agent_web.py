@@ -1,7 +1,11 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+import httpx
+
+from openappsec_ui.agent_status import AgentMonitor
 from openappsec_ui.timefmt import to_agent_ts
+from openappsec_ui.tuning import TuningClient
 from support import insert_agent_line
 
 
@@ -105,3 +109,146 @@ def test_empty_filter_is_not_reported_as_a_silent_agent(client):
     line(client, 1, 10)
     html = client.get("/agent?kind=security").text
     assert "No lines of this kind" in html and "once the log stream is connected" not in html
+
+
+def test_agent_page_live_metrics_and_healthy_verdict(client, policy):
+    store = client.app.state.store
+    store.set_state("ingest_status", "connected")
+    store.set_state("policy_loaded_at", to_agent_ts(datetime.now(UTC) - timedelta(minutes=5)))
+
+    def docker_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/containers/openappsec-agent/json":
+            return httpx.Response(
+                200,
+                json={
+                    "Id": "0123456789abcdef0123",
+                    "Name": "/openappsec-agent",
+                    "RestartCount": 0,
+                    "Config": {
+                        "Image": "ghcr.io/openappsec/agent:1.1.38",
+                        "Labels": {"com.docker.compose.project": "openappsec"},
+                    },
+                    "State": {
+                        "Status": "running",
+                        "Running": True,
+                        "StartedAt": (datetime.now(UTC) - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "Health": {"Status": "healthy"},
+                    },
+                },
+            )
+        if request.url.path == "/containers/0123456789abcdef0123/stats":
+            return httpx.Response(
+                200,
+                json={
+                    "cpu_stats": {"cpu_usage": {"total_usage": 1500}, "system_cpu_usage": 10000, "online_cpus": 2},
+                    "precpu_stats": {"cpu_usage": {"total_usage": 1000}, "system_cpu_usage": 5000},
+                    "memory_stats": {
+                        "usage": 312 * 1024 * 1024,
+                        "limit": 1024 * 1024 * 1024,
+                        "stats": {"inactive_file": 0},
+                    },
+                    "pids_stats": {"current": 37},
+                },
+            )
+        if request.url.path == "/containers/json":
+            return httpx.Response(
+                200,
+                json=[
+                    {"Id": "0123456789abcdef0123", "Names": ["/openappsec-agent"], "State": "running", "Status": "Up"},
+                    {
+                        "Id": "222",
+                        "Names": ["/appsec-smartsync"],
+                        "Image": "ghcr.io/openappsec/smartsync:1.1.38",
+                        "State": "running",
+                        "Status": "Up 5 hours (healthy)",
+                        "Labels": {"com.docker.compose.service": "appsec-smartsync"},
+                    },
+                ],
+            )
+        return httpx.Response(404)
+
+    def tuning_ok(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"statistics": {}})
+
+    client.app.state.agent_monitor = AgentMonitor(
+        client.app.state.settings, transport=httpx.MockTransport(docker_handler)
+    )
+    client.app.state.tuning = TuningClient(client.app.state.settings, transport=httpx.MockTransport(tuning_ok))
+    line(client, 1, 2)
+
+    html = client.get("/agent").text
+    assert "Agent is running normally" in html
+    assert "agent:1.1.38" in html and "0123456789ab" in html
+    assert "20.0%" in html and "312 MiB" in html and "37 processes and threads" in html
+    assert "Stack services" in html and "appsec-smartsync" in html
+    assert "No errors or warnings in the last 24 hours" in html
+
+    # Refresh link preserves kind and page and sets refresh=1
+    filtered = client.get("/agent?kind=system&page=1").text
+    assert 'href="/agent?kind=system&amp;refresh=1"' in filtered
+
+
+def test_agent_page_issues_filter_and_escaping(client):
+    store = client.app.state.store
+    store.set_state("ingest_status", "connected")
+    t = to_agent_ts(datetime.now(UTC) - timedelta(minutes=5))
+    # Security attack and negated text lines should NOT be counted as agent errors
+    insert_agent_line(
+        store,
+        "d1",
+        "h1",
+        t,
+        "security",
+        "Web Request",
+        "Critical",
+        json.dumps({"eventAudience": "Security", "eventName": "Web Request", "eventSeverity": "Critical"}),
+    )
+    insert_agent_line(store, "d5", "h5", t, "text", "", "", "Health check passed with 0 errors")
+    # System error and text failure SHOULD be highlighted and matched by ?kind=issues
+    insert_agent_line(
+        store,
+        "d2",
+        "h2",
+        t,
+        "system",
+        "Policy Load Error",
+        "Error",
+        json.dumps({"eventAudience": "System", "eventName": "Policy Load Error", "eventSeverity": "Error"}),
+    )
+    insert_agent_line(store, "d3", "h3", t, "text", "", "", "Failed to register agent with the Fog")
+    insert_agent_line(store, "d4", "h4", t, "text", "", "", "Check Point Nano Agent started")
+
+    # Malicious HTML in Docker health output and container name must be escaped
+    def xss_docker(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/json"):
+            return httpx.Response(
+                200,
+                json={
+                    "Id": "abc",
+                    "Name": "/<b>agent</b>",
+                    "Config": {"Image": "<img>agent:1", "Labels": {"com.docker.compose.project": "p"}},
+                    "State": {
+                        "Status": "running",
+                        "Running": True,
+                        "Health": {"Status": "unhealthy", "Log": [{"Output": "<script>alert(9)</script>"}]},
+                    },
+                },
+            )
+        return httpx.Response(403)
+
+    client.app.state.agent_monitor = AgentMonitor(
+        client.app.state.settings, transport=httpx.MockTransport(xss_docker), sample_delay=0
+    )
+
+    html = client.get("/agent").text
+    assert "2 errors" in html
+    assert "Policy Load Error" in html and "Failed to register agent with the Fog" in html
+    assert "<script>alert(9)</script>" not in html and "&lt;script&gt;alert(9)&lt;/script&gt;" in html
+    assert "<img>" not in html and "HTTP 403" in html
+
+    issues_html = client.get("/agent?kind=issues").text
+    assert rows(issues_html) == 2
+    assert "Policy Load Error" in issues_html and "Failed to register agent with the Fog" in issues_html
+    assert "Check Point Nano Agent started" not in issues_html
+    assert "Health check passed with 0 errors" not in issues_html
+    assert "Web Request" not in issues_html

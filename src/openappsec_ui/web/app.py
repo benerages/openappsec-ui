@@ -17,6 +17,7 @@ from starlette.types import Scope
 from .. import backup
 from ..access import AccessMiddleware
 from ..admin_followers import sync_followers
+from ..agent_status import AgentMonitor
 from ..app_state import app_state, state
 from ..auth import Authenticator
 from ..config import Settings
@@ -207,6 +208,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
                     await task
             await app_state(app).tuning.aclose()
             await app_state(app).crowdsec.aclose()
+            await app_state(app).agent_monitor.aclose()
             store.close()
 
     app = FastAPI(title="openappsec-ui", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -224,6 +226,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.mount("/static", VersionedFiles(directory=str(STATIC_DIR)), name="static")
     app.state.tuning = TuningClient(settings)
     app.state.crowdsec = CrowdSecClient(settings)
+    app.state.agent_monitor = AgentMonitor(settings)
     app.state.geoip = GeoIP(settings.geoip_db)
     # read from app.state on every call, so that a test can put another lookup in its place
     app.state.templates.env.globals["country"] = lambda ip: app_state(app).geoip.country(ip)

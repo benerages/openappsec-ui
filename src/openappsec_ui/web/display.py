@@ -10,6 +10,17 @@ from ..exception_builder import one_spelling
 ELLIPSIS = "…"
 
 
+def compact(n: int) -> str:
+    """Short human count: 950 -> '950', 1500 -> '1.5K', 2000000 -> '2M'."""
+    if n < 1000:
+        return str(n)
+    for size, suffix in ((1_000_000_000, "G"), (1_000_000, "M"), (1000, "K")):
+        if n >= size:
+            value = f"{n / size:.1f}".removesuffix(".0")
+            return f"{value}{suffix}"
+    return str(n)
+
+
 def pretty_json(raw: str) -> str:
     """JSON indented for reading; anything else as it is."""
     try:

@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
@@ -254,6 +254,20 @@ class AgentLine:
     name: str
     severity: str
     raw: str
+
+
+@dataclass
+class AgentLogSummary:
+    """Counts and recent non-security errors/warnings from agent_log over a time window."""
+
+    lines_24h: int = 0
+    security_24h: int = 0
+    system_24h: int = 0
+    text_24h: int = 0
+    errors_24h: int = 0
+    warnings_24h: int = 0
+    last_line_time: str = ""
+    recent_issues: list[AgentLine] = field(default_factory=list)
 
 
 _HIDE_COLUMNS = (
@@ -911,9 +925,35 @@ class Store:
                 self._rollback()
                 raise
 
-    # agent log
+    # agent log: exclude Security-audience system events and common negations ("0 errors", "no error", ...)
+    _ISSUE_ERROR_SQL = (
+        "(kind = 'system' AND lower(severity) IN ('error', 'critical', 'fatal', 'high') "
+        "AND NOT (json_valid(raw) AND json_extract(raw, '$.eventAudience') = 'Security')) OR "
+        "(kind = 'text' AND ("
+        "lower(raw) LIKE '%error%' OR lower(raw) LIKE '%failed%' OR lower(raw) LIKE '%fatal%' "
+        "OR lower(raw) LIKE '%panic%' OR lower(raw) LIKE '%timed out%' OR lower(raw) LIKE '%cannot %' "
+        "OR lower(raw) LIKE '%unable to %' OR lower(raw) LIKE '%refused%')"
+        " AND lower(raw) NOT LIKE '%0 error%' AND lower(raw) NOT LIKE '%no error%'"
+        " AND lower(raw) NOT LIKE '%without error%' AND lower(raw) NOT LIKE '%0 failed%'"
+        " AND lower(raw) NOT LIKE '%no failed%')"
+    )
+    _ISSUE_WARN_SQL = (
+        "(kind = 'system' AND lower(severity) IN ('warning', 'warn', 'medium') "
+        "AND NOT (json_valid(raw) AND json_extract(raw, '$.eventAudience') = 'Security')) OR "
+        "(kind = 'text' AND (lower(raw) LIKE '%warn%' OR lower(raw) LIKE '%timeout%')"
+        " AND lower(raw) NOT LIKE '%0 warning%' AND lower(raw) NOT LIKE '%no warning%')"
+    )
+
     def query_agent_log(self, kind: str = "", page: int = 1, per_page: int = 100) -> tuple[list[AgentLine], int]:
-        clause, params = ("WHERE kind = ?", [kind]) if kind else ("", [])
+        if kind == "issues":
+            clause, params = (
+                f"WHERE kind IN ('system', 'text') AND (({self._ISSUE_ERROR_SQL}) OR ({self._ISSUE_WARN_SQL}))",
+                [],
+            )
+        elif kind:
+            clause, params = "WHERE kind = ?", [kind]
+        else:
+            clause, params = "", []
         total = self._q(f"SELECT count(*) FROM agent_log {clause}", params)[0][0]
         rows = self._q(
             f"SELECT {_AGENT_COLUMNS} FROM agent_log {clause} ORDER BY log_time DESC, id DESC LIMIT ? OFFSET ?",
@@ -927,6 +967,46 @@ class Store:
 
     def count_agent_lines_since(self, since: datetime) -> int:
         return self._q("SELECT count(*) FROM agent_log WHERE log_time >= ?", (to_agent_ts(since),))[0][0]
+
+    def agent_log_summary(self, since: datetime, recent_limit: int = 5) -> AgentLogSummary:
+        """Counts by kind and non-security error/warning counts since `since`, plus the newest issues."""
+        cutoff = to_agent_ts(since)
+        with self._lock:
+            row = self._db.execute(
+                f"""SELECT count(*),
+                           coalesce(sum(CASE WHEN kind = 'security' THEN 1 ELSE 0 END), 0),
+                           coalesce(sum(CASE WHEN kind = 'system' THEN 1 ELSE 0 END), 0),
+                           coalesce(sum(CASE WHEN kind = 'text' THEN 1 ELSE 0 END), 0),
+                           coalesce(sum(CASE WHEN ({self._ISSUE_ERROR_SQL}) THEN 1 ELSE 0 END), 0),
+                           coalesce(sum(CASE WHEN NOT ({self._ISSUE_ERROR_SQL})
+                                             AND ({self._ISSUE_WARN_SQL}) THEN 1 ELSE 0 END), 0)
+                    FROM agent_log WHERE log_time >= ?""",
+                (cutoff,),
+            ).fetchone()
+            last_row = self._db.execute(
+                "SELECT log_time FROM agent_log ORDER BY log_time DESC, id DESC LIMIT 1"
+            ).fetchone()
+            issue_rows = self._db.execute(
+                f"SELECT {_AGENT_COLUMNS} FROM agent_log "
+                f"WHERE log_time >= ? AND kind IN ('system', 'text') "
+                f"AND (({self._ISSUE_ERROR_SQL}) OR ({self._ISSUE_WARN_SQL})) "
+                "ORDER BY log_time DESC, id DESC LIMIT ?",
+                (cutoff, recent_limit),
+            ).fetchall()
+        return AgentLogSummary(
+            lines_24h=row[0],
+            security_24h=row[1],
+            system_24h=row[2],
+            text_24h=row[3],
+            errors_24h=row[4],
+            warnings_24h=row[5],
+            last_line_time=last_row[0] if last_row else "",
+            recent_issues=[AgentLine(*r) for r in issue_rows],
+        )
+
+    def traffic_requests_since(self, since: datetime) -> int:
+        """Total nginx requests recorded from the hour of `since` onward."""
+        return self._q(self._TRAFFIC_REQUESTS, (self._hour(since),))[0][0]
 
     def purge_agent_log_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))

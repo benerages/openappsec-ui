@@ -16,6 +16,7 @@ from starlette.requests import Request
 if TYPE_CHECKING:
     from fastapi.templating import Jinja2Templates
 
+    from .agent_status import AgentMonitor
     from .auth import Authenticator
     from .config import Settings
     from .crowdsec import CrowdSecClient
@@ -66,6 +67,10 @@ class AppState:
     @property
     def crowdsec(self) -> CrowdSecClient:
         return self._raw.crowdsec
+
+    @property
+    def agent_monitor(self) -> AgentMonitor:
+        return self._raw.agent_monitor
 
     @property
     def geoip(self) -> GeoIP:
