@@ -410,6 +410,7 @@ def test_store_traffic_requests_since_and_issue_filtering(tmp_path):
                 # False positives that must NOT be flagged as issues
                 ("d1", "h1", recent, "text", "", "", "Completed with 0 errors and 0 warnings"),
                 ("d2", "h2", recent, "text", "", "", "Loaded policy with no error"),
+                ("d7", "h7", recent, "text", "", "", "cp: cannot stat './scripts/strings': No such file or directory"),
                 (
                     "d3",
                     "h3",
