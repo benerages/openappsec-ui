@@ -100,6 +100,24 @@ class TuningClient:
             raise TuningUnavailable("unexpected statistics format")
         return body["statistics"]
 
+    async def ping(self, asset: str = "Any", timeout: float = 2.5) -> tuple[bool, str]:
+        """Check whether the tuning service responds. Both 2xx and 404 (asset not learned yet)
+        mean the service itself is up and answering."""
+        try:
+            response = await self._http().get(
+                self._url(asset, "statistics"),
+                headers=self._headers(),
+                timeout=timeout,
+            )
+        except httpx.TimeoutException:
+            return False, f"no answer within {timeout:g} s"
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+            return False, str(exc) or exc.__class__.__name__
+        if response.is_success or response.status_code == 404:
+            return True, ""
+        text = response.text.strip()[:160]
+        return False, f"HTTP {response.status_code}{': ' + text if text else ''}"
+
     async def _list(self, asset: str, suffix: str) -> list[dict]:
         """The service wraps both lists in {"tuningEvents": [...]}; the list can be null."""
         body = await self._json(asset, suffix)

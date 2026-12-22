@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from openappsec_ui.agent_status import AgentMonitor
 from openappsec_ui.auth import SESSION_COOKIE
 from openappsec_ui.config import Settings
 from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
@@ -57,8 +58,9 @@ def make_client(settings):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"{TEST_USER}:{hash_password(TEST_PASSWORD)}\n")
         app = create_app(current, start_background=False)
-        # no tuning service, without waiting for a name server to say so
+        # no tuning service or Docker API, without waiting for a name server to say so
         app.state.tuning = TuningClient(current, transport=httpx.MockTransport(unreachable))
+        app.state.agent_monitor = AgentMonitor(current, transport=httpx.MockTransport(unreachable))
         c = TestClient(app, base_url=BASE_URL, client=(ip, 50000))
         c.__enter__()
         clients.append(c)

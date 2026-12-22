@@ -27,7 +27,7 @@
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Events an exception already matches are marked.
 - **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
-- **Agent:** see whether the agent runs and has loaded the policy after a change, with every line it logged in the last 30 days. Earlier versions of the policy can be restored.
+- **Agent:** live status and metrics for the agent container (health check, uptime, restarts, CPU, memory, processes), sibling stack services, policy and tuning service checks, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored.
 - **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users.
 
 It works on phones as well, in light and dark colors, and loads nothing from other servers.

@@ -149,7 +149,7 @@ services:
     read_only: true
     tmpfs: [/run]
     security_opt: ["no-new-privileges:true"]
-    environment: {CONTAINERS: 1, ALLOW_LOGS: 1, POST: 0} # the UI only reads /containers/.../json and /logs
+    environment: {CONTAINERS: 1, ALLOW_LOGS: 1, POST: 0} # the UI only reads /containers/json, /containers/.../json, /stats and /logs
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [docker-api]

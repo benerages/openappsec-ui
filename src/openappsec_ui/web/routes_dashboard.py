@@ -19,7 +19,7 @@ from ..policy import DEFAULT_HOST, MODES, PolicyException
 from ..threads import in_thread
 from ..tuning import stats_by_rule
 from .common import policy_file, render_async
-from .display import learning
+from .display import compact, learning
 from .exception_views import too_wide
 from .open_events import open_summary
 
@@ -88,16 +88,6 @@ def buckets(now: datetime, range_key: str, tz: str) -> Buckets:
     else:
         labels = [s.strftime("%-d.%-m.") for s in starts]
     return Buckets(starts, labels, of_hour, first)
-
-
-def compact(n: int) -> str:
-    if n < 1000:
-        return str(n)
-    for size, suffix in ((1_000_000_000, "G"), (1_000_000, "M"), (1000, "K")):
-        if n >= size:
-            value = f"{n / size:.1f}".removesuffix(".0")
-            return f"{value}{suffix}"
-    return str(n)
 
 
 def _nice_max(value: int) -> int:
