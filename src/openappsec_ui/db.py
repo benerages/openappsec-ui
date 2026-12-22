@@ -925,7 +925,8 @@ class Store:
                 self._rollback()
                 raise
 
-    # agent log: exclude Security-audience system events and common negations ("0 errors", "no error", ...)
+    # agent log: exclude Security-audience system events, common negations ("0 errors", "no error", ...)
+    # and the harmless startup noise from openappsec/agent's entrypoint ("cannot stat './scripts/strings'")
     _ISSUE_ERROR_SQL = (
         "(kind = 'system' AND lower(severity) IN ('error', 'critical', 'fatal', 'high') "
         "AND NOT (json_valid(raw) AND json_extract(raw, '$.eventAudience') = 'Security')) OR "
@@ -935,7 +936,8 @@ class Store:
         "OR lower(raw) LIKE '%unable to %' OR lower(raw) LIKE '%refused%')"
         " AND lower(raw) NOT LIKE '%0 error%' AND lower(raw) NOT LIKE '%no error%'"
         " AND lower(raw) NOT LIKE '%without error%' AND lower(raw) NOT LIKE '%0 failed%'"
-        " AND lower(raw) NOT LIKE '%no failed%')"
+        " AND lower(raw) NOT LIKE '%no failed%'"
+        " AND lower(raw) NOT LIKE '%cannot stat ''./scripts/strings''%')"
     )
     _ISSUE_WARN_SQL = (
         "(kind = 'system' AND lower(severity) IN ('warning', 'warn', 'medium') "
