@@ -2,13 +2,12 @@
 # service and openappsec-ui. See README.md, section "Installation".
 #
 #   cp .env.example .env              # then edit it
-#   docker compose up -d              # builds the nginx image the first time, some minutes
+#   docker compose up -d
 #
 # Directories next to this file (created on first start unless noted):
 #   appsec/localconfig/local_policy.yaml   policy, create it before the first start
 #   appsec/{config,data,logs,smartsync,db} agent and tuning state
 #   nginx/nginx.conf, nginx/conf.d/        NGINX configuration, nginx/certs/ for TLS
-#   nginx-image/Dockerfile                 how the NGINX image is built
 name: openappsec
 
 services:
@@ -16,7 +15,7 @@ services:
 
   appsec-agent:
     container_name: openappsec-agent # the UI reads this container's logs (AGENT_CONTAINER)
-    image: ghcr.io/openappsec/agent:${APPSEC_VERSION:-1.1.38}
+    image: ghcr.io/benerages/openappsec-agent:${AGENT_VERSION:-1.1.38-2} # see README, "The agent image"
     restart: unless-stopped
     ipc: shareable # NGINX joins it for the attachment
     security_opt: ["no-new-privileges:true"]
@@ -48,14 +47,9 @@ services:
     networks: [default, appsec-backend]
 
   appsec-nginx:
-    # The official nginx with the open-appsec attachment and Brotli, built here: open-appsec's own
-    # image lags behind the official releases. NGINX_BRANCH in .env sets the branch.
-    image: openappsec-nginx:${NGINX_BRANCH:-1.30}
-    build:
-      context: ./nginx-image
-      pull: true # a build takes the newest release of the branch
-      args:
-        NGINX_BRANCH: ${NGINX_BRANCH:-1.30}
+    # The official nginx, newest stable version, with the open-appsec attachment and Brotli.
+    # To stay on a branch or a version, set NGINX_BRANCH in .env; see README, "The nginx image".
+    image: ghcr.io/benerages/openappsec-nginx:${NGINX_BRANCH:-latest}
     restart: unless-stopped
     ipc: "service:appsec-agent"
     security_opt: ["no-new-privileges:true"]
