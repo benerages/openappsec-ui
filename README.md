@@ -168,12 +168,12 @@ To use open-appsec's own agent instead, set `image: ghcr.io/openappsec/agent:1.1
 
 ### The learning services
 
-[SmartSync](https://github.com/benerages/openappsec-smartsync), its [storage](https://github.com/benerages/openappsec-smartsync-shared-files) and the [tuning service](https://github.com/benerages/openappsec-smartsync-tuning) are built from forks of open-appsec's source too. With them, decisions about parameters on the Learning page take effect, sites with few visitors no longer lose part of what was learned, and scanners do not count as visitors. Their READMEs list all changes. The images replace open-appsec's own without other changes and use the same data; use all three and the agent image together, from 1.1.38-4 on.
+[SmartSync](https://github.com/benerages/openappsec-smartsync), its [storage](https://github.com/benerages/openappsec-smartsync-shared-files) and the [tuning service](https://github.com/benerages/openappsec-smartsync-tuning) are built from forks of open-appsec's source too. With them, decisions about parameters on the Learning page take effect, sites with few visitors no longer lose part of what was learned, and scanners do not count as visitors, unless you mark the address or the parameter "Benign". Their READMEs list all changes. The images replace open-appsec's own without other changes and use the same data; use all three and the agent image together: SmartSync and the storage from 1.1.38-2 on, the tuning service from 1.1.38-1 and the agent from 1.1.38-4.
 
 To switch an existing installation:
 
 1. Look through "Decisions made" on the Learning page and undo what you no longer want with "Reopen".
-2. In `compose.yaml`, take the `image` lines of `appsec-agent` and of the three services from [deploy/compose.yaml](deploy/compose.yaml). In `.env`, set `AGENT_VERSION=1.1.38-4` or newer, if it is there; `APPSEC_VERSION` is no longer used.
+2. In `compose.yaml`, take the `image` lines of `appsec-agent` and of the three services from [deploy/compose.yaml](deploy/compose.yaml). In `.env`, set `AGENT_VERSION`, `SMARTSYNC_VERSION`, `STORAGE_VERSION` and `TUNING_VERSION` as in [deploy/.env.example](deploy/.env.example), if they are there; `APPSEC_VERSION` is no longer used.
 3. Update as described under [Updating](#updating), so that the UI is 0.22.1 or newer as well.
 4. Before 0.22.1 the UI saved decisions where the agent does not read them, unless `TUNING_TENANT` was set. They are still listed under "Decisions made", but have no effect: for each one that you want to keep, choose "Reopen" and decide again. With `TUNING_TENANT` set to the tenant of your agent, they are in the right place, and those about parameters start to take effect with the new images.
 
