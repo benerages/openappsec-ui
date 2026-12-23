@@ -6,6 +6,7 @@ OIDC_USERS and OIDC_GROUPS: the UI has no roles, so everybody let in is an admin
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -26,9 +27,12 @@ log = logging.getLogger(__name__)
 
 START_PATH = "/login/oidc"
 CALLBACK_PATH = "/login/oidc/callback"
+FLOW_SECONDS = 600  # to sign in at the provider
 TIMEOUT_SECONDS = 10.0
 MAX_ANSWER = 1024 * 1024
 CACHE_SECONDS = 3600  # the provider's addresses and keys
+NEW_KEYS_SECONDS = 60  # a signature that does not fit asks for the keys again, but not more often
+MAX_USED = 10_000
 LEEWAY_SECONDS = 60  # between the clocks
 MAX_NAME = 100
 EVERYBODY = "*"
@@ -75,6 +79,15 @@ def fingerprint(settings: Settings) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
+def _fits(key: dict[str, Any], header: Mapping[str, Any]) -> bool:
+    """Whether a key of the provider may have signed a token with this header."""
+    return (
+        key.get("use", "sig") == "sig"
+        and key.get("alg", header["alg"]) == header["alg"]
+        and ("kid" not in header or key.get("kid") == header["kid"])
+    )
+
+
 class OidcClient:
     """One HTTP client for all requests; aclose() ends it."""
 
@@ -83,7 +96,9 @@ class OidcClient:
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
         self._provider: tuple[float, dict[str, Any]] | None = None
-        self._keys: tuple[float, list[dict[str, Any]]] | None = None
+        self._keys: tuple[float, list[dict[str, Any]]] | None = None  # when they were fetched, the keys
+        self._lock = asyncio.Lock()  # one request for the addresses or keys, not one for each sign-in
+        self._used: dict[str, float] = {}  # the states that came back, until their cookie has expired
 
     @property
     def redirect_uri(self) -> str:
@@ -123,8 +138,12 @@ class OidcClient:
     async def _discover(self) -> dict[str, Any]:
         """The provider's own description. Its addresses are used only if the browser and this UI
         reach them over HTTPS, as the client secret and the tokens go there."""
-        if self._provider and self._provider[0] > time.monotonic():
+        async with self._lock:
+            if self._provider is None or self._provider[0] <= time.monotonic():
+                self._provider = (time.monotonic() + CACHE_SECONDS, await self._description())
             return self._provider[1]
+
+    async def _description(self) -> dict[str, Any]:
         issuer = self._settings.oidc_issuer
         found = await self._json("GET", issuer.rstrip("/") + "/.well-known/openid-configuration")
         if str(found.get("issuer", "")).rstrip("/") != issuer.rstrip("/"):
@@ -134,22 +153,24 @@ class OidcClient:
         for name in ("authorization_endpoint", "token_endpoint", "jwks_uri", "userinfo_endpoint"):
             if name == "userinfo_endpoint" and name not in found:
                 continue
-            if not secure_url(found.get(name)):
+            if not secure_url(found.get(name), loopback=issuer.startswith("http://")):
                 raise OidcError(f"the provider's {name} is not an https:// address: {found.get(name)!r}")
-        self._provider = (time.monotonic() + CACHE_SECONDS, found)
         return found
 
-    async def _key(self, header: Mapping[str, Any]) -> jwt.PyJWK:
-        """The provider's key that a token names; asks again once for one that is not known yet."""
+    async def _key(self, header: Mapping[str, Any], max_age: float = CACHE_SECONDS) -> jwt.PyJWK:
+        """The provider's key that a token names. Keys older than `max_age` are fetched again, and
+        also newer ones, once in NEW_KEYS_SECONDS, if the key is not among them."""
         provider = await self._discover()
-        for fresh in (False, True):
-            if fresh or self._keys is None or self._keys[0] <= time.monotonic():
-                answer = await self._json("GET", provider["jwks_uri"])
-                keys = [k for k in answer.get("keys") or [] if isinstance(k, dict) and k.get("use", "sig") == "sig"]
-                self._keys = (time.monotonic() + CACHE_SECONDS, keys)
-            fitting = [k for k in self._keys[1] if "kid" not in header or k.get("kid") == header["kid"]]
-            if len(fitting) == 1:
-                return jwt.PyJWK(fitting[0], algorithm=header["alg"])
+        async with self._lock:
+            for age in (max_age, NEW_KEYS_SECONDS):
+                if self._keys is None or self._keys[0] + age <= time.monotonic():
+                    answer = await self._json("GET", provider["jwks_uri"])
+                    found = answer.get("keys")
+                    keys = [k for k in found if isinstance(k, dict)] if isinstance(found, list) else []
+                    self._keys = (time.monotonic(), keys)
+                fitting = [k for k in self._keys[1] if _fits(k, header)]
+                if len(fitting) == 1:
+                    return jwt.PyJWK(fitting[0], algorithm=header["alg"])
         raise OidcError(f"the provider has no single key {header.get('kid')!r}")
 
     async def begin(self, flow: Flow) -> str:
@@ -159,7 +180,10 @@ class OidcClient:
         if not scopes:
             known = provider.get("scopes_supported") or []
             # a provider may refuse a scope it does not know, and some have the groups in "profile"
-            scopes = " ".join(["openid", "profile", *(s for s in ("groups",) if s in known)])
+            wanted = ["openid", "profile", *(["groups"] if "groups" in known else [])]
+            if self._settings.oidc_username_claim == "email":
+                wanted.append("email")
+            scopes = " ".join(wanted)
         query = {
             "response_type": "code",
             "client_id": self._settings.oidc_client_id,
@@ -175,7 +199,8 @@ class OidcClient:
 
     async def finish(self, flow: Flow, code: str, iss: str = "") -> str:
         """The name of who signed in, from the code the browser came back with. Raises OidcError,
-        and NotAllowed for an account that may not use this UI."""
+        and NotAllowed for an account that may not use this UI. Each flow works once."""
+        self._use_up(flow)
         provider = await self._discover()
         if iss and iss != provider["issuer"]:
             raise OidcError(f"the answer came from another provider: {iss[:200]!r}")
@@ -195,6 +220,14 @@ class OidcClient:
             claims = {**more, **claims}
         return self._admit(claims)
 
+    def _use_up(self, flow: Flow) -> None:
+        now = time.monotonic()
+        if len(self._used) >= MAX_USED:
+            self._used = {state: until for state, until in self._used.items() if until > now}
+        if flow.state in self._used or len(self._used) >= MAX_USED:
+            raise OidcError("this sign-in was already used, or there are too many at once")
+        self._used[flow.state] = now + FLOW_SECONDS
+
     async def _redeem(self, provider: dict[str, Any], flow: Flow, code: str) -> dict[str, Any]:
         data = {
             "grant_type": "authorization_code",
@@ -213,6 +246,17 @@ class OidcClient:
             data |= {"client_id": client, "client_secret": secret}
         return await self._json("POST", provider["token_endpoint"], data=data, headers=headers)
 
+    def _decode(self, provider: dict[str, Any], token: str, key: jwt.PyJWK, algorithm: str) -> dict[str, Any]:
+        return jwt.decode(
+            token,
+            key,
+            algorithms=[algorithm],
+            audience=self._settings.oidc_client_id,
+            issuer=provider["issuer"],
+            leeway=LEEWAY_SECONDS,
+            options={"require": ["exp", "iat", "iss", "aud", "sub", "nonce"]},
+        )
+
     async def _identity(self, provider: dict[str, Any], flow: Flow, token: object) -> dict[str, Any]:
         """The checked claims of the ID token."""
         if not isinstance(token, str):
@@ -225,15 +269,10 @@ class OidcClient:
                     f"the ID token is signed with {header.get('alg')!r}; choose a signing key for this "
                     "application at the provider, so that it uses RS256 or ES256"
                 )
-            claims = jwt.decode(
-                token,
-                await self._key(header),
-                algorithms=[header["alg"]],
-                audience=client,
-                issuer=provider["issuer"],
-                leeway=LEEWAY_SECONDS,
-                options={"require": ["exp", "iat", "iss", "aud", "sub", "nonce"]},
-            )
+            try:
+                claims = self._decode(provider, token, await self._key(header), header["alg"])
+            except jwt.InvalidSignatureError:  # perhaps a new key under the old name
+                claims = self._decode(provider, token, await self._key(header, NEW_KEYS_SECONDS), header["alg"])
         except (jwt.PyJWTError, ValueError, TypeError) as exc:  # the last two for a broken key
             raise OidcError(f"the ID token is not valid: {exc}") from exc
         if not secrets.compare_digest(str(claims["nonce"]).encode(), flow.nonce.encode()):

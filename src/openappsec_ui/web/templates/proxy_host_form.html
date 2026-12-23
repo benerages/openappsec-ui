@@ -92,10 +92,10 @@
     <label>Maximum request body (optional)
       <input name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m">
     </label>
+    </div>
     {% if h.adopted %}<p class="muted">This host was moved here from an existing file. Its listeners, headers and log files are under Advanced, as they were written.
       An option you choose here takes the place of the same setting there. If that stands in an included file, the UI copies the other lines of the file into
       this site, and later changes to the file no longer reach it. The preview shows the result.</p>{% endif %}
-    </div>
   </fieldset>
   {% set written = written or {} %}
   <fieldset>

@@ -593,7 +593,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `OIDC_LABEL` | `single sign-on` | Name of the provider on the sign-in button. |
 | `OIDC_USERNAME_CLAIM` | `preferred_username` | Claim with the user name. `email` counts only if the provider says that the address is verified. |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups. |
-| `OIDC_SCOPES` | empty | Scopes to ask for, separated by spaces. Empty: `openid profile`, and `groups` if the provider offers it. |
+| `OIDC_SCOPES` | empty | Scopes to ask for, separated by spaces. Empty: `openid profile`, `groups` if the provider offers it, and `email` if that is the user name claim. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `GEOIP_DB` | empty | MaxMind DB file for the country of source addresses, such as GeoLite2 Country or City or DB-IP's IP to Country Lite, see [Countries](#countries). Empty: no countries. |

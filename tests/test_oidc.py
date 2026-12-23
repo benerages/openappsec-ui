@@ -169,6 +169,8 @@ def test_claims_of_the_token_count_before_the_user_information(start, provider):
 def test_a_new_key_of_the_provider_is_fetched(start, provider):
     client = start()
     assert attempt(client, provider) == "/events?open=1"
+    oidc = client.app.state.oidc
+    oidc._keys = (oidc._keys[0] - 61, oidc._keys[1])
     new = ec.generate_private_key(ec.SECP256R1())
     provider.keys = [jwk(KEY), jwk(new, "k2", jwt.algorithms.ECAlgorithm)]
     provider.sign = {"key": new, "algorithm": "ES256", "headers": {"kid": "k2"}}
@@ -382,3 +384,56 @@ def test_settings(tmp_path):
 def test_half_a_setup_stops_the_start(change, says):
     with pytest.raises(ValueError, match=says):
         Settings.from_env({**ENV, **change})
+
+
+# after the review
+
+
+def test_a_flow_works_once_even_with_a_copy_of_the_cookie(start, provider):
+    client = start()
+    query = begin(client, provider)
+    cookie = client.cookies.get("__Host-oidc")
+    assert leads_to(come_back(client, query)) == "/events?open=1"
+    client.cookies.set("__Host-oidc", cookie, domain=urlsplit(BASE_URL).hostname)
+    assert "problem=failed" in leads_to(come_back(client, query)) and len(provider.asked("/token")) == 1
+
+
+def test_another_site_cannot_start_a_sign_in(start, provider):
+    r = start().get("/login/oidc?next=/sites", headers={"sec-fetch-site": "cross-site"}, follow_redirects=False)
+    assert leads_to(r) == "/login?next=%2Fsites" and "set-cookie" not in r.headers and not provider.requests
+
+
+def test_a_long_way_back_does_not_break_the_cookie(start, provider):
+    client = start()
+    assert attempt_to(client, provider, "/events?q=" + "a" * 1500).endswith("a" * 1500)
+    assert attempt_to(client, provider, "/events?q=" + "\u00e4" * 900) == "/"
+
+
+def attempt_to(client, provider, target):
+    return leads_to(come_back(client, begin(client, provider, target)))
+
+
+def test_the_address_as_name_asks_for_its_scope(start, provider):
+    assert begin(start(oidc_username_claim="email"), provider)["scope"] == "openid profile groups email"
+
+
+def test_a_new_key_under_the_old_name(start, provider):
+    client = start()
+    assert attempt(client, provider) == "/events?open=1"
+    provider.keys, provider.sign = [jwk(OTHER_KEY)], {**provider.sign, "key": OTHER_KEY}
+    assert "problem=failed" in attempt(client, provider)  # the keys were fetched a moment ago
+    oidc = client.app.state.oidc
+    oidc._keys = (oidc._keys[0] - 61, oidc._keys[1])
+    assert attempt(client, provider) == "/events?open=1" and len(provider.asked("/jwks")) == 2
+
+
+def test_the_key_for_the_algorithm(start, provider):
+    ec_key = ec.generate_private_key(ec.SECP256R1())
+    provider.keys = [{**jwk(KEY), "alg": "RS256"}, {**jwk(ec_key, "k2", jwt.algorithms.ECAlgorithm), "alg": "ES256"}]
+    provider.sign = {"key": KEY, "algorithm": "RS256"}  # names no key
+    assert attempt(start(), provider) == "/events?open=1" and len(provider.asked("/jwks")) == 1
+
+
+def test_an_https_provider_cannot_send_us_to_plain_http_here(start, provider):
+    provider.about["token_endpoint"] = "http://127.0.0.1/token"
+    assert "problem=failed" in leads_to(start().get("/login/oidc", follow_redirects=False))

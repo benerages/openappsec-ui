@@ -15,7 +15,7 @@ from ..access import LOGIN_PATH, reopen
 from ..app_state import state
 from ..auth import SESSION_COOKIE, Authenticator
 from ..csrf import verify_csrf
-from ..oidc import CALLBACK_PATH, START_PATH, Flow, NotAllowed, OidcClient, OidcError
+from ..oidc import CALLBACK_PATH, FLOW_SECONDS, START_PATH, Flow, NotAllowed, OidcClient, OidcError
 from ..threads import in_thread
 from .common import LOCKED, clear_session_cookie, render, set_session_cookie
 
@@ -25,9 +25,8 @@ log = logging.getLogger(__name__)
 WRONG = "Wrong user name or password."
 NO_PASSWORDS = "Signing in with a password is turned off here (PASSWORD_LOGIN)."
 FLOW_COOKIE = "__Host-oidc"
-FLOW_SECONDS = 600  # to sign in at the provider
+MAX_COOKIE = 3800  # browsers drop a cookie above 4096 bytes, name and attributes included
 _FLOW = "oidc flow"
-MAX_NEXT = 2000  # it has to fit into a cookie
 # what the login page says after a sign-in through the provider that did not work
 PROBLEMS = {
     "denied": "This account may not use this UI. OIDC_USERS and OIDC_GROUPS decide who may; the container log says "
@@ -41,7 +40,7 @@ PROBLEMS = {
 def safe_next(value: str) -> str:
     """A local path to continue to after signing in; anything else becomes '/'."""
     # browsers drop tabs and line breaks from an address, so "/\t/example.com" would lead away
-    if len(value) <= MAX_NEXT and value.startswith("/") and value[1:2] not in ("/", "\\") and min(value) >= " ":
+    if value.startswith("/") and value[1:2] not in ("/", "\\") and min(value) >= " ":
         return value
     return "/"
 
@@ -114,13 +113,18 @@ def _failed(problem: str, target: str = "/") -> Response:
 @router.get(START_PATH)
 async def oidc_start(request: Request, next: str = "/") -> Response:  # noqa: A002 - query parameter name
     client, flow, target = _oidc(request), Flow.new(), safe_next(next)
+    if request.headers.get("sec-fetch-site") == "cross-site":  # another site must not start a sign-in
+        return reopen(f"{LOGIN_PATH}?{urlencode({'next': target})}")
     try:
         address = await client.begin(flow)
     except OidcError as exc:
         log.warning("OpenID Connect: %s", exc)
         return _failed("failed", target)
     response = RedirectResponse(address, status_code=303)
-    sealed = _auth(request).seal(_FLOW, json.dumps([*astuple(flow), target]), FLOW_SECONDS)
+    auth = _auth(request)
+    sealed = auth.seal(_FLOW, json.dumps([*astuple(flow), target]), FLOW_SECONDS)
+    if len(sealed) > MAX_COOKIE:
+        sealed = auth.seal(_FLOW, json.dumps([*astuple(flow), "/"]), FLOW_SECONDS)
     # Lax: the way back from the provider comes from another site, and Strict cookies stay out then
     response.set_cookie(FLOW_COOKIE, sealed, max_age=FLOW_SECONDS, httponly=True, secure=True, samesite="lax", path="/")
     return response

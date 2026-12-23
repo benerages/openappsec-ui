@@ -64,8 +64,8 @@ def _base_url(value: str) -> str:
     return f"{scheme}://{host}" + ("" if port == _DEFAULT_PORT[scheme] else f":{port}")
 
 
-def secure_url(value: object) -> bool:
-    """An https:// address, or http:// on this very host, for tests."""
+def secure_url(value: object, *, loopback: bool = True) -> bool:
+    """An https:// address or, with `loopback`, also http:// on this very host, for tests."""
     if not isinstance(value, str) or not value.isascii() or any(c.isspace() for c in value):
         return False
     try:
@@ -76,7 +76,8 @@ def secure_url(value: object) -> bool:
         return False
     if not host or parts.username is not None:
         return False
-    return parts.scheme == "https" or (parts.scheme == "http" and host in ("localhost", "127.0.0.1", "::1"))
+    local = loopback and host in ("localhost", "127.0.0.1", "::1")
+    return parts.scheme == "https" or (parts.scheme == "http" and local)
 
 
 def _secret(env: Mapping[str, str], name: str) -> str:
