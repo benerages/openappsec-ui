@@ -145,7 +145,7 @@ for HTTP/3, and the attachment reads that header. So over HTTP/3
 - events have an empty `httpHostName`; the UI shows the rule instead,
 - an exception with a `hostName` condition does not apply, and a `drop` exception with one is avoided.
 
-The image built from `deploy/nginx-image` has the change (`http3-host.patch`): the attachment adds the
+The image `ghcr.io/benerages/openappsec-nginx` has the change: the attachment adds the
 missing header, and then exceptions with and without `hostName`, `accept` and `drop`, work the same over
 all three versions. With another image, do not turn on HTTP/3 for a site that depends on such an
 exception, or attach the exception to the site's own rule and leave the condition out.
@@ -193,6 +193,9 @@ Three values of one key, `url: [^/a$, ^/b$, ^/c$]`:
 The reason is in the agent's source: the policy is written with as many operands as there are keys or
 values (`appsec_practice_section.cc`), but the part that applies `accept`, `drop` and `suppressLog`
 reads `operand1` and `operand2` only (`WaapOverride.h`).
+
+The agent image `ghcr.io/benerages/openappsec-agent` checks everything from version 1.1.38-2 on. The UI
+does not know which agent reads the policy, so it refuses such exceptions with every agent.
 
 ## Requests without a finding
 

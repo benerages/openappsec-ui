@@ -70,7 +70,7 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
 | Stop logging only (`suppressLog`) | no longer logs it; whether it is blocked does not change. |
 | Drop (`drop`) | always blocks it, harmless requests too. |
 
-With Allow, Stop logging only and Drop the agent checks only two fields of an exception, and two values of a field, and ignores the rest: an Allow for a host, an address and a path lets every path through. The UI refuses such exceptions and marks the ones already in the policy; Skip inspection checks everything. Details are in [docs/agent-behavior.md](docs/agent-behavior.md#only-two-fields-and-two-values).
+With Allow, Stop logging only and Drop open-appsec's agent checks only two fields of an exception, and two values of a field, and ignores the rest: an Allow for a host, an address and a path lets every path through. [The agent image](#the-agent-image) used here checks them all from 1.1.38-2 on, but the UI does not know which agent you run. So the UI refuses such exceptions and marks the ones already in the policy; Skip inspection checks everything. Details are in [docs/agent-behavior.md](docs/agent-behavior.md#only-two-fields-and-two-values).
 
 A Host condition is compared with the `Host` header, which the client writes. For a Drop exception the UI covers every spelling of the name. To be sure that the header names the site NGINX serves, your server blocks should refuse requests with two different names. New sites from the form do; a site written by an earlier version does after you save it again. For sites you moved to the form, your own `PROXY_TEMPLATE` and hand-written files, add the lines in [docs/agent-behavior.md](docs/agent-behavior.md#the-host-name-as-the-client-writes-it).
 
@@ -80,17 +80,16 @@ Several values in one field match if any of them matches; all filled-in fields m
 
 - Docker with Compose v2 on Linux
 - a host name for the UI and a TLS certificate for it (the UI sets secure cookies, so it works only over HTTPS)
-- for an existing installation: open-appsec with local policy management (`local_policy.yaml` in the directory mounted at `/ext/appsec`), tested with agent 1.1.38; the local tuning service (`smartsync-tuning`) is needed for the learning levels and the Learning tab only
+- for an existing installation: open-appsec with local policy management (`local_policy.yaml` in the directory mounted at `/ext/appsec`), tested with agent 1.1.38 and [the one built here](#the-agent-image); the local tuning service (`smartsync-tuning`) is needed for the learning levels and the Learning tab only
 
 ## Installation
 
-[deploy/](deploy/) holds a complete stack: the open-appsec agent, the official NGINX with open-appsec's attachment and Brotli, the local learning and tuning services, a read-only Docker socket proxy and the UI. Use it for a new installation, or take the two UI services from it for an existing one (see [below](#add-the-ui-to-an-existing-open-appsec-stack)).
+[deploy/](deploy/) holds a complete stack: the open-appsec agent with [some fixes](#the-agent-image), the newest stable [NGINX](#the-nginx-image) with open-appsec's attachment and Brotli, the local learning and tuning services, a read-only Docker socket proxy and the UI. Use it for a new installation, or take the two UI services from it for an existing one (see [below](#add-the-ui-to-an-existing-open-appsec-stack)).
 
 | File | Purpose |
 |---|---|
 | [deploy/compose.yaml](deploy/compose.yaml) | all services |
 | [deploy/.env.example](deploy/.env.example) | settings to copy to `.env` |
-| [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) | builds the NGINX image: official NGINX, attachment, Brotli (see [The nginx image](#the-nginx-image)) |
 | [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the modules, turns compression on and redirects HTTP to HTTPS |
 | [deploy/nginx/conf.d/openappsec-ui.conf](deploy/nginx/conf.d/openappsec-ui.conf) | the UI's server block, and a commented one for an application |
 | [deploy/local_policy.yaml.example](deploy/local_policy.yaml.example) | starting policy in detect-learn mode |
@@ -140,12 +139,16 @@ NGINX starts once the agent's attachment is ready, which does not mean the polic
 ### Updating
 
 ```sh
-docker compose pull --ignore-buildable && docker compose up -d --wait
+# keep the NGINX image that runs now, to be able to go back
+docker image tag "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q appsec-nginx)")" ghcr.io/benerages/openappsec-nginx:previous
+docker compose pull
+docker compose run --rm --no-deps appsec-nginx nginx -t   # does the new NGINX accept your configuration?
+docker compose up -d --wait
 ```
 
-This does not update NGINX: its image is built on your server, see [The nginx image](#the-nginx-image). It does start an NGINX image that you have built and not started yet, so finish such an update first.
+This updates NGINX as well; [The nginx image](#the-nginx-image) says how to go back. Go on with the last command only if the test says "successful"; otherwise set `NGINX_BRANCH=previous` in `.env` first, and NGINX stays as it is.
 
-`OPENAPPSEC_UI_VERSION` and `APPSEC_VERSION` in `.env` pin the versions; releases are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
+`OPENAPPSEC_UI_VERSION`, `AGENT_VERSION`, `NGINX_BRANCH` and `APPSEC_VERSION` (learning and tuning) in `.env` set the versions; releases of the UI are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
 **New versions of the UI:** the menu shows the running version and says when GitHub has a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the newest release and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, add a network that is not `internal` to the service `openappsec-ui` in `compose.yaml` (`networks: [ui, appsec-backend, docker-api, egress]`, and `egress: {}` under `networks:` at the end). `UPDATE_CHECK=0` turns it off. The UI never updates itself.
 
@@ -155,67 +158,59 @@ If the UI edits your nginx sites, update the script in the nginx container too: 
 
 From 0.4 on the UI always asks for a login and keeps its own users. An installation that sets `AUTH_FILE` keeps working as before, with its users managed in that file; to manage them on the Account page instead, see [Users and passwords](#users-and-passwords). An installation without `AUTH_FILE` had no login so far: after the update, read the first user from the log with `docker compose logs openappsec-ui | grep -A4 "first start"`.
 
+### The agent image
+
+`ghcr.io/benerages/openappsec-agent` is built from [a fork](https://github.com/benerages/openappsec-agent) of open-appsec's source, with fixes for errors that affect a local policy; its README lists them. The version is open-appsec's with a number of our own, such as `1.1.38-2`; the [releases](https://github.com/benerages/openappsec-agent/releases) say what changed.
+
+It has no installers for CrowdSec and agent intelligence, which open-appsec ships without source, so `CROWDSEC_ENABLED=true` does not work with it. The UI's own [CrowdSec](#crowdsec) lookup does not need them.
+
+The learning and tuning services are open-appsec's own images. To use its agent as well, set `image: ghcr.io/openappsec/agent:${APPSEC_VERSION:-1.1.38}` for `appsec-agent`; both read the same policy and data.
+
 ### The nginx image
 
-open-appsec offers a finished image, `ghcr.io/openappsec/nginx-attachment`, but the NGINX in it lags behind the official releases and their fixes. Its module, the attachment, works only with the exact NGINX version it was built for. So [deploy/nginx-image/Dockerfile](deploy/nginx-image/Dockerfile) takes the official NGINX image (Alpine) and builds the attachment and [Brotli](https://github.com/google/ngx_brotli) for that version. It also applies a small patch to the attachment, `http3-host.patch`, which [HTTP/3](#http3) needs. `docker compose up` does this by itself. The first build takes several minutes and needs internet access; later starts use the finished image.
+`ghcr.io/benerages/openappsec-nginx` is the official NGINX image (Alpine) with open-appsec's module, the attachment, and [Brotli](https://github.com/google/ngx_brotli). The attachment works only with the exact NGINX version it was built for, and open-appsec's own image, `ghcr.io/openappsec/nginx-attachment`, lags behind the official releases and their fixes. So [a fork of the attachment](https://github.com/benerages/openappsec-attachment) looks for a new official image every six hours, builds with it, tests the result with a real attack and publishes it. It also passes the host name of [HTTP/3](#http3) requests to the agent.
 
-`NGINX_BRANCH` in `.env` sets the branch, such as `1.30`; a build takes its newest release. Do not export it in your shell as well: that value would take precedence over `.env` in all steps below (`unset NGINX_BRANCH` removes it; `docker compose config --images` shows which image Compose uses). The build checks that the source is signed by an NGINX developer, and at the end that NGINX loads all three modules. If one of the two fails, there is no new image and the running container stays as it is. Nothing is updated by itself: `docker compose up` keeps the image it has until you build a new one.
+`NGINX_BRANCH` in `.env` sets what you get:
 
-**Update within a branch**, for example from 1.30.9 to 1.30.10. The UI says when there is a new release, if the UI may reach nginx.org; otherwise look at [nginx.org](https://nginx.org/en/download.html). Do the same once a month without a new release: the official image is rebuilt now and then with fixes for Alpine, for example for OpenSSL.
+| Value | NGINX |
+|---|---|
+| `latest` (default) | the newest stable version, also when the stable branch changes, for example from 1.30 to 1.32 |
+| `1.30` | the newest release of this branch; when it is no longer the stable one, it gets no more updates |
+| `1.30.9` | this version, with fixes for Alpine as long as it is the newest |
+
+Your server gets a new image only when you pull it. The UI says when there is a new release, if the UI may reach nginx.org. Pull once a month without one, too: the official image is rebuilt now and then with fixes for Alpine, for example for OpenSSL.
+
+**Update NGINX alone:**
 
 1. Keep the image that runs now under the name `previous`:
 
    ```sh
-   docker image tag "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q appsec-nginx)")" openappsec-nginx:previous
+   docker image tag "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q appsec-nginx)")" ghcr.io/benerages/openappsec-nginx:previous
    ```
 
-2. Build the image. The running NGINX is not touched:
+2. Get the new image and test your configuration with it. The running NGINX is not touched:
 
    ```sh
-   docker compose build appsec-nginx
-   ```
-
-3. Test your configuration with the new image, and see its version:
-
-   ```sh
+   docker compose pull appsec-nginx
    docker compose run --rm --no-deps appsec-nginx sh -c 'nginx -v && nginx -t'
    ```
 
-   If step 2 or 3 fails, set `NGINX_BRANCH=previous` in `.env` until you have found the reason. Otherwise any later `docker compose up` would start the new image, or build it first, without this test.
+   If the test fails, set `NGINX_BRANCH=previous` in `.env` until you have found the reason. Otherwise any later `docker compose up` would start the new image.
 
-4. Start it. This interrupts the sites for a moment:
+3. Start it. This interrupts the sites for a moment:
 
    ```sh
    docker compose up -d --wait appsec-nginx
    ```
 
-To go back, set `NGINX_BRANCH=previous` in `.env` and repeat step 4. Set the branch again before you build the next time.
+To go back, set `NGINX_BRANCH=previous` in `.env` and repeat step 3. This name exists on your server only, so `docker compose pull` reports an error for it; set the old value again before you update.
 
-To stay on one release, set it in full, such as `NGINX_BRANCH=1.30.9`.
-
-**Change to another branch.** NGINX has two: *stable* with an even second number (1.30.x), which gets only fixes, and *mainline* with an odd one (1.31.x), which gets new features. About once a year mainline becomes the next stable branch, such as 1.32, and the old one normally gets no more fixes. Then move on:
-
-1. On [nginx.org](https://nginx.org/en/download.html), see which version stands under "Stable version", and read its [changes](https://nginx.org/en/CHANGES) for directives that were removed or behave differently.
-2. Set the new branch in `.env`, for example `NGINX_BRANCH=1.32`, and follow steps 1 to 4 above. The official image for a new branch can appear some hours after the release; until then the build says that it does not find it.
-3. Once it runs, look at your sites and send a test attack (the end of [New installation](#new-installation) has one), so that you know that open-appsec still sees the requests.
-
-Going back works as above. The same way leads to mainline: set `NGINX_BRANCH=1.31`. Change the default in `compose.yaml` only if you keep your own copy of this repository; `.env` takes precedence.
+When the first or second number of the version changes, read NGINX's [changes](https://nginx.org/en/CHANGES) for directives that were removed or behave differently, and send a test attack afterwards (the end of [New installation](#new-installation) has one).
 
 <a id="own-dockerfile"></a>
-**If you keep the Dockerfile somewhere else**, for example in a repository of your own for your stacks, either copy `http3-host.patch` along with the current one, or let the build fetch it: in the current Dockerfile, replace the line `COPY http3-host.patch /src/` with the `ADD` line below and keep the `RUN` line after it. An older copy of the Dockerfile does not have the patch yet: add both lines between the step that fetches the sources of the modules and the one that builds the attachment.
+**From the Dockerfile in `deploy/nginx-image`,** which this repository had up to 0.21: take `image` of the `appsec-nginx` service from the new `compose.yaml`, remove its `build` section, set `NGINX_BRANCH=latest` in `.env` and follow the steps above. The paths of the modules stay the same, so your `nginx.conf` works as it is. For the agent, take its `image` line, add `AGENT_VERSION` to `.env` and run `docker compose up -d --wait`. To build the image yourself, for example with mainline or other modules, use the Dockerfile in [the fork](https://github.com/benerages/openappsec-attachment). A Dockerfile that gets `http3-host.patch` from the tag `v0.14.0` of this repository keeps working.
 
-```dockerfile
-ADD --checksum=sha256:4ab538b2fd8272ffc26586f527e63d818240a4960b98cb427e9d03e248834c29 https://raw.githubusercontent.com/benerages/openappsec-ui/v0.14.0/deploy/nginx-image/http3-host.patch /src/
-RUN git -C /src/attachment apply /src/http3-host.patch
-```
-
-The build stops if the checksum does not match. `ADD --checksum` needs Docker 25 or later; with Docker 23 or 24, put `# syntax=docker/dockerfile:1` in the very first line of the Dockerfile. Then follow steps 1 to 4 above to build and start the image. Every later build applies the patch again, also for new NGINX versions. If your stack is deployed from a repository, make the change there; one on the server alone is gone with the next deployment.
-
-**If the attachment does not build for a new version**, open-appsec has probably adapted its source already. It has no releases, so the Dockerfile names one commit of [openappsec/attachment](https://github.com/openappsec/attachment), tested with `APPSEC_VERSION` 1.1.38, and one of ngx_brotli. Take a newer one from the repository's `main` branch and set it as `ATTACHMENT_REF` (or `NGX_BROTLI_REF`) in the Dockerfile. Until a build passes, stay on the version you have. If the build stops at `git apply`, the patch no longer fits; if open-appsec has fixed the same thing by then, take the two lines for it out of the Dockerfile.
-
-**From the example of 0.11.0**, which had `NGINX_VERSION` with a full version: take `nginx-image/` and the `appsec-nginx` service from the new `compose.yaml`, replace `NGINX_VERSION` in `.env` with `NGINX_BRANCH=1.30` and follow steps 1 to 4. Take over the `logging` limits of `appsec-shared-storage` and `appsec-tuning-svc` as well: both write a lot, and without a limit their logs can grow by hundreds of megabytes a day.
-
-**From `ghcr.io/openappsec/nginx-attachment` to this image:** copy `nginx-image/`, take the `appsec-nginx` service from the new `compose.yaml` (`image` and `build`), add `NGINX_BRANCH` to `.env` and follow steps 1 to 4. The path of the attachment module stays the same, so your `nginx.conf` works as it is. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf), and take them out again if you ever return to an image without Brotli: NGINX does not start with them there.
+**From `ghcr.io/openappsec/nginx-attachment`:** do the same. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf), and take them out again if you ever return to an image without Brotli: NGINX does not start with them there.
 
 ### Add the UI to an existing open-appsec stack
 
@@ -467,7 +462,7 @@ If your server blocks look different (own `listen` snippets, security headers), 
 <a id="http3"></a>
 **HTTP/3** uses UDP instead of TCP, which helps on poor connections. Browsers open a site over HTTP/2 first, read in the `Alt-Svc` header that it offers HTTP/3, and change over by themselves. To set it up:
 
-1. Use the NGINX image from [deploy/nginx-image](deploy/nginx-image/Dockerfile) as of version 0.14 of this repository ([how to build it](#the-nginx-image), [if you keep the Dockerfile somewhere else](#own-dockerfile)). open-appsec's attachment does not see the host name over HTTP/3. Attacks are still blocked, but exceptions with a host name do not apply, also those with the action Drop. The image has a fix for that, see [docs/agent-behavior.md](docs/agent-behavior.md#http3).
+1. Use [the NGINX image](#the-nginx-image) from `deploy/compose.yaml`. open-appsec's own attachment does not see the host name over HTTP/3. Attacks are still blocked, but exceptions with a host name do not apply, also those with the action Drop. The image has a fix for that, see [docs/agent-behavior.md](docs/agent-behavior.md#http3).
 2. Let UDP port 443 through, in the firewall and from Docker to nginx (`"443:443/udp"` under `ports`; not needed with host networking).
 3. Add a server block for unknown names that also opens the UDP port, or the two `quic` lines to the one you have. `reuseport` must be there exactly once per address; without it, connections fail if nginx has more than one worker process.
 
