@@ -71,6 +71,11 @@ def _zone(value: str) -> str:
     return value
 
 
+# The tenant of every agent with local management, in "Tenant ID" of /etc/cp/conf/agent_details.json. The agent
+# and SmartSync read decisions from the folder of this tenant; without it the tuning service saves them elsewhere.
+LOCAL_TENANT = "d62213d2-7dda-4b14-9003-b0a407809f91"
+
+
 @dataclass(frozen=True)
 class Settings:
     base_url: str
@@ -78,7 +83,7 @@ class Settings:
     agent_container: str = "openappsec-agent"
     docker_host: str = "tcp://socket-proxy:2375"
     tuning_url: str = "http://appsec-tuning-svc"
-    tuning_tenant: str = ""
+    tuning_tenant: str = LOCAL_TENANT
     data_dir: str = "/data"
     retention_days: int = 90
     agent_log_retention_days: int = 30
@@ -134,7 +139,7 @@ class Settings:
             agent_container=get("AGENT_CONTAINER", defaults.agent_container),
             docker_host=get("DOCKER_HOST", defaults.docker_host),
             tuning_url=get("TUNING_URL", defaults.tuning_url).rstrip("/"),
-            tuning_tenant=get("TUNING_TENANT", ""),
+            tuning_tenant=get("TUNING_TENANT", defaults.tuning_tenant),
             data_dir=get("DATA_DIR", defaults.data_dir),
             retention_days=retention,
             agent_log_retention_days=agent_retention,

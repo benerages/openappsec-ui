@@ -48,6 +48,7 @@
 
 {% if suggestions_known %}
 <h2>Open suggestions</h2>
+<p class="muted">A decision guides what the agent learns. It takes effect over hours, not at once, and is not an exception: to let a request through now, choose the event on the <a href="/events?open=1">Events</a> page and create one. Decisions about parameters need our images of the agent and the learning services; with open-appsec's own images they have no effect.</p>
 {% if suggestions %}
 <div class="list scroll">
 <table class="tb">
@@ -67,8 +68,8 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ host }}">
         <input type="hidden" name="id" value="{{ s.id }}">
-        <button type="submit" name="decision" value="benign" title="Legitimate traffic: stop treating it as an attack">Benign</button>
-        <button type="submit" name="decision" value="malicious" class="danger" title="Confirmed attack">Malicious</button>
+        <button type="submit" name="decision" value="benign" title="Legitimate traffic: learn it sooner">Benign</button>
+        <button type="submit" name="decision" value="malicious" class="danger" title="Attack: do not learn from it">Malicious</button>
         <button type="submit" name="decision" value="dismiss" class="quiet" title="Hide this suggestion">Dismiss</button>
       </form>
       {%- endif -%}
@@ -102,8 +103,8 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ host }}">
         <input type="hidden" name="id" value="{{ s.id }}">
-        {% if s.decision != 'benign' %}<button type="submit" name="decision" value="benign" class="quiet small" title="Legitimate traffic: stop treating it as an attack">Benign</button>{% endif %}
-        {% if s.decision != 'malicious' %}<button type="submit" name="decision" value="malicious" class="danger quiet small" title="Confirmed attack">Malicious</button>{% endif %}
+        {% if s.decision != 'benign' %}<button type="submit" name="decision" value="benign" class="quiet small" title="Legitimate traffic: learn it sooner">Benign</button>{% endif %}
+        {% if s.decision != 'malicious' %}<button type="submit" name="decision" value="malicious" class="danger quiet small" title="Attack: do not learn from it">Malicious</button>{% endif %}
         {% if s.decision != 'dismiss' %}<button type="submit" name="decision" value="dismiss" class="quiet small" title="Hide this suggestion">Dismiss</button>{% endif %}
         <button type="submit" name="decision" value="{{ reopen }}" class="quiet small" title="Undo this decision and move the suggestion back to the open ones">Reopen</button>
       </form>
