@@ -19,6 +19,7 @@ dependencies = [
     "regex>=2024.11.6",
     "bcrypt>=4.2",
     "maxminddb>=2.6",
+    "pyjwt[crypto]>=2.10",
 ]
 
 [project.optional-dependencies]

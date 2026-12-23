@@ -5,7 +5,8 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -63,6 +64,54 @@ def _base_url(value: str) -> str:
     return f"{scheme}://{host}" + ("" if port == _DEFAULT_PORT[scheme] else f":{port}")
 
 
+def secure_url(value: object, *, loopback: bool = True) -> bool:
+    """An https:// address or, with `loopback`, also http:// on this very host, for tests."""
+    if not isinstance(value, str) or not value.isascii() or any(c.isspace() for c in value):
+        return False
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname or ""
+        _port = parts.port
+    except ValueError:
+        return False
+    if not host or parts.username is not None:
+        return False
+    local = loopback and host in ("localhost", "127.0.0.1", "::1")
+    return parts.scheme == "https" or (parts.scheme == "http" and local)
+
+
+def _secret(env: Mapping[str, str], name: str) -> str:
+    """The value of a variable, or of the file that <name>_FILE names (a Docker secret)."""
+    value, path = env.get(name, "").strip(), env.get(f"{name}_FILE", "").strip()
+    if value or not path:
+        return value
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{name}_FILE cannot be read: {exc}") from exc
+
+
+def _check_oidc(settings: Settings) -> None:
+    """Half a setup must stop the start: it would leave a sign-in that never works, or one that lets
+    every account of the provider in."""
+    if not settings.oidc_issuer:
+        if not settings.password_login:
+            raise ValueError("PASSWORD_LOGIN=0 needs another way to sign in: set OIDC_ISSUER")
+        return
+    if not secure_url(settings.oidc_issuer) or "?" in settings.oidc_issuer or "#" in settings.oidc_issuer:
+        raise ValueError(f"OIDC_ISSUER must be an https:// address: {settings.oidc_issuer}")
+    if not settings.oidc_client_id or not settings.oidc_client_secret:
+        raise ValueError("OIDC_ISSUER needs OIDC_CLIENT_ID and OIDC_CLIENT_SECRET (or OIDC_CLIENT_SECRET_FILE)")
+    if not settings.oidc_users and not settings.oidc_groups:
+        raise ValueError(
+            "OIDC_ISSUER needs OIDC_USERS or OIDC_GROUPS: everybody let in can change the protection. "
+            "OIDC_USERS=* lets in every account that the provider allows for this application"
+        )
+    if settings.oidc_scopes and "openid" not in settings.oidc_scopes.split():
+        raise ValueError("OIDC_SCOPES must contain openid")
+
+
 def _zone(value: str) -> str:
     try:
         ZoneInfo(value)
@@ -89,6 +138,16 @@ class Settings:
     agent_log_retention_days: int = 30
     backup_keep_days: int = 3
     auth_file: str = ""
+    password_login: bool = True
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = field(default="", repr=False)
+    oidc_label: str = "single sign-on"
+    oidc_users: tuple[str, ...] = ()
+    oidc_groups: tuple[str, ...] = ()
+    oidc_username_claim: str = "preferred_username"
+    oidc_groups_claim: str = "groups"
+    oidc_scopes: str = ""
     admin_allow: tuple[str, ...] = ()
     admin_allow_override: tuple[str, ...] = ()
     trusted_proxies: tuple[str, ...] = ()
@@ -133,7 +192,7 @@ class Settings:
         retention = days("RETENTION_DAYS", defaults.retention_days)
         agent_retention = days("AGENT_LOG_RETENTION_DAYS", defaults.agent_log_retention_days)
 
-        return cls(
+        settings = cls(
             base_url=base_url,
             policy_path=get("POLICY_PATH", defaults.policy_path),
             agent_container=get("AGENT_CONTAINER", defaults.agent_container),
@@ -145,6 +204,16 @@ class Settings:
             agent_log_retention_days=agent_retention,
             backup_keep_days=days("BACKUP_KEEP_DAYS", defaults.backup_keep_days, least=0),
             auth_file=get("AUTH_FILE", ""),
+            password_login=get("PASSWORD_LOGIN", "1").lower() not in ("0", "false", "no", "off"),
+            oidc_issuer=get("OIDC_ISSUER", ""),
+            oidc_client_id=get("OIDC_CLIENT_ID", ""),
+            oidc_client_secret=_secret(env, "OIDC_CLIENT_SECRET"),
+            oidc_label=get("OIDC_LABEL", defaults.oidc_label),
+            oidc_users=_split(env.get("OIDC_USERS", "")),
+            oidc_groups=_split(env.get("OIDC_GROUPS", "")),
+            oidc_username_claim=get("OIDC_USERNAME_CLAIM", defaults.oidc_username_claim),
+            oidc_groups_claim=get("OIDC_GROUPS_CLAIM", defaults.oidc_groups_claim),
+            oidc_scopes=" ".join(get("OIDC_SCOPES", "").split()),
             admin_allow=_networks("ADMIN_ALLOW", env.get("ADMIN_ALLOW", "")),
             admin_allow_override=_networks("ADMIN_ALLOW_OVERRIDE", env.get("ADMIN_ALLOW_OVERRIDE", "")),
             trusted_proxies=_networks("TRUSTED_PROXIES", env.get("TRUSTED_PROXIES", "")),
@@ -169,3 +238,5 @@ class Settings:
             update_check=get("UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
             tz=_zone(get("TZ", defaults.tz)),
         )
+        _check_oidc(settings)
+        return settings

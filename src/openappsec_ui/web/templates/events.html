@@ -28,7 +28,10 @@
 
 {% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. {{ load_hint }}</div>{% endif %}
 
-<form class="filters" method="get" action="/events">
+{# on a phone the filters are behind this switch, so that the page starts with the events #}
+<input type="checkbox" id="show-filters" class="switch" aria-controls="filters">
+<label for="show-filters" class="switch-label">Filters{% if filtered %}<span class="tag">{{ filtered|join(', ') }}</span>{% endif %}</label>
+<form class="filters" id="filters" method="get" action="/events">
   {% if view == 'list' %}<input type="hidden" name="view" value="list">{% endif %}
   {% if exact.path is not none %}<input type="hidden" name="path" value="{{ exact.path }}">{% endif %}
   {% if exact.param is not none %}<input type="hidden" name="param" value="{{ exact.param }}">{% endif %}
@@ -49,7 +52,6 @@
   <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
   <label>Source address <input name="ip" value="{{ filters.ip }}" class="mono" size="15"></label>
   <button type="submit" class="quiet">Filter</button>
-  </div>
   <details{% if advanced %} open{% endif %}>
   <summary>More filters</summary>
   <div class="row">
@@ -69,6 +71,7 @@
   </label>
   </div>
   </details>
+  </div>
 </form>
 {% if variants_capped %}<div class="note warn">Groups whose events come from more than {{ variant_limit }} different sites, source addresses or values count as open.</div>{% endif %}
 {% if only_open and not open_not_applied %}{% include "_open_policy_note.html" %}{% endif %}
@@ -114,7 +117,7 @@
     <select name="reason">{% for value, label in reason_labels.items() %}<option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   </label>
   <button type="submit" class="quiet small">Hide selected</button>
-  <span class="muted">Hidden groups leave this list without an exception; the policy does not change.</span>
+  <span class="muted wide-only">Hidden groups leave this list without an exception; the policy does not change.</span>
 </form>
 {% endif %}
 

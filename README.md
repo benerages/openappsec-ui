@@ -29,7 +29,7 @@
 - **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
 - **Services:** compare a site with a description of the service behind it, which an AI of your choice writes from the source code (see [Service profiles](#service-profiles)). It shows how much of your traffic the description covers, who uses admin routes and which free-text fields cause events. It changes nothing.
 - **Agent:** live status and metrics for the agent container (health check, uptime, restarts, CPU, memory, processes), sibling stack services, policy and tuning service checks, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored.
-- **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users.
+- **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users. People can also [sign in through OpenID Connect](#sign-in-with-openid-connect), with Authelia, authentik or Keycloak.
 
 It works on phones as well, in light and dark colors, and loads nothing from other servers.
 
@@ -584,6 +584,16 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |
 | `BACKUP_KEEP_DAYS` | `3` | How many daily copies of the database and the built-in users are kept in `DATA_DIR/backups`, see [Backups](#backups). `0` turns them off. |
 | `AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `DATA_DIR/htpasswd`. |
+| `PASSWORD_LOGIN` | `1` | `0` turns the sign-in with a password of this UI off. Needs `OIDC_ISSUER`. |
+| `OIDC_ISSUER` | empty | Address of the OpenID Connect provider, see [Sign-in with OpenID Connect](#sign-in-with-openid-connect). Empty: no such sign-in. |
+| `OIDC_CLIENT_ID` | empty | Client ID of this UI at the provider. |
+| `OIDC_CLIENT_SECRET` | empty | Client secret. `OIDC_CLIENT_SECRET_FILE` names a file with it instead, for example a Docker secret. |
+| `OIDC_GROUPS` | empty | Comma-separated groups whose members may use the UI. This or `OIDC_USERS` is required. |
+| `OIDC_USERS` | empty | Comma-separated user names that may use the UI. `*` lets in everybody the provider lets through. |
+| `OIDC_LABEL` | `single sign-on` | Name of the provider on the sign-in button. |
+| `OIDC_USERNAME_CLAIM` | `preferred_username` | Claim with the user name. `email` counts only if the provider says that the address is verified. |
+| `OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups. |
+| `OIDC_SCOPES` | empty | Scopes to ask for, separated by spaces. Empty: `openid profile`, `groups` if the provider offers it, and `email` if that is the user name claim. |
 | `CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
 | `CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add openappsec-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `GEOIP_DB` | empty | MaxMind DB file for the country of source addresses, such as GeoLite2 Country or City or DB-IP's IP to Country Lite, see [Countries](#countries). Empty: no countries. |
@@ -607,7 +617,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 
 ### Users and passwords
 
-The UI always asks for a user name and password. It keeps its users in `DATA_DIR/htpasswd` (bcrypt). If that file is missing on start, the UI creates it with one user, `admin-` and six random characters, and a random password of 16 characters, and prints both once to its log. Every user can do everything.
+The UI always asks for a sign-in: with a user name and password, or through a provider you set up ([Sign-in with OpenID Connect](#sign-in-with-openid-connect)). It keeps its own users in `DATA_DIR/htpasswd` (bcrypt). If that file is missing on start, the UI creates it with one user, `admin-` and six random characters, and a random password of 16 characters, and prints both once to its log. Every user can do everything.
 
 The Account page (your user name in the side bar) changes your password and your user name, and adds or removes users. Each change asks for your current password; a wrong one counts as a failed sign-in. A password needs at least 12 characters, at least one of them neither a letter nor a digit, and at most 72 bytes. A new password ends your other sessions; the one you use stays signed in. You cannot remove yourself, so one user always remains.
 
@@ -647,6 +657,53 @@ Going back to a version before 0.4: with `AUTH_FILE` set, nothing changes; keep 
 
 The UI keeps its session key in `DATA_DIR/session.key`.
 
+### Sign-in with OpenID Connect
+
+People can sign in to this UI through Authelia, authentik, Keycloak or another provider for OpenID Connect. This is about the UI itself; to put a sign-in in front of one of your sites, see `PROXY_SIGN_IN`.
+
+1. Create a confidential client (an application) for the UI at the provider, with the authorization code flow and this redirect URI: `<BASE_URL>/login/oidc/callback`, for example `https://appsec.example.com/login/oidc/callback`.
+2. Set the variables for the UI and recreate its container:
+
+   ```yaml
+   environment:
+     OIDC_ISSUER: https://auth.example.com
+     OIDC_CLIENT_ID: openappsec-ui
+     OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+     OIDC_GROUPS: admins          # who may use the UI
+     OIDC_LABEL: Authelia         # "Sign in with Authelia"
+   ```
+
+3. The UI itself has to reach the provider over HTTPS, by the same name as the browser. In the example stack all networks of the UI are internal, so attach it to one that leads there as well. For a certificate of your own authority, mount a file with the authorities and name it in `SSL_CERT_FILE`; it replaces the built-in list, so add the public ones if the UI looks for updates.
+
+**Authelia:** `OIDC_ISSUER` is Authelia's address. The client:
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: openappsec-ui
+        client_name: openappsec-ui
+        client_secret: '$pbkdf2-sha512$...'   # authelia crypto hash generate pbkdf2 --variant sha512
+        authorization_policy: two_factor
+        require_pkce: true
+        pkce_challenge_method: S256
+        redirect_uris: ['https://appsec.example.com/login/oidc/callback']
+        scopes: [openid, profile, groups]
+```
+
+**authentik:** create an application with an OAuth2/OpenID provider. `OIDC_ISSUER` is `https://auth.example.com/application/o/<slug>/`. Choose a signing key: without one, authentik signs with the client secret, which the UI refuses. The groups are part of the scope `profile`.
+
+**Keycloak:** `OIDC_ISSUER` is `https://auth.example.com/realms/<realm>`; turn "Client authentication" on. Keycloak sends no groups by default: add a mapper of the type "Group Membership" with the claim name `groups` and "Full group path" off.
+
+What to know:
+
+- Everybody let in can do everything, like the UI's own users. Prefer `OIDC_GROUPS`: at some providers people can change their user name themselves, and `OIDC_USERS` compares just that name, in the same spelling.
+- The admin list applies first. An address that is not on it reaches neither the sign-in nor the way back from the provider.
+- A session lasts up to 12 hours, also if the provider removes the account or the group in the meantime. To end all of these sessions at once, change `OIDC_GROUPS` or `OIDC_USERS` and recreate the container.
+- Signing out ends the sessions in this UI, not the one at the provider.
+- The UI's own users stay as a way in when the provider is down. `PASSWORD_LOGIN: "0"` turns them off; set it only once the other sign-in works, and remove it to get back in.
+- If a sign-in fails, the page says so in general words and the container log says why.
+
 ### Backups
 
 Once a day the UI copies its database and, when it keeps its own users (no `AUTH_FILE`), `htpasswd` into `DATA_DIR/backups/<time in UTC>/`, and keeps the newest `BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. If the volume has no room for a new copy, the oldest ones make place for it, but never the newest; if that is not enough, the Settings page says that the copy failed. Policy changes are backed up separately, before each change, in `DATA_DIR/policy-backups`.
@@ -675,6 +732,7 @@ Then sign in and check the events, the admin list on the Settings page and the u
 
 - Access is limited to the admin list, checked by the app on every request; requests from other addresses get 403. A change that would remove the address you are using is refused. Restricting the reverse proxy to your admin network as well is recommended.
 - The UI asks for a user name and password on its own login page, which password managers can fill. Passwords are stored as bcrypt hashes; the first password is random and appears only in the container log. Sessions last 12 hours; signing out ends all sessions of that user, and changing a password ends that user's other sessions. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes; after 5 failed sign-ins for one user name, from any addresses, that name is locked for 5 minutes as well. If the user file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
+- The sign-in through OpenID Connect uses the authorization code flow with PKCE, state and nonce. The UI checks the signature of the ID token against the provider's keys and accepts only signatures made with a private key (RS, PS, ES and EdDSA). It talks to the provider over HTTPS only and does not keep the provider's tokens.
 - Every form uses a CSRF token and is accepted only from `BASE_URL`.
 - The UI only reads from Docker, through the socket proxy. It never gets the Docker socket itself.
 - Run the UI as exactly one process (one container, one uvicorn worker, as the image does). Nginx changes, the login limit and the background jobs live in that process; a second one would run them twice.

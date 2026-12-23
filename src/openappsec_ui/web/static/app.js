@@ -408,3 +408,20 @@ document.addEventListener("click", function (event) {
     target.querySelector('input[name="address"]').focus();
   }
 });
+
+// The switch for the filters on a phone says whether they are open and also takes the Enter key.
+(function () {
+  var box = document.getElementById("show-filters");
+  if (!box) {
+    return;
+  }
+  function tell() { box.setAttribute("aria-expanded", String(box.checked)); }
+  box.addEventListener("change", tell);
+  box.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      box.click();
+    }
+  });
+  tell();
+})();

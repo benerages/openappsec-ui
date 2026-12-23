@@ -6,6 +6,7 @@ import ipaddress
 import logging
 import time
 from collections.abc import Mapping, Sequence
+from html import escape
 from urllib.parse import quote
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -13,10 +14,11 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from .app_state import state
-from .auth import SESSION_COOKIE
+from .auth import SESSION_COOKIE, Session
 from .config import Settings
 from .csrf import COOKIE as CSRF_COOKIE
 from .db import Store
+from .oidc import CALLBACK_PATH, START_PATH
 from .threads import in_thread
 
 log = logging.getLogger(__name__)
@@ -27,13 +29,21 @@ IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 OPEN_PATHS = ("/healthz",)
 OPEN_PREFIXES = ("/static/",)
 LOGIN_PATH = "/login"
+SIGN_IN_PATHS = (LOGIN_PATH, START_PATH, CALLBACK_PATH)  # open without a session, not without the allow list
 SEED_LABEL = "from ADMIN_ALLOW"
-# see _without_cookies; the link is for a browser that is told not to follow such a refresh
-REOPEN = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0"><title>openappsec-ui</title></head>
-<body><p><a href="">Open the page</a></p></body></html>
+# see reopen(); the link is for a browser that is told not to follow such a refresh
+_REOPEN = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0{refresh}"><title>openappsec-ui</title></head>
+<body><p><a href="{link}">Open the page</a></p></body></html>
 """
 LOG_SECONDS = 60  # a wrong proxy setup is logged once in this time, not for every request
+
+
+def reopen(url: str = "") -> HTMLResponse:
+    """A page that opens `url`, a path of this UI, or itself. Unlike a redirect, this is a request from
+    our own site even if another one led here, so it brings the SameSite=Strict cookies."""
+    link = escape(url, quote=True)
+    return HTMLResponse(_REOPEN.format(refresh=f"; url={link}" if url else "", link=link))
 
 
 def _parse_ip(value: str) -> IPAddress:
@@ -107,8 +117,8 @@ def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
     return [network for network, _label in stored], False
 
 
-def _admitted(request: Request) -> tuple[IPAddress | None, bool, str | None]:
-    """(client address, whether it is on the allow list, the signed-in user). Reads the database
+def _admitted(request: Request) -> tuple[IPAddress | None, bool, Session | None]:
+    """(client address, whether it is on the allow list, the session). Reads the database
     and the user file, so it runs in a worker thread."""
     app = state(request)
     settings = app.settings
@@ -120,9 +130,9 @@ def _admitted(request: Request) -> tuple[IPAddress | None, bool, str | None]:
     allowed, _override = effective_allow(settings, app.store)
     if not is_allowed(ip, allowed):
         return ip, False, None
-    if request.url.path == LOGIN_PATH:
+    if request.url.path in SIGN_IN_PATHS:
         return ip, True, None
-    return ip, True, app.auth.verify(request.cookies.get(SESSION_COOKIE, ""))
+    return ip, True, app.auth.session(request.cookies.get(SESSION_COOKIE, ""))
 
 
 def _proxy_problem(request: Request, ip: IPAddress | None) -> str:
@@ -186,7 +196,7 @@ class AccessMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         # the checks read the database and the user file: never on the event loop, which a long
         # database statement in another thread would otherwise stop for every request
-        ip, allowed, user = await in_thread(_admitted, request)
+        ip, allowed, session = await in_thread(_admitted, request)
         if not allowed:
             peer, problem = _peer(request) or "unknown", _proxy_problem(request, ip)
             if problem:
@@ -194,17 +204,17 @@ class AccessMiddleware(BaseHTTPMiddleware):
             return state(request).templates.TemplateResponse(
                 request, "forbidden.html", {"ip": str(ip) if ip else peer, "problem": problem}, status_code=403
             )
-        if _without_cookies(request):
-            return HTMLResponse(REOPEN)
+        if path not in (START_PATH, CALLBACK_PATH) and _without_cookies(request):
+            return reopen()
         request.state.client_ip = ip
-        request.state.user = ""
-        if path != LOGIN_PATH:
-            if user is None:
+        request.state.user, request.state.session = "", None
+        if path not in SIGN_IN_PATHS:
+            if session is None:
                 # a part of a page gets no redirect: htmx would put the whole login page into it
                 if request.method in ("GET", "HEAD") and "hx-request" not in request.headers:
                     return RedirectResponse(login_url(request), status_code=303)
                 return session_expired(request)
-            request.state.user = user
+            request.state.user, request.state.session = session.user, session
         return await call_next(request)
 
 

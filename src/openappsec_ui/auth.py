@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import bcrypt
 
@@ -28,6 +29,18 @@ BCRYPT_PREFIXES = ("$2y$", "$2b$", "$2a$")
 # htpasswd and crypt() use only the first 72 bytes of a password; bcrypt 5 refuses longer ones
 BCRYPT_MAX_BYTES = 72
 _GENERATION_KEY = "session_generation:"
+_SSO = "oidc:"  # before the name in the sessions of the provider's users: htpasswd names have no colon
+
+
+@dataclass(frozen=True)
+class Session:
+    user: str
+    sso: bool  # signed in at the OpenID Connect provider, not with a password of this UI
+
+    @property
+    def account(self) -> str:
+        """Tells a user of the provider and a local one of the same name apart."""
+        return (_SSO if self.sso else "") + self.user
 
 
 class AuthError(Exception):
@@ -238,7 +251,19 @@ class SessionGenerations:
 
 
 class Authenticator:
-    def __init__(self, htpasswd_path: str, key_path: str, now: Callable[[], float] = time.time) -> None:
+    """`sso` is the fingerprint of who the OpenID Connect provider may let in, "" without one;
+    `passwords` says whether the users of the file can sign in."""
+
+    def __init__(
+        self,
+        htpasswd_path: str,
+        key_path: str,
+        now: Callable[[], float] = time.time,
+        *,
+        sso: str = "",
+        passwords: bool = True,
+    ) -> None:
+        self._sso, self.passwords = sso, passwords
         self.path = htpasswd_path
         self._now = now
         self._lock = threading.Lock()
@@ -271,6 +296,8 @@ class Authenticator:
 
     def check_password(self, user: str, password: str) -> str | None:
         """Fingerprint of the hash the password matched, to pass to issue(); None if it did not."""
+        if not self.passwords:
+            return None
         users = self._current_users()
         hashed = users.get(user)
         # an unknown user is checked against a real entry, so the time taken does not reveal names
@@ -296,11 +323,32 @@ class Authenticator:
         payload = f"{_b64(user.encode())}.{expiry}.{fingerprint}.{self.sessions.current(user)}"
         return f"{payload}.{self._mac(payload)}"
 
-    def sign_out(self, user: str) -> None:
-        """End every session of `user`, also copies of the cookie elsewhere."""
-        self.sessions.bump(user)
+    def issue_sso(self, user: str) -> str:
+        """A session token for somebody the provider vouched for and oidc.py let in."""
+        return self.issue(_SSO + user, self._sso)
+
+    def seal(self, purpose: str, text: str, seconds: int) -> str:
+        """A text the browser keeps for us and cannot change, valid for a while."""
+        payload = f"{_b64(text.encode())}.{int(self._now()) + seconds}"
+        return f"{payload}.{self._mac(f'{purpose}|{payload}')}"
+
+    def unseal(self, purpose: str, sealed: str) -> str | None:
+        payload, _dot, mac = sealed.rpartition(".")
+        if not sealed.isascii() or not hmac.compare_digest(mac, self._mac(f"{purpose}|{payload}")):
+            return None
+        text, _dot, expiry = payload.partition(".")
+        return _unb64(text).decode() if self._now() < int(expiry) else None
+
+    def sign_out(self, session: Session) -> None:
+        """End every session of this account, also copies of the cookie elsewhere."""
+        self.sessions.bump(session.account)
 
     def verify(self, token: str) -> str | None:
+        """The user of a valid session."""
+        session = self.session(token)
+        return session.user if session else None
+
+    def session(self, token: str) -> Session | None:
         parts = token.split(".")
         if len(parts) != 5:
             return None
@@ -317,9 +365,14 @@ class Authenticator:
             return None
         if self._now() >= expires:
             return None
-        hashed = self._current_users().get(user)
-        if hashed is None or not hmac.compare_digest(fp.encode(), _fingerprint(hashed).encode()):
+        sso = user.startswith(_SSO)
+        if sso:
+            expected = self._sso
+        else:
+            hashed = self._current_users().get(user) if self.passwords else None
+            expected = _fingerprint(hashed) if hashed is not None else ""
+        if not expected or not hmac.compare_digest(fp.encode(), expected.encode()):
             return None
         if generation != str(self.sessions.current(user)):  # signed out since
             return None
-        return user
+        return Session(user.removeprefix(_SSO) if sso else user, sso)

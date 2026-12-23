@@ -23,6 +23,7 @@ WRONG_CURRENT = "Current password is wrong."
 MISMATCH = "The new passwords do not match."
 SELF = "You cannot remove yourself."
 SIGN_IN_AGAIN = "Your account changed meanwhile. Sign in again."
+SSO = "You are signed in through the provider. Sign in with a password of this UI to change its users."
 OTHER_ACCOUNT = "This page was opened for another account. Reload it and try again."
 DONE = {
     "password": "Password changed.",
@@ -42,6 +43,8 @@ def _page(
         "account.html",
         {
             "external": users is None,
+            "sso": state(request).settings.oidc_label if request.state.session.sso else "",
+            "passwords": state(request).auth.passwords,
             "names": names,
             "version": version,  # of the same read as the names offered for removal
             "message": message,
@@ -58,9 +61,11 @@ def _authorize(request: Request, csrf: str | None, current: str, as_user: str) -
     users: UserFile | None = state(request).users
     if users is None:
         return _page(request, EXTERNAL, 409)
+    if request.state.session.sso:
+        return _page(request, SSO, 409)
     auth = state(request).auth
     # checked again under the lock: the account may have been replaced since the sign-in check
-    if auth.verify(request.cookies.get(SESSION_COOKIE, "")) != request.state.user:
+    if auth.session(request.cookies.get(SESSION_COOKIE, "")) != request.state.session:
         raise HTTPException(401, SIGN_IN_AGAIN)
     if as_user != request.state.user:  # a form left open from before another sign-in
         return _page(request, OTHER_ACCOUNT, 409)

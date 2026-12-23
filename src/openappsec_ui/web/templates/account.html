@@ -7,14 +7,19 @@
 {% if done %}<div class="note ok" role="status">{{ done }}</div>{% endif %}
 {% if unsynced %}<div class="note warn" role="status">The change is in effect, but the storage did not confirm it is on disk, so it may not survive a crash of the host. Check the users after such a crash.</div>{% endif %}
 
-<p>Signed in as <strong>{{ user }}</strong>.</p>
+<p>Signed in as <strong>{{ user }}</strong>{% if sso %} through {{ sso }}{% endif %}.</p>
 
-{% if external %}
+{% if sso %}
+<p>Your password and your name are managed there. OIDC_USERS and OIDC_GROUPS decide who may use this UI; a change of them ends every session from there.</p>
+{% if not external %}<p class="muted">{% if passwords %}To change the users this UI keeps itself, sign in with the password of one of them.{% else %}The users this UI keeps itself cannot sign in, because PASSWORD_LOGIN is off.{% endif %}</p>{% endif %}
+{% elif external %}
 <div class="note warn">Users are managed in the file set by AUTH_FILE; change them there.</div>
 {% else %}
 <p class="muted">Every change asks for your current password. A password needs at least 12 characters,
 at least one of them neither a letter nor a digit.</p>
 
+<div class="columns">
+<section>
 <h2>Change your password</h2>
 <p class="muted">Your other sessions end; this one stays signed in.</p>
 <form class="panel form-stack" method="post" action="/account/password">
@@ -36,6 +41,8 @@ at least one of them neither a letter nor a digit.</p>
   <div><button type="submit">Change user name</button></div>
 </form>
 
+</section>
+<section>
 <h2>Users</h2>
 <div class="list">
   {% for name in names %}<div class="entry"><span>{{ name }}{% if name == user %} <span class="muted">(you)</span>{% endif %}</span></div>{% endfor %}
@@ -67,5 +74,7 @@ at least one of them neither a letter nor a digit.</p>
   <div><button type="submit" class="danger">Remove user</button></div>
 </form>
 {% endif %}
+</section>
+</div>
 {% endif %}
 {% endblock %}
