@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .db import Store
     from .geoip import GeoIP
     from .nginx_version import UpdateCheck
+    from .oidc import OidcClient
     from .proxy_hosts import ProxyHostFiles, Watcher
     from .traffic import AccessLogFollower
     from .tuning import TuningClient
@@ -50,6 +51,11 @@ class AppState:
     @property
     def auth(self) -> Authenticator:
         return self._raw.auth
+
+    @property
+    def oidc(self) -> OidcClient | None:
+        """None without OIDC_ISSUER."""
+        return self._raw.oidc
 
     @property
     def users(self) -> UserFile | None:

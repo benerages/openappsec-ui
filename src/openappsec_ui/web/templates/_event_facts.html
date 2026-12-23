@@ -13,7 +13,7 @@
       <form class="inline" method="post" action="/events/hides/again"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Hide again</button></form>
       <form class="inline" method="post" action="/events/hides/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Remove</button></form></span>
     {%- elif e.source_ip %}
-    <form class="inline" method="post" action="/events/hides/source"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="source_ip" value="{{ e.source_ip }}"><select name="reason" aria-label="Hide as"><option value="bad_actor">Bad actor</option><option value="noise">Noise</option></select> <button type="submit" class="link">Hide this source</button></form>
+    <form class="inline" method="post" action="/events/hides/source"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="source_ip" value="{{ e.source_ip }}"><select name="reason" aria-label="Hide as" class="small"><option value="bad_actor">Bad actor</option><option value="noise">Noise</option></select> <button type="submit" class="link">Hide this source</button></form>
     {%- endif %}</dd>
   {% if e.severity %}<dt>Severity</dt><dd>{{ e.severity }}</dd>{% endif %}
   <dt>Rule</dt><dd>{{ 'Default rule' if e.host == 'Any' else e.host or '–' }}</dd>

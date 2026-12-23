@@ -172,6 +172,15 @@ services:
       TUNING_TENANT: ${TUNING_TENANT:-}
       RETENTION_DAYS: ${RETENTION_DAYS:-90}
       AGENT_LOG_RETENTION_DAYS: ${AGENT_LOG_RETENTION_DAYS:-30}
+      # Optional: sign in through Authelia, authentik or Keycloak (see README, "Sign-in with OpenID
+      # Connect"). The UI also needs a network that reaches the provider.
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_GROUPS: ${OIDC_GROUPS:-}
+      OIDC_USERS: ${OIDC_USERS:-}
+      OIDC_LABEL: ${OIDC_LABEL:-}
+      PASSWORD_LOGIN: ${PASSWORD_LOGIN:-1}
       # All networks of the UI are internal. For a CrowdSec LAPI outside this project, also
       # attach the UI to a network that reaches it (see README, "CrowdSec").
       CROWDSEC_LAPI_URL: ${CROWDSEC_LAPI_URL:-}

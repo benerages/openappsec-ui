@@ -348,6 +348,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "source_url": source_url,
             "pane": pane,
             "event_hide": list_hides.for_event if list_hides else None,
+            "filtered": [filters[k] for k in ("host", "ip", "type", "severity", "action") if filters[k]],
             "advanced": any(filters[k] for k in ("type", "severity", "action")),
             "grouped_url": url([*base, *narrowed]),
             "list_url": url([("view", "list"), *base, *narrowed]),

@@ -26,6 +26,7 @@ from ..db import Store
 from ..geoip import GeoIP
 from ..ingest import LogFollower
 from ..nginx_version import UpdateCheck
+from ..oidc import OidcClient, fingerprint
 from ..proxy_hosts import ProxyHostFiles, Reloader, settle
 from ..releases import ReleaseCheck
 from ..threads import in_thread
@@ -210,6 +211,9 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
                     await task
             await app_state(app).tuning.aclose()
             await app_state(app).crowdsec.aclose()
+            oidc = app_state(app).oidc
+            if oidc is not None:
+                await oidc.aclose()
             await app_state(app).agent_monitor.aclose()
             store.close()
 
@@ -219,7 +223,13 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     path = settings.auth_file or users_path(settings)
     if not settings.auth_file:
         ensure_user_file(path, _announce)
-    app.state.auth = Authenticator(path, os.path.join(settings.data_dir, "session.key"))
+    app.state.auth = Authenticator(
+        path,
+        os.path.join(settings.data_dir, "session.key"),
+        sso=fingerprint(settings) if settings.oidc_issuer else "",
+        passwords=settings.password_login,
+    )
+    app.state.oidc = OidcClient(settings) if settings.oidc_issuer else None
     app.state.users = None if settings.auth_file else UserFile(path)
     app.state.templates = make_templates(settings.tz)
     app.add_middleware(AccessMiddleware)

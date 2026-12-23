@@ -28,9 +28,10 @@ Name and attachment stay as they are.</p>
     or a network. One value per line; any line may match. Leave a field empty to drop it.</p>
     <div class="conditions">
     {% for r in rows %}
-      <label for="cond_{{ r.key }}">{{ r.label }}
-        <textarea id="cond_{{ r.key }}" name="cond_{{ r.key }}" rows="{{ [r.text.count('\n') + 1, 2]|max }}" class="mono" spellcheck="false">{{ r.text }}</textarea>
-      </label>
+      <div class="cond-row">
+        <label for="cond_{{ r.key }}">{{ r.label }}</label>
+        <textarea id="cond_{{ r.key }}" name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono cond-input" spellcheck="false">{{ r.text }}</textarea>
+      </div>
     {% endfor %}
     </div>
   </fieldset>
@@ -43,7 +44,7 @@ Name and attachment stay as they are.</p>
     {% endfor %}
   </fieldset>
 
-  <label>Comment <input name="comment" value="{{ comment }}" size="50"></label>
+  <label class="comment">Comment <input name="comment" value="{{ comment }}" size="50"></label>
 
   <div class="actions">
     <button type="submit">Save changes</button>

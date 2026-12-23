@@ -4,7 +4,7 @@ import stat
 import bcrypt
 import pytest
 
-from openappsec_ui.auth import SESSION_SECONDS, Authenticator, AuthError, LoginLimiter
+from openappsec_ui.auth import SESSION_SECONDS, Authenticator, AuthError, LoginLimiter, Session
 
 
 def hash_pw(password: str, prefix: str = "$2b$") -> str:
@@ -205,7 +205,7 @@ def test_sign_out_ends_every_session_of_the_user(htpasswd, key):
     auth = make(htpasswd, key)
     fingerprint = auth.check_password("admin", "secret-pw")
     first, second = auth.issue("admin", fingerprint), auth.issue("admin", fingerprint)
-    auth.sign_out("admin")
+    auth.sign_out(Session("admin", sso=False))
     assert auth.verify(first) is None
     assert auth.verify(second) is None
     assert auth.verify(auth.issue("admin", fingerprint)) == "admin"
@@ -219,7 +219,7 @@ def test_sign_outs_are_kept_in_the_store(htpasswd, key, tmp_path):
         auth = make(htpasswd, key)
         auth.sessions.attach(store)
         token = auth.issue("admin", auth.check_password("admin", "secret-pw"))
-        auth.sign_out("admin")
+        auth.sign_out(Session("admin", sso=False))
         restarted = make(htpasswd, key)
         restarted.sessions.attach(store)
         assert restarted.verify(token) is None

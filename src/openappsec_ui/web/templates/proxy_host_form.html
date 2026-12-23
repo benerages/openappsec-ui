@@ -16,7 +16,7 @@
   {% if risk %}<div class="note warn" role="alert">{{ risk }}
     <label class="check"><input type="checkbox" name="confirmed" value="1"> Save it anyway</label></div>{% endif %}
   <fieldset>
-    <div class="form-stack">
+    <div class="form-stack beside">
     <label>Host name
       <input name="host" value="{{ h.host }}" class="mono" size="40" required autocomplete="off"
              placeholder="app.example.com"{% if editing %} readonly{% endif %}>
@@ -50,8 +50,8 @@
         </label>
         {% endfor %}
       </div>
-      <p class="muted">Pick one or more access lists, or Public. When more than one list is chosen, allowlists combine as a union, blocklists and explicit deny rules take precedence (subtracting from allowed addresses), and this site updates automatically when any of those lists is edited in the UI.</p>
     </div>
+      <p class="muted">Pick one or more access lists, or Public. When more than one list is chosen, allowlists combine as a union, blocklists and explicit deny rules take precedence (subtracting from allowed addresses), and this site updates automatically when any of those lists is edited in the UI.</p>
     {% if sign_ins or h.sign_in %}
     <label>Sign-in
       <select name="sign_in">
@@ -100,7 +100,7 @@
   {% set written = written or {} %}
   <fieldset>
     <legend>Browser</legend>
-    <div class="form-stack">
+    <div class="form-stack beside">
     {% if not h.adopted %}<label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>{% endif %}
     {% if http3_ready or written.http3 or h.http3 %}
     <label>HTTP/3
@@ -143,7 +143,7 @@
   </fieldset>
   <fieldset>
     <legend>Connection to the application</legend>
-    <div class="form-stack">
+    <div class="form-stack beside">
     {% if not h.adopted %}<label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>{% endif %}
     <label class="check"><input type="checkbox" name="upstream_host" value="1"{% if h.upstream_host %} checked{% endif %}> Send the host name of the upstream instead of this site's</label>
     {% if written.upstream_host and not h.upstream_host %}<p class="muted">Now sent as Host: {{ written.upstream_host }}</p>{% endif %}
