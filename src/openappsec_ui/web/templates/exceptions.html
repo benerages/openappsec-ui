@@ -17,7 +17,55 @@
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if updated %}<div class="note ok" role="status">Exception {{ updated }} updated. {{ load_hint }}</div>{% endif %}
+{% if added %}<div class="note ok" role="status">Attacks from {% for a in added %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %} are no longer blocked, only logged. {{ load_hint }}</div>{% endif %}
 {{ wide_note(wide) }}
+
+{% if sha256 %}
+<section id="trusted">
+<h2>Trusted addresses</h2>
+<p class="muted">What comes from these addresses is still inspected and logged, but not blocked.</p>
+{% if trusted %}
+<div class="list">
+{% for e, x in trusted %}
+<article class="exc">
+  <div>
+    <h3>{{ texts(x.sources, 'and') }}</h3>
+    <p class="muted">{% if x.sites %}{{ texts(x.sites, 'and') }}{% if x.rules %}, only in the {{ 'rule' if x.rules|length == 1 else 'rules' }} {{ x.rules|join(', ') }}{% endif %}{% elif x.every_site %}every site{% else %}{{ e.hosts|join(', ') }}{% endif %}{% if e.comment %}. {{ e.comment }}{% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="button quiet" href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
+    <form class="inline" method="post" action="/exceptions/delete" data-confirm="Stop trusting {{ e.conditions.sourceIp|join(' and ') }}? Attacks from there are blocked again.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="sha256" value="{{ sha256 }}">
+      <input type="hidden" name="name" value="{{ e.name }}">
+      <input type="hidden" name="host" value="{{ host }}">
+      <button type="submit" class="danger quiet">Remove</button>
+    </form>
+  </div>
+</article>
+{% endfor %}
+</div>
+{% endif %}
+<details class="more"{% if form %} open{% endif %}>
+  <summary>Trust addresses</summary>
+  <form class="form-stack advanced-body" method="post" action="/exceptions/trusted">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="sha256" value="{{ sha256 }}">
+    <label>Addresses or networks, one per line <textarea name="address" class="mono" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="192.0.2.7&#10;2001:db8:1:2::/64" required>{{ form.address if form else '' }}</textarea></label>
+    {% if client_ip %}<p class="muted">You reach this UI from <code>{{ client_ip }}</code>. To be sure that a site sees the same address, look at one of your own events.</p>{% endif %}
+    <label>Site <select name="site">
+      <option value="">All sites</option>
+      {% for s in sites %}<option value="{{ s }}"{% if form and form.site == s %} selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select></label>
+    <label>Comment <input name="comment" value="{{ form.comment if form else '' }}" maxlength="200" placeholder="Admin at home"></label>
+    <p class="muted">Everyone behind an address gets through, also malware on a device there. Do not trust the address of a proxy or CDN in front of your sites, nor one that changes hands.</p>
+    <p class="muted">If CrowdSec reads the agent's log, it can still ban an address for a logged attack. Add the addresses to a CrowdSec allowlist too.</p>
+    <div><button type="submit">Trust</button></div>
+  </form>
+</details>
+</section>
+<h2>{{ 'Other exceptions' if trusted else 'All exceptions' }}</h2>
+{% endif %}
 
 {% if exceptions %}
 <div class="list">
@@ -55,6 +103,6 @@
 {% endfor %}
 </div>
 {% else %}
-<p class="panel">No exceptions yet{% if host %} for this rule{% endif %}. Choose an event and then “Create exception” to add one. <a href="/events?open=1">Open events</a></p>
+<p class="panel">No {{ 'other ' if trusted }}exceptions yet{% if host %} for this rule{% endif %}. Choose an event and then “Create exception” to add one. <a href="/events?open=1">Open events</a></p>
 {% endif %}
 {% endblock %}

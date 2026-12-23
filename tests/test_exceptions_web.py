@@ -1501,6 +1501,7 @@ def _with_exceptions(policy, hosts_rule, *items):
 
 
 def _scopes(html):
+    html = html.split("</section>")[-1]  # after the trusted addresses
     return {
         m.group(2): html_unescape(re.sub(r"<[^>]+>", "", m.group(1)))
         for m in re.finditer(r'<p class="muted">(.*?)</p>.*?<p><code>([^<]+)</code>', html, re.S)

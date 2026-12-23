@@ -318,7 +318,7 @@ details.clip .full, details.clip[open] .short { display: none; } details.clip[op
 /* ---------- exceptions ---------- */
 .exc { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem 1.2rem; align-items: start; padding: 0.95rem 1.1rem; }
 .exc + .exc { border-top: 1px solid var(--line); }
-.exc h2 { margin: 0; font-size: 1.05rem; } .exc p { margin: 0.2rem 0 0; }
+.exc :is(h2, h3) { margin: 0; font-size: 1.05rem; } .exc p { margin: 0.2rem 0 0; }
 .exc .actions { margin: 0; }
 .exc details { margin-top: 0.35rem; font-size: 0.9rem; } .exc details summary { color: var(--muted); }
 .conditions { display: grid; } .conditions textarea, textarea.cond-input { width: 100%; resize: vertical; field-sizing: content; }

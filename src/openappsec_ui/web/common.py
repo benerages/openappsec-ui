@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import os
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -22,8 +23,10 @@ from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
 from ..policy import DEFAULT_HOST, PolicyFile
+from ..service_profile import ProfileError, read_site
 from ..threads import in_thread
 from ..timefmt import fmt_agent_time, parse_agent_time
+from ..traffic import site_of
 from .display import attack_types, short_path
 
 HERE = Path(__file__).resolve().parent
@@ -146,6 +149,22 @@ def policy_hosts(request: Request) -> tuple[list[str], str]:
     except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
         return [DEFAULT_HOST], f"Policy file could not be read: {exc}"
     return hosts or [DEFAULT_HOST], ""
+
+
+def known_sites(request: Request) -> list[str]:
+    """Names to choose from: sites with an access log, and the rules of the policy."""
+    names = set(policy_hosts(request)[0])
+    try:
+        names |= {site for name in os.listdir(state(request).settings.nginx_log_dir or "") if (site := site_of(name))}
+    except OSError:  # no log directory; a report says so
+        pass
+    found = set()
+    for name in names:
+        try:
+            found.add(read_site(name))
+        except ProfileError:  # a wildcard or the like
+            continue
+    return sorted(found - {"any"})
 
 
 def set_session_cookie(response: Response, token: str) -> None:

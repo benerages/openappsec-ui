@@ -25,6 +25,7 @@
 - **Events:** what was blocked, or what would have been blocked in detect mode, grouped per host by path, attack type and parameter. The open groups are the ones no exception covers yet. The list starts with the last 7 days; one click adds the older ones. Requests that an exception matched although nothing was found in them are left out; a link shows them. Each group shows the source address of its newest event, and with a GeoIP file every address shows its country.
 - **Hiding:** an event group or a source address can be hidden from Open as "Bad actor" or "Noise" without touching the policy. The Hidden tab lists them with "Show again". A Bad actor hide ends when a later attack from it was not blocked and not changed by an exception; the group then returns to Open, marked "came back". Noise hides stay until you remove them. Hiding never deletes events.
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Events an exception already matches are marked.
+- **Trusted addresses:** a list of addresses and networks, such as your own as an admin, whose requests are still inspected and logged but not blocked, for one site or for all (see [Trusted addresses](#trusted-addresses)).
 - **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
 - **Services:** compare a site with a description of the service behind it, which an AI of your choice writes from the source code (see [Service profiles](#service-profiles)). It shows how much of your traffic the description covers, who uses admin routes and which free-text fields cause events. It changes nothing.
@@ -76,6 +77,20 @@ With Allow, Stop logging only and Drop open-appsec's agent checks only two field
 A Host condition is compared with the `Host` header, which the client writes. For a Drop exception the UI covers every spelling of the name. To be sure that the header names the site NGINX serves, your server blocks should refuse requests with two different names. New sites from the form do; a site written by an earlier version does after you save it again. For sites you moved to the form, your own `PROXY_TEMPLATE` and hand-written files, add the lines in [docs/agent-behavior.md](docs/agent-behavior.md#the-host-name-as-the-client-writes-it).
 
 Several values in one field match if any of them matches; all filled-in fields must match.
+
+### Trusted addresses
+
+Work as an admin can look like an attack. On the Exceptions page, "Trust addresses" takes one or more addresses or networks and a site, or all sites. Each becomes an entry of its own. The agent still inspects and logs what comes from there, but no longer blocks it. The events then count as let through by an exception.
+
+- An entry is an ordinary Allow exception with only a source address in `local_policy.yaml`; for a site without a rule of its own also with the host. There is no second list, and an exception of that form you wrote by hand appears here too.
+- Everyone behind the address gets through. Keep networks small; the UI refuses more than a /16 (IPv4) or /32 (IPv6) unless they are private. Remove an address that no longer belongs to you.
+- The agent has to see the real client address. If your sites stand behind a proxy or CDN and NGINX does not restore it, you would trust everyone who comes through that proxy.
+- CrowdSec's open-appsec scenarios count detected attacks as well as blocked ones, so CrowdSec can still ban a trusted address. Put it on an allowlist there too (CrowdSec 1.6.8 or later):
+
+  ```sh
+  cscli allowlists create trusted -d "Trusted addresses"
+  cscli allowlists add trusted 192.0.2.7
+  ```
 
 ## Requirements
 
