@@ -8,10 +8,19 @@ import pytest
 from conftest import csrf_post
 from openappsec_ui.exception_builder import MatchBudget, Matcher
 from openappsec_ui.policy import PolicyException, PolicyFile
-from openappsec_ui.trusted import build_trusted, covered_by, is_trusted, read_network, written
+from openappsec_ui.trusted import (
+    MAX_AT_ONCE,
+    build_trusted,
+    covered_by,
+    is_trusted,
+    read_network,
+    read_networks,
+    written,
+)
 from support import ev
 
 NOW = datetime(2026, 12, 23, 20, 0, 0)
+ADDRESSES = ["192.0.2.7", "198.51.100.1", "2001:db8::1", "203.0.113.0/24"]
 
 
 def sha(path):
@@ -36,7 +45,6 @@ def trust(client, policy, address, site="", **kw):
         ("10.0.0.0/8", "10.0.0.0/8"),
         ("2001:DB8::1", "2001:db8::1"),
         ("2001:db8:1:2::5/64", "2001:db8:1:2::/64"),
-        ("::ffff:192.0.2.7", "192.0.2.7"),
     ],
 )
 def test_address_is_normalised(text, expected):
@@ -60,6 +68,12 @@ def test_address_is_normalised(text, expected):
 def test_no_address_or_too_large(text):
     with pytest.raises(ValueError):
         read_network(text)
+
+
+def test_mapped_address_keeps_its_form():
+    """The agent compares it with IPv6 values only."""
+    network = read_network("::ffff:192.0.2.7")
+    assert network.version == 6 and network.network_address == ipaddress.ip_address("::ffff:192.0.2.7")
 
 
 def test_only_plain_allow_exceptions_are_entries():
@@ -135,9 +149,38 @@ def test_refused_input_stays_in_the_form(client, policy):
     ):
         response = trust(client, policy, address, site, comment="kept")
         assert response.status_code == 400 and why in response.text
-        assert f'value="{address}"' in response.text and 'value="kept"' in response.text
+        assert f">{address}</textarea>" in response.text and 'value="kept"' in response.text
         assert re.search(r'<details class="more" open>', response.text)
     assert policy.read_bytes() == before
+
+
+def test_several_at_once(client, policy, tmp_path):
+    text = "192.0.2.7\r\n198.51.100.1, 2001:db8::1\r\n\r\n192.0.2.7 203.0.113.5 203.0.113.0/24"
+    response = trust(client, policy, text, "app.example.com", comment="Admins")
+    assert response.status_code == 303
+    found = exceptions(policy, tmp_path)
+    assert [e.conditions["sourceIp"] for e in found] == [[a] for a in ADDRESSES]
+    assert all(e.hosts == ["app.example.com"] and e.comment == "Admins" for e in found)
+    assert len({e.name for e in found}) == 4
+    note = client.get(response.headers["location"]).text.split("are no longer blocked")[0]
+    assert all(f"<code>{a}</code>" in note for a in ADDRESSES)
+
+
+def test_one_bad_address_saves_none(client, policy):
+    before = policy.read_bytes()
+    response = trust(client, policy, "192.0.2.7\nnonsense")
+    assert response.status_code == 400 and "network: nonsense" in response.text
+    assert "192.0.2.7\nnonsense</textarea>" in response.text
+    assert policy.read_bytes() == before
+
+
+def test_too_many_at_once():
+    many = [f"192.0.2.{n}" for n in range(MAX_AT_ONCE + 1)]
+    assert len(read_networks(" ".join(many[1:]))) == MAX_AT_ONCE
+    with pytest.raises(ValueError, match="too many"):
+        read_networks(" ".join(many))
+    with pytest.raises(ValueError, match="Enter an address"):
+        read_networks(" , ")
 
 
 def test_already_trusted(client, policy, tmp_path):
@@ -165,4 +208,4 @@ def test_remove(client, policy, tmp_path):
 
 def test_unreadable_policy_offers_no_form(client, policy):
     policy.write_text("policies: [")
-    assert "Trust an address" not in client.get("/exceptions").text
+    assert "Trust addresses" not in client.get("/exceptions").text

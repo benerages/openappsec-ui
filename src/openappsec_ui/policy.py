@@ -12,7 +12,7 @@ import os
 import re
 import tempfile
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -593,7 +593,17 @@ class PolicyFile:
         return mutate
 
     def add_exception(self, host: str, exc: PolicyException, expected_sha256: str) -> str:
-        return self._change(expected_sha256, self._exception_mutation(host, exc))
+        return self.add_exceptions([(host, exc)], expected_sha256)
+
+    def add_exceptions(self, items: Sequence[tuple[str, PolicyException]], expected_sha256: str) -> str:
+        """Add several exceptions, each to the rule of its host, in one write: all of them or none."""
+        mutations = [self._exception_mutation(host, exc) for host, exc in items]
+
+        def mutate(doc: CommentedMap) -> None:
+            for mutation in mutations:
+                mutation(doc)
+
+        return self._change(expected_sha256, mutate)
 
     def preview_exception(self, host: str, exc: PolicyException) -> str:
         """Unified diff of what add_exception would change; writes nothing."""

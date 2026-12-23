@@ -17,7 +17,7 @@
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if updated %}<div class="note ok" role="status">Exception {{ updated }} updated. {{ load_hint }}</div>{% endif %}
-{% if added %}<div class="note ok" role="status">Attacks from <code>{{ added.conditions.sourceIp[0] }}</code> are no longer blocked, only logged. {{ load_hint }}</div>{% endif %}
+{% if added %}<div class="note ok" role="status">Attacks from {% for a in added %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %} are no longer blocked, only logged. {{ load_hint }}</div>{% endif %}
 {{ wide_note(wide) }}
 
 {% if sha256 %}
@@ -47,21 +47,20 @@
 </div>
 {% endif %}
 <details class="more"{% if form %} open{% endif %}>
-  <summary>Trust an address</summary>
+  <summary>Trust addresses</summary>
   <form class="form-stack advanced-body" method="post" action="/exceptions/trusted">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="sha256" value="{{ sha256 }}">
-    <label>Address or network <input name="address" class="mono" value="{{ form.address if form else '' }}" list="own-address" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="60" placeholder="192.0.2.7 or 2001:db8:1:2::/64" required></label>
-    {% if client_ip %}<datalist id="own-address"><option value="{{ client_ip }}">your address now</option></datalist>
-    <p class="muted">You reach this UI from <code>{{ client_ip }}</code>. To be sure that a site sees the same address, look at one of your own events.</p>{% endif %}
+    <label>Addresses or networks, one per line <textarea name="address" class="mono" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="192.0.2.7&#10;2001:db8:1:2::/64" required>{{ form.address if form else '' }}</textarea></label>
+    {% if client_ip %}<p class="muted">You reach this UI from <code>{{ client_ip }}</code>. To be sure that a site sees the same address, look at one of your own events.</p>{% endif %}
     <label>Site <select name="site">
       <option value="">All sites</option>
       {% for s in sites %}<option value="{{ s }}"{% if form and form.site == s %} selected{% endif %}>{{ s }}</option>{% endfor %}
     </select></label>
     <label>Comment <input name="comment" value="{{ form.comment if form else '' }}" maxlength="200" placeholder="Admin at home"></label>
-    <p class="muted">Everyone behind the address gets through, also malware on a device there. Do not trust the address of a proxy or CDN in front of your sites, nor one that changes hands.</p>
-    <p class="muted">If CrowdSec reads the agent's log, it can still ban the address for a logged attack. Add the address to a CrowdSec allowlist too.</p>
-    <div><button type="submit">Trust this address</button></div>
+    <p class="muted">Everyone behind an address gets through, also malware on a device there. Do not trust the address of a proxy or CDN in front of your sites, nor one that changes hands.</p>
+    <p class="muted">If CrowdSec reads the agent's log, it can still ban an address for a logged attack. Add the addresses to a CrowdSec allowlist too.</p>
+    <div><button type="submit">Trust</button></div>
   </form>
 </details>
 </section>

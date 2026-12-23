@@ -80,7 +80,7 @@ Several values in one field match if any of them matches; all filled-in fields m
 
 ### Trusted addresses
 
-Work as an admin can look like an attack. On the Exceptions page, "Trust an address" takes an address or a network and a site, or all sites. The agent still inspects and logs what comes from there, but no longer blocks it. The events then count as let through by an exception.
+Work as an admin can look like an attack. On the Exceptions page, "Trust addresses" takes one or more addresses or networks and a site, or all sites. Each becomes an entry of its own. The agent still inspects and logs what comes from there, but no longer blocks it. The events then count as let through by an exception.
 
 - An entry is an ordinary Allow exception with only a source address in `local_policy.yaml`; for a site without a rule of its own also with the host. There is no second list, and an exception of that form you wrote by hand appears here too.
 - Everyone behind the address gets through. Keep networks small; the UI refuses more than a /16 (IPv4) or /32 (IPv6) unless they are private. Remove an address that no longer belongs to you.

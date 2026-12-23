@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
@@ -46,7 +47,7 @@ from ..policy import (
     PolicySnapshot,
     PolicyWriteError,
 )
-from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_network
+from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_networks
 from .common import known_sites, policy_file, render, ui_host
 from .display import readable
 from .exception_views import (
@@ -438,10 +439,10 @@ def _list(
     message: str = "",
     status_code: int = 200,
     updated: str = "",
-    trusted: str = "",
+    trusted: Collection[str] = (),
     form: dict[str, str] | None = None,
 ) -> Response:
-    """The page. `trusted`: the name of an entry just added; `form`: input for a trusted address that was
+    """The page. `trusted`: the names of entries just added; `form`: input for a trusted address that was
     not saved, `message` says why."""
     try:
         snapshot = _read(request)
@@ -472,7 +473,7 @@ def _list(
         {
             "exceptions": [(e, sentence(e)) for e in items if not is_trusted(e)],
             "trusted": [(e, sentence(e)) for e in items if is_trusted(e)],
-            "added": next((e for e in items if trusted and e.name == trusted), None),
+            "added": [e.conditions["sourceIp"][0] for e in items if e.name in trusted and is_trusted(e)],
             "sites": _site_choices(request, hosts),
             "form": form,
             "sha256": snapshot.sha256,
@@ -491,7 +492,7 @@ def _list(
 
 
 @router.get("/exceptions")
-def list_exceptions(request: Request, host: str = "", updated: str = "", trusted: str = "") -> Response:
+def list_exceptions(request: Request, host: str = "", updated: str = "", trusted: list[str] = Query([])) -> Response:
     return _list(request, host, updated=updated, trusted=trusted)
 
 
@@ -513,17 +514,16 @@ def trust(
         rules = [rule.host for rule in snapshot.rules]
         if site != ALL_SITES and site not in _site_choices(request, rules):
             raise ValueError(f"unknown site: {site}")
-        exc = build_trusted(
-            read_network(address),
-            site,
-            comment,
-            rules,
-            datetime.now(ZoneInfo(state(request).settings.tz)),
-            taken={e.name for e in snapshot.exceptions},
-        )
-        if known := covered_by(exc, snapshot.exceptions):
-            raise ValueError(f"{exc.conditions['sourceIp'][0]} is already trusted there by {known.name}")
-        policy_file(request).add_exception(exc.hosts[0], exc, sha256)
+        now = datetime.now(ZoneInfo(state(request).settings.tz))
+        taken = {e.name for e in snapshot.exceptions}
+        entries: list[PolicyException] = []
+        for network in read_networks(address):  # one exception each: the agent reads only two values of one
+            exc = build_trusted(network, site, comment, rules, now, taken)
+            if known := covered_by(exc, snapshot.exceptions):
+                raise ValueError(f"{exc.conditions['sourceIp'][0]} is already trusted there by {known.name}")
+            taken.add(exc.name)
+            entries.append(exc)
+        policy_file(request).add_exceptions([(exc.hosts[0], exc) for exc in entries], sha256)
     except PolicyConflict:
         return _list(request, message=CONFLICT, status_code=409, form=form)
     except (ValueError, PolicyInvalid) as err:
@@ -531,7 +531,9 @@ def trust(
     except PolicyWriteError as err:
         return _list(request, message=write_error(err), status_code=500, form=form)
     mark_written(request)
-    return RedirectResponse(f"/exceptions?{urlencode({'trusted': exc.name})}", status_code=303)
+    return RedirectResponse(
+        f"/exceptions?{urlencode({'trusted': [e.name for e in entries]}, doseq=True)}", status_code=303
+    )
 
 
 @router.post("/exceptions/delete")

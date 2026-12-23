@@ -7,6 +7,7 @@ exception of that form written by hand is an entry too."""
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections.abc import Collection, Iterable
 from datetime import datetime
 
@@ -16,6 +17,7 @@ from .policy import DEFAULT_HOST, PolicyException
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 ALL_SITES = ""
+MAX_AT_ONCE = 50
 # how large a network may be; wider ones are taken only inside the ranges for private use
 MIN_PREFIX = {4: 16, 6: 32}
 _PRIVATE = [
@@ -40,15 +42,29 @@ def read_network(text: str) -> Network:
         network = ipaddress.ip_network(text, strict=False)
     except ValueError:
         raise ValueError(f"not an IP address or network: {text}") from None
+    size = network
     if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
-        if mapped := network.network_address.ipv4_mapped:  # sites see such a client with its IPv4 address
-            network = ipaddress.ip_network((mapped, network.prefixlen - 96))
-    if network.prefixlen < MIN_PREFIX[network.version] and not any(_within(network, p) for p in _PRIVATE):
+        if mapped := network.network_address.ipv4_mapped:
+            # as large as the IPv4 network in it, but written as entered: a server with one socket for both
+            # sees its IPv4 clients this way, and the agent does not take the two forms for the same
+            size = ipaddress.ip_network((mapped, network.prefixlen - 96))
+    if size.prefixlen < MIN_PREFIX[size.version] and not any(_within(size, p) for p in _PRIVATE):
         raise ValueError(
             f"{network} is too large to trust: at least /{MIN_PREFIX[4]} for IPv4 and /{MIN_PREFIX[6]} for IPv6, "
             "unless it is a private network"
         )
     return network
+
+
+def read_networks(text: str) -> list[Network]:
+    """The addresses and networks as entered, one per line or separated by commas or spaces. One that
+    another of them contains is left out. Raises ValueError as read_network does, and for too many."""
+    found = list(dict.fromkeys(read_network(part) for part in re.split(r"[\s,;]+", text) if part))
+    if not found:
+        raise ValueError("Enter an address or a network.")
+    if len(found) > MAX_AT_ONCE:
+        raise ValueError(f"{len(found)} addresses are too many at once; enter at most {MAX_AT_ONCE}")
+    return [n for n in found if not any(n != other and _within(n, other) for other in found)]
 
 
 def written(network: Network) -> str:
