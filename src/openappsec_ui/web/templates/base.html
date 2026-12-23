@@ -40,8 +40,10 @@
     </div>
     {% if nginx_release %}
     <div class="about">
-      <a href="/nginx#nginx-version" title="{% if nginx_release.stable %}Newest stable version: {{ nginx_release.stable }}{% else %}The newest version is not known yet{% endif %}">{{ nginx_release.name }}</a>
-      {% if nginx_release.updates %}<a class="update" href="/nginx">{{ nginx_release.updates[-1].version }} is available</a>{% endif %}
+      <a href="/sites#nginx-version">{{ nginx_release.name }}</a>
+      {% if nginx_release.updates %}<a class="update" href="/sites">{{ nginx_release.updates[-1].version }} is available</a>
+      {% elif nginx_release.is_stable %}<span class="muted">newest stable</span>
+      {% elif nginx_release.stable %}<span class="muted">stable is {{ nginx_release.stable }}</span>{% endif %}
     </div>
     {% endif %}
     <a class="coffee" href="https://buymeacoffee.com/benerages" target="_blank" rel="noopener noreferrer">{{ icon('coffee') }}Buy me a coffee</a>

@@ -150,27 +150,39 @@ def test_the_stable_branch_has_moved_on(site):
     assert "nginx 1.30.10 is available" in html  # the last release of the old one is still said
 
 
-def test_the_newest_stable_version_is_shown_everywhere(site):
-    def menu():
-        return " ".join(unescape(site.client.get("/events").text).split())
+def text(site, path):
+    return " ".join(unescape(site.client.get(path).text).split())
 
-    assert "nginx 1.30.9</a>" in menu() and "is available" not in menu()
+
+@pytest.mark.parametrize(
+    ("running", "menu", "pages"),
+    [
+        ("1.30.10", "newest stable", "This is the newest stable version."),
+        ("1.30.11", "newest stable", "This is the newest stable version."),  # newer than the last answer
+        ("1.30.9", ">1.30.10 is available</a>", "Newest stable version: 1.30.10."),
+        ("1.28.1", ">1.30.10 is available</a>", "Newest stable version: 1.30.10."),
+        ("1.31.10", ">1.31.11 is available</a>", "Newest stable version: 1.30.10."),
+        ("1.31.11", "stable is 1.30.10", "Newest stable version: 1.30.10. No newer version of the running branch."),
+        ("1.24.0 (Ubuntu)", "nginx 1.24.0 (Ubuntu)</a>", "The UI does not check for updates of this build."),
+    ],
+)
+def test_the_newest_stable_version_is_shown_everywhere(site, running, menu, pages):
     site.fetch()
-    assert "Newest stable version: 1.30.10" in menu() and ">1.30.10 is available</a>" in menu()
-    assert "Newest stable version: 1.30.10." in site.page()
-    settings = " ".join(unescape(site.client.get("/settings").text).split())
-    assert "The newest stable version is 1.30.10." in settings and ">1.30.10</a> is available" in settings
-    (site.dir / VERSION_FILE).write_text("nginx/1.30.10\n")
-    assert "is available" not in menu() and "This is the newest stable version." in site.page()
-    (site.dir / VERSION_FILE).write_text("nginx/1.31.11\n")  # mainline is up to date, but not stable
-    html = site.page()
-    assert "This is the newest stable" not in html and "Newest stable version: 1.30.10. No newer version." in html
+    (site.dir / VERSION_FILE).write_text(f"nginx/{running}\n")
+    assert menu in text(site, "/events")
+    for path in ("/sites", "/settings"):
+        assert pages in text(site, path)
+        assert ("newest stable version." in text(site, path)) is (menu == "newest stable")
+    assert ("is available" in text(site, "/settings")) is ("is available" in menu)
 
 
-def test_the_menu_after_a_new_stable_branch(site):
-    site.answer = httpx.Response(200, text=PAGE + ' <a href="/download/nginx-1.32.0.tar.gz">nginx-1.32.0</a>')
+def test_before_the_first_check_and_after_a_failed_one(site):
+    assert "nginx 1.30.9</a>" in text(site, "/events") and "newest stable" not in text(site, "/events")
+    site.answer = httpx.Response(503)
     site.fetch()
-    assert ">1.32.0 is available</a>" in site.client.get("/events").text
+    assert "could not check nginx.org for a newer version: HTTP 503." in text(site, "/settings")
+    (site.dir / VERSION_FILE).write_text("nginx/1.24.0 (Ubuntu)\n")
+    assert "HTTP 503" not in text(site, "/settings")  # this build is not checked
 
 
 def test_switched_off(make_client, tmp_path):

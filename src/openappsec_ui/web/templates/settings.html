@@ -87,13 +87,8 @@ stored list, never these addresses.</div>
   {% elif ui.checked %}This is the newest version.{% endif %}
   {% if ui.checked %}Last checked {{ ui.checked|epochtime }}.{% endif %}
   {% if ui.error %}The UI could not check GitHub for a newer version: {{ ui.error }}. It needs a network with internet access for that.{% endif %}</p>
-{% if nginx_release %}<p>{{ nginx_release.name }}.
-  {% if not nginx_release.comparable %}The UI does not check for updates of this build.
-  {% elif nginx_release.is_stable %}This is the newest stable version.
-  {% else %}{% if nginx_release.stable %}The newest stable version is {{ nginx_release.stable }}.{% endif %}
-  {% for u in nginx_release.updates %}<strong><a href="{{ u.changes }}" target="_blank" rel="noopener noreferrer">{{ u.version }}</a> is available.</strong> {% endfor %}{% endif %}
-  {% if nginx_release.checked %}Last checked {{ nginx_release.checked|epochtime }}.{% endif %}
-  {% if nginx_release.error %}The UI could not check nginx.org for a newer version: {{ nginx_release.error }}.{% endif %}</p>{% endif %}
+{% if nginx_release %}<p>{% include "_nginx_version.html" %}
+  {% if nginx_release.updates %}<strong>{{ nginx_release.updates|map(attribute='version')|join(' and ') }} is available</strong>, see <a href="/sites">Sites</a>.{% endif %}</p>{% endif %}
 
 <h2>Account</h2>
 <p>Password, user name and other users are on the <a href="/account">account page</a>.</p>

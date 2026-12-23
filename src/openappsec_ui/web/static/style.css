@@ -76,7 +76,7 @@ summary { cursor: pointer; }
 .sys button.link { min-height: 1.75rem; }
 .theme { margin-top: 0.3rem; }
 .sys .about { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.2rem 0.5rem; margin-top: 0.3rem; }
-.sys .about a { color: var(--muted); }
+.sys .about a { color: var(--muted); overflow-wrap: anywhere; }
 .sys .about .update { color: var(--accent); font-weight: 650; }
 /* the colors of Buy Me a Coffee, the same in both themes */
 .coffee { display: flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.2rem; padding: 0 0.7rem; border-radius: var(--radius); background: #ffdc00; color: #141212; font-weight: 650; text-decoration: none; }

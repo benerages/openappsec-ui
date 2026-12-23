@@ -113,12 +113,13 @@ def header_context(request: Request) -> dict[str, Any]:
         "user": getattr(request.state, "user", ""),
         "agent_container": state(request).settings.agent_container,
         "ui": state(request).ui_updates.status(store),
-        "nginx_release": state(request).nginx_updates.status(store),
     }
 
 
 def render(request: Request, name: str, context: dict[str, Any] | None = None, status_code: int = 200) -> Response:
     ctx = header_context(request)
+    if not name.startswith("_") and name != "login.html":  # the parts of a page have no menu
+        ctx["nginx_release"] = state(request).nginx_updates.status(state(request).store)
     ctx["csrf"] = csrf_token(request)
     ctx.update(context or {})
     response = state(request).templates.TemplateResponse(request, name, ctx, status_code=status_code)

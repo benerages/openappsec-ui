@@ -29,8 +29,8 @@
   container and that <code>nginx -t</code> passes there.</div>{% endif %}
 {% if invalid_pending %}<div class="note warn">The rollback record of an unfinished change could not be used (it was cut short, or it pointed to a directory that is no longer configured) and was moved to <code>proxy-pending.invalid*.json</code> in <code>DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
-{% for u in (nginx.updates if nginx else []) %}
-<div class="note warn" role="status" data-update="{{ u.version }}">{% if u.branch %}<strong>The {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch has moved on: nginx {{ u.version }} is available</strong>. You run {{ nginx.running }}. Fixes normally go to the new branch only, so plan the change.{% else %}<strong>nginx {{ u.version }} is available</strong>. You run {{ nginx.running }}.{% endif %}
+{% for u in (nginx_release.updates if nginx_release else []) %}
+<div class="note warn" role="status" data-update="{{ u.version }}">{% if u.branch %}<strong>The {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch has moved on: nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}. Fixes normally go to the new branch only, so plan the change.{% else %}<strong>nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}.{% endif %}
   <a href="{{ u.changes }}" rel="noreferrer" target="_blank">What changed</a>
   <details><summary>Before you update</summary>open-appsec's nginx module works only with the nginx version it was built for; with another one nginx does not start.
   Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has a Dockerfile for it and the steps, also for a new branch ("The nginx image").</details></div>
@@ -136,10 +136,7 @@
 <p class="muted">No sites yet.</p>
 {% endif %}
 
-{% if nginx %}<p class="muted" id="nginx-version">Running: {{ nginx.name }}.
-  {% if not nginx.comparable %}The UI does not check for updates of this build.
-  {% elif nginx.checked %}{% if nginx.is_stable %}This is the newest stable version. {% else %}{% if nginx.stable %}Newest stable version: {{ nginx.stable }}. {% endif %}{% if not nginx.updates %}No newer version. {% endif %}{% endif %}Last checked {{ nginx.checked|epochtime }}{% if nginx.failed %}; the latest check failed: {{ nginx.error }}{% endif %}.
-  {% elif nginx.failed %}The UI could not check nginx.org for a newer version: {{ nginx.error }}.{% endif %}</p>{% endif %}
+{% if nginx_release %}<p class="muted" id="nginx-version">Running: {% include "_nginx_version.html" %}</p>{% endif %}
 <details class="more">
   <summary>{{ 'About this list' if enabled else 'Add and edit nginx sites here' }}</summary>
   <div class="advanced-body">
