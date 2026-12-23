@@ -4,7 +4,6 @@ its answer and what the traffic says about it. Nothing here writes to nginx or t
 from __future__ import annotations
 
 import json
-import os
 import threading
 import zlib
 from datetime import UTC, datetime, timedelta
@@ -30,8 +29,7 @@ from ..service_profile import (
     read_source,
 )
 from ..service_report import MIN_COVERAGE, TooSlow, log_files, make_report, read_requests
-from ..traffic import site_of
-from .common import policy_hosts, render
+from .common import known_sites, render
 
 router = APIRouter()
 
@@ -40,27 +38,11 @@ MAX_EVENT_GROUPS = 5000
 _reporting = threading.Lock()  # one report at a time: each holds its log lines in memory
 
 
-def _known_sites(request: Request) -> list[str]:
-    """Names to choose from: sites with an access log, and the rules of the policy."""
-    names = set(policy_hosts(request)[0])
-    try:
-        names |= {site for name in os.listdir(state(request).settings.nginx_log_dir or "") if (site := site_of(name))}
-    except OSError:  # no log directory; a report says so
-        pass
-    found = set()
-    for name in names:
-        try:
-            found.add(read_site(name))
-        except ProfileError:  # a wildcard or the like
-            continue
-    return sorted(found - {"any"})
-
-
 def _list(request: Request, status_code: int = 200, **extra) -> Response:
     rows = []
     for stored in state(request).store.service_profiles():
         rows.append({"stored": stored, "report": json.loads(stored.report) if stored.report else None})
-    context = {"rows": rows, "sites": _known_sites(request), "error": "", "form": {}, **extra}
+    context = {"rows": rows, "sites": known_sites(request), "error": "", "form": {}, **extra}
     return render(request, "services.html", context, status_code)
 
 

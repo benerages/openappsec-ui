@@ -46,7 +46,8 @@ from ..policy import (
     PolicySnapshot,
     PolicyWriteError,
 )
-from .common import policy_file, render, ui_host
+from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_network
+from .common import known_sites, policy_file, render, ui_host
 from .display import readable
 from .exception_views import (
     AUTO,
@@ -424,7 +425,24 @@ def create(
     return RedirectResponse(f"{target}{separator}{urlencode({'saved': exc.name})}", status_code=303)
 
 
-def _list(request: Request, host: str = "", message: str = "", status_code: int = 200, updated: str = "") -> Response:
+def _site_choices(request: Request, rule_names: list[str]) -> list[str]:
+    """What an address can be trusted for: the rules, and the sites that have none of their own."""
+    rules = [name for name in rule_names if name != DEFAULT_HOST]
+    have = {name.strip().lower().rstrip(".") for name in rules}
+    return rules + [site for site in known_sites(request) if site not in have]
+
+
+def _list(
+    request: Request,
+    host: str = "",
+    message: str = "",
+    status_code: int = 200,
+    updated: str = "",
+    trusted: str = "",
+    form: dict[str, str] | None = None,
+) -> Response:
+    """The page. `trusted`: the name of an entry just added; `form`: input for a trusted address that was
+    not saved, `message` says why."""
     try:
         snapshot = _read(request)
     except PolicyInvalid as exc:
@@ -433,6 +451,7 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
             "exceptions.html",
             {
                 "exceptions": [],
+                "trusted": [],
                 "sha256": "",
                 "host": host,
                 "hosts": [],
@@ -451,7 +470,11 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
         request,
         "exceptions.html",
         {
-            "exceptions": [(e, sentence(e)) for e in items],
+            "exceptions": [(e, sentence(e)) for e in items if not is_trusted(e)],
+            "trusted": [(e, sentence(e)) for e in items if is_trusted(e)],
+            "added": next((e for e in items if trusted and e.name == trusted), None),
+            "sites": _site_choices(request, hosts),
+            "form": form,
             "sha256": snapshot.sha256,
             "host": host,
             "hosts": hosts,
@@ -468,8 +491,47 @@ def _list(request: Request, host: str = "", message: str = "", status_code: int 
 
 
 @router.get("/exceptions")
-def list_exceptions(request: Request, host: str = "", updated: str = "") -> Response:
-    return _list(request, host, updated=updated)
+def list_exceptions(request: Request, host: str = "", updated: str = "", trusted: str = "") -> Response:
+    return _list(request, host, updated=updated, trusted=trusted)
+
+
+@router.post("/exceptions/trusted")
+def trust(
+    request: Request,
+    address: str = Form(""),
+    site: str = Form(ALL_SITES),
+    comment: str = Form(""),
+    sha256: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    verify_csrf(request, csrf)
+    form = {"address": address, "site": site, "comment": comment}
+    try:
+        snapshot = _read(request)
+        if snapshot.sha256 != sha256:
+            raise PolicyConflict("the policy changed since the form was loaded")
+        rules = [rule.host for rule in snapshot.rules]
+        if site != ALL_SITES and site not in _site_choices(request, rules):
+            raise ValueError(f"unknown site: {site}")
+        exc = build_trusted(
+            read_network(address),
+            site,
+            comment,
+            rules,
+            datetime.now(ZoneInfo(state(request).settings.tz)),
+            taken={e.name for e in snapshot.exceptions},
+        )
+        if known := covered_by(exc, snapshot.exceptions):
+            raise ValueError(f"{exc.conditions['sourceIp'][0]} is already trusted there by {known.name}")
+        policy_file(request).add_exception(exc.hosts[0], exc, sha256)
+    except PolicyConflict:
+        return _list(request, message=CONFLICT, status_code=409, form=form)
+    except (ValueError, PolicyInvalid) as err:
+        return _list(request, message=f"Not saved: {err}", status_code=400, form=form)
+    except PolicyWriteError as err:
+        return _list(request, message=write_error(err), status_code=500, form=form)
+    mark_written(request)
+    return RedirectResponse(f"/exceptions?{urlencode({'trusted': exc.name})}", status_code=303)
 
 
 @router.post("/exceptions/delete")

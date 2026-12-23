@@ -1,0 +1,168 @@
+import hashlib
+import ipaddress
+import re
+from datetime import datetime
+
+import pytest
+
+from conftest import csrf_post
+from openappsec_ui.exception_builder import MatchBudget, Matcher
+from openappsec_ui.policy import PolicyException, PolicyFile
+from openappsec_ui.trusted import build_trusted, covered_by, is_trusted, read_network, written
+from support import ev
+
+NOW = datetime(2026, 12, 23, 20, 0, 0)
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def exceptions(policy, tmp_path):
+    return PolicyFile(str(policy), str(tmp_path / "backups")).read().exceptions
+
+
+def trust(client, policy, address, site="", **kw):
+    return csrf_post(client, "/exceptions/trusted", {"address": address, "site": site, "sha256": sha(policy), **kw})
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (" 192.0.2.7 ", "192.0.2.7"),
+        ("192.0.2.7/32", "192.0.2.7"),
+        ("192.0.2.7/24", "192.0.2.0/24"),
+        ("192.0.2.0/255.255.255.0", "192.0.2.0/24"),
+        ("10.0.0.0/8", "10.0.0.0/8"),
+        ("2001:DB8::1", "2001:db8::1"),
+        ("2001:db8:1:2::5/64", "2001:db8:1:2::/64"),
+        ("::ffff:192.0.2.7", "192.0.2.7"),
+    ],
+)
+def test_address_is_normalised(text, expected):
+    assert written(read_network(text)) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "host.example.com",
+        "192.0.2.1 192.0.2.2",
+        "0.0.0.0/0",
+        "::/0",
+        "8.0.0.0/8",
+        "10.0.0.0/7",
+        "2001::/16",
+        "::ffff:0.0.0.0/96",
+    ],
+)
+def test_no_address_or_too_large(text):
+    with pytest.raises(ValueError):
+        read_network(text)
+
+
+def test_only_plain_allow_exceptions_are_entries():
+    def exc(action="accept", hosts=("Any",), **conditions):
+        return PolicyException("x", action, "", conditions, list(hosts))
+
+    assert is_trusted(exc(sourceIp=["192.0.2.7"]))
+    assert is_trusted(exc(sourceIp=["192.0.2.7"], hostName=["^a$"]))
+    assert not is_trusted(exc(sourceIp=["192.0.2.7"], url=["^/a$"]))
+    assert not is_trusted(exc(hostName=["^a$"]))
+    assert not is_trusted(exc("drop", sourceIp=["192.0.2.7"]))
+    assert not is_trusted(exc(hosts=(), sourceIp=["192.0.2.7"]))
+    assert not is_trusted(exc(sourceIp=["192.0.2.7", "192.0.2.8", "192.0.2.9"]))  # the agent reads two
+
+
+def test_covered():
+    def entry(address, site=""):
+        return build_trusted(ipaddress.ip_network(address), site, "", ["Any", "app.example.com"], NOW)
+
+    everywhere, one_rule = entry("192.0.2.0/24"), entry("192.0.2.0/24", "app.example.com")
+    by_name = entry("192.0.2.0/24", "new.example.com")
+    for new in (entry("192.0.2.7"), entry("192.0.2.7", "app.example.com"), entry("192.0.2.7", "new.example.com")):
+        assert covered_by(new, [everywhere]) is everywhere
+    assert covered_by(entry("192.0.2.7", "app.example.com"), [one_rule]) is one_rule
+    assert covered_by(entry("192.0.2.7", "new.example.com"), [by_name]) is by_name
+    assert covered_by(entry("192.0.2.7"), [one_rule, by_name]) is None
+    assert covered_by(entry("192.0.2.7", "new.example.com"), [one_rule]) is None
+    assert covered_by(entry("192.0.0.0/16"), [everywhere]) is None
+    assert covered_by(entry("2001:db8::1"), [everywhere]) is None
+
+
+def test_trust_for_all_sites(client, policy, tmp_path):
+    response = trust(client, policy, "192.0.2.7", comment="Admin\n at home")
+    assert response.status_code == 303
+    (exc,) = exceptions(policy, tmp_path)
+    assert (exc.action, exc.conditions, exc.hosts) == ("accept", {"sourceIp": ["192.0.2.7"]}, ["Any"])
+    assert exc.comment == "Admin at home"
+    html = client.get(response.headers["location"]).text
+    assert "are no longer blocked, only logged" in html
+    section = html.split('<section id="trusted">')[1].split("</section>")[0]
+    assert "192.0.2.7" in section and "every site" in section and "Admin at home" in section
+    assert exc.name not in html.split("</section>")[1]  # not listed twice
+    matcher = Matcher([exc], MatchBudget())
+    assert matcher.covering(ev()) and not matcher.covering(ev(source_ip="192.0.2.8"))
+
+
+def test_trust_for_a_site_with_its_own_rule(client, policy, tmp_path):
+    assert trust(client, policy, "192.0.2.7", "app.example.com").status_code == 303
+    (exc,) = exceptions(policy, tmp_path)
+    assert exc.conditions == {"sourceIp": ["192.0.2.7"]} and exc.hosts == ["app.example.com"]
+
+
+def test_trust_for_a_site_without_a_rule(make_client, policy, tmp_path):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "new.example.com.access.log").touch()
+    client = make_client(nginx_log_dir=str(logs))
+    assert '<option value="new.example.com">' in client.get("/exceptions").text
+    assert trust(client, policy, "192.0.2.7", "new.example.com").status_code == 303
+    (exc,) = exceptions(policy, tmp_path)
+    assert exc.hosts == ["Any"] and exc.conditions["sourceIp"] == ["192.0.2.7"]
+    matcher = Matcher([exc], MatchBudget())
+    assert matcher.covering(ev(host="Any", http_host="New.example.com:443"))
+    assert not matcher.covering(ev(http_host="app.example.com"))
+
+
+def test_refused_input_stays_in_the_form(client, policy):
+    before = policy.read_bytes()
+    for address, site, why in (
+        ("0.0.0.0/0", "", "too large to trust"),
+        ("nonsense", "app.example.com", "not an IP address or network"),
+        ("192.0.2.7", "other.example.com", "unknown site"),
+    ):
+        response = trust(client, policy, address, site, comment="kept")
+        assert response.status_code == 400 and why in response.text
+        assert f'value="{address}"' in response.text and 'value="kept"' in response.text
+        assert re.search(r'<details class="more" open>', response.text)
+    assert policy.read_bytes() == before
+
+
+def test_already_trusted(client, policy, tmp_path):
+    assert trust(client, policy, "192.0.2.0/24").status_code == 303
+    response = trust(client, policy, "192.0.2.7", "app.example.com")
+    assert response.status_code == 400 and "already trusted" in response.text
+    assert len(exceptions(policy, tmp_path)) == 1
+
+
+def test_conflict_and_csrf(client, policy):
+    before = policy.read_bytes()
+    assert trust(client, policy, "192.0.2.7", sha256="old").status_code == 409
+    assert client.post("/exceptions/trusted", data={"address": "192.0.2.7", "sha256": sha(policy)}).status_code == 403
+    assert policy.read_bytes() == before
+
+
+def test_remove(client, policy, tmp_path):
+    before = policy.read_text()
+    trust(client, policy, "192.0.2.7")
+    (exc,) = exceptions(policy, tmp_path)
+    csrf_post(client, "/exceptions/delete", {"name": exc.name, "sha256": sha(policy)})
+    assert exceptions(policy, tmp_path) == []
+    assert "192.0.2.7" not in policy.read_text() and before.splitlines()[0] in policy.read_text()
+
+
+def test_unreadable_policy_offers_no_form(client, policy):
+    policy.write_text("policies: [")
+    assert "Trust an address" not in client.get("/exceptions").text

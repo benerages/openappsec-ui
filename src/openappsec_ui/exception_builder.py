@@ -244,6 +244,18 @@ def _check_agent_reads_all(action: str, conditions: dict[str, list[str]]) -> Non
         )
 
 
+def exception_name(text: str, now: datetime, taken: Collection[str] = ()) -> str:
+    """A name for a new exception that none in `taken` has."""
+    prefix = f"ui-{now:%Y%m%d-%H%M%S}-"
+    name = prefix + _slug(text, _NAME_MAX - len(prefix))
+    counter = 1
+    while name in taken:
+        counter += 1
+        suffix = f"-{counter}"
+        name = prefix + _slug(text, _NAME_MAX - len(prefix) - len(suffix)) + suffix
+    return name
+
+
 def build_exception(
     e: Event,
     selected: set[str],
@@ -283,15 +295,8 @@ def build_exception(
 
     conditions = for_action(action, validate_conditions(raw_conditions, action)) if raw_conditions else {}
 
-    prefix = f"ui-{now:%Y%m%d-%H%M%S}-"
-    name = prefix + _slug(e.incident_type, _NAME_MAX - len(prefix))
-    counter = 1
-    while name in taken:
-        counter += 1
-        suffix = f"-{counter}"
-        name = prefix + _slug(e.incident_type, _NAME_MAX - len(prefix) - len(suffix)) + suffix
     return PolicyException(
-        name=name,
+        name=exception_name(e.incident_type, now, taken),
         action=action,
         comment=comment,
         conditions=conditions,
