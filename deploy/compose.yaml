@@ -67,7 +67,7 @@ services:
     networks: [default, ui]
 
   appsec-smartsync:
-    image: ghcr.io/benerages/openappsec-smartsync:${SMARTSYNC_VERSION:-1.1.38-3} # see README, "The learning services"
+    image: ghcr.io/benerages/openappsec-smartsync:${SMARTSYNC_VERSION:-1.1.38-4} # see README, "The learning services"
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -77,7 +77,7 @@ services:
     networks: [appsec-backend]
 
   appsec-shared-storage:
-    image: ghcr.io/benerages/openappsec-smartsync-shared-files:${STORAGE_VERSION:-1.1.38-2}
+    image: ghcr.io/benerages/openappsec-smartsync-shared-files:${STORAGE_VERSION:-1.1.38-3}
     restart: unless-stopped
     ipc: host # as in the official compose file
     user: root # as in the official compose file
@@ -93,7 +93,7 @@ services:
     networks: [appsec-backend]
 
   appsec-tuning-svc:
-    image: ghcr.io/benerages/openappsec-smartsync-tuning:${TUNING_VERSION:-1.1.38-1}
+    image: ghcr.io/benerages/openappsec-smartsync-tuning:${TUNING_VERSION:-1.1.38-2}
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -101,7 +101,7 @@ services:
       SHARED_STORAGE_HOST: appsec-shared-storage
       QUERY_DB_HOST: appsec-db
       QUERY_DB_USER: postgres
-      # letters and digits only: the service puts it into a URL without escaping it
+      # letters and digits only: Compose replaces "$", and versions before 1.1.38-2 cannot use some other characters
       QUERY_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, letters and digits only}
     volumes:
       - ./appsec/config:/etc/cp/conf
