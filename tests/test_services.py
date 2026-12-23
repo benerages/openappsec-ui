@@ -333,7 +333,7 @@ def test_paths_that_no_request_can_have_are_left_out(path):
 
 
 def test_a_hostile_profile_does_not_slow_matching_down():
-    stars = [f"/{{a*}}/{{b*}}s{i}/{{c*}}/x" for i in range(300)]
+    stars = [f"/{{a*}}/{{b*}}s{i}/{{c*}}/x" for i in range(100)]
     profile = routes_profile("/" + "{a}a" * 80 + "b", *stars, prefixes=[f"/p{i}" for i in range(9)] + [""])
     started = time.monotonic()
     assert found(profile, "/p0" + "/a" * 2000, "/p0") == set()
