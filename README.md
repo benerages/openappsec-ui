@@ -122,7 +122,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Trust address
    cp .env.example .env
    ```
 
-2. Edit `.env`: `BASE_URL` (the address as typed in the browser), `ADMIN_ALLOW` (your admin addresses or network) and `POSTGRES_PASSWORD`. Use only letters and digits for the password (`openssl rand -hex 32`): open-appsec's tuning service cannot connect with characters such as `/`, `#`, `?` or `%`, and Compose replaces `$`. The database takes the password over on its first start only; to change it later, set it in the database too (`docker compose exec appsec-db psql -U postgres`, then `\password`) and run `docker compose up -d` after both, so that the tuning service is recreated with the new one; a restart is not enough.
+2. Edit `.env`: `BASE_URL` (the address as typed in the browser), `ADMIN_ALLOW` (your admin addresses or network) and `POSTGRES_PASSWORD`. Use only letters and digits for the password (`openssl rand -hex 32`): Compose replaces `$`, and a tuning service before 1.1.38-2 cannot connect with characters such as `/`, `#`, `?` or `%`. The database takes the password over on its first start only; to change it later, set it in the database too (`docker compose exec appsec-db psql -U postgres`, then `\password`) and run `docker compose up -d` after both, so that the tuning service is recreated with the new one; a restart is not enough.
 
 3. Let the UI (UID 10001) write the policy. It writes a temporary file next to the policy and renames it, so it needs the directory:
 
@@ -184,7 +184,7 @@ To use open-appsec's own agent instead, set `image: ghcr.io/openappsec/agent:1.1
 
 ### The learning services
 
-[SmartSync](https://github.com/benerages/openappsec-smartsync), its [storage](https://github.com/benerages/openappsec-smartsync-shared-files) and the [tuning service](https://github.com/benerages/openappsec-smartsync-tuning) are built from forks of open-appsec's source too. With them, decisions about parameters on the Learning page take effect, sites with few visitors no longer lose part of what was learned, and scanners do not count as visitors, unless you mark the address or the parameter "Benign". Paths that only scanners ask for, such as `/.env`, are never learned as normal. Their READMEs list all changes. The images replace open-appsec's own without other changes and use the same data; use all three and the agent image together: SmartSync from 1.1.38-3 on, the storage from 1.1.38-2, the tuning service from 1.1.38-1 and the agent from 1.1.38-4.
+[SmartSync](https://github.com/benerages/openappsec-smartsync), its [storage](https://github.com/benerages/openappsec-smartsync-shared-files) and the [tuning service](https://github.com/benerages/openappsec-smartsync-tuning) are built from forks of open-appsec's source too. With them, decisions about parameters on the Learning page take effect, sites with few visitors no longer lose part of what was learned, a full disk does not destroy it, logs are not lost when many arrive at once, and scanners do not count as visitors, unless you mark the address or the parameter "Benign". Paths that only scanners ask for, such as `/.env`, are never learned as normal. Their READMEs list all changes. The images replace open-appsec's own without other changes and use the same data; use all three and the agent image together: SmartSync from 1.1.38-4 on, the storage from 1.1.38-3, the tuning service from 1.1.38-2 and the agent from 1.1.38-4.
 
 To switch an existing installation:
 
