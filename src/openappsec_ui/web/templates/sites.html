@@ -33,7 +33,7 @@
 <div class="note warn" role="status" data-update="{{ u.version }}">{% if u.branch %}<strong>The {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch has moved on: nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}. Fixes normally go to the new branch only, so plan the change.{% else %}<strong>nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}.{% endif %}
   <a href="{{ u.changes }}" rel="noreferrer" target="_blank">What changed</a>
   <details><summary>Before you update</summary>open-appsec's nginx module works only with the nginx version it was built for; with another one nginx does not start.
-  Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has a Dockerfile for it and the steps, also for a new branch ("The nginx image").</details></div>
+  Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has the steps and an image that follows the newest stable version ("The nginx image").</details></div>
 {% endfor %}
 
 {% if rows %}

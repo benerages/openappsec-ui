@@ -139,12 +139,14 @@ NGINX starts once the agent's attachment is ready, which does not mean the polic
 ### Updating
 
 ```sh
+# keep the NGINX image that runs now, to be able to go back
+docker image tag "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q appsec-nginx)")" ghcr.io/benerages/openappsec-nginx:previous
 docker compose pull
 docker compose run --rm --no-deps appsec-nginx nginx -t   # does the new NGINX accept your configuration?
 docker compose up -d --wait
 ```
 
-This updates NGINX as well; [The nginx image](#the-nginx-image) says how to go back. Go on with the last command only if the test says "successful".
+This updates NGINX as well; [The nginx image](#the-nginx-image) says how to go back. Go on with the last command only if the test says "successful"; otherwise set `NGINX_BRANCH=previous` in `.env` first, and NGINX stays as it is.
 
 `OPENAPPSEC_UI_VERSION`, `AGENT_VERSION`, `NGINX_BRANCH` and `APPSEC_VERSION` (learning and tuning) in `.env` set the versions; releases of the UI are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
@@ -206,7 +208,7 @@ To go back, set `NGINX_BRANCH=previous` in `.env` and repeat step 3. This name e
 When the first or second number of the version changes, read NGINX's [changes](https://nginx.org/en/CHANGES) for directives that were removed or behave differently, and send a test attack afterwards (the end of [New installation](#new-installation) has one).
 
 <a id="own-dockerfile"></a>
-**From the Dockerfile in `deploy/nginx-image`,** which this repository had up to 0.21: take `image` of the `appsec-nginx` service from the new `compose.yaml`, remove its `build` section, set `NGINX_BRANCH=latest` in `.env` and follow the steps above. The paths of the modules stay the same, so your `nginx.conf` works as it is. For the agent, take its `image` line and add `AGENT_VERSION` to `.env`. To build the image yourself, for example with mainline or other modules, use the Dockerfile in [the fork](https://github.com/benerages/openappsec-attachment). A Dockerfile that gets `http3-host.patch` from the tag `v0.14.0` of this repository keeps working.
+**From the Dockerfile in `deploy/nginx-image`,** which this repository had up to 0.21: take `image` of the `appsec-nginx` service from the new `compose.yaml`, remove its `build` section, set `NGINX_BRANCH=latest` in `.env` and follow the steps above. The paths of the modules stay the same, so your `nginx.conf` works as it is. For the agent, take its `image` line, add `AGENT_VERSION` to `.env` and run `docker compose up -d --wait`. To build the image yourself, for example with mainline or other modules, use the Dockerfile in [the fork](https://github.com/benerages/openappsec-attachment). A Dockerfile that gets `http3-host.patch` from the tag `v0.14.0` of this repository keeps working.
 
 **From `ghcr.io/openappsec/nginx-attachment`:** do the same. For Brotli, add the two `load_module` lines and the `brotli` directives from [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf), and take them out again if you ever return to an image without Brotli: NGINX does not start with them there.
 
