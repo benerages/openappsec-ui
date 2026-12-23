@@ -148,7 +148,7 @@ docker compose up -d --wait
 
 This updates NGINX as well; [The nginx image](#the-nginx-image) says how to go back. Go on with the last command only if the test says "successful"; otherwise set `NGINX_BRANCH=previous` in `.env` first, and NGINX stays as it is.
 
-`OPENAPPSEC_UI_VERSION`, `AGENT_VERSION`, `NGINX_BRANCH` and `APPSEC_VERSION` (learning and tuning) in `.env` set the versions; releases of the UI are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
+`OPENAPPSEC_UI_VERSION`, `AGENT_VERSION`, `NGINX_BRANCH`, `SMARTSYNC_VERSION`, `STORAGE_VERSION` and `TUNING_VERSION` in `.env` set the versions; releases of the UI are listed on the [releases page](https://github.com/benerages/openappsec-ui/releases). The UI keeps its database, policy backups and users in the `openappsec-ui-data` volume. NGINX in the example finds the recreated UI container by itself; open `BASE_URL` afterwards to check that you can sign in.
 
 **New versions of the UI:** the menu shows the running version and says when GitHub has a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the newest release and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, add a network that is not `internal` to the service `openappsec-ui` in `compose.yaml` (`networks: [ui, appsec-backend, docker-api, egress]`, and `egress: {}` under `networks:` at the end). `UPDATE_CHECK=0` turns it off. The UI never updates itself.
 
@@ -164,7 +164,13 @@ From 0.4 on the UI always asks for a login and keeps its own users. An installat
 
 It has no installers for CrowdSec and agent intelligence, which open-appsec ships without source, so `CROWDSEC_ENABLED=true` does not work with it. The UI's own [CrowdSec](#crowdsec) lookup does not need them.
 
-The learning and tuning services are open-appsec's own images. To use its agent as well, set `image: ghcr.io/openappsec/agent:${APPSEC_VERSION:-1.1.38}` for `appsec-agent`; both read the same policy and data.
+To use open-appsec's own agent instead, set `image: ghcr.io/openappsec/agent:1.1.38` for `appsec-agent`; both read the same policy and data.
+
+### The learning services
+
+[SmartSync](https://github.com/benerages/openappsec-smartsync), its [storage](https://github.com/benerages/openappsec-smartsync-shared-files) and the [tuning service](https://github.com/benerages/openappsec-smartsync-tuning) are built from forks of open-appsec's source too. With them, decisions about parameters on the Learning page take effect, sites with few visitors no longer lose part of what was learned, and scanners do not count as visitors. Their READMEs list all changes. The images replace open-appsec's own without other changes and use the same data; use all three and the agent image together, from 1.1.38-4 on.
+
+To switch in an existing `compose.yaml`, take the three `image` lines from [deploy/compose.yaml](deploy/compose.yaml) and run `docker compose up -d --wait`. Decisions made earlier take effect then, so look through "Decisions made" on the Learning page first.
 
 ### The nginx image
 
@@ -554,7 +560,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `AGENT_CONTAINER` | `openappsec-agent` | Name of the agent container whose logs are read. |
 | `DOCKER_HOST` | `tcp://socket-proxy:2375` | Docker socket proxy. |
 | `TUNING_URL` | `http://appsec-tuning-svc` | Tuning service. |
-| `TUNING_TENANT` | empty | Sent as `X-Tenant-Id` when set. |
+| `TUNING_TENANT` | `d62213d2-7dda-4b14-9003-b0a407809f91` | Sent as `X-Tenant-Id`. The default is the tenant of agents with local management. Only if `Tenant ID` in `/etc/cp/conf/agent_details.json` of your agent is another one, set that; otherwise decisions do not reach the agent. |
 | `DATA_DIR` | `/data` | Database, its daily copies (`backups`), policy backups, session key and the built-in users (`htpasswd`). |
 | `RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |

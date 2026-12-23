@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from conftest import csrf_post
+from openappsec_ui.config import LOCAL_TENANT, Settings
 from openappsec_ui.tuning import TuningClient, TuningUnavailable
 
 STATS = {
@@ -54,7 +55,7 @@ def test_stats_unwraps(settings):
 
     assert run(client_for(settings, handler).stats("app.example.com")) == STATS
     assert seen["path"] == "/api/v2/assets/app.example.com/statistics"
-    assert seen["tenant"] is None
+    assert seen["tenant"] == LOCAL_TENANT
 
 
 def test_tenant_header(settings):
@@ -68,6 +69,14 @@ def test_tenant_header(settings):
 
     run(client_for(replace(settings, tuning_tenant="t-1"), handler).stats("Any"))
     assert seen["tenant"] == "t-1"
+
+
+def test_empty_tenant_is_the_local_one():
+    """compose.yaml passes an empty value when .env has none; decisions would then not reach the agent."""
+    for env in ({}, {"TUNING_TENANT": ""}, {"TUNING_TENANT": " "}):
+        assert Settings.from_env({"BASE_URL": "https://appsec.example.com", **env}).tuning_tenant == LOCAL_TENANT
+    own = Settings.from_env({"BASE_URL": "https://appsec.example.com", "TUNING_TENANT": "t-1"})
+    assert own.tuning_tenant == "t-1"
 
 
 def test_stats_404_none(settings):
