@@ -1,0 +1,9 @@
+{# The nginx that runs and the newest stable one, for the Sites and the Settings page. #}
+{{ nginx_release.name }}.
+{% if not nginx_release.comparable %}The UI does not check for updates of this build.
+{% elif nginx_release.checked %}
+{% if nginx_release.is_stable %}This is the newest stable version.
+{% else %}{% if nginx_release.stable %}Newest stable version: {{ nginx_release.stable }}.{% endif %}
+{% if not nginx_release.updates %}No newer version{% if nginx_release.stable %} of the running branch{% endif %}.{% endif %}{% endif %}
+Last checked {{ nginx_release.checked|epochtime }}{% if nginx_release.failed %}; the latest check failed: {{ nginx_release.error }}{% endif %}.
+{% elif nginx_release.failed %}The UI could not check nginx.org for a newer version: {{ nginx_release.error }}.{% endif %}

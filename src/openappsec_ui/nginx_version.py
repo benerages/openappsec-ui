@@ -29,7 +29,7 @@ _RELEASE = re.compile(r"nginx-(\d{1,4})\.(\d{1,4})\.(\d{1,4})\.tar\.gz", re.ASCI
 
 def running(directory: str) -> tuple[str, Version | None]:
     """What the watcher says nginx calls itself ("" if it says nothing), and the version to compare."""
-    text = (read_file(os.path.join(directory, VERSION_FILE)) or "").strip()[:80]
+    text = (read_file(os.path.join(directory, VERSION_FILE), max_size=256) or "").strip()[:80]
     m = _RUNNING.fullmatch(text)
     return text, (int(m[1]), int(m[2]), int(m[3])) if m else None
 
@@ -60,6 +60,10 @@ def updates(current: Version, available: Iterable[Version]) -> list[Update]:
     return found
 
 
+def newest_stable(available: Iterable[Version]) -> Version | None:
+    return max((v for v in available if v[1] % 2 == 0), default=None)
+
+
 class UpdateCheck(ReleaseCheck):
     url, site, state = DOWNLOAD_PAGE, "nginx.org", STATE
 
@@ -78,13 +82,17 @@ class UpdateCheck(ReleaseCheck):
         name, current = running(self._dir) if self.enabled else ("", None)
         if not name:
             return None
-        checked, available = self.stored(store)
+        checked, available = self.stored(store) if current else (0.0, [])
+        stable = newest_stable(available)
         return {
             "running": dotted(current) if current else name,
             "name": name.replace("/", " ", 1),
             "comparable": current is not None,
             "checked": checked,
-            "failed": self.failed,
+            "failed": current is not None and self.failed,
             "error": self.error,
             "updates": updates(current, available) if current else [],
+            "stable": dotted(stable) if stable else "",
+            # also right after an update, when the last answer does not name this version yet
+            "is_stable": bool(current and stable and current[1] % 2 == 0 and current >= stable),
         }

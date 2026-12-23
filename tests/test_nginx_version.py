@@ -105,7 +105,7 @@ def test_the_page_says_that_a_newer_version_is_out(site):
     assert request.headers["user-agent"] == "openappsec-ui"  # nothing about this installation
     (site.dir / VERSION_FILE).write_text("nginx/1.30.10\n")  # the new container has started
     html = site.page()
-    assert "is available" not in html and "No newer version." in html
+    assert "is available" not in html and "This is the newest stable version." in html
 
 
 @pytest.mark.parametrize(
@@ -150,8 +150,43 @@ def test_the_stable_branch_has_moved_on(site):
     assert "nginx 1.30.10 is available" in html  # the last release of the old one is still said
 
 
+def text(site, path):
+    return " ".join(unescape(site.client.get(path).text).split())
+
+
+@pytest.mark.parametrize(
+    ("running", "menu", "pages"),
+    [
+        ("1.30.10", "newest stable", "This is the newest stable version."),
+        ("1.30.11", "newest stable", "This is the newest stable version."),  # newer than the last answer
+        ("1.30.9", ">1.30.10 is available</a>", "Newest stable version: 1.30.10."),
+        ("1.28.1", ">1.30.10 is available</a>", "Newest stable version: 1.30.10."),
+        ("1.31.10", ">1.31.11 is available</a>", "Newest stable version: 1.30.10."),
+        ("1.31.11", "stable is 1.30.10", "Newest stable version: 1.30.10. No newer version of the running branch."),
+        ("1.24.0 (Ubuntu)", "nginx 1.24.0 (Ubuntu)</a>", "The UI does not check for updates of this build."),
+    ],
+)
+def test_the_newest_stable_version_is_shown_everywhere(site, running, menu, pages):
+    site.fetch()
+    (site.dir / VERSION_FILE).write_text(f"nginx/{running}\n")
+    assert menu in text(site, "/events")
+    for path in ("/sites", "/settings"):
+        assert pages in text(site, path)
+        assert ("newest stable version." in text(site, path)) is (menu == "newest stable")
+    assert ("is available" in text(site, "/settings")) is ("is available" in menu)
+
+
+def test_before_the_first_check_and_after_a_failed_one(site):
+    assert "nginx 1.30.9</a>" in text(site, "/events") and "newest stable" not in text(site, "/events")
+    site.answer = httpx.Response(503)
+    site.fetch()
+    assert "could not check nginx.org for a newer version: HTTP 503." in text(site, "/settings")
+    (site.dir / VERSION_FILE).write_text("nginx/1.24.0 (Ubuntu)\n")
+    assert "HTTP 503" not in text(site, "/settings")  # this build is not checked
+
+
 def test_switched_off(make_client, tmp_path):
     (tmp_path / VERSION_FILE).write_text("nginx/1.30.9\n")
     c = make_client(proxy_conf_dir=str(tmp_path), nginx_update_check=False)
     assert not c.app.state.nginx_updates.enabled and not c.app.state.nginx_updates.due(c.app.state.store)
-    assert "Running:" not in c.get("/nginx").text
+    assert "Running:" not in c.get("/nginx").text and "nginx 1.30.9" not in c.get("/events").text

@@ -210,7 +210,6 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
         "invalid_pending": await in_thread(files.has_invalid_pending),
         "labels": {a.key: a.label for a in await in_thread(access_choices, settings)},
         "sign_in_labels": {s.key: s.label for s in sign_ins(settings)},
-        "nginx": await in_thread(state(request).nginx_updates.status, state(request).store),
     }
 
 

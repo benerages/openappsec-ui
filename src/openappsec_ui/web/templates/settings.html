@@ -87,6 +87,8 @@ stored list, never these addresses.</div>
   {% elif ui.checked %}This is the newest version.{% endif %}
   {% if ui.checked %}Last checked {{ ui.checked|epochtime }}.{% endif %}
   {% if ui.error %}The UI could not check GitHub for a newer version: {{ ui.error }}. It needs a network with internet access for that.{% endif %}</p>
+{% if nginx_release %}<p>{% include "_nginx_version.html" %}
+  {% if nginx_release.updates %}<strong>{{ nginx_release.updates|map(attribute='version')|join(' and ') }} is available</strong>, see <a href="/sites">Sites</a>.{% endif %}</p>{% endif %}
 
 <h2>Account</h2>
 <p>Password, user name and other users are on the <a href="/account">account page</a>.</p>

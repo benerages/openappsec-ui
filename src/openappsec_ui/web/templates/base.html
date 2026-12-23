@@ -38,6 +38,14 @@
       <a href="{{ ui.notes }}" target="_blank" rel="noopener noreferrer" title="What is new in this version">Version {{ ui.running }}</a>
       {% if ui.newest %}<a class="update" href="{{ ui.newest_notes }}" target="_blank" rel="noopener noreferrer">{{ ui.newest }} is available</a>{% endif %}
     </div>
+    {% if nginx_release %}
+    <div class="about">
+      <a href="/sites#nginx-version">{{ nginx_release.name }}</a>
+      {% if nginx_release.updates %}<a class="update" href="/sites">{{ nginx_release.updates[-1].version }} is available</a>
+      {% elif nginx_release.is_stable %}<span class="muted">newest stable</span>
+      {% elif nginx_release.stable %}<span class="muted">stable is {{ nginx_release.stable }}</span>{% endif %}
+    </div>
+    {% endif %}
     <a class="coffee" href="https://buymeacoffee.com/benerages" target="_blank" rel="noopener noreferrer">{{ icon('coffee') }}Buy me a coffee</a>
   </div>
 </header>
