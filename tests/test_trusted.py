@@ -43,6 +43,7 @@ def trust(client, policy, address, site="", **kw):
         ("192.0.2.7/24", "192.0.2.0/24"),
         ("192.0.2.0/255.255.255.0", "192.0.2.0/24"),
         ("10.0.0.0/8", "10.0.0.0/8"),
+        ("fd00::/8", "fd00::/8"),
         ("2001:DB8::1", "2001:db8::1"),
         ("2001:db8:1:2::5/64", "2001:db8:1:2::/64"),
     ],
@@ -63,6 +64,11 @@ def test_address_is_normalised(text, expected):
         "10.0.0.0/7",
         "2001::/16",
         "::ffff:0.0.0.0/96",
+        "::ffff:0.0.0.0/95",
+        "::/64",
+        "::/32",
+        "::ffff:8.0.0.0/104",
+        "fe80::1%eth0",
     ],
 )
 def test_no_address_or_too_large(text):
@@ -87,6 +93,10 @@ def test_only_plain_allow_exceptions_are_entries():
     assert not is_trusted(exc("drop", sourceIp=["192.0.2.7"]))
     assert not is_trusted(exc(hosts=(), sourceIp=["192.0.2.7"]))
     assert not is_trusted(exc(sourceIp=["192.0.2.7", "192.0.2.8", "192.0.2.9"]))  # the agent reads two
+    assert not is_trusted(exc(sourceIp=["192.0.2.7"], hostName=["^a$", "^b$", "^c$"]))
+    assert not is_trusted(exc(sourceIp=["192.0.2.0/255.255.255.0"]))
+    assert not is_trusted(exc(sourceIp=["192.0.2.7"], hostName=[""]))
+    assert not is_trusted(exc(sourceIp=["192.0.2.7"], hostName=[]))
 
 
 def test_covered():
@@ -209,3 +219,33 @@ def test_remove(client, policy, tmp_path):
 def test_unreadable_policy_offers_no_form(client, policy):
     policy.write_text("policies: [")
     assert "Trust addresses" not in client.get("/exceptions").text
+
+
+def test_one_already_trusted_saves_none(client, policy):
+    trust(client, policy, "192.0.2.0/24")
+    before = policy.read_bytes()
+    response = trust(client, policy, "198.51.100.1 192.0.2.7")
+    assert response.status_code == 400 and "192.0.2.7 is already trusted" in response.text
+    assert policy.read_bytes() == before
+
+
+def test_long_addresses_get_names_of_their_own(client, policy, tmp_path):
+    prefix = "2001:db8:1111:2222:3333:4444:5555"
+    assert trust(client, policy, f"{prefix}:6661 {prefix}:6662").status_code == 303
+    assert len({e.name for e in exceptions(policy, tmp_path)}) == 2
+
+
+def test_private_network_in_mapped_form():
+    assert read_network("::ffff:10.0.0.0/104").prefixlen == 104
+
+
+def test_rule_names_with_blanks_and_wildcards():
+    rules = ["Any", " app.example.com ", "*.example.com"]
+
+    def entry(site):
+        return build_trusted(read_network("192.0.2.7"), site, "", rules, NOW)
+
+    assert entry(" app.example.com ").hosts == [" app.example.com "]
+    assert entry("*.example.com").hosts == ["*.example.com"] and "hostName" not in entry("*.example.com").conditions
+    below = entry("new.example.com")  # the wildcard rule decides, but it stands for other sites as well
+    assert below.hosts == ["Any"] and below.conditions["hostName"]

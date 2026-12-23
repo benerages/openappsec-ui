@@ -345,7 +345,7 @@ def blocks_ui(exc: PolicyException, ui_host: str, rule_names: Iterable[str] | No
     return False
 
 
-def _has_netmask(value: str) -> bool:
+def has_netmask(value: str) -> bool:
     """A network like 192.0.2.0/255.255.255.0. The agent is known to read /24 only."""
     return "." in value.partition("/")[2]
 
@@ -373,7 +373,7 @@ def validate_conditions(conditions: dict[str, list[str]], action: str = "") -> d
                     network = ipaddress.ip_network(value, strict=False)
                 except ValueError:
                     raise ValueError(f"not an IP address or network: {value}") from None
-                if _has_netmask(value):
+                if has_netmask(value):
                     values[number] = str(network)
             elif key in REGEX_KEYS:
                 try:  # with the module that matches events too: a pattern it cannot read would cover none
@@ -429,7 +429,7 @@ def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> b
     if budget.exhausted:
         return False  # out of time: no compiling, no matching, the event stays unmarked
     if key == "sourceIp":
-        if _has_netmask(pattern):
+        if has_netmask(pattern):
             return False
         try:
             return ipaddress.ip_address(value.strip()) in ipaddress.ip_network(pattern.strip(), strict=False)
