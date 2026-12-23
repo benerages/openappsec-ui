@@ -105,7 +105,7 @@ def test_the_page_says_that_a_newer_version_is_out(site):
     assert request.headers["user-agent"] == "openappsec-ui"  # nothing about this installation
     (site.dir / VERSION_FILE).write_text("nginx/1.30.10\n")  # the new container has started
     html = site.page()
-    assert "is available" not in html and "No newer version." in html
+    assert "is available" not in html and "This is the newest stable version." in html
 
 
 @pytest.mark.parametrize(
@@ -150,8 +150,31 @@ def test_the_stable_branch_has_moved_on(site):
     assert "nginx 1.30.10 is available" in html  # the last release of the old one is still said
 
 
+def test_the_newest_stable_version_is_shown_everywhere(site):
+    def menu():
+        return " ".join(unescape(site.client.get("/events").text).split())
+
+    assert "nginx 1.30.9</a>" in menu() and "is available" not in menu()
+    site.fetch()
+    assert "Newest stable version: 1.30.10" in menu() and ">1.30.10 is available</a>" in menu()
+    assert "Newest stable version: 1.30.10." in site.page()
+    settings = " ".join(unescape(site.client.get("/settings").text).split())
+    assert "The newest stable version is 1.30.10." in settings and ">1.30.10</a> is available" in settings
+    (site.dir / VERSION_FILE).write_text("nginx/1.30.10\n")
+    assert "is available" not in menu() and "This is the newest stable version." in site.page()
+    (site.dir / VERSION_FILE).write_text("nginx/1.31.11\n")  # mainline is up to date, but not stable
+    html = site.page()
+    assert "This is the newest stable" not in html and "Newest stable version: 1.30.10. No newer version." in html
+
+
+def test_the_menu_after_a_new_stable_branch(site):
+    site.answer = httpx.Response(200, text=PAGE + ' <a href="/download/nginx-1.32.0.tar.gz">nginx-1.32.0</a>')
+    site.fetch()
+    assert ">1.32.0 is available</a>" in site.client.get("/events").text
+
+
 def test_switched_off(make_client, tmp_path):
     (tmp_path / VERSION_FILE).write_text("nginx/1.30.9\n")
     c = make_client(proxy_conf_dir=str(tmp_path), nginx_update_check=False)
     assert not c.app.state.nginx_updates.enabled and not c.app.state.nginx_updates.due(c.app.state.store)
-    assert "Running:" not in c.get("/nginx").text
+    assert "Running:" not in c.get("/nginx").text and "nginx 1.30.9" not in c.get("/events").text

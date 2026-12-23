@@ -60,6 +60,10 @@ def updates(current: Version, available: Iterable[Version]) -> list[Update]:
     return found
 
 
+def newest_stable(available: Iterable[Version]) -> Version | None:
+    return max((v for v in available if v[1] % 2 == 0), default=None)
+
+
 class UpdateCheck(ReleaseCheck):
     url, site, state = DOWNLOAD_PAGE, "nginx.org", STATE
 
@@ -79,6 +83,7 @@ class UpdateCheck(ReleaseCheck):
         if not name:
             return None
         checked, available = self.stored(store)
+        stable = newest_stable(available)
         return {
             "running": dotted(current) if current else name,
             "name": name.replace("/", " ", 1),
@@ -87,4 +92,6 @@ class UpdateCheck(ReleaseCheck):
             "failed": self.failed,
             "error": self.error,
             "updates": updates(current, available) if current else [],
+            "stable": dotted(stable) if stable else "",
+            "is_stable": current is not None and current == stable,
         }
