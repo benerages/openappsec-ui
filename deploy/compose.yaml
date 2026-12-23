@@ -67,7 +67,7 @@ services:
     networks: [default, ui]
 
   appsec-smartsync:
-    image: ghcr.io/benerages/openappsec-smartsync:${SMARTSYNC_VERSION:-1.1.38-2} # see README, "The learning services"
+    image: ghcr.io/benerages/openappsec-smartsync:${SMARTSYNC_VERSION:-1.1.38-3} # see README, "The learning services"
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     environment:
