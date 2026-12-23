@@ -34,7 +34,6 @@ _PLAIN = r"[A-Za-z0-9._~!$&'()*+,;=:@%-]"
 _PATH = re.compile(rf"(?:/(?:{_PLAIN}|\{{[A-Za-z0-9_-]{{1,64}}\*?\}})*)+")
 _PREFIX = re.compile(rf"(?:/{_PLAIN}+)+")
 _NAME = re.compile(r"[A-Za-z0-9_.\[\]$@:-]{1,200}")
-_FENCE = re.compile(r"\s*```(?:json)?\s*\n(.*)\n\s*```\s*", re.DOTALL)
 
 # Words in the name of a field that say it holds no free text. Such a field is never proposed for an
 # exception, whatever the answer says about it.
@@ -44,6 +43,7 @@ _NOT_FREE_TEXT = frozenset(
     "command cmd exec shell script sql id ids uuid user username login email mail sort order type format lang "
     "template include page".split()
 )
+_NEVER_FREE_TEXT = ("passw", "secret", "token", "apikey", "credential")  # also inside a word
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 
 
@@ -133,10 +133,28 @@ def build_prompt(source: Source) -> str:
     return text
 
 
+def leaf(name: str) -> str:
+    """The last part of a parameter's name that is more than an index: the agent and the source write
+    the way to a field in different ways."""
+    parts = [part for part in re.split(r"[.\[\]#]+", name) if part]
+    return next((part for part in reversed(parts) if not part.isdigit()), parts[-1] if parts else "")
+
+
 def is_free_text(item: Field) -> bool:
     """Whether a field may be proposed for an exception at all."""
-    words = {word.lower() for word in _WORDS.findall(item.name.rsplit(".", 1)[-1])}
-    return item.type != "file" and not words & _NOT_FREE_TEXT
+    name = leaf(item.name)
+    words = {word.lower() for word in _WORDS.findall(name) if not word.isdigit()}
+    return (
+        item.type != "file"
+        and bool(words)
+        and not words & _NOT_FREE_TEXT
+        and not any(part in name.lower() for part in _NEVER_FREE_TEXT)
+    )
+
+
+def free_text(profile: Profile) -> dict[tuple[str, str], Field]:
+    """The fields that may be proposed, by route and name. One that several methods take counts once."""
+    return {(f.path, leaf(f.name).casefold()): f for f in profile.fields if is_free_text(f)}
 
 
 def differs(profile: Profile, source: Source) -> str:
@@ -234,8 +252,7 @@ def parse_profile(data: bytes) -> Profile:
         raise ProfileError("The answer is not UTF-8 text.") from None
     if not text.strip():
         raise ProfileError("The answer is empty.")
-    if fenced := _FENCE.fullmatch(text):
-        text = fenced.group(1)
+    text = _unfenced(text.strip())
     try:
         value = json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
     except json.JSONDecodeError as exc:
@@ -249,6 +266,14 @@ def parse_profile(data: bytes) -> Profile:
     if isinstance(value, dict) and "error" in value:
         raise ProfileError(_answered_error(value))
     return _profile(value)
+
+
+def _unfenced(text: str) -> str:
+    """Without the ``` lines around it that many answers have."""
+    first, _newline, rest = text.partition("\n")
+    if first.strip() in ("```", "```json") and rest.endswith("```"):
+        return rest[:-3]
+    return text
 
 
 def _answered_error(value: dict[str, Any]) -> str:
@@ -289,6 +314,7 @@ def _profile(value: Any) -> Profile:
 
 
 def _prefixes(matching: _Reader) -> list[str]:
+    """With "" among them the service answers without a prefix too."""
     found = []
     for where, prefix in matching.items("prefixes", MAX_PREFIXES):
         if not isinstance(prefix, str) or len(prefix) > MAX_PATH:
@@ -296,7 +322,7 @@ def _prefixes(matching: _Reader) -> list[str]:
         prefix = prefix.rstrip("/")
         if prefix and not _PREFIX.fullmatch(prefix):
             raise ProfileError(f"{where}: expected a path such as /app, or an empty text.")
-        if prefix and prefix not in found:
+        if prefix not in found:
             found.append(prefix)
     return found
 
@@ -317,6 +343,9 @@ def _read_routes(top: _Reader, profile: Profile) -> None:
         if not entry.text("evidence", ""):
             profile.dropped.append(f"Route {path}: no evidence.")
             continue
+        if why := _never_seen(path):
+            profile.dropped.append(f"Route {path}: {why}.")
+            continue
         route = Route(path, frozenset(methods), complete and bool(methods), admin)
         other = merged.get(path)
         if other is not None:
@@ -330,6 +359,17 @@ def _read_routes(top: _Reader, profile: Profile) -> None:
             )
         merged[path] = route
     profile.routes = list(merged.values())
+
+
+def _never_seen(path: str) -> str:
+    """Why no request can be compared with a path, "" if they can. nginx decodes a request's path and
+    resolves "//", "." and ".." first."""
+    parts = path[1:].split("/")
+    if "%" in path or "" in parts[:-1] or "." in parts or ".." in parts:
+        return "nginx never sees a path in this form"
+    if any("*}" in part and part.count("{") > 1 for part in parts):
+        return "{name*} shares its part of the path with another placeholder"
+    return ""
 
 
 def _read_parameters(top: _Reader, profile: Profile) -> None:

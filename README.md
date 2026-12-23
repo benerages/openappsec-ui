@@ -346,7 +346,7 @@ Sites, tab Services. The aim is a base rule set for each service; so far the UI 
 
 The answer describes routes, methods, fields and uploads. It cannot hold rules, patterns or configuration: with any unknown key or unexpected character the whole answer is refused. Entries without evidence are left out, and fields whose name looks like a password, a search, a file, an address or a command are never treated as free text.
 
-The report reads at most the newest 32 MB of the access logs, also rotated ones, and the stored events of the site. An AI can miss or invent routes, so read the report as a hint: a profile that knows few of the paths in use does not describe your service well. Reports hold addresses and paths, and are removed after `RETENTION_DAYS`.
+The report reads at most the newest 32 MB or 300,000 lines of the access logs, also rotated ones, and the stored events of the site. An AI can miss or invent routes, so read the report as a hint: a profile that knows few of the paths in use does not describe your service well. Reports hold addresses and paths, and are removed after `RETENTION_DAYS`.
 
 ### nginx
 

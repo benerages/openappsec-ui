@@ -9,23 +9,29 @@ import gzip
 import ipaddress
 import os
 import re
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import IO, Any
 from urllib.parse import unquote_to_bytes
 
 from .db import EventGroup
-from .service_profile import Profile, Route, is_free_text
+from .service_profile import Profile, Route, free_text, leaf
 from .timefmt import to_agent_ts
 from .traffic import LOG_SUFFIX
 
 MAX_LOG_BYTES = 32 * 1024 * 1024  # of the newest lines, all files together
+MAX_REQUESTS = 300_000  # of the newest lines
+MAX_UNPACKED = 512 * 1024 * 1024  # of one compressed file, which has to be read from its start
+REPORT_SECONDS = 30.0  # for finding the routes of all requests
 MAX_ROWS = 50  # in each table of the report
 MAX_ADDRESSES = 3  # shown for a route
 MIN_COVERAGE = 80  # percent; below it rules for methods would not be reliable
 
+_CHUNK = 4 * 1024 * 1024
 _LINE = re.compile(
     r'^(\S+) \S+ .*?\[(\d{2}/\w{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\] "([A-Z]{1,20}) ((?:[^"\\ ]|\\.)+)(?: [^"]*)?" (\d{3}) '
 )
@@ -34,7 +40,11 @@ _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _PLACE = re.compile(r"\{[A-Za-z0-9_-]+\*?\}")
 
 
-@dataclass(frozen=True)
+class TooSlow(Exception):
+    """Comparing takes too long, because of the profile or of the paths in the log."""
+
+
+@dataclass(frozen=True, slots=True)
 class Request:
     ip: str
     when: str
@@ -58,8 +68,10 @@ def normalize(target: str) -> str | None:
         scheme, sep, rest = target.partition("://")
         if not sep or scheme.lower() not in ("http", "https"):
             return None
-        target = "/" + rest.partition("/")[2]
-    raw = re.split(r"[?#]", target, maxsplit=1)[0]
+        target = re.sub(r"^[^/?#]*", "", rest)
+        if target.startswith("#"):
+            return None
+    raw = re.split(r"[?#]", target, maxsplit=1)[0] or "/"
     path = unquote_to_bytes(raw).decode("utf-8", "replace")
     if _BAD_ESCAPE.search(raw) or "\0" in path:
         return None
@@ -98,16 +110,25 @@ def _glob(pieces: tuple[str, ...], text: str) -> bool:
 class _Node:
     fixed: dict[str, _Node] = field(default_factory=dict)
     globs: dict[tuple[str, ...], _Node] = field(default_factory=dict)  # a part with {name}
-    stars: dict[tuple[str, ...], _Node] = field(default_factory=dict)  # a part with {name*}
+    stars: dict[tuple[str, ...], _Node] = field(default_factory=dict)  # a part with {name*}: before and after it
     routes: list[Route] = field(default_factory=list)
 
 
-class Matcher:
-    """Finds the routes of a profile that a path belongs to, under every prefix the service has."""
+def _vague(route: Route) -> tuple[int, int, int, str]:
+    """Sorts the route that says most about a path first."""
+    return route.path.count("*}"), route.path.count("{"), -len(route.path), route.path
 
-    def __init__(self, profile: Profile, prefix: str = "") -> None:
+
+class Matcher:
+    """Finds the routes of a profile that a path belongs to, under every prefix the service has.
+    `prefix` is where this installation runs the service, the profile's are part of the service.
+    Raises TooSlow once `seconds` are over: the profile and the paths both come from outside."""
+
+    def __init__(self, profile: Profile, prefix: str = "", seconds: float = REPORT_SECONDS) -> None:
         self._fold: Callable[[str], str] = str if profile.case_sensitive else str.casefold
-        self._prefixes = sorted({self._fold(p) for p in (prefix, *profile.prefixes) if p}, key=len, reverse=True)
+        self._outer = self._fold(prefix)
+        self._prefixes = tuple(dict.fromkeys(self._fold(p) for p in profile.prefixes))
+        self._deadline = time.monotonic() + seconds
         self._root = _Node()
         for route in profile.routes:
             node = self._root
@@ -121,41 +142,65 @@ class Matcher:
         self._cache: dict[str, tuple[Route, ...]] = {}
 
     def find(self, path: str) -> tuple[Route, ...]:
-        """All routes a normalized path fits, whatever comes first in the service."""
+        """All routes a normalized path fits, whatever comes first in the service; the one that says
+        most about the path first."""
         found = self._cache.get(path)
         if found is None:
-            text = self._fold(path)
-            found = self._variants(text)
-            if not found:  # with or without the slash at the end
-                found = self._variants(text[:-1] if text.endswith("/") and text != "/" else text + "/")
+            forms = self._forms(self._fold(path))
+            routes = self._walk(forms)
+            if all("*}" in route.path for route in routes):  # with or without the slash at the end
+                routes += self._walk([form[:-1] if form.endswith("/") else form + "/" for form in forms if form != "/"])
+            found = tuple(sorted(dict.fromkeys(routes), key=_vague))
             self._cache[path] = found
         return found
 
-    def _variants(self, path: str) -> tuple[Route, ...]:
-        bare = [path] + [path[len(p) :] or "/" for p in self._prefixes if path == p or path.startswith(p + "/")]
-        forms = dict.fromkeys([*bare, *(p + b for p in self._prefixes for b in bare)])
-        return tuple(dict.fromkeys(route for form in forms for route in self._walk(form)))
+    def _forms(self, path: str) -> list[str]:
+        """The path as the profile may write it: without the prefix of this installation, and with each
+        prefix of the service in the place of the one it has."""
+        forms = {path: None}
+        for text in (path, _without(self._outer, path)):
+            if text is None:
+                continue
+            forms[text] = None
+            for prefix in self._prefixes:
+                rest = _without(prefix, text)
+                if rest is not None:
+                    forms[rest] = None
+                    forms.update(dict.fromkeys(other + rest for other in self._prefixes))
+        return list(forms)
 
-    def _walk(self, path: str) -> Iterator[Route]:
-        parts = path[1:].split("/")
-        seen: set[tuple[int, int]] = set()
-        todo = [(self._root, 0)]
-        while todo:
-            node, at = todo.pop()
-            if (id(node), at) in seen:
-                continue
-            seen.add((id(node), at))
-            if at == len(parts):
-                yield from node.routes
-                continue
-            part = parts[at]
-            if part in node.fixed:
-                todo.append((node.fixed[part], at + 1))
-            todo += [(child, at + 1) for pieces, child in node.globs.items() if _glob(pieces, part)]
-            for pieces, child in node.stars.items():
-                for end in range(at + 1, len(parts) + 1):
-                    if _glob(pieces, "/".join(parts[at:end])):
-                        todo.append((child, end))
+    def _walk(self, paths: Iterable[str]) -> list[Route]:
+        return [route for path in paths for route in self._routes(path[1:].split("/"))]
+
+    def _routes(self, parts: list[str]) -> Iterator[Route]:
+        """Reads the path once, part by part, and keeps every place in the tree it may be at."""
+        nodes = {id(self._root): self._root}
+        inside: dict[int, tuple[str, _Node]] = {}  # begun with {name*}: what has to follow it, and the node then
+        for part in parts:
+            if time.monotonic() > self._deadline:
+                raise TooSlow
+            ended = [child for after, child in inside.values() if part.endswith(after)]
+            for node in nodes.values():
+                if part in node.fixed:
+                    ended.append(node.fixed[part])
+                ended += [child for pieces, child in node.globs.items() if _glob(pieces, part)]
+                for (before, after), child in node.stars.items():
+                    if part.startswith(before):
+                        inside[id(child)] = (after, child)
+                        if len(part) > len(before) + len(after) and part.endswith(after):
+                            ended.append(child)
+            nodes = {id(node): node for node in ended}
+            if not nodes and not inside:
+                return
+        for node in nodes.values():
+            yield from node.routes
+
+
+def _without(prefix: str, path: str) -> str | None:
+    """The path below a prefix, None if it is not there."""
+    if path == prefix:
+        return "/"
+    return path[len(prefix) :] if path.startswith(prefix + "/") else None
 
 
 # access logs
@@ -172,40 +217,55 @@ def parse_request(line: str) -> Request | None:
     if path is None:
         return None
     try:
-        time = to_agent_ts(datetime.strptime(when, "%d/%b/%Y:%H:%M:%S %z"))
+        return Request(ip, _agent_time(when), method, path, int(status))
     except (ValueError, OverflowError):
         return None
-    return Request(ip, time, method, path, int(status))
+
+
+@lru_cache(maxsize=4096)
+def _agent_time(when: str) -> str:
+    return to_agent_ts(datetime.strptime(when, "%d/%b/%Y:%H:%M:%S %z"))
 
 
 def log_files(directory: str, site: str) -> list[str]:
     """The access log of a site and its rotated files, the newest first."""
     base = site + LOG_SUFFIX
-    pattern = re.compile(re.escape(base) + r"([.-][0-9]+)?(\.gz)?")
+    pattern = re.compile(re.escape(base) + r"(?:\.([0-9]+)|-([0-9]+(?:[-_.][0-9]+)*))?(?:\.gz)?")
     found = []
-    for entry in os.scandir(directory):
-        if pattern.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
-            found.append((entry.name == base, entry.stat().st_mtime, entry.path))
-    return [path for _current, _time, path in sorted(found, reverse=True)]
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            match = pattern.fullmatch(entry.name)
+            if not match or not entry.is_file(follow_symlinks=False):
+                continue
+            try:
+                changed = entry.stat().st_mtime
+            except FileNotFoundError:
+                continue  # rotated since the listing
+            # with the same time, .1 is newer than .2, and a later date than an earlier one
+            found.append((entry.name == base, changed, -int(match[1] or 0), match[2] or "", entry.path))
+    return [item[-1] for item in sorted(found, reverse=True)]
 
 
 def read_requests(paths: Iterable[str], limit: int = MAX_LOG_BYTES) -> tuple[list[Request], int, bool]:
-    """Requests of the newest `limit` bytes, how many lines could not be read, and whether older
-    lines were left out."""
-    requests, unread, cut = [], 0, False
+    """Requests of the newest `limit` bytes and MAX_REQUESTS lines, how many lines could not be read,
+    and whether older lines were left out."""
+    requests: list[Request] = []
+    unread, left, cut = 0, MAX_REQUESTS, False
     for path in paths:
-        if limit <= 0:
-            cut = True
-            break
+        if cut or limit <= 0 or left <= 0:
+            return requests, unread, True
         try:
             with open(path, "rb") as fh:
                 data, more = _tail(fh, path.endswith(".gz"), limit)
         except FileNotFoundError:
             continue  # rotated since the listing
-        cut = cut or more
         limit -= len(data)
-        for line in data.decode("utf-8", "replace").split("\n"):
-            request = parse_request(line)
+        lines = data.splitlines()
+        cut = more or len(lines) > left
+        lines = lines[-left:]
+        left -= len(lines)
+        for line in lines:
+            request = parse_request(line.decode("utf-8", "replace"))
             if request is not None:
                 requests.append(request)
             elif line:
@@ -215,11 +275,18 @@ def read_requests(paths: Iterable[str], limit: int = MAX_LOG_BYTES) -> tuple[lis
 
 def _tail(fh: IO[bytes], compressed: bool, limit: int) -> tuple[bytes, bool]:
     """The last `limit` bytes from the start of a line on, and whether something came before them.
-    Of a compressed file it is the first ones: its end cannot be read without all of it."""
+    Of a compressed file larger than MAX_UNPACKED, nothing."""
     if compressed:
+        data, size = b"", 0
         with gzip.GzipFile(fileobj=fh) as unpacked:
-            data = unpacked.read(limit + 1)
-        return (data[: data.rfind(b"\n", 0, limit) + 1], True) if len(data) > limit else (data, False)
+            while chunk := unpacked.read(_CHUNK):
+                size += len(chunk)
+                if size > MAX_UNPACKED:
+                    return b"", True
+                data += chunk
+                if len(data) > limit + _CHUNK:
+                    data = data[-limit:]
+        return (data[-limit:].partition(b"\n")[2], True) if size > limit else (data, False)
     size = fh.seek(0, os.SEEK_END)
     if size <= limit:
         fh.seek(0)
@@ -268,7 +335,7 @@ def make_report(
     unread: int = 0,
     cut: bool = False,
 ) -> dict[str, Any]:
-    """Plain values only: the report is stored as JSON."""
+    """Plain values only: the report is stored as JSON. Raises TooSlow, see Matcher."""
     matcher = Matcher(profile, prefix)
     known: set[str] = set()
     broad: set[str] = set()
@@ -337,7 +404,7 @@ def _rows[K](rows: dict[K, _Row], name: Callable[[K], dict[str, str]]) -> list[d
 def _fields(profile: Profile, matcher: Matcher, events: list[EventGroup]) -> tuple[list[dict[str, Any]], int]:
     """Free-text fields with events, and how many have none. Only an event makes a field worth an
     exception, so the others are just counted."""
-    candidates = {(f.path, _leaf(f.name)): f for f in profile.fields if is_free_text(f)}
+    candidates = free_text(profile)
     counted: Counter[tuple[str, str]] = Counter()
     types: dict[tuple[str, str], set[str]] = {}
     for group in events:
@@ -345,7 +412,7 @@ def _fields(profile: Profile, matcher: Matcher, events: list[EventGroup]) -> tup
         if path is None:
             continue
         for route in matcher.find(path):
-            key = (route.path, _leaf(group.matched_parameter))
+            key = (route.path, leaf(group.matched_parameter).casefold())
             if key in candidates:
                 counted[key] += group.count
                 types.setdefault(key, set()).update(t.strip() for t in group.incident_type.split(",") if t.strip())
@@ -360,8 +427,3 @@ def _fields(profile: Profile, matcher: Matcher, events: list[EventGroup]) -> tup
         for key, n in counted.most_common()
     ]
     return rows, len(candidates) - len(rows)
-
-
-def _leaf(name: str) -> str:
-    """The last part of a name: the agent and the source write the way to a field in different ways."""
-    return re.split(r"[.\[\]#]+", name.strip(".[]").casefold())[-1]

@@ -2,6 +2,8 @@
 
 import gzip
 import json
+import os
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -23,6 +25,7 @@ from openappsec_ui.service_profile import (
 )
 from openappsec_ui.service_report import (
     Matcher,
+    TooSlow,
     log_files,
     make_report,
     normalize,
@@ -208,6 +211,12 @@ def test_a_route_listed_twice_takes_the_careful_side():
         ("search.query", False),
         ("api-token", False),
         ("sql", False),
+        ("password.", False),
+        ("cmd.[]", False),
+        ("password[0]", False),
+        ("userpassword", False),
+        ("0", False),
+        ("body[0]", True),
     ],
 )
 def test_sensitive_names_are_never_free_text(name, free):
@@ -242,6 +251,8 @@ def test_a_profile_for_another_source_is_noticed():
         ("/..;/a", "/..;/a"),
         ("https://app.example.com/a?b", "/a"),
         ("https://app.example.com", "/"),
+        ("https://app.example.com?a=1/admin", "/"),
+        ("https://app.example.com#x/admin", None),
         ("/..", None),
         ("/a/../../b", None),
         ("/a%00b", None),
@@ -286,20 +297,57 @@ def test_prefixes_and_case():
         "/system/logs",
         "/mediabrowser/System/Logs",
         "/EMBY/emby/system/logs",
+        "/emby/system/logs/",
     ):
         assert found(profile, path) == {"/emby/System/Logs"}, path
+    assert found(routes_profile("/emby", prefixes=["/emby", ""]), "/") == {"/emby"}
+    assert found(routes_profile("/users", prefixes=["/v1"]), "/app/v1/users", "/app") == {"/users"}
+    # a prefix that the request does not have is only added if the service also answers without one
+    assert found(routes_profile("/api/items", prefixes=["/api"]), "/items") == set()
+    assert found(routes_profile("/app/admin"), "/admin", "/app") == set()
+    assert found(routes_profile("/app/admin"), "/app/admin", "/app") == {"/app/admin"}
     exact = routes_profile("/System/Logs", case_sensitive=True)
     assert found(exact, "/system/logs") == set()
     assert found(exact, "/app/System/Logs", "/app") == {"/System/Logs"}
 
 
+def test_the_route_that_says_most_comes_first():
+    profile = routes_profile("/admin/{p*}", "/admin/{id}", "/admin/users", "/{p*}")
+    order = ["/admin/users", "/admin/{id}", "/admin/{p*}", "/{p*}"]
+    assert [r.path for r in Matcher(profile).find("/admin/users")] == order
+    assert [r.path for r in Matcher(profile).find("/admin/users/")] == order  # {p*} does not hide the others
+    assert found(profile, "/") == set() and found(profile, "/admin/a/b") == {"/admin/{p*}", "/{p*}"}
+
+
+def test_text_around_a_placeholder_with_slashes():
+    profile = routes_profile("/get/v{ref*}.zip", "/x/{p*}/y/{q*}")
+    assert found(profile, "/get/v1.zip") == found(profile, "/get/v1/2/3.zip") == {"/get/v{ref*}.zip"}
+    assert found(profile, "/get/v.zip") == found(profile, "/get/1.zip") == set()
+    assert found(profile, "/x/y/y/z/y") and not found(profile, "/x/y/z")
+
+
+@pytest.mark.parametrize("path", ["/a//b", "/a/../b", "/a/./b", "/a%20b", "/{a}-{b*}"])
+def test_paths_that_no_request_can_have_are_left_out(path):
+    profile = routes_profile("/ok", path)
+    assert [r.path for r in profile.routes] == ["/ok"] and path in profile.dropped[0]
+
+
 def test_a_hostile_profile_does_not_slow_matching_down():
-    star = "/" + "/".join(["{a*}"] * 3)
-    profile = routes_profile(star + "/x", "/" + "{a}a" * 80 + "b", *(f"{star}/{i}" for i in range(50)))
-    started = datetime.now(UTC)
-    assert found(profile, "/" + "/".join(["a" * 20] * 200)) == set()
+    stars = [f"/{{a*}}/{{b*}}s{i}/{{c*}}/x" for i in range(300)]
+    profile = routes_profile("/" + "{a}a" * 80 + "b", *stars, prefixes=[f"/p{i}" for i in range(9)] + [""])
+    started = time.monotonic()
+    assert found(profile, "/p0" + "/a" * 2000, "/p0") == set()
     assert found(profile, "/" + "a" * 8000) == set()
-    assert datetime.now(UTC) - started < timedelta(seconds=5)
+    assert time.monotonic() - started < 5
+    with pytest.raises(TooSlow):
+        Matcher(profile, seconds=0).find("/a")
+
+
+def test_a_hostile_answer_does_not_slow_the_check_down():
+    started = time.monotonic()
+    with pytest.raises(ProfileError):
+        parse_profile(b"```\n" + b"\n" * 1_000_000)
+    assert time.monotonic() - started < 2
 
 
 # logs
@@ -341,12 +389,56 @@ def test_only_the_newest_part_of_a_long_log_is_read(tmp_path):
     assert requests[-1].path == "/0099" and 5 < len(requests) < 15 and unread == 0 and cut
 
 
-def test_a_packed_log_is_not_unpacked_beyond_the_limit(tmp_path):
+def test_nothing_older_is_read_once_lines_were_left_out(tmp_path):
+    for name in ("a.access.log", "a.access.log.1"):
+        (tmp_path / name).write_text("".join(line(f"/{name[-1]}{i:04}") + "\n" for i in range(100)))
+    files = [str(tmp_path / "a.access.log"), str(tmp_path / "a.access.log.1"), str(tmp_path / "missing.gz")]
+    requests, _unread, cut = read_requests(files, limit=1000)
+    assert {r.path[1] for r in requests} == {"g"} and cut
+
+
+def test_the_newest_lines_of_a_packed_log_are_read(tmp_path, monkeypatch):
     log = tmp_path / "a.access.log.1.gz"
     with gzip.open(log, "wt") as fh:
-        fh.write((line() + "\n") * 5000)
-    requests, unread, cut = read_requests([str(log)], limit=1000)
-    assert 5 < len(requests) < 15 and unread == 0 and cut
+        fh.write("".join(line(f"/{i:04}") + "\n" for i in range(5000)))
+    for chunk in (100, 4_000_000):
+        monkeypatch.setattr("openappsec_ui.service_report._CHUNK", chunk)
+        requests, unread, cut = read_requests([str(log)], limit=1000)
+        assert requests[-1].path == "/4999" and 5 < len(requests) < 15 and unread == 0 and cut
+    monkeypatch.setattr("openappsec_ui.service_report.MAX_UNPACKED", 10_000)
+    assert read_requests([str(log)]) == ([], 0, True)
+
+
+def test_only_so_many_requests_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr("openappsec_ui.service_report.MAX_REQUESTS", 3)
+    log = tmp_path / "a.access.log"
+    log.write_text("".join(line(f"/{i}") + "\n" for i in range(5)))
+    requests, _unread, cut = read_requests([str(log)])
+    assert [r.path for r in requests] == ["/2", "/3", "/4"] and cut
+
+
+def test_rotated_logs_are_sorted_by_age(tmp_path):
+    names = ["a.access.log", "a.access.log.1", "a.access.log.2.gz", "a.access.log.10.gz"]
+    names += ["a.access.log-2026-12-23.gz", "a.access.log-20261222"]
+    for name in names:
+        (tmp_path / name).write_text("")
+        os.utime(tmp_path / name, (1, 1))
+    found = [os.path.basename(path) for path in log_files(str(tmp_path), "a")]
+    assert found[0] == names[0] and [n for n in found if ".log." in n] == names[1:4]
+    assert found.index("a.access.log-2026-12-23.gz") >= 0 and len(found) == 6
+
+
+def test_a_damaged_log_is_reported(site, logs):
+    (logs / "app.example.com.access.log.1.gz").write_bytes(bytes.fromhex("1f8b0800000000000003") + b"\xff" * 50)
+    answered = send(site, answer())
+    assert answered.status_code == 200 and "could not be read" in answered.text
+
+
+def test_a_field_of_several_methods_counts_once(site):
+    fields = [text_field(), text_field(method="POST", type="markdown")]
+    send(site, answer(route(methods=["GET", "POST"]), fields=fields))
+    report = json.loads(site.app.state.store.service_profile("app.example.com").report)
+    assert report["fields_waiting"] == 1 and "<dt>Free-text fields</dt><dd>1<" in site.get(PAGE).text
 
 
 # the report
@@ -515,7 +607,8 @@ def test_changes_need_the_csrf_token(site, url):
 
 def test_store_drops_old_reports_and_reports_about_old_answers(tmp_path):
     store = Store(str(tmp_path / "x.db"))
-    store.set_service_source("a", REPO, "v1", "")
+    assert store.add_service("a", REPO, "v1", "") and not store.add_service("a", REPO, "v2", "")
+    assert not store.set_service_source("gone", REPO, "v1", "")
     store.set_service_answer("a", b"1", "admin")
     about = store.service_profile("a")
     assert store.set_service_report("a", "{}", about)
@@ -524,4 +617,7 @@ def test_store_drops_old_reports_and_reports_about_old_answers(tmp_path):
     assert store.service_profile("a").answer == b"1"
     store.set_service_answer("a", b"2", "admin")
     assert not store.set_service_report("a", "{}", about)
+    assert store.set_service_report("a", "{}", store.service_profile("a"))
+    assert store.set_service_source("a", REPO, "v1", "/app")
+    assert (store.service_profile("a").report, store.service_profile("a").reported_at) == ("", "")
     store.close()

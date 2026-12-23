@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import zlib
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
@@ -22,12 +23,13 @@ from ..service_profile import (
     Source,
     build_prompt,
     differs,
+    free_text,
     is_free_text,
     parse_profile,
     read_site,
     read_source,
 )
-from ..service_report import MIN_COVERAGE, log_files, make_report, read_requests
+from ..service_report import MIN_COVERAGE, TooSlow, log_files, make_report, read_requests
 from ..traffic import site_of
 from .common import policy_hosts, render
 
@@ -78,7 +80,7 @@ def _facts(profile: Profile) -> dict[str, int]:
         "routes": len(profile.routes),
         "incomplete": sum(not r.methods_complete for r in profile.routes),
         "admin": sum(r.admin for r in profile.routes),
-        "fields": sum(is_free_text(f) for f in profile.fields),
+        "fields": len(free_text(profile)),
         "set_aside": sum(not is_free_text(f) for f in profile.fields),
         "uploads": len(profile.uploads),
     }
@@ -123,7 +125,7 @@ def _evaluate(request: Request, stored: ServiceProfile, profile: Profile) -> str
         try:
             files = log_files(settings.nginx_log_dir, stored.site)
             requests, unread, cut = read_requests(files)
-        except (OSError, EOFError) as exc:
+        except (OSError, EOFError, zlib.error) as exc:
             return f"The access logs could not be read: {exc}"
         if not files:
             return f"There is no {stored.site}.access.log in the log directory."
@@ -132,7 +134,10 @@ def _evaluate(request: Request, stored: ServiceProfile, profile: Profile) -> str
         since = datetime.now(UTC) - timedelta(days=settings.retention_days)
         found = EventFilter(since=since, until=None, sites=(stored.site,), flagged_only=True)
         events, _total = store.query_groups(found, per_page=MAX_EVENT_GROUPS, order="recent")
-        report = make_report(profile, stored.prefix, requests, events, unread=unread, cut=cut)
+        try:
+            report = make_report(profile, stored.prefix, requests, events, unread=unread, cut=cut)
+        except TooSlow:
+            return "Stopped, because it took too long: the profile or the paths in the log are unusually complex."
     if not store.set_service_report(stored.site, json.dumps(report), stored):
         return "The profile was changed meanwhile. Compare again."
     return ""
@@ -166,13 +171,15 @@ def save_source(
     try:
         name = read_site(site)
         source = read_source(repos, ref, prefix)
-        if stored is None and store.service_profile(name) is not None:
+        entry = (name, "\n".join(source.repos), source.ref, source.prefix)
+        if stored is None and not store.add_service(*entry):
             raise ProfileError(f"{name} is in the list already.")
     except ProfileError as exc:
         if stored is not None:
             return _page(request, stored, 400, source_error=str(exc), form=form)
         return _list(request, 400, error=str(exc), form=form)
-    store.set_service_source(name, "\n".join(source.repos), source.ref, source.prefix)
+    if stored is not None and not store.set_service_source(*entry):
+        raise HTTPException(status_code=404, detail="No service is entered for this site")
     return _back(name)
 
 

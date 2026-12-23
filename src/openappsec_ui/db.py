@@ -1240,15 +1240,29 @@ class Store:
         rows = self._q("SELECT * FROM service_profiles WHERE site = ?", (site,))
         return ServiceProfile(*rows[0]) if rows else None
 
-    def set_service_source(self, site: str, repos: str, ref: str, prefix: str) -> None:
-        """An answer already there stays; the page says if it is for another source. Its report goes
-        with the old prefix."""
+    def add_service(self, site: str, repos: str, ref: str, prefix: str) -> bool:
+        """False if the site is there already."""
         with self._lock:
-            self._db.execute(
-                "INSERT INTO service_profiles (site, repos, ref, prefix) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(site) DO UPDATE SET report = CASE prefix WHEN excluded.prefix THEN report ELSE '' END, "
-                "repos = excluded.repos, ref = excluded.ref, prefix = excluded.prefix",
-                (site, repos, ref, prefix),
+            return (
+                self._db.execute(
+                    "INSERT INTO service_profiles (site, repos, ref, prefix) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    (site, repos, ref, prefix),
+                ).rowcount
+                > 0
+            )
+
+    def set_service_source(self, site: str, repos: str, ref: str, prefix: str) -> bool:
+        """An answer already there stays; the page says if it is for another source. Its report goes
+        with the old prefix. False if the site was removed."""
+        with self._lock:
+            return (
+                self._db.execute(
+                    "UPDATE service_profiles SET report = CASE prefix WHEN ?4 THEN report ELSE '' END, "
+                    "reported_at = CASE prefix WHEN ?4 THEN reported_at ELSE '' END, "
+                    "repos = ?2, ref = ?3, prefix = ?4 WHERE site = ?1",
+                    (site, repos, ref, prefix),
+                ).rowcount
+                > 0
             )
 
     def set_service_answer(self, site: str, answer: bytes, user: str) -> None:
