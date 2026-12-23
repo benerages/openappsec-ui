@@ -98,6 +98,11 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
             calls.append(("traffic", days))
             return 0
 
+        def purge_service_reports_older_than(self, days):
+            threads.append(threading.get_ident())
+            calls.append(("reports", days))
+            return 0
+
         def purge_agent_log_older_than(self, days):
             threads.append(threading.get_ident())
             calls.append(("agent_log", days))
@@ -112,8 +117,8 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
         return loop_thread
 
     loop_thread = asyncio.run(main())
-    assert len(threads) == 3 and loop_thread not in threads
-    assert calls == [("events", 90), ("traffic", 90), ("agent_log", 30)]
+    assert len(threads) == 4 and loop_thread not in threads
+    assert calls == [("events", 90), ("traffic", 90), ("reports", 90), ("agent_log", 30)]
 
 
 def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
@@ -136,6 +141,10 @@ def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
             calls.append("traffic")
             raise sqlite3.OperationalError("no such table: traffic")
 
+        def purge_service_reports_older_than(self, days):
+            calls.append("reports")
+            return 0
+
         def purge_agent_log_older_than(self, days):
             calls.append("agent_log")
             raise asyncio.CancelledError  # stop the endless loop after one round
@@ -147,7 +156,7 @@ def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
             pass
 
     asyncio.run(main())
-    assert calls == ["events", "traffic", "agent_log"]
+    assert calls == ["events", "traffic", "reports", "agent_log"]
 
 
 def test_logging_is_set_up_once_with_time_level_and_logger(monkeypatch):

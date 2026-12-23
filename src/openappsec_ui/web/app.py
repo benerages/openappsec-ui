@@ -43,6 +43,7 @@ from . import (
     routes_exceptions,
     routes_hides,
     routes_proxy,
+    routes_services,
     routes_settings,
     routes_sites,
     routes_status,
@@ -105,6 +106,7 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
     purges = (
         ("events", store.purge_older_than, settings.retention_days),
         ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
+        ("service reports", store.purge_service_reports_older_than, settings.retention_days),
         ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days),
     )
     while True:
@@ -245,6 +247,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_status.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_access.router)
+    app.include_router(routes_services.router)
     app.include_router(routes_proxy.router)
     app.include_router(routes_events.router)
     app.include_router(routes_hides.router)
