@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% from "_macros.html" import country_code %}
+{% macro who(row) %}{{ row.addresses }}{% if row.outside %} ({{ row.outside }} public){% endif %}<div class="under">{% for ip in row.examples %}<code>{{ ip }}</code>{{ country_code(ip) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if row.addresses > row.examples|length %}, …{% endif %}</div>{% endmacro %}
+{% macro shown(rows, total) %}{% if total > rows|length %}<p class="muted">The first {{ rows|length }} of {{ total }}.</p>{% endif %}{% endmacro %}
+{% block title %}{{ stored.site }}{% endblock %}
+{% block content %}
+<a class="back" href="/services">{{ icon('back') }}Services</a>
+<div class="head"><h1>{{ stored.site }}</h1>
+  <form class="inline push" method="post" action="/services/remove" data-confirm="Remove the profile of {{ stored.site }}? The site itself and its protection stay as they are.">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="site" value="{{ stored.site }}">
+    <button type="submit" class="danger quiet">Remove profile</button>
+  </form>
+</div>
+<p class="muted">This page only shows what it finds. It blocks nothing and changes neither nginx nor the policy.</p>
+
+{% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
+{% if broken %}<div class="note warn">The stored answer is no longer valid, so ask the AI again: {{ broken }}</div>{% endif %}
+{% if mismatch %}<div class="note warn">{{ mismatch }} What follows may be wrong for the service you run.</div>{% endif %}
+{% if report_error %}<div class="note warn" role="status">No comparison with the traffic. {{ report_error }}</div>{% endif %}
+
+{% if profile %}
+<h2>Profile</h2>
+<dl class="fields">
+  <dt>Received</dt><dd>{{ stored.answered_at|agenttime }} by {{ stored.answered_by }}</dd>
+  <dt>Made from</dt><dd>{{ 'the source code' if profile.basis == 'source' else 'an API description only' }}{% for s in profile.sources %}<div class="muted small-text">{{ s.repo }} {{ s.ref }}</div>{% endfor %}</dd>
+  <dt>Routes</dt><dd>{{ facts.routes }}{% if facts.incomplete %}, methods not certain for {{ facts.incomplete }}{% endif %}</dd>
+  <dt>Admin routes</dt><dd>{{ facts.admin }}<div class="muted small-text">As the AI found them; some may be missing.</div></dd>
+  <dt>Free-text fields</dt><dd>{{ facts.fields }}{% if facts.set_aside %}, {{ facts.set_aside }} more set aside because of their name or type{% endif %}</dd>
+  <dt>Uploads</dt><dd>{{ facts.uploads }}</dd>
+</dl>
+{% if profile.unresolved %}<details><summary>Not clear to the AI: {{ profile.unresolved|length }}</summary><ul>{% for u in profile.unresolved %}<li>{{ u.what }}: {{ u.reason }}{% if u.evidence %} <code>{{ u.evidence }}</code>{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+{% if profile.dropped %}<details><summary>Left out or corrected by the check: {{ profile.dropped|length }}</summary><ul>{% for d in profile.dropped %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
+
+<div class="head"><h2>Compared with your traffic</h2>
+  <form class="inline push" method="post" action="/services/report">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="site" value="{{ stored.site }}">
+    <button type="submit" class="quiet">Compare again</button>
+  </form>
+</div>
+{% if report %}
+<p class="muted">{{ report.requests }} requests from {{ report['from']|agenttime }} to {{ report.to|agenttime }}, compared {{ stored.reported_at|agenttime }}.{% if report.cut %} The log is long, so only part of it was read.{% endif %}{% if report.unread %} {{ report.unread }} lines were not in the combined format.{% endif %}</p>
+
+<h3>Coverage</h3>
+{% if report.coverage is none %}<p class="muted">No request was answered successfully yet.</p>
+{% else %}
+<p>The profile knows <strong>{{ report.known }} of {{ report.paths }}</strong> paths that were answered successfully ({{ report.coverage }} %). {{ report.routes_seen }} of {{ facts.routes }} routes were used.</p>
+{% if report.broad %}<p class="muted">{{ report.broad }} of the known paths fit only a route that starts with a placeholder, such as <code>/{owner}/{repo}</code>. Such a route fits almost any path, so this says little.</p>{% endif %}
+{% if report.coverage < min_coverage %}<div class="note warn">Below {{ min_coverage }} % the profile is not reliable enough for rules about methods.</div>{% endif %}
+{% if report.unknown %}<details><summary>Paths the profile does not know</summary>
+<table class="tb"><thead><tr><th>Path</th><th>Requests</th></tr></thead><tbody>{% for u in report.unknown %}<tr><td class="wide"><code>{{ u.path }}</code></td><td data-l="Requests">{{ u.requests }}</td></tr>{% endfor %}</tbody></table>
+{{ shown(report.unknown, report.paths - report.known) }}</details>{% endif %}
+{% endif %}
+
+<h3>Admin routes in use</h3>
+{% if report.admins %}
+<p>{{ report.admins_total }} address{{ '' if report.admins_total == 1 else 'es' }} used them{% if report.admins_public %}, {{ report.admins_public }} of them public{% endif %}. Those you leave out of an access list for the admin area would lose access.</p>
+<div class="list scroll"><table class="tb"><thead><tr><th>Address</th><th>Requests</th><th>Answered</th><th>Routes</th></tr></thead><tbody>
+{% for r in report.admins %}<tr><td class="wide"><code>{{ r.ip }}</code>{{ country_code(r.ip) }}</td><td data-l="Requests">{{ r.requests }}</td><td data-l="Answered">{{ r.answered }}</td><td data-l="Routes">{{ r.routes }}</td></tr>{% endfor %}
+</tbody></table></div>{{ shown(report.admins, report.admins_total) }}
+<details><summary>Routes used: {{ report.admin_total }}</summary>
+<table class="tb"><thead><tr><th>Route</th><th>Requests</th><th>Answered</th><th>Addresses</th></tr></thead><tbody>
+{% for r in report.admin %}<tr><td class="wide"><code>{{ r.path }}</code></td><td data-l="Requests">{{ r.requests }}</td><td data-l="Answered">{{ r.answered }}</td><td data-l="Addresses">{{ r.addresses }}</td></tr>{% endfor %}
+</tbody></table>{{ shown(report.admin, report.admin_total) }}</details>
+{% else %}<p class="muted">No request to an admin route in this time.</p>{% endif %}
+
+<h3>Methods a route does not accept</h3>
+{% if report.methods %}
+<p>A rule would have blocked {{ report.methods_requests }} requests.{% if report.methods_answered %} The service answered {{ report.methods_answered }} of them successfully, so the profile is probably wrong there.{% endif %}</p>
+<div class="list scroll"><table class="tb"><thead><tr><th>Route</th><th>Method</th><th>Requests</th><th>Answered</th><th>Addresses</th></tr></thead><tbody>
+{% for r in report.methods %}<tr><td class="wide"><code>{{ r.path }}</code></td><td data-l="Method">{{ r.method }}</td><td data-l="Requests">{{ r.requests }}</td><td data-l="Answered">{% if r.answered %}<strong>{{ r.answered }}</strong>{% else %}0{% endif %}</td><td data-l="Addresses">{{ who(r) }}</td></tr>{% endfor %}
+</tbody></table></div>{{ shown(report.methods, report.methods_total) }}
+{% else %}<p class="muted">None in this time. Routes whose methods are not certain are not checked.</p>{% endif %}
+
+<h3>Free-text fields with events</h3>
+{% if report.fields %}
+<p class="muted">These fields take longer text, and requests to them were flagged. Look at the events before you allow anything: they can be real attacks.</p>
+<div class="list scroll"><table class="tb"><thead><tr><th>Field</th><th>Type</th><th>Events</th><th>Attack types</th></tr></thead><tbody>
+{% for f in report.fields %}<tr><td class="wide"><code>{{ f.name }}</code><div class="under"><code>{{ f.path }}</code></div></td><td data-l="Type">{{ f.type }}</td><td data-l="Events">{{ f.events }}</td><td data-l="Attack types">{{ f.attack_types|join(', ') or '–' }}</td></tr>{% endfor %}
+</tbody></table></div>{{ shown(report.fields, report.fields_total) }}
+{% else %}<p class="muted">No event at any of the {{ report.fields_waiting }} free-text fields.</p>{% endif %}
+{% elif not report_error %}<p class="muted">Not compared yet.</p>{% endif %}
+{% endif %}
+
+<h2>{{ 'Ask again' if profile else 'Ask an AI' }}</h2>
+<ol>
+  <li>Give this prompt to an AI that can open the repository, best a coding assistant with a local copy of the code. It names the repository and version, and nothing else about your installation.
+    <details{% if not profile %} open{% endif %}><summary>Prompt</summary><textarea class="mono" rows="14" cols="100" readonly aria-label="Prompt">{{ '\n' ~ prompt }}</textarea></details></li>
+  <li>Bring the answer back. It is checked first and stored only if all of it is valid.</li>
+</ol>
+<form method="post" action="/services/answer" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="site" value="{{ stored.site }}">
+  <fieldset><div class="form-stack">
+    <label>Answer as a file (up to {{ max_mb }} MB) <input type="file" name="file" accept=".json,.txt,application/json"></label>
+    <label>Or paste it, if it is short <textarea name="text" class="mono" rows="4" cols="60" spellcheck="false"></textarea></label>
+  </div></fieldset>
+  <div class="actions"><button type="submit">Check and compare</button></div>
+</form>
+
+<h2>Service source</h2>
+{% if source_error %}<div class="note error" role="alert">{{ source_error }}</div>{% endif %}
+<form method="post" action="/services">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="site" value="{{ stored.site }}"><input type="hidden" name="change" value="1">
+  <fieldset><div class="form-stack">{% include "_service_source.html" %}</div></fieldset>
+  <div class="actions"><button type="submit" class="quiet">Save source</button></div>
+</form>
+{% endblock %}

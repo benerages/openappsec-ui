@@ -27,6 +27,7 @@
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Events an exception already matches are marked.
 - **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
+- **Services:** compare a site with a description of the service behind it, which an AI of your choice writes from the source code (see [Service profiles](#service-profiles)). It shows how much of your traffic the description covers, who uses admin routes and which free-text fields cause events. It changes nothing.
 - **Agent:** live status and metrics for the agent container (health check, uptime, restarts, CPU, memory, processes), sibling stack services, policy and tuning service checks, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored.
 - **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users.
 
@@ -334,6 +335,18 @@ EOF
 It uses the database in the UI's `DATA_DIR` and prints its path. Either both the counts and the read positions are removed, or neither.
 
 The site of a request is the name of its log file; for events it is the requested host name, or the rule when the event has none. Events count as "let through by exception" when the agent overrode its verdict because of an exception (`waapOverride` Accept or Ignore), as "blocked" when it prevented the request, and as "detected only" otherwise.
+
+### Service profiles
+
+Sites, tab Services. The aim is a base rule set for each service; so far the UI only shows what such rules would do and writes neither to nginx nor to the policy.
+
+1. Enter the site, the repositories on GitHub and the version you run. The site is the name of its access log (`<site>.access.log`, see [Traffic on the overview](#traffic-on-the-overview)); without `NGINX_LOG_DIR` there is no comparison.
+2. Give the prompt to an AI that can read the repository, best a coding assistant with a local copy. The prompt holds what you entered and nothing else about your installation. The UI itself contacts neither GitHub nor an AI.
+3. Upload the answer, a JSON file. For a large service it is around 400 KB, so the nginx site of this UI may need `client_max_body_size` above its default of 1 MB for larger ones.
+
+The answer describes routes, methods, fields and uploads. It cannot hold rules, patterns or configuration: with any unknown key or unexpected character the whole answer is refused. Entries without evidence are left out, and fields whose name looks like a password, a search, a file, an address or a command are never treated as free text.
+
+The report reads at most the newest 32 MB or 300,000 lines of the access logs, also rotated ones, and the stored events of the site. An AI can miss or invent routes, so read the report as a hint: a profile that knows few of the paths in use does not describe your service well. Reports hold addresses and paths, and are removed after `RETENTION_DAYS`.
 
 ### nginx
 

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Services{% endblock %}
+{% block content %}
+<div class="head"><h1>Sites</h1></div>
+{% with tab = 'services' %}{% include "_sites_tabs.html" %}{% endwith %}
+<p>Describe the service behind a site from its source code, and compare that with your traffic. An AI of your choice reads the code; the UI gives you the prompt and checks the answer.</p>
+<p class="muted">For now this only shows what it finds. It blocks nothing and changes neither nginx nor the policy.</p>
+
+{% if rows %}
+<div class="list scroll">
+<table class="tb">
+  <thead><tr><th>Site</th><th>Version</th><th>Profile</th><th>Known paths</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td class="wide"><a class="cell-title" href="/services/site?site={{ r.stored.site|urlencode }}">{{ r.stored.site }}</a>
+      {% for repo in r.stored.repos.split() %}<div class="under">{{ repo|replace('https://github.com/', '') }}</div>{% endfor %}</td>
+    <td data-l="Version"><code>{{ r.stored.ref }}</code></td>
+    <td data-l="Profile">{% if r.stored.answered_at %}{{ r.stored.answered_at|agenttime }}{% else %}<span class="muted">waiting for the answer</span>{% endif %}</td>
+    <td data-l="Known paths">{% if r.report and r.report.coverage is not none %}{{ r.report.coverage }} %{% else %}<span class="muted">–</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+<h2>Add a service</h2>
+{% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="/services">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset><div class="form-stack">
+    <label>Site
+      <input name="site" value="{{ form.site or '' }}" class="mono" size="40" list="known-sites" required autocomplete="off" placeholder="app.example.com">
+    </label>
+    <datalist id="known-sites">{% for s in sites %}<option value="{{ s }}"></option>{% endfor %}</datalist>
+    {% include "_service_source.html" %}
+  </div></fieldset>
+  <div class="actions"><button type="submit">Add and show the prompt</button></div>
+</form>
+{% endblock %}

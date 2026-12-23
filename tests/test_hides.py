@@ -217,7 +217,7 @@ def test_the_migration_adds_the_table_to_an_old_database(tmp_path):
     path = str(tmp_path / "old.db")
     store = Store(path)
     store._db.execute("DROP TABLE hides")
-    store._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+    store._db.execute("PRAGMA user_version = 4")
     store.close()
     store = Store(path)
     assert store._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION

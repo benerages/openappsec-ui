@@ -152,6 +152,23 @@ def _hides(db: sqlite3.Connection) -> None:
     )
 
 
+def _service_profiles(db: sqlite3.Connection) -> None:
+    """Version 6: per site the source of its service, the profile an AI wrote and its last report."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS service_profiles (
+            site TEXT PRIMARY KEY,
+            repos TEXT NOT NULL,
+            ref TEXT NOT NULL,
+            prefix TEXT NOT NULL,
+            answer BLOB NOT NULL DEFAULT x'',
+            answered_by TEXT NOT NULL DEFAULT '',
+            answered_at TEXT NOT NULL DEFAULT '',
+            report TEXT NOT NULL DEFAULT '',
+            reported_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+
+
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
@@ -160,6 +177,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _normalize_event_times,
     _traffic_per_site_and_hour,
     _hides,
+    _service_profiles,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -242,6 +260,21 @@ class Hide:
     @property
     def expired(self) -> bool:
         return self.expired_at != ""
+
+
+@dataclass
+class ServiceProfile:
+    """What is stored for the service behind a site; the times are in the agent's format."""
+
+    site: str
+    repos: str  # one per line
+    ref: str
+    prefix: str
+    answer: bytes  # as the AI wrote it, b"" if there is none yet
+    answered_by: str
+    answered_at: str
+    report: str  # JSON, "" if there is none
+    reported_at: str
 
 
 @dataclass
@@ -1191,6 +1224,80 @@ class Store:
             cutoff,
         )
         return removed
+
+    # service profiles
+    def service_profiles(self) -> list[ServiceProfile]:
+        """All of them, sorted by site, without the answers."""
+        return [
+            ServiceProfile(*r)
+            for r in self._q(
+                "SELECT site, repos, ref, prefix, x'', answered_by, answered_at, report, reported_at "
+                "FROM service_profiles ORDER BY site"
+            )
+        ]
+
+    def service_profile(self, site: str) -> ServiceProfile | None:
+        rows = self._q("SELECT * FROM service_profiles WHERE site = ?", (site,))
+        return ServiceProfile(*rows[0]) if rows else None
+
+    def add_service(self, site: str, repos: str, ref: str, prefix: str) -> bool:
+        """False if the site is there already."""
+        with self._lock:
+            return (
+                self._db.execute(
+                    "INSERT INTO service_profiles (site, repos, ref, prefix) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    (site, repos, ref, prefix),
+                ).rowcount
+                > 0
+            )
+
+    def set_service_source(self, site: str, repos: str, ref: str, prefix: str) -> bool:
+        """An answer already there stays; the page says if it is for another source. Its report goes
+        with the old prefix. False if the site was removed."""
+        with self._lock:
+            return (
+                self._db.execute(
+                    "UPDATE service_profiles SET report = CASE prefix WHEN ?4 THEN report ELSE '' END, "
+                    "reported_at = CASE prefix WHEN ?4 THEN reported_at ELSE '' END, "
+                    "repos = ?2, ref = ?3, prefix = ?4 WHERE site = ?1",
+                    (site, repos, ref, prefix),
+                ).rowcount
+                > 0
+            )
+
+    def set_service_answer(self, site: str, answer: bytes, user: str) -> None:
+        """Replace the answer; the report was about the old one."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE service_profiles SET answer = ?, answered_by = ?, answered_at = ?, report = '', "
+                "reported_at = '' WHERE site = ?",
+                (answer, user, to_agent_ts(datetime.now(UTC)), site),
+            )
+
+    def set_service_report(self, site: str, report: str, about: ServiceProfile) -> bool:
+        """Store a report, unless the answer or the prefix it is about was replaced meanwhile."""
+        with self._lock:
+            return (
+                self._db.execute(
+                    "UPDATE service_profiles SET report = ?, reported_at = ? "
+                    "WHERE site = ? AND answer = ? AND prefix = ?",
+                    (report, to_agent_ts(datetime.now(UTC)), site, about.answer, about.prefix),
+                ).rowcount
+                > 0
+            )
+
+    def remove_service_profile(self, site: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM service_profiles WHERE site = ?", (site,))
+
+    def purge_service_reports_older_than(self, days: int, now: datetime | None = None) -> int:
+        """Reports hold addresses and paths of visitors, so they go when the events would."""
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        with self._lock:
+            return self._db.execute(
+                "UPDATE service_profiles SET report = '', reported_at = '' WHERE report != '' AND reported_at < ?",
+                (cutoff,),
+            ).rowcount
 
     # gaps
     def add_gap(self, start: str, end: str) -> None:
