@@ -11,7 +11,7 @@ import os
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -19,7 +19,8 @@ from typing import IO, Any
 from urllib.parse import unquote_to_bytes
 
 from .db import EventGroup
-from .service_profile import Profile, Route, free_text, is_free_text, leaf
+from .service_exception import CHECK_SECONDS, Offer, make_offer
+from .service_profile import PLACE, Profile, Route, free_text, has_fixed_part, is_free_text, leaf, without
 from .timefmt import to_agent_ts
 from .traffic import LOG_SUFFIX
 
@@ -38,7 +39,6 @@ _LINE = re.compile(
 )
 _ESCAPE = re.compile(r"\\x([0-9A-Fa-f]{2})")
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_PLACE = re.compile(r"\{[A-Za-z0-9_-]+\*?\}")
 
 
 class TooSlow(Exception):
@@ -107,6 +107,9 @@ def _glob(pieces: tuple[str, ...], text: str) -> bool:
     return len(text) - len(last) > at and text.endswith(last)
 
 
+type GroupKey = tuple[str, str, str, str]  # host, path, attack type, parameter
+
+
 @dataclass
 class _Node:
     fixed: dict[str, _Node] = field(default_factory=dict)
@@ -134,7 +137,7 @@ class Matcher:
         for route in profile.routes:
             node = self._root
             for part in self._fold(route.path)[1:].split("/"):
-                pieces = tuple(_PLACE.split(part))
+                pieces = tuple(PLACE.split(part))
                 if len(pieces) == 1:
                     node = node.fixed.setdefault(part, _Node())
                 else:
@@ -159,12 +162,12 @@ class Matcher:
         """The path as the profile may write it: without the prefix of this installation, and with each
         prefix of the service in the place of the one it has."""
         forms = {path: None}
-        for text in (path, _without(self._outer, path)):
+        for text in (path, without(self._outer, path)):
             if text is None:
                 continue
             forms[text] = None
             for prefix in self._prefixes:
-                rest = _without(prefix, text)
+                rest = without(prefix, text)
                 if rest is not None:
                     forms[rest] = None
                     forms.update(dict.fromkeys(other + rest for other in self._prefixes))
@@ -195,18 +198,6 @@ class Matcher:
                 return
         for node in nodes.values():
             yield from node.routes
-
-
-def _has_fixed_part(route: Route) -> bool:
-    """False for routes such as /{path*} or /{owner}/{repo}, which fit almost any path."""
-    return "{" not in route.path or any(part and "{" not in part for part in route.path.split("/"))
-
-
-def _without(prefix: str, path: str) -> str | None:
-    """The path below a prefix, None if it is not there."""
-    if path == prefix:
-        return "/"
-    return path[len(prefix) :] if path.startswith(prefix + "/") else None
 
 
 # access logs
@@ -321,11 +312,11 @@ class _Row:
             "answered": self.answered,
             "addresses": len(self.addresses),
             "examples": [ip for ip, _n in self.addresses.most_common(MAX_ADDRESSES)],
-            "outside": sum(_is_public(ip) for ip in self.addresses),
+            "outside": sum(is_public(ip) for ip in self.addresses),
         }
 
 
-def _is_public(ip: str) -> bool:
+def is_public(ip: str) -> bool:
     try:
         return ipaddress.ip_address(ip).is_global
     except ValueError:
@@ -338,6 +329,8 @@ def make_report(
     requests: list[Request],
     events: list[EventGroup],
     *,
+    site: str = "",
+    sources: Callable[[list[EventGroup]], Mapping[GroupKey, set[str]]] = lambda _: {},
     unread: int = 0,
     cut: bool = False,
 ) -> dict[str, Any]:
@@ -365,7 +358,7 @@ def make_report(
             else:
                 seen.update(route.path for route in routes)
                 known.add(request.path)
-                fixed = next((route.path for route in routes if _has_fixed_part(route)), None)
+                fixed = next((route.path for route in routes if has_fixed_part(route.path)), None)
                 if fixed is None:
                     broad.add(request.path)
                 else:
@@ -384,7 +377,7 @@ def make_report(
             methods.setdefault((request.method, routes[0].path), _Row()).add(request)
     paths = len(known) + len(unknown)
     times = [request.when for request in requests]
-    fields, waiting = _fields(profile, matcher, events)
+    fields, fields_total, waiting = _fields(profile, matcher, events, prefix, site, sources)
     return {
         "from": min(times, default=""),
         "to": max(times, default=""),
@@ -402,18 +395,18 @@ def make_report(
         "admin_total": len(admin),
         "admins": _rows(admins, lambda ip: {"ip": ip, "routes": str(len(admin_routes[ip]))}),
         "admins_total": len(admins),
-        "admins_public": sum(_is_public(ip) for ip in admins),
+        "admins_public": sum(is_public(ip) for ip in admins),
         "methods": _rows(methods, lambda key: {"method": key[0], "path": key[1]}),
         "methods_total": len(methods),
         "methods_requests": sum(row.requests for row in methods.values()),
         "methods_answered": sum(row.answered for row in methods.values()),
-        "fields": fields[:MAX_ROWS],
-        "fields_total": len(fields),
+        "fields": fields,
+        "fields_total": fields_total,
         "fields_waiting": waiting,
         # for the verdict
         "sources": profile.sources,
         "named": len(named),
-        "nameable": sum(_has_fixed_part(route) for route in profile.routes),
+        "nameable": sum(has_fixed_part(route.path) for route in profile.routes),
         "free_fields": len({(path, name) for (path, _method), names in writable.items() for name in names}),
         "fields_used": len(used),
         "contradicted": len(
@@ -428,29 +421,55 @@ def _rows[K](rows: dict[K, _Row], name: Callable[[K], dict[str, str]]) -> list[d
     return [{**name(key), **row.facts()} for key, row in ordered[:MAX_ROWS]]
 
 
-def _fields(profile: Profile, matcher: Matcher, events: list[EventGroup]) -> tuple[list[dict[str, Any]], int]:
-    """Free-text fields with events, and how many have none. Only an event makes a field worth an
-    exception, so the others are just counted."""
+def _fields(
+    profile: Profile,
+    matcher: Matcher,
+    events: list[EventGroup],
+    prefix: str,
+    site: str,
+    sources: Callable[[list[EventGroup]], Mapping[GroupKey, set[str]]],
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Free-text fields with events, by the name the agent reported, the first MAX_ROWS of them; how
+    many there are; and how many fields of the profile have no event. Only an event makes a field worth
+    an exception, so those are just counted."""
     candidates = free_text(profile)
-    counted: Counter[tuple[str, str]] = Counter()
-    types: dict[tuple[str, str], set[str]] = {}
+    found: dict[tuple[str, str], list[EventGroup]] = {}
     for group in events:
         path = normalize(group.path) if group.matched_parameter else None
         if path is None:
             continue
-        for route in matcher.find(path):
-            key = (route.path, leaf(group.matched_parameter).casefold())
-            if key in candidates:
-                counted[key] += group.count
-                types.setdefault(key, set()).update(t.strip() for t in group.incident_type.split(",") if t.strip())
-    rows = [
-        {
-            "path": candidates[key].path,
-            "name": candidates[key].name,
-            "type": candidates[key].type,
-            "events": n,
-            "attack_types": sorted(types[key]),
-        }
-        for key, n in counted.most_common()
-    ]
-    return rows, len(candidates) - len(rows)
+        name = leaf(group.matched_parameter).casefold()
+        # only the route that says most about the path: a wide one next to it would open more than needed
+        route = next((r.path for r in matcher.find(path) if (r.path, name) in candidates), None)
+        if route is not None:
+            found.setdefault((route, group.matched_parameter), []).append(group)
+    ordered = sorted(found.items(), key=lambda item: -sum(group.count for group in item[1]))
+    deadline = time.monotonic() + REPORT_SECONDS
+    offers = []
+    for (route, param), groups in ordered[:MAX_ROWS]:
+        offer = Offer(route, param, candidates[route, leaf(param).casefold()].type)
+        if time.monotonic() + CHECK_SECONDS < deadline:  # else only the review page checks it
+            offer = make_offer(profile, prefix, site, route, param, events)
+        offers.append((offer, list(offer.groups) or groups))  # the same events as on the review page
+    seen = sources([group for _, groups in offers for group in groups])
+    rows = []
+    for offer, groups in offers:
+        keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in groups]
+        ips = sorted(set().union(*(seen.get(key, set()) for key in keys)), key=lambda ip: (not is_public(ip), ip))
+        rows.append(
+            {
+                "path": offer.route,
+                "param": offer.param,
+                "type": offer.type,
+                "events": sum(group.count for group in groups),
+                "attack_types": sorted({t.strip() for g in groups for t in g.incident_type.split(",") if t.strip()}),
+                "addresses": len(ips),
+                "examples": ips[:MAX_ADDRESSES],
+                "outside": sum(map(is_public, ips)),
+                "hosts": list(dict.fromkeys(group.host for group in groups)),
+                "urls": list(offer.urls),
+                "refused": offer.refused,
+            }
+        )
+    with_events = {(route, leaf(param).casefold()) for route, param in found}
+    return rows, len(found), len(candidates) - len(with_events)

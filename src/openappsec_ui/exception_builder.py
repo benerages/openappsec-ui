@@ -446,6 +446,11 @@ def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> b
         return False  # too costly to tell: show the event as open rather than covered
 
 
+def path_matches(pattern: str, path: str, budget: MatchBudget) -> bool:
+    """Whether an exception with this `url` applies to the path as the agent reports it."""
+    return _value_matches("url", pattern, path, budget)
+
+
 class Matcher:
     """All exceptions of the policy as they are compared with many events. An event is compared only
     with those the agent uses for its rule: the rule's own, or the default rule's if it has none. A

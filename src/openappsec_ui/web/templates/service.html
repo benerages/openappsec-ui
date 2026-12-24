@@ -11,17 +11,20 @@
     <button type="submit" class="danger quiet">Remove profile</button>
   </form>
 </div>
-<p class="muted">This page only shows what it finds. It blocks nothing and changes neither nginx nor the policy.</p>
+<p class="muted">This page only shows what it finds. Only “Allow” for a single field changes the policy.</p>
 
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% if broken %}<div class="note warn">The stored answer is no longer valid, so ask the AI again: {{ broken }}</div>{% endif %}
 {% if mismatch %}<div class="note warn">{{ mismatch }} What follows may be wrong for the service you run.</div>{% endif %}
 {% if report_error %}<div class="note warn" role="status">No comparison with the traffic. {{ report_error }}</div>{% endif %}
 
+{% if policy_error %}<div class="note warn">{{ policy_error }}</div>{% endif %}
+{% if allowed and allowed in made|map(attribute='name') %}<div class="note" role="status">Allowed. The agent takes the new policy within about a minute.</div>{% endif %}
+
 {% if profile %}
 <h2>Verdict</h2>
 <p><span class="pill {{ verdict.kind }}">{{ verdict.label }}</span> {{ verdict.why }}</p>
-<p class="muted small-text">It says whether the profile fits this site and is worth using for learning later. It cannot prove that the AI found every route and field.</p>
+<p class="muted small-text">It says whether the profile fits this site and is worth using. It cannot prove that the AI found every route and field.</p>
 
 <h2>Profile</h2>
 <dl class="fields">
@@ -75,14 +78,21 @@
 </tbody></table></div>{{ shown(report.methods, report.methods_total) }}
 {% else %}<p class="muted">None in this time. Routes whose methods are not certain are not checked.</p>{% endif %}
 
-<h3>Free-text fields with events</h3>
+<h3 id="fields">Free-text fields with events</h3>
 {% if report.fields %}
 <p class="muted">These fields take longer text, and requests to them were flagged. Look at the events before you allow anything: they can be real attacks.</p>
-<div class="list scroll"><table class="tb"><thead><tr><th>Field</th><th>Type</th><th>Events</th><th>Attack types</th></tr></thead><tbody>
-{% for f in report.fields %}<tr><td class="wide"><code>{{ f.name }}</code><div class="under"><code>{{ f.path }}</code></div></td><td data-l="Type">{{ f.type }}</td><td data-l="Events">{{ f.events }}</td><td data-l="Attack types">{{ f.attack_types|join(', ') or '–' }}</td></tr>{% endfor %}
+{% if old_fields %}<div class="note">Compare again to review these fields.</div>{% endif %}
+<div class="list scroll"><table class="tb"><thead><tr><th>Field</th><th>Type</th><th>Events</th><th>Attack types</th><th>Sources</th><th>Exception</th></tr></thead><tbody>
+{% for f in report.fields %}<tr><td class="wide"><code>{{ f.param or f.name }}</code><div class="under"><code>{{ f.path }}</code></div></td><td data-l="Type">{{ f.type }}</td><td data-l="Events">{{ f.events }}</td><td data-l="Attack types">{{ f.attack_types|join(', ') or '–' }}</td><td data-l="Sources">{% if f.examples %}{{ who(f) }}{% else %}–{% endif %}</td>
+  <td data-l="Exception">{% if loop.index0 in active %}Active <a href="/exceptions/edit?name={{ active[loop.index0]|urlencode }}">Open</a>{% elif f.refused %}<span class="muted small-text">{{ f.refused }}</span>{% elif 'urls' in f and not policy_error %}<a href="/services/field?site={{ stored.site|urlencode }}&amp;route={{ f.path|urlencode }}&amp;param={{ f.param|urlencode }}">Review</a>{% else %}–{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{{ shown(report.fields, report.fields_total) }}
 {% else %}<p class="muted">No event at any of the {{ report.fields_waiting }} free-text fields.</p>{% endif %}
 {% elif not report_error %}<p class="muted">Not compared yet.</p>{% endif %}
+{% endif %}
+
+{% if made %}
+<h2>Exceptions from this profile</h2>
+<ul>{% for x in made %}<li><code>{{ x.param }}</code>{% if x.comment %}: {{ x.comment }}{% endif %} <a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.name }}</a>{% if x.gone %} <strong>No longer in the profile.</strong> Delete it if the service has no such field any more.{% endif %}</li>{% endfor %}</ul>
 {% endif %}
 
 <h2>{{ 'Ask again' if profile else 'Ask an AI' }}</h2>

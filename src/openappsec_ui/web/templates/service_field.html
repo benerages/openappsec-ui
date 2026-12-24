@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import country_code %}
+{% block title %}{{ offer.param }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ back }}">{{ icon('back') }}{{ site }}</a>
+<h1>Allow a free-text field</h1>
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+<dl class="fields">
+  <dt>Site</dt><dd>{{ site }}</dd>
+  <dt>Route</dt><dd><code>{{ offer.route }}</code></dd>
+  <dt>Field</dt><dd><code>{{ offer.param }}</code>{% if offer.type %} ({{ offer.type }}){% endif %}</dd>
+  {% if sources %}<dt>Sources</dt><dd>{% for ip in sources %}<code>{{ ip }}</code>{{ country_code(ip) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if r.sources|length > sources|length %} and {{ r.sources|length - sources|length }} more{% endif %}</dd>{% endif %}
+</dl>
+{% if r.refused %}<div class="note warn" role="status">{{ r.refused }}{% if r.known %} <a href="/exceptions/edit?name={{ r.known.name|urlencode }}">Open it</a>{% endif %}</div>{% endif %}
+
+{% if groups %}
+<h2>Events</h2>
+<p class="muted">Look at them first. An exception is right only if all of them are harmless.</p>
+{% if public %}<div class="note warn">Some of these events come from public addresses. Make sure they are not attacks.</div>{% endif %}
+<div class="list scroll"><table class="tb"><thead><tr><th>Path</th><th>Events</th><th>Attack types</th><th>Last seen</th></tr></thead><tbody>
+{% for g in groups %}<tr><td class="wide"><a href="/events/{{ g.latest_id }}"><code>{{ g.path }}</code></a></td><td data-l="Events">{{ g.count }}</td><td data-l="Attack types">{{ g.incident_type or '–' }}</td><td data-l="Last seen">{{ g.last_seen|agenttime }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if offer.groups|length > groups|length %}<p class="muted">The first {{ groups|length }} of {{ offer.groups|length }} rows.</p>{% endif %}
+{% endif %}
+
+{% if r.exc and not r.refused %}
+<h2>What this opens</h2>
+<div class="note warn"><strong>The agent will not inspect this field on this path. An attack in it is not detected.</strong></div>
+<ul>
+  <li>It applies to every method, and to a field of this name in the address as well.</li>
+  {% if offer.type == 'code' %}<li>This field holds code. If the service runs it, as Git hooks do, an attack in it can take over the server.</li>{% endif %}
+  {% if offer.also %}<li>The pattern may also match these routes with the same field: {% for path in offer.also %}<code>{{ path }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</li>{% endif %}
+  <li>Everything else stays protected: other fields, paths the pattern does not match, other sites.</li>
+</ul>
+{% if r.learned %}<div class="note warn">{{ r.learned }} <a href="/tuning?host={{ r.rule|urlencode }}">Learning</a></div>{% endif %}
+<p>Paths it applies to:</p>
+<pre class="raw">{{ offer.urls|join('\n') }}</pre>
+{% with diff = r.diff %}{% include "_exception_preview.html" %}{% endwith %}
+<form method="post" action="/services/field" id="allow">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="site" value="{{ site }}">
+  <input type="hidden" name="route" value="{{ offer.route }}">
+  <input type="hidden" name="param" value="{{ offer.param }}">
+  <input type="hidden" name="sha256" value="{{ r.sha256 }}">
+  <input type="hidden" name="seen" value="{{ r.seen }}">
+  <div class="actions"><button type="submit">Allow</button> <a href="{{ back }}">Cancel</a></div>
+</form>
+{% endif %}
+{% endblock %}

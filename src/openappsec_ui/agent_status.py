@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -38,6 +39,8 @@ TUNING_TIMEOUT = 2.5
 LIVE_TIMEOUT = 4.5
 CACHE_SECONDS = 8.0
 CPU_SAMPLE_DELAY = 0.25
+FORK = "https://github.com/benerages/openappsec-agent"
+_FORK_VERSION = re.compile(r"v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})-(\d{1,4})", re.ASCII)
 RECENT_WINDOW = timedelta(hours=24)
 
 # Thresholds for human-readable warnings on the Agent page
@@ -81,6 +84,7 @@ class ContainerInfo:
     health_output: str = ""
     compose_project: str = ""
     compose_service: str = ""
+    fork_version: tuple[int, ...] | None = None  # of the agent built from FORK, such as (1, 1, 38, 6)
     stats: ContainerStats | None = None
     stats_error: str = ""
     not_found: bool = False
@@ -232,6 +236,14 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _fork_version(labels: dict[str, Any]) -> tuple[int, ...] | None:
+    """The version from the image's labels: its tag may be "latest" or a digest."""
+    if labels.get("org.opencontainers.image.source") != FORK:
+        return None
+    match = _FORK_VERSION.fullmatch(str(labels.get("org.opencontainers.image.version")))
+    return tuple(map(int, match.groups())) if match else None
+
+
 def parse_container_inspect(data: dict[str, Any]) -> ContainerInfo:
     """Extract readable status fields from Docker's /containers/<id>/json payload."""
     state = _as_dict(data.get("State"))
@@ -261,6 +273,7 @@ def parse_container_inspect(data: dict[str, Any]) -> ContainerInfo:
         health_output=last_out,
         compose_project=str(labels.get("com.docker.compose.project") or ""),
         compose_service=str(labels.get("com.docker.compose.service") or ""),
+        fork_version=_fork_version(labels),
     )
 
 

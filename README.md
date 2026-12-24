@@ -28,7 +28,7 @@
 - **Trusted addresses:** a list of addresses and networks, such as your own as an admin, whose requests are still inspected and logged but not blocked, for one site or for all (see [Trusted addresses](#trusted-addresses)).
 - **Sites:** one list of every site with its mode (prevent or detect, with or without learning, inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** review the local tuning service's suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
-- **Services:** compare a site with a description of the service behind it, which an AI of your choice writes from the source code (see [Service profiles](#service-profiles)). It shows how much of your traffic the description covers, who uses admin routes and which free-text fields cause events. It changes nothing.
+- **Services:** compare a site with a description of the service behind it, which an AI of your choice writes from the source code (see [Service profiles](#service-profiles)). It shows how much of your traffic the description covers, who uses admin routes and which free-text fields cause events. One such field on one route can be allowed after a review; nothing else changes the policy.
 - **Agent:** live status and metrics for the agent container (health check, uptime, restarts, CPU, memory, processes), sibling stack services, policy and tuning service checks, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored.
 - **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users. People can also [sign in through OpenID Connect](#sign-in-with-openid-connect), with Authelia, authentik or Keycloak.
 
@@ -72,7 +72,7 @@ How the agent applies exceptions was tested and is described in [docs/agent-beha
 | Stop logging only (`suppressLog`) | no longer logs it; whether it is blocked does not change. |
 | Drop (`drop`) | always blocks it, harmless requests too. |
 
-With Allow, Stop logging only and Drop open-appsec's agent checks only two fields of an exception, and two values of a field, and ignores the rest: an Allow for a host, an address and a path lets every path through. [The agent image](#the-agent-image) used here checks them all from 1.1.38-2 on, but the UI does not know which agent you run. So the UI refuses such exceptions and marks the ones already in the policy; Skip inspection checks everything. Details are in [docs/agent-behavior.md](docs/agent-behavior.md#only-two-fields-and-two-values).
+With Allow, Stop logging only and Drop open-appsec's agent checks only two fields of an exception, and two values of a field, and ignores the rest: an Allow for a host, an address and a path lets every path through. [The agent image](#the-agent-image) used here checks them all from 1.1.38-2 on, but the same policy can be read by another agent later. So the UI refuses such exceptions with every agent and marks the ones already in the policy; Skip inspection checks everything. Details are in [docs/agent-behavior.md](docs/agent-behavior.md#only-two-fields-and-two-values).
 
 A Host condition is compared with the `Host` header, which the client writes. For a Drop exception the UI covers every spelling of the name. To be sure that the header names the site NGINX serves, your server blocks should refuse requests with two different names. New sites from the form do; a site written by an earlier version does after you save it again. For sites you moved to the form, your own `PROXY_TEMPLATE` and hand-written files, add the lines in [docs/agent-behavior.md](docs/agent-behavior.md#the-host-name-as-the-client-writes-it).
 
@@ -354,7 +354,7 @@ The site of a request is the name of its log file; for events it is the requeste
 
 ### Service profiles
 
-Sites, tab Services. The aim is a base rule set for each service; so far the UI only shows what such rules would do and writes neither to nginx nor to the policy.
+Sites, tab Services. The UI compares a site with a description of its service. That shows what is unusual, and lets you allow single free-text fields that cause false alarms. It never writes to nginx, and to the policy only when you press "Allow" for a field.
 
 1. Enter the site, the repositories on GitHub and the version you run. The site is the name of its access log (`<site>.access.log`, see [Traffic on the overview](#traffic-on-the-overview)); without `NGINX_LOG_DIR` there is no comparison.
 2. Give the prompt to an AI that can read the repository, best a coding assistant with a local copy. The prompt holds what you entered and nothing else about your installation. The UI itself contacts neither GitHub nor an AI.
@@ -371,7 +371,14 @@ Each service gets a verdict, because the share of known paths alone misleads: a 
 | No benefit | The service has no free-text fields in forms or its API. Harmless input rarely looks like an attack there. |
 | Not recommended | It was made from another repository or version, has no route with a fixed part, knows less than 80 % of the paths in use, or the service accepts methods on several routes that the profile excludes (`HEAD` and `OPTIONS` aside). |
 
-So far the verdict is only a hint: a profile is not used for learning yet.
+**Allowing a free-text field.** Code, Markdown or a long description can look like an attack. The table "Free-text fields with events" shows where that happened. "Review" shows the events, their sources, the paths and the change to the policy. "Allow" writes one exception with the action `skip` for this field, on this route, of this site. Things to know:
+
+- The agent does not inspect the field there any more, so an attack in it is not detected. This holds for every method and for a field of the same name in the address. Allow it only if all events shown are harmless and you trust the people who can write to that route.
+- It needs [the agent image](#the-agent-image) from version 1.1.38-6 on. Earlier agents, and open-appsec's own, learn from a field although an exception skips it, and they learn by the name of the field: the same field would slowly lose its protection on the whole site.
+- There is no offer for admin routes, for routes without a fixed part, for patterns that could also reach an admin route, with a verdict of "Not recommended", or if it is not clear which rule of the policy decides for the site. The page says why. An exception made from an event is still possible then.
+- Paths that can be read in more than one way, such as those with an encoded slash or `..`, stay protected.
+- Undo "Benign" on the Learning page if the field is marked so: that teaches the agent the field for the whole site. The review page warns about it.
+- The page lists the exceptions made this way, and says so when a newer profile no longer has the field.
 
 The report reads at most the newest 32 MB or 300,000 lines of the access logs, also rotated ones, and the stored events of the site. An AI can miss or invent routes, so read the report as a hint: a profile that knows few of the paths in use does not describe your service well. Reports hold addresses and paths, and are removed after `RETENTION_DAYS`.
 
