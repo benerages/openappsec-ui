@@ -157,13 +157,13 @@ def free_text(profile: Profile) -> dict[tuple[str, str], Field]:
     return {(f.path, leaf(f.name).casefold()): f for f in profile.fields if is_free_text(f)}
 
 
-def differs(profile: Profile, source: Source) -> str:
-    """Why a profile may not fit the source entered, "" if it does."""
-    have = {s["repo"].lower().rstrip("/").removesuffix(".git") for s in profile.sources}
+def differs(sources: list[dict[str, str]], source: Source) -> str:
+    """Why a profile made from `sources` may not fit the source entered, "" if it does."""
+    have = {s["repo"].lower().rstrip("/").removesuffix(".git") for s in sources}
     missing = [r for r in source.repos if r.lower() not in have]
     if missing:
         return f"The profile does not name {', '.join(missing)} as its source."
-    wrong = sorted({s["ref"] for s in profile.sources if s["ref"] != source.ref and s["commit"] != source.ref})
+    wrong = sorted({s["ref"] for s in sources if s["ref"] != source.ref and s["commit"] != source.ref})
     if wrong:
         return f"The profile was made for {', '.join(repr(w) for w in wrong)}, not for {source.ref!r}."
     return ""

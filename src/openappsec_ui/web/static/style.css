@@ -372,6 +372,9 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
 .metric-meta { font-size: 0.86rem; color: var(--muted); overflow-wrap: anywhere; }
 .pill { display: inline-flex; align-items: center; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.78rem; font-weight: 650; }
 .pill.ok { background: color-mix(in srgb, var(--except) 16%, transparent); color: var(--ok-text); }
+.pill.wait { background: color-mix(in srgb, var(--warn-text) 14%, transparent); color: var(--warn-text); }
+.pill.bad { background: color-mix(in srgb, var(--danger-text) 14%, transparent); color: var(--danger-text); }
+.pill.none { background: var(--hover); color: var(--ink); }
 
 .meter-block { display: grid; gap: 0.3rem; margin-top: 0.1rem; }
 .meter-row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; font-size: 0.92rem; }

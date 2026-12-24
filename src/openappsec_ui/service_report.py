@@ -19,7 +19,7 @@ from typing import IO, Any
 from urllib.parse import unquote_to_bytes
 
 from .db import EventGroup
-from .service_profile import Profile, Route, free_text, leaf
+from .service_profile import Profile, Route, free_text, is_free_text, leaf
 from .timefmt import to_agent_ts
 from .traffic import LOG_SUFFIX
 
@@ -31,6 +31,7 @@ MAX_ROWS = 50  # in each table of the report
 MAX_ADDRESSES = 3  # shown for a route
 MIN_COVERAGE = 80  # percent; below it rules for methods would not be reliable
 
+_READING = frozenset(("GET", "HEAD", "OPTIONS"))
 _CHUNK = 4 * 1024 * 1024
 _LINE = re.compile(
     r'^(\S+) \S+ .*?\[(\d{2}/\w{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\] "([A-Z]{1,20}) ((?:[^"\\ ]|\\.)+)(?: [^"]*)?" (\d{3}) '
@@ -196,6 +197,11 @@ class Matcher:
             yield from node.routes
 
 
+def _has_fixed_part(route: Route) -> bool:
+    """False for routes such as /{path*} or /{owner}/{repo}, which fit almost any path."""
+    return "{" not in route.path or any(part and "{" not in part for part in route.path.split("/"))
+
+
 def _without(prefix: str, path: str) -> str | None:
     """The path below a prefix, None if it is not there."""
     if path == prefix:
@@ -341,10 +347,16 @@ def make_report(
     broad: set[str] = set()
     unknown: Counter[str] = Counter()
     seen: set[str] = set()
+    named: set[str] = set()  # of those with a fixed part, the one that says most about a path
     admin: dict[str, _Row] = {}  # by route
     admins: dict[str, _Row] = {}  # by address
     admin_routes: dict[str, set[str]] = {}  # address -> routes
     methods: dict[tuple[str, str], _Row] = {}
+    writable: dict[tuple[str, str], set[str]] = {}  # (route, method) -> free-text fields
+    for item in filter(is_free_text, profile.fields):
+        if item.method not in _READING:
+            writable.setdefault((item.path, item.method), set()).add(leaf(item.name).casefold())
+    used: set[tuple[str, str]] = set()  # (route, field) something was sent to; the log does not say what
     for request in requests:
         routes = matcher.find(request.path)
         if request.ok:
@@ -353,8 +365,14 @@ def make_report(
             else:
                 seen.update(route.path for route in routes)
                 known.add(request.path)
-                if all(route.path.startswith("/{") for route in routes):
+                fixed = next((route.path for route in routes if _has_fixed_part(route)), None)
+                if fixed is None:
                     broad.add(request.path)
+                else:
+                    named.add(fixed)
+        if request.status < 400:  # many services answer a form with a redirect
+            target = next((route.path for route in routes if request.method in route.methods), "")
+            used.update((target, name) for name in writable.get((target, request.method), ()))
         for route in routes:
             if route.admin:
                 admin.setdefault(route.path, _Row()).add(request)
@@ -392,6 +410,15 @@ def make_report(
         "fields": fields[:MAX_ROWS],
         "fields_total": len(fields),
         "fields_waiting": waiting,
+        # for the verdict
+        "sources": profile.sources,
+        "named": len(named),
+        "nameable": sum(_has_fixed_part(route) for route in profile.routes),
+        "free_fields": len({(path, name) for (path, _method), names in writable.items() for name in names}),
+        "fields_used": len(used),
+        "contradicted": len(
+            {path for (method, path), row in methods.items() if row.answered and method not in ("HEAD", "OPTIONS")}
+        ),
     }
 
 

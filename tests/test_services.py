@@ -32,6 +32,7 @@ from openappsec_ui.service_report import (
     parse_request,
     read_requests,
 )
+from openappsec_ui.service_verdict import verdict
 from support import add, ev
 
 REPO = "https://github.com/example/app"
@@ -226,10 +227,10 @@ def test_sensitive_names_are_never_free_text(name, free):
 
 def test_a_profile_for_another_source_is_noticed():
     profile = parse(answer())
-    assert differs(profile, Source((REPO,), "v1")) == ""
-    assert differs(profile, Source((REPO,), "abc")) == ""
-    assert "v1" in differs(profile, Source((REPO,), "v2"))
-    assert "other" in differs(profile, Source((REPO, "https://github.com/example/other"), "v1"))
+    assert differs(profile.sources, Source((REPO,), "v1")) == ""
+    assert differs(profile.sources, Source((REPO,), "abc")) == ""
+    assert "v1" in differs(profile.sources, Source((REPO,), "v2"))
+    assert "other" in differs(profile.sources, Source((REPO, "https://github.com/example/other"), "v1"))
 
 
 # paths
@@ -485,6 +486,111 @@ def test_coverage_is_rounded_down():
     assert make_report(profile, "", requests, [])["coverage"] == 79
 
 
+def test_only_a_route_without_any_fixed_part_is_broad():
+    profile = parse(answer(route("/{path*}"), route("/{owner}/{repo}/edit/{path*}"), route("/")))
+    requests = [parse_request(line(path)) for path in ("/", "/.env", "/me/app/edit/a.txt")]
+    report = make_report(profile, "", requests, [])
+    assert (report["known"], report["broad"]) == (3, 1)
+
+
+# the verdict
+
+SOURCE = Source((REPO,), "v1")
+ROUTES = [route(f"/r{i}/{{id}}") for i in range(12)] + [route("/notes/{id}", ["GET", "POST"])]
+WRITE = line("/notes/1", "POST", 303)
+
+
+def judged(*lines, routes=ROUTES, fields=None, source=SOURCE):
+    fields = [text_field(path="/notes/{id}", method="POST")] if fields is None else fields
+    profile = parse(answer(*routes, fields=fields))
+    return verdict(make_report(profile, "", [parse_request(x) for x in lines], []), source)
+
+
+def used(n):
+    """A request to each of n routes."""
+    return [line(f"/r{i}/1") for i in range(n)]
+
+
+def many(n, path):
+    return [line(f"{path}/{i}") for i in range(n)]
+
+
+def test_a_profile_that_fits_and_has_a_field_in_use_is_recommended():
+    good = judged(*used(10), WRITE)
+    assert (good.label, good.kind) == ("Recommended", "ok")
+    assert "10 different routes" in good.why and "1 of 1 free-text field in its forms or API is" in good.why
+
+
+def test_too_little_traffic_is_no_judgement():
+    waiting = judged(*used(9), WRITE)
+    assert waiting.label == "Not enough traffic yet" and "9 of the 10" in waiting.why
+
+
+@pytest.mark.parametrize("path", ["/r0", "/static", "/anything"])
+def test_many_paths_of_one_route_count_once(path):
+    routes = [*ROUTES, route("/static/{path*}"), route("/{path*}")]
+    assert judged(*used(8), *many(500, path), WRITE, routes=routes).label == "Not enough traffic yet"
+
+
+def test_a_small_service_needs_no_more_routes_than_it_has():
+    small = [route("/a"), route("/notes/{id}", ["GET", "POST"]), route("/{path*}")]
+    assert judged(line("/a"), WRITE, routes=small).label == "Not enough traffic yet"
+    assert judged(line("/a"), line("/notes/1"), WRITE, routes=small).label == "Recommended"
+
+
+@pytest.mark.parametrize("request_line", [line("/notes/1"), line("/notes/1", "POST", 403), line("/r1/1", "POST")])
+def test_a_field_counts_only_once_something_was_written_to_it(request_line):
+    waiting = judged(*used(12), request_line)
+    assert waiting.label == "Not enough traffic yet" and "free-text field" in waiting.why
+
+
+def test_a_service_without_free_text_has_no_benefit():
+    assert judged(*used(12), fields=[]).label == "No benefit"
+    assert judged(*used(1), fields=[text_field("password", "/r0/{id}")]).label == "No benefit"
+
+
+def test_a_free_text_field_in_the_address_does_not_count():
+    # a request with it cannot be told from one that only reads
+    assert judged(*used(12), line("/notes/1"), fields=[text_field(path="/notes/{id}")]).label == "No benefit"
+
+
+def test_a_profile_without_any_fixed_part_is_not_recommended():
+    fields = [text_field(path="/{path*}", method="POST")]
+    empty = judged(line("/x", "POST"), routes=[route("/{path*}", ["GET", "POST"])], fields=fields)
+    assert empty.label == "Not recommended" and "fixed part" in empty.why
+
+
+def test_a_profile_of_another_service_is_not_recommended():
+    assert judged(*used(10), *many(70, "/r0"), *many(19, "/other"), WRITE).label == "Recommended"
+    assert judged(*used(10), *many(70, "/r0"), *many(25, "/other"), WRITE).label == "Not recommended"
+    # few requests do not condemn a profile
+    assert judged(*used(1), *many(18, "/other")).label == "Not enough traffic yet"
+    wrong = judged(*used(12), WRITE, source=Source((REPO,), "v2"))
+    assert wrong.label == "Not recommended" and "'v2'" in wrong.why
+
+
+def test_answered_methods_that_the_profile_excludes_count_against_it():
+    def refused(n, method="DELETE", status=200):
+        return judged(*used(12), WRITE, *(line(f"/r{i}/1", method, status) for i in range(n))).label
+
+    assert refused(3) == "Not recommended"
+    assert {refused(2), refused(3, "HEAD"), refused(3, "OPTIONS"), refused(3, status=405)} == {"Recommended"}
+
+
+@pytest.mark.parametrize("others, label", [(26, "Not recommended"), (27, "Recommended")])
+def test_answered_methods_count_from_a_tenth_of_the_routes_in_use_on(others, label):
+    posts = [route(f"/p{i}/{{id}}", ["POST"]) for i in range(3)]
+    gets = [route(f"/g{i}/{{id}}") for i in range(others - 1)]  # and /notes/{id}
+    lines = [line(f"/p{i}/1") for i in range(3)] + [line(f"/g{i}/1") for i in range(others - 1)]
+    routes = [*posts, *gets, route("/notes/{id}", ["GET", "POST"])]
+    assert judged(*lines, line("/notes/1"), WRITE, routes=routes).label == label
+
+
+def test_no_report_or_one_of_an_older_version_is_not_judged():
+    old = {"paths": 40, "known": 40, "broad": 0, "coverage": 100, "routes_seen": 3}
+    assert verdict(None, SOURCE).label == verdict(old, SOURCE).label == "Not compared yet"
+
+
 # the pages
 
 
@@ -532,7 +638,8 @@ def test_answer_is_compared_with_logs_and_events(site, policy):
     assert "Free-text fields with events" in page and "SQL Injection" in page
     report = json.loads(site.app.state.store.service_profile("app.example.com").report)
     assert [(f["name"], f["events"]) for f in report["fields"]] == [("body", 1)] and report["fields_waiting"] == 1
-    assert "50 %" in site.get("/services").text
+    for url in ("/services", PAGE):  # its fields are only read
+        assert "No benefit" in site.get(url).text
     assert policy.read_bytes() == before
 
 

@@ -29,6 +29,7 @@ from ..service_profile import (
     read_source,
 )
 from ..service_report import MIN_COVERAGE, TooSlow, log_files, make_report, read_requests
+from ..service_verdict import verdict
 from .common import known_sites, render
 
 router = APIRouter()
@@ -41,7 +42,8 @@ _reporting = threading.Lock()  # one report at a time: each holds its log lines 
 def _list(request: Request, status_code: int = 200, **extra) -> Response:
     rows = []
     for stored in state(request).store.service_profiles():
-        rows.append({"stored": stored, "report": json.loads(stored.report) if stored.report else None})
+        report = json.loads(stored.report) if stored.report else None
+        rows.append({"stored": stored, "verdict": verdict(report, _source(stored)) if stored.answered_at else None})
     context = {"rows": rows, "sites": known_sites(request), "error": "", "form": {}, **extra}
     return render(request, "services.html", context, status_code)
 
@@ -76,14 +78,16 @@ def _page(request: Request, stored: ServiceProfile, status_code: int = 200, **ex
         except ProfileError as exc:  # stored by an earlier version with other rules
             broken = str(exc)
     source = _source(stored)
+    report = json.loads(stored.report) if stored.report else None
     context = {
         "stored": stored,
         "prompt": build_prompt(source),
         "profile": profile,
         "facts": _facts(profile) if profile else None,
         "broken": broken,
-        "mismatch": differs(profile, source) if profile else "",
-        "report": json.loads(stored.report) if stored.report else None,
+        "mismatch": differs(profile.sources, source) if profile else "",
+        "report": report,
+        "verdict": verdict(report, source) if profile else None,
         "min_coverage": MIN_COVERAGE,
         "max_mb": MAX_BYTES // 1024 // 1024,
         "error": "",
