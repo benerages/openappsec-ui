@@ -14,7 +14,7 @@ from time import monotonic
 
 from .db import EventFilter, EventGroup, Hide
 from .exception_builder import MatchBudget, Matcher
-from .policy import PolicyException
+from .policy import PolicyException, rules_left_out
 from .threads import in_thread
 from .web.exception_views import describe
 
@@ -78,7 +78,8 @@ def covered_by(
     starts here, in the worker thread, not while the call waits for one."""
     budget = MatchBudget() if seconds is None else MatchBudget(seconds)
     matcher = Matcher(exceptions, budget)
-    described = {id(exc): describe(exc) for exc in exceptions}
+    left_out = rules_left_out(exceptions)
+    described = {id(exc): describe(exc, left_out.get(exc.name, ())) for exc in exceptions}
     covered = {}
     for e in events:
         if budget.exhausted:

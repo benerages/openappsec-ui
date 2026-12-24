@@ -46,6 +46,7 @@ from ..policy import (
     PolicyInvalid,
     PolicySnapshot,
     PolicyWriteError,
+    rules_left_out,
 )
 from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_networks
 from .common import known_sites, policy_file, render, ui_host
@@ -441,9 +442,10 @@ def _list(
     updated: str = "",
     trusted: Collection[str] = (),
     form: dict[str, str] | None = None,
+    applied: bool = False,
 ) -> Response:
     """The page. `trusted`: the names of entries just added; `form`: input for a trusted address that was
-    not saved, `message` says why."""
+    not saved, `message` says why; `applied`: the default rule's exceptions were just attached to every rule."""
     try:
         snapshot = _read(request)
     except PolicyInvalid as exc:
@@ -467,6 +469,7 @@ def _list(
     hosts = [r.host for r in snapshot.rules]
     host = host if host in hosts else ""
     items = [e for e in snapshot.exceptions if not host or host in e.hosts]
+    left_out = rules_left_out(snapshot.exceptions)
     return render(
         request,
         "exceptions.html",
@@ -486,14 +489,43 @@ def _list(
             "broad": {e.name for e in items if allows_whole_request(e)},
             "overlooked": {e.name: note for e in items if (note := overlooked_note(e))},
             "wide": too_wide(items),
+            "left_out": left_out,
+            "left_out_rules": sorted({rule for rules in left_out.values() for rule in rules}),
+            "applied": applied,
         },
         status_code=status_code,
     )
 
 
 @router.get("/exceptions")
-def list_exceptions(request: Request, host: str = "", updated: str = "", trusted: list[str] = Query([])) -> Response:
-    return _list(request, host, updated=updated, trusted=trusted)
+def list_exceptions(
+    request: Request, host: str = "", updated: str = "", applied: str = "", trusted: list[str] = Query([])
+) -> Response:
+    return _list(request, host, updated=updated, trusted=trusted, applied=applied == "1")
+
+
+@router.post("/exceptions/apply")
+def apply_default(request: Request, sha256: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    """Put the default rule's exceptions in force where a site's own ones keep them out."""
+    verify_csrf(request, csrf)
+    try:
+        snapshot = _read(request)
+        if snapshot.sha256 != sha256:
+            raise PolicyConflict("the policy changed since the page was loaded")
+        left_out = rules_left_out(snapshot.exceptions)
+        rules = [rule.host for rule in snapshot.rules]
+        for exc in snapshot.exceptions:
+            if exc.name in left_out:
+                check_ui_reachable(request, exc, rules)
+        policy_file(request).apply_default_exceptions(sha256)
+    except PolicyConflict:
+        return _list(request, message=CONFLICT, status_code=409)
+    except (ValueError, PolicyInvalid) as err:
+        return _list(request, message=f"Not saved: {err}", status_code=400)
+    except PolicyWriteError as err:
+        return _list(request, message=write_error(err), status_code=500)
+    mark_written(request)
+    return RedirectResponse("/exceptions?applied=1", status_code=303)
 
 
 @router.post("/exceptions/trusted")

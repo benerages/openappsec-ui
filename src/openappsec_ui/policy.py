@@ -12,11 +12,12 @@ import os
 import re
 import tempfile
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+import regex
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import CommentMark
@@ -34,6 +35,7 @@ MODES: dict[str, str] = {
 ACTIONS = ("skip", "accept", "drop", "suppressLog")
 DEFAULT_HOST = "Any"
 KEEP_BACKUPS = 30
+HOST_TIMEOUT_SECONDS = 0.05  # for one pattern of a host condition
 _BACKUP_PREFIX = "local_policy.yaml."
 _BACKUP_RE = re.compile(r"^local_policy\.yaml\.\d{8}-\d{6}(-\d+)?$")
 _EXCEPTION_FIELDS = ("name", "action", "comment")
@@ -112,6 +114,41 @@ def rules_for_host(rule_names: Iterable[str], host: str) -> list[str]:
 def rule_for_host(rule_names: Iterable[str], host: str) -> str:
     """The rule that decides for requests to `host`, see rules_for_host; the default rule if none."""
     return next(iter(rules_for_host(rule_names, host)), DEFAULT_HOST)
+
+
+def _may_concern(exc: PolicyException, rule: str) -> bool:
+    """Whether requests that the rule decides can meet the exception's host condition; True if that
+    cannot be told."""
+    patterns = exc.conditions.get("hostName")
+    host = rule.strip().lower().rstrip(".").partition("/")[0]
+    if not patterns or "*" in host or host.startswith("."):
+        return True
+    for pattern in patterns:
+        try:
+            if regex.fullmatch(pattern, host, timeout=HOST_TIMEOUT_SECONDS):
+                return True
+        except (regex.error, ValueError, TimeoutError):
+            return True
+    return False
+
+
+def rules_with_own_exceptions(exceptions: Iterable[PolicyException]) -> set[str]:
+    """The agent uses the default rule's exceptions for a site only while its rule has none of its own:
+    these rules get only those attached to them."""
+    return {host for exc in exceptions for host in exc.hosts if host != DEFAULT_HOST}
+
+
+def rules_left_out(exceptions: Collection[PolicyException]) -> dict[str, list[str]]:
+    """Name of an exception of the default rule -> the rules it does not reach, because they have
+    exceptions of their own and it is not one of them. `exceptions`: all of the policy."""
+    own = sorted(rules_with_own_exceptions(exceptions))
+    left_out = {}
+    for exc in exceptions:
+        if DEFAULT_HOST in exc.hosts:
+            missing = [rule for rule in own if rule not in exc.hosts and _may_concern(exc, rule)]
+            if missing:
+                left_out[exc.name] = missing
+    return left_out
 
 
 def _sha256(text: str) -> str:
@@ -551,6 +588,38 @@ class PolicyFile:
             return True
         return any(other is not rule and other.get("exceptions") is refs for _, other in cls._rule_maps(doc))
 
+    @classmethod
+    def _attach(cls, doc: CommentedMap, rule: CommentedMap, names: Iterable[str]) -> None:
+        refs = rule.get("exceptions")
+        names = [name for name in names if name not in _as_list(refs)]
+        if not names:
+            return
+        if isinstance(refs, list) and cls._shared(doc, rule, refs):
+            # a YAML alias shares this list with another rule: give this rule its own copy
+            rule["exceptions"] = _flow_seq([*refs, *names])
+        elif isinstance(refs, list):
+            refs.extend(names)
+        elif refs is not None and "exceptions" in rule:  # a single name: it stays in force
+            _replace_value(rule, "exceptions", _flow_seq([str(refs), *names]))
+        else:
+            _append_key(rule, "exceptions", _flow_seq(names))
+
+    def _attach_new(self, doc: CommentedMap, host: str, exc: PolicyException) -> None:
+        """Attach a new exception so that it and the others stay in force, see rules_left_out: a rule
+        that gets its first one also gets the default rule's, which it used until now; one for the
+        default rule also goes to the rules that have their own."""
+        rules = self._rule_maps(doc)
+        if host == DEFAULT_HOST:
+            for name, rule in rules:
+                if name != DEFAULT_HOST and _as_list(rule.get("exceptions")) and _may_concern(exc, name):
+                    self._attach(doc, rule, [exc.name])
+        names = [exc.name]
+        rule = self._rule(doc, host)
+        if host != DEFAULT_HOST and not _as_list(rule.get("exceptions")):
+            present = self._snapshot(doc, "").exceptions
+            names = [e.name for e in present if DEFAULT_HOST in e.hosts and _may_concern(e, host)] + names
+        self._attach(doc, rule, names)
+
     def _exception_mutation(self, host: str, exc: PolicyException):
         if exc.action not in ACTIONS:
             raise PolicyInvalid(f"invalid action '{exc.action}'")
@@ -562,7 +631,7 @@ class PolicyFile:
 
         def mutate(doc: CommentedMap) -> None:
             self._check_schema(doc)
-            rule = self._rule(doc, host)
+            self._rule(doc, host)  # refuses an unknown host
             existing = doc.get("exceptions")
             if any(isinstance(i, dict) and str(i.get("name")) == exc.name for i in existing or []):
                 raise PolicyInvalid(f"an exception named '{exc.name}' already exists")
@@ -579,16 +648,7 @@ class PolicyFile:
                 existing.append(item)
             else:
                 _append_key(doc, "exceptions", CommentedSeq([item]))
-            refs = rule.get("exceptions")
-            if isinstance(refs, list) and self._shared(doc, rule, refs):
-                # a YAML alias shares this list with another rule: give this rule its own copy
-                rule["exceptions"] = _flow_seq([*refs, exc.name])
-            elif isinstance(refs, list):
-                refs.append(exc.name)
-            elif refs is not None and "exceptions" in rule:  # a single name: it stays in force
-                _replace_value(rule, "exceptions", _flow_seq([str(refs), exc.name]))
-            else:
-                _append_key(rule, "exceptions", _flow_seq([exc.name]))
+            self._attach_new(doc, host, exc)
 
         return mutate
 
@@ -602,6 +662,17 @@ class PolicyFile:
         def mutate(doc: CommentedMap) -> None:
             for mutation in mutations:
                 mutation(doc)
+
+        return self._change(expected_sha256, mutate)
+
+    def apply_default_exceptions(self, expected_sha256: str) -> str:
+        """Attach the default rule's exceptions to the rules they do not reach, see rules_left_out."""
+
+        def mutate(doc: CommentedMap) -> None:
+            self._check_schema(doc)
+            left_out = rules_left_out(self._snapshot(doc, "").exceptions)
+            for host, rule in self._rule_maps(doc):
+                self._attach(doc, rule, [name for name, rules in left_out.items() if host in rules])
 
         return self._change(expected_sha256, mutate)
 

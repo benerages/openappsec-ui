@@ -83,6 +83,7 @@ Several values in one field match if any of them matches; all filled-in fields m
 Work as an admin can look like an attack. On the Exceptions page, "Trust addresses" takes one or more addresses or networks and a site, or all sites. Each becomes an entry of its own. The agent still inspects and logs what comes from there, but no longer blocks it. The events then count as let through by an exception.
 
 - An entry is an ordinary Allow exception with only a source address in `local_policy.yaml`; for a site without a rule of its own also with the host. There is no second list, and an exception of that form you wrote by hand appears here too.
+- The agent uses the default rule's exceptions for a site only while the site's rule has none of its own. So an entry for all sites is attached to the default rule and to every rule that has exceptions. If earlier entries are missing somewhere, the Exceptions page says where and offers "Apply them there too".
 - Everyone behind the address gets through. Keep networks small; the UI refuses more than a /16 (IPv4) or /32 (IPv6) unless they are private. Remove an address that no longer belongs to you.
 - The agent has to see the real client address. If your sites stand behind a proxy or CDN and NGINX does not restore it, you would trust everyone who comes through that proxy.
 - CrowdSec's open-appsec scenarios count detected attacks as well as blocked ones, so CrowdSec can still ban a trusted address. Put it on an allowlist there too (CrowdSec 1.6.8 or later):
