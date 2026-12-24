@@ -5,7 +5,6 @@ import time
 import pytest
 import regex
 
-from openappsec_ui.db import EventGroup
 from openappsec_ui.policy import PolicyException
 from openappsec_ui.service_exception import (
     active,
@@ -17,7 +16,7 @@ from openappsec_ui.service_exception import (
     spellings,
     url_pattern,
 )
-from support import answer, parse, route, text_field
+from support import answer, group, parse, route, text_field
 
 SITE = "app.example.com"
 EDIT = "/{username}/{reponame}/_edit/{path*}"
@@ -26,7 +25,7 @@ COMMENTS = "/{username}/{reponame}/issues/{index}/comments"
 
 def test_pattern_is_the_one_tested_with_the_agent():  # .github/scripts/skip-test.sh in the agent's repository
     assert url_pattern(EDIT, True) == (
-        r"^(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*(?://|;|\\|%2[eEfF]|%5[cC]|%25|%3[bBfF]|%0))/[^/]+/[^/]+/_edit/.+$"
+        r"^(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*(?://|[;#\\]|%2[eEfF35]|%5[cC]|%3[bBfF]|%0))/[^/]+/[^/]+/_edit/.+$"
     )
     assert url_pattern("/a.b/{x}", False).startswith("(?i)^(?!")
     assert url_pattern("/a.b/{x}", False).endswith(r"/a\.b/[^/]+$")
@@ -54,6 +53,11 @@ def test_ordinary_paths_match(path):
         "/o/r/_edit/%2fx",
         "/o/r/_edit/%252e",
         "/o/r/_edit/%3bx",
+        "/o/r/_edit/%23x",
+        "/o/r/_edit/a#b",
+        "/o/r/_edit/x/.",
+        "/o/r/_edit/%2Fx",
+        "/o/%2e%2e/_edit/x",
         "/o/r/_edit/%3fx",
         "/o/r/_edit/%0ax",
         "/o/r/_edit/",
@@ -67,16 +71,20 @@ def test_other_paths_never_match(path):
 
 
 def test_prefixes():
-    assert spellings("/xwiki/bin/save/{s*}", "/w", ("", "/xwiki")) == [
+    assert spellings("/xwiki/bin/save/{s*}", "/w", ("", "/xwiki"), True) == [
         "/w/xwiki/xwiki/bin/save/{s*}",
-        "/xwiki/xwiki/bin/save/{s*}",
         "/w/xwiki/bin/save/{s*}",
-        "/xwiki/bin/save/{s*}",
         "/w/bin/save/{s*}",
-        "/bin/save/{s*}",
     ]
-    assert spellings("/a/{x}", "", ("",)) == ["/a/{x}"]
-    assert spellings("/a/{x}", "", ()) == ["/a/{x}"]
+    assert spellings("/a/{x}", "", ("",), True) == ["/a/{x}"]
+    assert spellings("/a/{x}", "", (), True) == ["/a/{x}"]
+    # the profile has the prefix of this installation in its routes
+    assert spellings("/app/a/{x}", "/app", ("",), True) == ["/app/app/a/{x}", "/app/a/{x}"]
+
+
+def test_prefixes_in_another_case():
+    assert "/a/{x}" in spellings("/XWiki/a/{x}", "", ("", "/xwiki"), False)
+    assert "/a/{x}" not in spellings("/XWiki/a/{x}", "", ("", "/xwiki"), True)
 
 
 @pytest.mark.parametrize(
@@ -106,24 +114,6 @@ def test_hostile_routes_do_not_slow_the_comparison_down():
 # the offer
 
 
-def group(path, param="content", http_host=SITE, **kw):
-    base = dict(
-        host=SITE,
-        http_host=http_host,
-        path=path,
-        incident_type="SQL Injection",
-        matched_parameter=param,
-        count=2,
-        first_seen="2026-12-24T10:00:00.000",
-        last_seen="2026-12-24T11:00:00.000",
-        source_ips=1,
-        last_action="Detect",
-        latest_id=1,
-        latest_source="192.0.2.7",
-    )
-    return EventGroup(**{**base, **kw})
-
-
 def profile(*paths, name="content", admin=(), kind="code", case_sensitive=True, prefixes=("",)):
     paths = paths or (EDIT, COMMENTS)
     return parse(
@@ -149,7 +139,8 @@ def test_offer_names_the_events_it_covers():
 def test_only_prefixes_in_use():
     found = offer([group("/app/o/r/_edit/a")], outer="/app")
     assert found.urls == (url_pattern("/app" + EDIT, True),)
-    both = offer([group("/app/o/r/_edit/a"), group("/o/r/_edit/a")], outer="/app")
+    assert offer([group("/o/r/_edit/a")], outer="/app").refused  # another service of the site
+    both = offer([group("/x/o/r/_edit/a"), group("/o/r/_edit/a")], prefixes=["", "/x"])
     assert len(both.urls) == 2 and len(both.groups) == 2
 
 
@@ -176,6 +167,15 @@ def test_the_reported_name_counts():
         (["/o/r/_edit/a"], [EDIT], {"param": "password", "name": "password"}, "no such"),
         (["/a/x/y/b/z"], ["/a/{x*}/b/{y*}"], {"at": "/a/{x*}/b/{y*}"}, "more than one"),
         (["/a/b"], ["/a/{x}", "/a/admin"], {"at": "/a/{x}", "admin": ["/a/admin"]}, "admin route"),
+        (
+            ["/v1/x/save"],
+            ["/v1/{x}/save", "/a/save"],
+            {"at": "/v1/{x}/save", "admin": ["/a/save"], "prefixes": ["", "/v1"]},
+            "admin route",
+        ),
+        (["/x/a/b"], ["/x/{a}/{b}"], {"at": "/x/{a}/{b}", "prefixes": ["", "/x"]}, "fixed part"),
+        (["/o/r/_edit/a"], [], {"param": "a\u202eb.content"}, "cannot be shown"),
+        (["/o/r/_edit/a"], [], {"param": "a" * 200 + ".content"}, "cannot be shown"),
     ],
 )
 def test_not_offered(groups, paths, kw, says):
@@ -187,6 +187,23 @@ def test_not_offered(groups, paths, kw, says):
 def test_events_of_another_host_name_do_not_count():
     assert offer([group("/o/r/_edit/a", http_host="")]).refused
     assert offer([group("/o/r/_edit/a", http_host="b.example.com")]).refused
+
+
+def test_an_admin_route_counts_whatever_its_fields_are():
+    value = answer(
+        route("/{a}/{b}/settings", ["POST"]),
+        route("/admin/{x}/settings", ["POST"], admin=True),
+        fields=[text_field("content", "/{a}/{b}/settings", "POST")],
+    )
+    found = make_offer(parse(value), "", SITE, "/{a}/{b}/settings", "content", [group("/o/r/settings")])
+    assert "admin route" in found.refused
+
+
+@pytest.mark.parametrize("types", [("code", "text"), ("text", "code")])
+def test_the_most_dangerous_type_counts(types):
+    fields = [text_field("content", EDIT, m, type=t) for m, t in zip(("POST", "PUT"), types, strict=True)]
+    value = parse(answer(route(EDIT, ["POST", "PUT"]), fields=fields))
+    assert make_offer(value, "", SITE, EDIT, "content", [group("/o/r/_edit/a")]).type == "code"
 
 
 def test_other_routes_are_named():
@@ -237,7 +254,9 @@ def test_active_only_where_the_agent_reads_it():
 def test_from_profile_knows_its_own():
     by_hand = exc("hand", urls=["^/o/r/_edit/.*$"])
     ours, folded = exc("ours"), exc("folded", urls=[url_pattern(EDIT, False)])
-    assert from_profile(SITE, [by_hand, ours, exc("b", site="b.example.com"), folded]) == [ours, folded]
+    any_name = exc("any")
+    any_name.conditions["paramName"] = [".*"]
+    assert from_profile(SITE, [by_hand, any_name, ours, exc("b", site="b.example.com"), folded]) == [ours, folded]
 
 
 def test_gone():
@@ -245,3 +264,5 @@ def test_gone():
     assert not is_gone(exc(param="a[0].content"), profile(), "")
     assert is_gone(exc(), profile(COMMENTS), "") and is_gone(exc(), profile(name="body"), "")
     assert is_gone(exc(), profile(admin=[EDIT]), "")
+    two = exc(urls=[url_pattern(EDIT, True), url_pattern("/x" + EDIT, True)])
+    assert not is_gone(two, profile(prefixes=["", "/x"]), "") and is_gone(two, profile(), "")

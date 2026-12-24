@@ -1,13 +1,12 @@
 """Sites, tab Services: the source of the service behind a site, the prompt for an AI, the check of
-its answer and what the traffic says about it. Nothing here writes to nginx or to the policy."""
+its answer and what the traffic says about it. Nothing here writes to nginx or to the policy, see
+routes_service_fields for that."""
 
 from __future__ import annotations
 
 import json
 import threading
 import zlib
-from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -15,12 +14,13 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
 from ..csrf import verify_csrf
-from ..db import EventFilter, EventGroup, ServiceProfile
+from ..db import ServiceProfile
+from ..policy import UNREADABLE
+from ..service_exception import active, conditions, deciding_rule, from_profile, is_gone, shown_param
 from ..service_profile import (
     MAX_BYTES,
     Profile,
     ProfileError,
-    Source,
     build_prompt,
     differs,
     free_text,
@@ -31,13 +31,11 @@ from ..service_profile import (
 )
 from ..service_report import MIN_COVERAGE, TooSlow, log_files, make_report, read_requests
 from ..service_verdict import verdict
-from .common import known_sites, render
+from .common import known_sites, policy_file, render
+from .services_view import PAGE, event_sources, service_source, site_events, stored_service
 
 router = APIRouter()
 
-PAGE = "/services/site"
-MAX_EVENT_GROUPS = 5000
-type GroupKey = tuple[str, str, str, str]  # host, path, attack type, parameter
 _reporting = threading.Lock()  # one report at a time: each holds its log lines in memory
 
 
@@ -52,17 +50,6 @@ def _list(request: Request, status_code: int = 200, **extra) -> Response:
     return render(request, "services.html", context, status_code)
 
 
-def stored_service(request: Request, site: str) -> ServiceProfile:
-    stored = state(request).store.service_profile(site)
-    if stored is None:
-        raise HTTPException(status_code=404, detail="No service is entered for this site")
-    return stored
-
-
-def service_source(stored: ServiceProfile) -> Source:
-    return Source(tuple(stored.repos.split()), stored.ref, stored.prefix)
-
-
 def _facts(profile: Profile) -> dict[str, int]:
     return {
         "routes": len(profile.routes),
@@ -72,6 +59,33 @@ def _facts(profile: Profile) -> dict[str, int]:
         "set_aside": sum(not is_free_text(f) for f in profile.fields),
         "uploads": len(profile.uploads),
     }
+
+
+def _exceptions(request: Request, stored: ServiceProfile, report: dict | None, profile: Profile | None) -> dict:
+    """What the policy says now about the fields of the report, and the exceptions made for this site."""
+    rows = (report or {}).get("fields", [])
+    found: dict = {"active": {}, "made": [], "policy_error": "", "old_fields": any("urls" not in f for f in rows)}
+    try:
+        snapshot = policy_file(request).read()
+    except Exception as exc:  # noqa: BLE001 - the rest of the page does not need the policy
+        return {**found, "policy_error": f"{UNREADABLE}: {exc}"}
+    rules = [rule.host for rule in snapshot.rules]
+    for number, f in enumerate(rows):
+        rule = deciding_rule(rules, stored.site, f.get("hosts", []))
+        if f.get("urls") and rule is not None:
+            allowed = active(conditions(stored.site, f["param"], f["urls"]), rule, snapshot.exceptions)
+            if allowed:
+                found["active"][number] = allowed.name
+    found["made"] = [
+        {
+            "name": exc.name,
+            "param": shown_param(exc),
+            "comment": exc.comment,
+            "gone": profile is not None and is_gone(exc, profile, stored.prefix),
+        }
+        for exc in from_profile(stored.site, snapshot.exceptions)
+    ]
+    return found
 
 
 def _page(request: Request, stored: ServiceProfile, status_code: int = 200, **extra) -> Response:
@@ -94,6 +108,7 @@ def _page(request: Request, stored: ServiceProfile, status_code: int = 200, **ex
         "verdict": verdict(report, source) if profile else None,
         "min_coverage": MIN_COVERAGE,
         "max_mb": MAX_BYTES // 1024 // 1024,
+        **_exceptions(request, stored, report, profile),
         "error": "",
         "source_error": "",
         "form": {"repos": stored.repos, "ref": stored.ref, "prefix": stored.prefix},
@@ -104,22 +119,6 @@ def _page(request: Request, stored: ServiceProfile, status_code: int = 200, **ex
 
 def _back(site: str) -> Response:
     return RedirectResponse(f"{PAGE}?site={quote(site, safe='')}", status_code=303)
-
-
-def _event_filter(request: Request, site: str) -> EventFilter:
-    since = datetime.now(UTC) - timedelta(days=state(request).settings.retention_days)
-    return EventFilter(since=since, until=None, sites=(site,), flagged_only=True)
-
-
-def site_events(request: Request, site: str) -> list[EventGroup]:
-    """The events of a site in which the agent found something, the newest groups first."""
-    found = _event_filter(request, site)
-    return state(request).store.query_groups(found, per_page=MAX_EVENT_GROUPS, order="recent")[0]
-
-
-def event_sources(request: Request, site: str, groups: Iterable[EventGroup]) -> dict[GroupKey, set[str]]:
-    keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in groups]
-    return state(request).store.group_sources(_event_filter(request, site), keys)
 
 
 def _evaluate(request: Request, stored: ServiceProfile, profile: Profile) -> str:
@@ -139,7 +138,16 @@ def _evaluate(request: Request, stored: ServiceProfile, profile: Profile) -> str
             return "The access log has no request in the combined format."
         events = site_events(request, stored.site)
         try:
-            report = make_report(profile, stored.prefix, requests, events, unread=unread, cut=cut)
+            report = make_report(
+                profile,
+                stored.prefix,
+                requests,
+                events,
+                site=stored.site,
+                sources=event_sources(request, stored.site, events),
+                unread=unread,
+                cut=cut,
+            )
         except TooSlow:
             return "Stopped, because it took too long: the profile or the paths in the log are unusually complex."
     if not store.set_service_report(stored.site, json.dumps(report), stored):
@@ -153,8 +161,8 @@ def services(request: Request) -> Response:
 
 
 @router.get(PAGE)
-def service(request: Request, site: str = "") -> Response:
-    return _page(request, stored_service(request, site))
+def service(request: Request, site: str = "", allowed: str = "") -> Response:
+    return _page(request, stored_service(request, site), allowed=allowed)
 
 
 @router.post("/services")

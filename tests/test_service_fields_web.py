@@ -9,7 +9,7 @@ import pytest
 
 from conftest import csrf_post
 from openappsec_ui.agent_status import AgentMonitor, parse_container_inspect
-from openappsec_ui.policy import PolicyFile
+from openappsec_ui.policy import PolicyFile, PolicyWriteError
 from openappsec_ui.service_exception import conditions, url_pattern
 from openappsec_ui.tuning import TuningClient
 from support import REPO, add, answer, ev, route, text_field
@@ -151,6 +151,17 @@ def test_refused_with_a_poor_profile(site):
     refused(site, "Not recommended")
 
 
+def test_refused_without_a_valid_profile(site):
+    stored = site.app.state.store
+    stored.set_service_answer(SITE, b"{}", "admin")
+    refused(site, "no valid profile")
+
+
+def test_refused_if_a_part_of_the_site_has_its_own_rule(site, policy):
+    policy.write_text(policy.read_text().replace('"shop.example.com"', f'"{SITE}/app"'))
+    refused(site, "a rule of its own")
+
+
 def test_refused_if_it_is_there_already(site):
     allow(site)
     refused(site, "already")
@@ -198,6 +209,16 @@ def test_nothing_unseen_is_written(site, policy):
     assert csrf_post(site, "/services/field", form(sent.text)).status_code == 303
 
 
+def test_a_new_warning_is_shown_first(site, policy):
+    paths = ("/{owner}/{repo}/_edit/{path*}", "/x/{repo}/_edit/{path*}")
+    seen = form(review(site).text)
+    store_answer(site, *(route(p, ["POST"]) for p in paths))
+    before = policy.read_bytes()
+    sent = csrf_post(site, "/services/field", seen)
+    assert sent.status_code == 409 and policy.read_bytes() == before
+    assert "may also match" in sent.text and paths[1] in html.unescape(sent.text)
+
+
 def test_policy_changed_meanwhile(site, policy):
     seen = form(review(site).text)
     policy.write_text(policy.read_text() + "\n# changed\n")
@@ -218,6 +239,15 @@ def test_tuning_down_is_said(site):
         site.app.state.settings, transport=httpx.MockTransport(lambda _r: httpx.Response(500))
     )
     assert "could not be checked" in review(site).text and allow(site).status_code == 303
+
+
+def test_a_write_that_fails_is_reported(site, monkeypatch):
+    def fail(*_args):
+        raise PolicyWriteError("disk full")
+
+    monkeypatch.setattr(PolicyFile, "add_exception", fail)
+    sent = allow(site)
+    assert sent.status_code == 500 and "disk full" in sent.text
 
 
 def test_public_sources_are_pointed_out(site):
@@ -241,3 +271,64 @@ def test_unreadable_policy(site, policy):
     policy.write_text("policies: [")
     page = review(site)
     assert page.status_code == 200 and "policy" in page.text and 'id="allow"' not in page.text
+
+
+# the table on the page of the site
+
+PAGE = "/services/site?site=app.example.com"
+
+
+def page_text(client):
+    return html.unescape(client.get(PAGE).text)
+
+
+def test_table_links_to_the_review(site):
+    page = page_text(site)
+    link = re.search(r'href="(/services/field[^"]*)">Review', page).group(1)
+    assert WARNING in site.get(link).text and "10.0.0.5" in page
+    store_answer(site, route(EDIT, ["POST"], admin=True))
+    page = page_text(site)
+    assert "admin route" in page and ">Review" not in page
+
+
+def test_active_until_it_is_deleted(site):
+    after = site.get(allow(site).headers["location"]).text
+    name = exceptions(site)[0].name
+    assert "Active" in after and f"/exceptions/edit?name={name}" in after and ">Review" not in after
+    settings = site.app.state.settings
+    policy = PolicyFile(settings.policy_path, settings.data_dir)
+    policy.remove_exception(name, policy.read().sha256)
+    assert ">Review" in page_text(site) and "Active" not in page_text(site)
+
+
+def test_no_longer_in_the_profile(site, policy):
+    allow(site)
+    assert "No longer in the profile" not in page_text(site)
+    before = policy.read_bytes()
+    store_answer(site, fields=[])
+    page = page_text(site)
+    assert "No longer in the profile" in page and exceptions(site)[0].name in page and policy.read_bytes() == before
+
+
+def test_report_of_an_older_version(site):
+    store = site.app.state.store
+    stored = store.service_profile(SITE)
+    report = json.loads(stored.report)
+    report["fields"] = [{"path": EDIT, "name": "content", "type": "code", "events": 1, "attack_types": ["XSS"]}]
+    store.set_service_report(SITE, json.dumps(report), stored)
+    page = page_text(site)
+    assert "Compare again to review these fields" in page and ">Review" not in page and "content" in page
+
+
+def test_table_with_an_unreadable_policy(site, policy):
+    policy.write_text("policies: [")
+    page = page_text(site)
+    assert ">Review" not in page and "10.0.0.5" in page and "Policy file could not be read" in page
+
+
+def test_notice_only_for_an_exception_that_exists(site):
+    notice = "The agent takes the new policy"
+    assert notice not in site.get("/services/site", params={"site": SITE, "allowed": "no-such-exception"}).text
+    allow(site)
+    name = exceptions(site)[0].name
+    assert notice in site.get("/services/site", params={"site": SITE, "allowed": name}).text

@@ -8,7 +8,7 @@ import bcrypt
 
 from conftest import BASE_URL
 from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
-from openappsec_ui.db import EventFilter
+from openappsec_ui.db import EventFilter, EventGroup
 from openappsec_ui.events import Event, read_line
 from openappsec_ui.proxy_hosts import file_version
 from openappsec_ui.service_profile import parse_profile
@@ -150,3 +150,21 @@ def parse(value):
 
 def text_field(name="body", path="/items/{id}", method="GET", **kw):
     return {"path": path, "method": method, "in": "body", "name": name, "type": "text", "evidence": "a.py:2", **kw}
+
+
+def group(path, param="content", http_host="app.example.com", **kw):
+    base = dict(
+        host="app.example.com",
+        http_host=http_host,
+        path=path,
+        incident_type="SQL Injection",
+        matched_parameter=param,
+        count=2,
+        first_seen="2026-12-24T10:00:00.000",
+        last_seen="2026-12-24T11:00:00.000",
+        source_ips=1,
+        last_action="Detect",
+        latest_id=1,
+        latest_source="192.0.2.7",
+    )
+    return EventGroup(**{**base, **kw})

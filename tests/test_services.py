@@ -10,6 +10,7 @@ import pytest
 
 from conftest import csrf_post
 from openappsec_ui.db import Store
+from openappsec_ui.service_exception import url_pattern
 from openappsec_ui.service_profile import (
     MAX_BYTES,
     MAX_ROUTES,
@@ -33,7 +34,7 @@ from openappsec_ui.service_report import (
     read_requests,
 )
 from openappsec_ui.service_verdict import verdict
-from support import REPO, add, answer, ev, parse, route, text_field
+from support import REPO, add, answer, ev, group, parse, route, text_field
 
 
 def line(path="/", method="GET", status=200, ip="192.0.2.1", when="23/Dec/2026:10:00:00 +0100"):
@@ -458,6 +459,36 @@ def test_report():
     json.dumps(report)
 
 
+EDIT = "/{owner}/{repo}/_edit/{path*}"
+
+
+def field_rows(events, *paths, fields=("content",), sources=None):
+    routes = [route(p, ["POST"]) for p in paths or (EDIT,)]
+    value = answer(*routes, fields=[text_field(n, r["path"], "POST") for n in fields for r in routes])
+    return make_report(parse(value), "", [], events, site="app.example.com", sources=sources or {})
+
+
+def test_rows_are_by_reported_name():
+    report = field_rows([group("/o/r/_edit/a"), group("/o/r/_edit/b", "a[0].content")], fields=("content", "note"))
+    assert {f["param"] for f in report["fields"]} == {"content", "a[0].content"}
+    assert report["fields_total"] == 2 and report["fields_waiting"] == 1  # "note"
+
+
+def test_an_event_counts_for_the_narrowest_route():
+    report = field_rows([group("/o/r/_edit/a")], "/{owner}/{repo}/{rest*}", "/x/{a*}", EDIT)
+    assert [f["path"] for f in report["fields"]] == [EDIT]
+
+
+def test_rows_say_where_events_came_from_and_what_may_be_allowed():
+    event = group("/o/r/_edit/a")
+    key = (event.host, event.path, event.incident_type, event.matched_parameter)
+    (row,) = field_rows([event], sources={key: {"8.8.8.8", "10.0.0.5"}})["fields"]
+    assert (row["addresses"], row["outside"], row["refused"]) == (2, 1, "")
+    assert row["urls"] == [url_pattern(EDIT, False)] and set(row["examples"]) == {"8.8.8.8", "10.0.0.5"}
+    (row,) = field_rows([group("/o/r/_edit//a")])["fields"]
+    assert row["urls"] == [] and "No event" in row["refused"]
+
+
 def test_coverage_is_rounded_down():
     profile = parse(answer(route("/k/{id}")))
     requests = [parse_request(line(f"/k/{i}")) for i in range(799)] + [
@@ -617,7 +648,7 @@ def test_answer_is_compared_with_logs_and_events(site, policy):
     assert "/secret&lt;b&gt;" in page and "&lt;script&gt;" in page and "<script>" not in page
     assert "Free-text fields with events" in page and "SQL Injection" in page
     report = json.loads(site.app.state.store.service_profile("app.example.com").report)
-    assert [(f["name"], f["events"]) for f in report["fields"]] == [("body", 1)] and report["fields_waiting"] == 1
+    assert [(f["param"], f["events"]) for f in report["fields"]] == [("body", 1)] and report["fields_waiting"] == 1
     for url in ("/services", PAGE):  # its fields are only read
         assert "No benefit" in site.get(url).text
     assert policy.read_bytes() == before
@@ -684,6 +715,19 @@ def test_compare_again_and_remove(site, logs):
     assert "<strong>2 of 3</strong>" in site.get(PAGE).text
     assert csrf_post(site, "/services/remove", {"site": "app.example.com"}).status_code == 303
     assert site.get(PAGE).status_code == 404
+
+
+def test_source_of_a_service_removed_meanwhile(site, monkeypatch):
+    store = site.app.state.store
+    keep = store.set_service_source
+
+    def removed_first(*entry):
+        store.remove_service_profile("app.example.com")
+        return keep(*entry)
+
+    monkeypatch.setattr(store, "set_service_source", removed_first)
+    data = {"site": "app.example.com", "repos": REPO, "ref": "v2", "prefix": "", "change": "1"}
+    assert csrf_post(site, "/services", data).status_code == 404
 
 
 @pytest.mark.parametrize("url", ["/services", "/services/answer", "/services/report", "/services/remove"])

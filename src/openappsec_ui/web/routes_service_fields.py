@@ -24,9 +24,8 @@ from ..policy import (
     PolicyException,
     PolicyInvalid,
     PolicyWriteError,
-    rules_for_host,
 )
-from ..service_exception import Offer, active, conditions, make_offer
+from ..service_exception import Offer, active, conditions, deciding_rule, make_offer
 from ..service_profile import ProfileError, parse_profile
 from ..service_report import is_public
 from ..service_verdict import verdict
@@ -34,7 +33,7 @@ from ..threads import in_thread
 from ..tuning import TuningUnavailable
 from .common import policy_file, render_async
 from .policy_writes import mark_written, write_error
-from .routes_services import PAGE, event_sources, service_source, site_events, stored_service
+from .services_view import PAGE, event_sources, service_source, site_events, stored_service
 
 router = APIRouter()
 
@@ -47,6 +46,11 @@ OLD_AGENT = (
 )
 NO_AGENT = "The version of the agent could not be read, so nothing can be allowed now."
 CHANGED = "The policy, the profile or the events changed in the meantime. This is how it looks now; check it again."
+PATH_RULE = (
+    "A path of this site has a rule of its own in the policy, so one exception may not be enough. Create it from an "
+    "event instead."
+)
+TUNING_SECONDS = 2.5
 MAX_GROUPS = 50  # shown
 MAX_SOURCES = 10
 
@@ -75,7 +79,7 @@ def _review(request: Request, site: str, route: str, param: str) -> _Review:
     judged = verdict(json.loads(stored.report) if stored.report else None, service_source(stored))
     if not judged.usable:
         return _Review(Offer(route, param), f"The verdict on the profile is: {judged.label}. {judged.why}")
-    offer = make_offer(profile, stored.prefix, site, route, param, site_events(request, site))
+    offer = make_offer(profile, stored.prefix, site, route, param, site_events(request, site, param))
     if offer.refused:
         return _Review(offer, offer.refused)
     found = _Review(offer)
@@ -86,9 +90,11 @@ def _review(request: Request, site: str, route: str, param: str) -> _Review:
     except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file, the page says so
         found.refused = f"{UNREADABLE}: {exc}"
         return found
-    rules = rules_for_host([rule.host for rule in snapshot.rules], site)
-    # several wildcard rules may fit: the event names the one the agent took
-    found.rule = next((group.host for group in offer.groups if group.host in rules), next(iter(rules), DEFAULT_HOST))
+    rule = deciding_rule([r.host for r in snapshot.rules], site, [group.host for group in offer.groups])
+    if rule is None:
+        found.refused = PATH_RULE
+        return found
+    found.rule = rule
     wanted = conditions(site, param, offer.urls)
     found.known = active(wanted, found.rule, snapshot.exceptions)
     if found.known:
@@ -103,7 +109,9 @@ def _review(request: Request, site: str, route: str, param: str) -> _Review:
     except PolicyInvalid as exc:
         found.refused = str(exc)
     found.sha256 = snapshot.sha256
-    found.seen = hashlib.sha256(json.dumps([found.rule, wanted], sort_keys=True).encode()).hexdigest()
+    found.seen = hashlib.sha256(
+        json.dumps([found.rule, wanted, offer.type, offer.also], sort_keys=True).encode()
+    ).hexdigest()
     return found
 
 
@@ -116,8 +124,8 @@ def _agent_problem(info: ContainerInfo) -> str:
 async def _learned(request: Request, rule: str, param: str) -> str:
     """A warning if the field is learned on purpose everywhere on the site."""
     try:
-        decisions = await state(request).tuning.reviewed(rule)
-    except TuningUnavailable:
+        decisions = await asyncio.wait_for(state(request).tuning.reviewed(rule), TUNING_SECONDS)
+    except (TuningUnavailable, TimeoutError):
         return "The Learning page could not be checked for a decision about this field."
     for item in decisions:
         if (

@@ -158,9 +158,9 @@ def free_text(profile: Profile) -> dict[tuple[str, str], Field]:
     return {(f.path, leaf(f.name).casefold()): f for f in profile.fields if is_free_text(f)}
 
 
-def has_fixed_part(route: Route) -> bool:
+def has_fixed_part(path: str) -> bool:
     """False for routes such as /{path*} or /{owner}/{repo}, which fit almost any path."""
-    return "{" not in route.path or any(part and "{" not in part for part in route.path.split("/"))
+    return "{" not in path or any(part and "{" not in part for part in path.split("/"))
 
 
 def without(prefix: str, path: str) -> str | None:
