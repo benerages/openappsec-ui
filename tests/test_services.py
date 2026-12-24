@@ -518,7 +518,7 @@ def many(n, path):
 def test_a_profile_that_fits_and_has_a_field_in_use_is_recommended():
     good = judged(*used(10), WRITE)
     assert (good.label, good.kind) == ("Recommended", "ok")
-    assert "10 different routes" in good.why and "1 of 1 free-text field is" in good.why
+    assert "10 different routes" in good.why and "1 of 1 free-text field in its forms or API is" in good.why
 
 
 def test_too_little_traffic_is_no_judgement():
@@ -549,6 +549,17 @@ def test_a_service_without_free_text_has_no_benefit():
     assert judged(*used(1), fields=[text_field("password", "/r0/{id}")]).label == "No benefit"
 
 
+def test_a_free_text_field_in_the_address_does_not_count():
+    # a request with it cannot be told from one that only reads
+    assert judged(*used(12), line("/notes/1"), fields=[text_field(path="/notes/{id}")]).label == "No benefit"
+
+
+def test_a_profile_without_any_fixed_part_is_not_recommended():
+    fields = [text_field(path="/{path*}", method="POST")]
+    empty = judged(line("/x", "POST"), routes=[route("/{path*}", ["GET", "POST"])], fields=fields)
+    assert empty.label == "Not recommended" and "fixed part" in empty.why
+
+
 def test_a_profile_of_another_service_is_not_recommended():
     assert judged(*used(10), *many(70, "/r0"), *many(19, "/other"), WRITE).label == "Recommended"
     assert judged(*used(10), *many(70, "/r0"), *many(25, "/other"), WRITE).label == "Not recommended"
@@ -564,6 +575,15 @@ def test_answered_methods_that_the_profile_excludes_count_against_it():
 
     assert refused(3) == "Not recommended"
     assert {refused(2), refused(3, "HEAD"), refused(3, "OPTIONS"), refused(3, status=405)} == {"Recommended"}
+
+
+@pytest.mark.parametrize("others, label", [(26, "Not recommended"), (27, "Recommended")])
+def test_answered_methods_count_from_a_tenth_of_the_routes_in_use_on(others, label):
+    posts = [route(f"/p{i}/{{id}}", ["POST"]) for i in range(3)]
+    gets = [route(f"/g{i}/{{id}}") for i in range(others - 1)]  # and /notes/{id}
+    lines = [line(f"/p{i}/1") for i in range(3)] + [line(f"/g{i}/1") for i in range(others - 1)]
+    routes = [*posts, *gets, route("/notes/{id}", ["GET", "POST"])]
+    assert judged(*lines, line("/notes/1"), WRITE, routes=routes).label == label
 
 
 def test_no_report_or_one_of_an_older_version_is_not_judged():
@@ -618,8 +638,8 @@ def test_answer_is_compared_with_logs_and_events(site, policy):
     assert "Free-text fields with events" in page and "SQL Injection" in page
     report = json.loads(site.app.state.store.service_profile("app.example.com").report)
     assert [(f["name"], f["events"]) for f in report["fields"]] == [("body", 1)] and report["fields_waiting"] == 1
-    for url in ("/services", PAGE):  # one path of two, and nothing written yet
-        assert "Not enough traffic yet" in site.get(url).text
+    for url in ("/services", PAGE):  # its fields are only read
+        assert "No benefit" in site.get(url).text
     assert policy.read_bytes() == before
 
 

@@ -414,10 +414,10 @@ def make_report(
         "sources": profile.sources,
         "named": len(named),
         "nameable": sum(_has_fixed_part(route) for route in profile.routes),
-        "free_fields": len(free_text(profile)),
+        "free_fields": len({(path, name) for (path, _method), names in writable.items() for name in names}),
         "fields_used": len(used),
         "contradicted": len(
-            {path for (method, path), row in methods.items() if row.answered and method not in _READING}
+            {path for (method, path), row in methods.items() if row.answered and method not in ("HEAD", "OPTIONS")}
         ),
     }
 

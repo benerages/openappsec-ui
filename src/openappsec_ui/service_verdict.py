@@ -33,7 +33,9 @@ def verdict(report: dict[str, Any] | None, source: Source) -> Verdict:
     fields, used, named = report["free_fields"], report["fields_used"], report["named"]
     needed = min(MIN_ROUTES, report["nameable"])
     if not fields:
-        return Verdict("No benefit", "none", "The service has no free-text fields, so there is little to learn.")
+        return Verdict(
+            "No benefit", "none", "The service has no free-text field in its forms or API, so there is little to learn."
+        )
     if named < needed:
         return Verdict(
             "Not enough traffic yet",
@@ -49,7 +51,7 @@ def verdict(report: dict[str, Any] | None, source: Source) -> Verdict:
     return Verdict(
         "Recommended",
         "ok",
-        f"Your traffic uses {named} different routes it knows, and {used} of {fields} free-text field{'' if fields == 1 else 's'} "
+        f"Your traffic uses {named} different routes it knows, and {used} of {fields} free-text field{'' if fields == 1 else 's'} in its forms or API "
         f"{'is' if used == 1 else 'are'} in use.",
     )
 
@@ -58,6 +60,8 @@ def _wrong(report: dict[str, Any], source: Source) -> str:
     """Why the profile does not describe this service, "" if nothing says so."""
     if mismatch := differs(report["sources"], source):
         return mismatch
+    if not report["nameable"]:
+        return "None of its routes has a fixed part, so it would fit any service."
     judged = report["paths"] - report["broad"]  # a route that fits everything says nothing
     known = report["known"] - report["broad"]
     if judged >= MIN_PATHS and known * 100 < MIN_COVERAGE * judged:

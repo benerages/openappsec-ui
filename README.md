@@ -367,8 +367,8 @@ Each service gets a verdict, because the share of known paths alone misleads: a 
 |---|---|
 | Recommended | At least 10 of its routes are in use (all of them if it has fewer), and something was sent to a route with a free-text field. |
 | Not enough traffic yet | Nothing speaks against it, but one of the two is missing. Use the service and compare again. |
-| No benefit | The service has no free-text fields. Harmless input rarely looks like an attack there. |
-| Not recommended | It was made from another repository or version, knows less than 80 % of the paths in use, or the service accepts methods on several routes that the profile excludes. |
+| No benefit | The service has no free-text fields in forms or its API. Harmless input rarely looks like an attack there. |
+| Not recommended | It was made from another repository or version, has no route with a fixed part, knows less than 80 % of the paths in use, or the service accepts methods on several routes that the profile excludes (`HEAD` and `OPTIONS` aside). |
 
 So far the verdict is only a hint: a profile is not used for learning yet.
 
