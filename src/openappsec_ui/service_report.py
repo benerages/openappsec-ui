@@ -19,7 +19,7 @@ from typing import IO, Any
 from urllib.parse import unquote_to_bytes
 
 from .db import EventGroup
-from .service_exception import CHECK_SECONDS, make_offer
+from .service_exception import CHECK_SECONDS, Offer, make_offer
 from .service_profile import PLACE, Profile, Route, free_text, has_fixed_part, is_free_text, leaf, without
 from .timefmt import to_agent_ts
 from .traffic import LOG_SUFFIX
@@ -105,6 +105,9 @@ def _glob(pieces: tuple[str, ...], text: str) -> bool:
             return False
         at += len(piece)
     return len(text) - len(last) > at and text.endswith(last)
+
+
+type GroupKey = tuple[str, str, str, str]  # host, path, attack type, parameter
 
 
 @dataclass
@@ -327,7 +330,7 @@ def make_report(
     events: list[EventGroup],
     *,
     site: str = "",
-    sources: Mapping[tuple[str, str, str, str], set[str]] | None = None,
+    sources: Callable[[list[EventGroup]], Mapping[GroupKey, set[str]]] = lambda _: {},
     unread: int = 0,
     cut: bool = False,
 ) -> dict[str, Any]:
@@ -374,7 +377,7 @@ def make_report(
             methods.setdefault((request.method, routes[0].path), _Row()).add(request)
     paths = len(known) + len(unknown)
     times = [request.when for request in requests]
-    fields, fields_total, waiting = _fields(profile, matcher, events, prefix, site, sources or {})
+    fields, fields_total, waiting = _fields(profile, matcher, events, prefix, site, sources)
     return {
         "from": min(times, default=""),
         "to": max(times, default=""),
@@ -424,7 +427,7 @@ def _fields(
     events: list[EventGroup],
     prefix: str,
     site: str,
-    sources: Mapping[tuple[str, str, str, str], set[str]],
+    sources: Callable[[list[EventGroup]], Mapping[GroupKey, set[str]]],
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Free-text fields with events, by the name the agent reported, the first MAX_ROWS of them; how
     many there are; and how many fields of the profile have no event. Only an event makes a field worth
@@ -442,16 +445,21 @@ def _fields(
             found.setdefault((route, group.matched_parameter), []).append(group)
     ordered = sorted(found.items(), key=lambda item: -sum(group.count for group in item[1]))
     deadline = time.monotonic() + REPORT_SECONDS
-    rows = []
+    offers = []
     for (route, param), groups in ordered[:MAX_ROWS]:
-        left = max(0.0, min(CHECK_SECONDS, deadline - time.monotonic()))
-        offer = make_offer(profile, prefix, site, route, param, events, left)
+        offer = Offer(route, param, candidates[route, leaf(param).casefold()].type)
+        if time.monotonic() + CHECK_SECONDS < deadline:  # else only the review page checks it
+            offer = make_offer(profile, prefix, site, route, param, events)
+        offers.append((offer, list(offer.groups) or groups))  # the same events as on the review page
+    seen = sources([group for _, groups in offers for group in groups])
+    rows = []
+    for offer, groups in offers:
         keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in groups]
-        ips = sorted(set().union(*(sources.get(key, set()) for key in keys)), key=lambda ip: (not is_public(ip), ip))
+        ips = sorted(set().union(*(seen.get(key, set()) for key in keys)), key=lambda ip: (not is_public(ip), ip))
         rows.append(
             {
-                "path": route,
-                "param": param,
+                "path": offer.route,
+                "param": offer.param,
                 "type": offer.type,
                 "events": sum(group.count for group in groups),
                 "attack_types": sorted({t.strip() for g in groups for t in g.incident_type.split(",") if t.strip()}),

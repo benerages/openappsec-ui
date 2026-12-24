@@ -1,5 +1,6 @@
 """Allowing one free-text field on one route: the review page and what it writes."""
 
+import asyncio
 import html
 import json
 import re
@@ -9,7 +10,7 @@ import pytest
 
 from conftest import csrf_post
 from openappsec_ui.agent_status import AgentMonitor, parse_container_inspect
-from openappsec_ui.policy import PolicyFile, PolicyWriteError
+from openappsec_ui.policy import PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
 from openappsec_ui.service_exception import conditions, url_pattern
 from openappsec_ui.tuning import TuningClient
 from support import REPO, add, answer, ev, route, text_field
@@ -332,3 +333,50 @@ def test_notice_only_for_an_exception_that_exists(site):
     allow(site)
     name = exceptions(site)[0].name
     assert notice in site.get("/services/site", params={"site": SITE, "allowed": name}).text
+
+
+def test_a_row_without_a_check_links_to_the_review(site, monkeypatch):
+    monkeypatch.setattr("openappsec_ui.service_report.REPORT_SECONDS", 0)
+    store_answer(site)
+    assert ">Review" in page_text(site) and "Compare again to review" not in page_text(site)
+
+
+def test_another_type_needs_another_look(site):
+    sent = form(review(site).text)
+    store_answer(site, fields=[text_field("content", EDIT, "POST", type="text")])
+    done = csrf_post(site, "/services/field", sent)
+    assert done.status_code == 409 and exceptions(site) == []
+
+
+def test_policy_changed_while_writing(site, monkeypatch):
+    def conflict(*_):
+        raise PolicyConflict("changed")
+
+    monkeypatch.setattr(PolicyFile, "add_exception", conflict)
+    done = allow(site)
+    assert done.status_code == 409 and "check it again" in done.text
+
+
+@pytest.mark.parametrize("error", [OSError("gone"), PolicyInvalid("broken")])
+def test_policy_gone_before_the_preview(site, monkeypatch, error):
+    def fail(*_):
+        raise error
+
+    monkeypatch.setattr(PolicyFile, "preview_exception", fail)
+    page = review(site)
+    assert page.status_code == 200 and str(error) in page.text and 'id="allow"' not in page.text
+
+
+def test_a_slow_or_wrong_tuning_service_does_not_stop_the_page(site, monkeypatch):
+    async def slow(_request):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr("openappsec_ui.web.routes_service_fields.TUNING_SECONDS", 0.01)
+    site.app.state.tuning = TuningClient(site.app.state.settings, transport=httpx.MockTransport(slow))
+    assert "could not be checked" in review(site).text
+
+    def wrong(_request):
+        raise httpx.InvalidURL("bad")
+
+    site.app.state.tuning = TuningClient(site.app.state.settings, transport=httpx.MockTransport(wrong))
+    assert "could not be checked" in review(site).text

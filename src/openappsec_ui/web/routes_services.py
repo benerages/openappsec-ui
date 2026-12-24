@@ -144,7 +144,7 @@ def _evaluate(request: Request, stored: ServiceProfile, profile: Profile) -> str
                 requests,
                 events,
                 site=stored.site,
-                sources=event_sources(request, stored.site, events),
+                sources=lambda groups: event_sources(request, stored.site, groups),
                 unread=unread,
                 cut=cut,
             )

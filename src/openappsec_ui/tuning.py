@@ -40,7 +40,7 @@ def _unavailable() -> Iterator[None]:
         yield
     except httpx.TimeoutException as exc:
         raise TuningUnavailable(f"no answer within {TIMEOUT_SECONDS:g} s") from exc
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise TuningUnavailable(str(exc) or exc.__class__.__name__) from exc
 
 

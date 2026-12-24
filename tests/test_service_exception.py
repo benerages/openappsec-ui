@@ -9,6 +9,7 @@ from openappsec_ui.policy import PolicyException
 from openappsec_ui.service_exception import (
     active,
     conditions,
+    deciding_rule,
     from_profile,
     is_gone,
     make_offer,
@@ -23,9 +24,9 @@ EDIT = "/{username}/{reponame}/_edit/{path*}"
 COMMENTS = "/{username}/{reponame}/issues/{index}/comments"
 
 
-def test_pattern_is_the_one_tested_with_the_agent():  # .github/scripts/skip-test.sh in the agent's repository
+def test_pattern():
     assert url_pattern(EDIT, True) == (
-        r"^(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*(?://|[;#\\]|%2[eEfF35]|%5[cC]|%3[bBfF]|%0))/[^/]+/[^/]+/_edit/.+$"
+        r"^(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*(?://|[;#\\]|%2[eEfF35]|%5[cC]|%3[bBfF]|%[01]|%7[fF]))/[^/]+/[^/]+/_edit/.+$"
     )
     assert url_pattern("/a.b/{x}", False).startswith("(?i)^(?!")
     assert url_pattern("/a.b/{x}", False).endswith(r"/a\.b/[^/]+$")
@@ -60,6 +61,8 @@ def test_ordinary_paths_match(path):
         "/o/%2e%2e/_edit/x",
         "/o/r/_edit/%3fx",
         "/o/r/_edit/%0ax",
+        "/o/r/_edit/%1fx",
+        "/o/r/_edit/%7Fx",
         "/o/r/_edit/",
         "/o/_edit/x",
         "/o/r/issues/1/comments",
@@ -80,6 +83,7 @@ def test_prefixes():
     assert spellings("/a/{x}", "", (), True) == ["/a/{x}"]
     # the profile has the prefix of this installation in its routes
     assert spellings("/app/a/{x}", "/app", ("",), True) == ["/app/app/a/{x}", "/app/a/{x}"]
+    assert "/app/a/{x}" in spellings("/app/v1/a/{x}", "/app", ("", "/v1"), True)
 
 
 def test_prefixes_in_another_case():
@@ -174,6 +178,16 @@ def test_the_reported_name_counts():
             "admin route",
         ),
         (["/x/a/b"], ["/x/{a}/{b}"], {"at": "/x/{a}/{b}", "prefixes": ["", "/x"]}, "fixed part"),
+        (["/app/a"], ["/app/{x*}"], {"at": "/app/{x*}", "outer": "/app"}, "fixed part"),
+        (
+            ["/app/v1/a"],
+            ["/app/v1/{x*}"],
+            {"at": "/app/v1/{x*}", "outer": "/app", "prefixes": ["", "/v1"]},
+            "fixed part",
+        ),
+        (["/a/b/"], ["/a/{x}/", "/a/admin"], {"at": "/a/{x}/", "admin": ["/a/admin"]}, "admin route"),
+        (["/a/b"], ["/a/{x}", "/a/admin/"], {"at": "/a/{x}", "admin": ["/a/admin/"]}, "admin route"),
+        (["/a/bcd"], ["/a/{x}{y}{z}"], {"at": "/a/{x}{y}{z}"}, "next to each other"),
         (["/o/r/_edit/a"], [], {"param": "a\u202eb.content"}, "cannot be shown"),
         (["/o/r/_edit/a"], [], {"param": "a" * 200 + ".content"}, "cannot be shown"),
     ],
@@ -182,6 +196,12 @@ def test_not_offered(groups, paths, kw, says):
     param = kw.get("param", "content")
     found = offer([group(path, param) for path in groups], *paths, **kw)
     assert says in found.refused
+
+
+def test_no_offer_without_time():
+    for seconds in (0, -1):
+        found = make_offer(profile(), "", SITE, EDIT, "content", [group("/o/r/_edit/a")], seconds)
+        assert "too long" in found.refused and not found.urls
 
 
 def test_events_of_another_host_name_do_not_count():
@@ -221,6 +241,29 @@ def test_prefixes_count_for_other_routes_too():
 
 
 # in the policy
+
+
+@pytest.mark.parametrize(
+    ("rules", "seen", "expected"),
+    [
+        (["Any"], [], "Any"),
+        (["Any", "b.example.com"], [], "Any"),
+        (["*.example.com", SITE], ["*.example.com"], SITE),
+        (["*.example.com"], ["Any"], "*.example.com"),
+        (["*.com", "*.example.com"], ["*.example.com"], "*.example.com"),
+        (["*.com", "*.example.com"], ["Any"], None),
+        ([SITE, SITE + "/api"], [], None),
+        (["*.example.com/api"], [], None),
+        (["*/api"], [], None),
+        (["/api"], [], None),
+        ([SITE + ":8443"], [], None),
+        ([SITE + ":8443/api"], [], None),
+        (["https://" + SITE + "/api"], [], None),
+        (["https://b.example.com/api", "b.example.com:8443"], [], "Any"),
+    ],
+)
+def test_deciding_rule(rules, seen, expected):
+    assert deciding_rule(rules, SITE, seen) == expected
 
 
 def exc(name="e", action="skip", hosts=("Any",), site=SITE, param="content", urls=None, **more):

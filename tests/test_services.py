@@ -465,7 +465,7 @@ EDIT = "/{owner}/{repo}/_edit/{path*}"
 def field_rows(events, *paths, fields=("content",), sources=None):
     routes = [route(p, ["POST"]) for p in paths or (EDIT,)]
     value = answer(*routes, fields=[text_field(n, r["path"], "POST") for n in fields for r in routes])
-    return make_report(parse(value), "", [], events, site="app.example.com", sources=sources or {})
+    return make_report(parse(value), "", [], events, site="app.example.com", sources=lambda _: sources or {})
 
 
 def test_rows_are_by_reported_name():
@@ -477,6 +477,28 @@ def test_rows_are_by_reported_name():
 def test_an_event_counts_for_the_narrowest_route():
     report = field_rows([group("/o/r/_edit/a")], "/{owner}/{repo}/{rest*}", "/x/{a*}", EDIT)
     assert [f["path"] for f in report["fields"]] == [EDIT]
+
+
+def test_a_row_counts_what_the_review_page_shows():
+    edit, blocked, other = group("/o/r/_edit/a"), group("/o/r/_edit//a"), group("/o/r/_edit/b", http_host="")
+    key = (blocked.host, blocked.path, blocked.incident_type, blocked.matched_parameter)
+    (row,) = field_rows([edit, blocked, other], sources={key: {"8.8.8.8"}})["fields"]
+    assert row["events"] == edit.count and row["addresses"] == 0
+
+
+def test_only_sources_of_the_rows_are_read():
+    asked = []
+    value = answer(route(EDIT, ["POST"]), fields=[text_field("content", EDIT, "POST")])
+    events = [group("/o/r/_edit/a"), group("/search", "q")]
+    make_report(parse(value), "", [], events, site="app.example.com", sources=lambda g: asked.extend(g) or {})
+    assert asked == events[:1]
+
+
+def test_rows_there_was_no_time_for_can_still_be_reviewed(monkeypatch):
+    monkeypatch.setattr("openappsec_ui.service_report.REPORT_SECONDS", 0)
+    event = group("/o/r/_edit/a")
+    (row,) = field_rows([event])["fields"]
+    assert (row["urls"], row["refused"], row["events"]) == ([], "", event.count)
 
 
 def test_rows_say_where_events_came_from_and_what_may_be_allowed():

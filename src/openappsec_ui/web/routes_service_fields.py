@@ -47,8 +47,8 @@ OLD_AGENT = (
 NO_AGENT = "The version of the agent could not be read, so nothing can be allowed now."
 CHANGED = "The policy, the profile or the events changed in the meantime. This is how it looks now; check it again."
 PATH_RULE = (
-    "A path of this site has a rule of its own in the policy, so one exception may not be enough. Create it from an "
-    "event instead."
+    "It is not clear which rule of the policy decides for this site: several fit, or a path or port of it has a rule "
+    "of its own. Create the exception from an event instead."
 )
 TUNING_SECONDS = 2.5
 MAX_GROUPS = 50  # shown
@@ -108,6 +108,8 @@ def _review(request: Request, site: str, route: str, param: str) -> _Review:
         found.diff = policy_file(request).preview_exception(found.rule, found.exc)
     except PolicyInvalid as exc:
         found.refused = str(exc)
+    except Exception as exc:  # noqa: BLE001 - the file changed since it was read
+        found.refused = f"{UNREADABLE}: {exc}"
     found.sha256 = snapshot.sha256
     found.seen = hashlib.sha256(
         json.dumps([found.rule, wanted, offer.type, offer.also], sort_keys=True).encode()

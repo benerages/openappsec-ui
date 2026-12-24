@@ -84,7 +84,7 @@
 {% if old_fields %}<div class="note">Compare again to review these fields.</div>{% endif %}
 <div class="list scroll"><table class="tb"><thead><tr><th>Field</th><th>Type</th><th>Events</th><th>Attack types</th><th>Sources</th><th>Exception</th></tr></thead><tbody>
 {% for f in report.fields %}<tr><td class="wide"><code>{{ f.param or f.name }}</code><div class="under"><code>{{ f.path }}</code></div></td><td data-l="Type">{{ f.type }}</td><td data-l="Events">{{ f.events }}</td><td data-l="Attack types">{{ f.attack_types|join(', ') or '–' }}</td><td data-l="Sources">{% if f.examples %}{{ who(f) }}{% else %}–{% endif %}</td>
-  <td data-l="Exception">{% if loop.index0 in active %}Active <a href="/exceptions/edit?name={{ active[loop.index0]|urlencode }}">Open</a>{% elif f.refused %}<span class="muted small-text">{{ f.refused }}</span>{% elif f.urls and not policy_error %}<a href="/services/field?site={{ stored.site|urlencode }}&amp;route={{ f.path|urlencode }}&amp;param={{ f.param|urlencode }}">Review</a>{% else %}–{% endif %}</td></tr>{% endfor %}
+  <td data-l="Exception">{% if loop.index0 in active %}Active <a href="/exceptions/edit?name={{ active[loop.index0]|urlencode }}">Open</a>{% elif f.refused %}<span class="muted small-text">{{ f.refused }}</span>{% elif 'urls' in f and not policy_error %}<a href="/services/field?site={{ stored.site|urlencode }}&amp;route={{ f.path|urlencode }}&amp;param={{ f.param|urlencode }}">Review</a>{% else %}–{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{{ shown(report.fields, report.fields_total) }}
 {% else %}<p class="muted">No event at any of the {{ report.fields_waiting }} free-text fields.</p>{% endif %}
 {% elif not report_error %}<p class="muted">Not compared yet.</p>{% endif %}

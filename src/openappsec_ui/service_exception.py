@@ -19,7 +19,7 @@ from .service_profile import PLACE, Profile, free_text, has_fixed_part, leaf, wi
 
 # The agent compares the path as the client wrote it. Applications and proxies resolve "..", "//" and
 # escapes in different ways, so a path with any of them could reach another route: none of them matches.
-GUARD = r"(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*(?://|[;#\\]|%2[eEfF35]|%5[cC]|%3[bBfF]|%0))"
+GUARD = r"(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*(?://|[;#\\]|%2[eEfF35]|%5[cC]|%3[bBfF]|%[01]|%7[fF]))"
 MAX_PARAM = 200
 CHECK_SECONDS = 2.0  # for comparing a route with all others of a profile
 
@@ -60,18 +60,20 @@ def _below(prefix: str, path: str, case_sensitive: bool) -> str | None:
     return None if rest is None else path[len(prefix) :] or "/"
 
 
-def _inner(route: str, prefixes: tuple[str, ...], case_sensitive: bool) -> set[str]:
-    """The route without each prefix of the service that it is written with."""
-    return {rest for prefix in prefixes if (rest := _below(prefix, route, case_sensitive)) is not None}
+def _inner(route: str, outer: str, prefixes: tuple[str, ...], case_sensitive: bool) -> set[str]:
+    """The route as the profile has it, and without the prefixes that it may be written with."""
+    forms = {route, _below(outer, route, case_sensitive) or route}
+    return forms | {
+        rest for path in forms for prefix in prefixes if (rest := _below(prefix, path, case_sensitive)) is not None
+    }
 
 
 def spellings(route: str, outer: str, prefixes: tuple[str, ...], case_sensitive: bool) -> list[str]:
     """The route under every prefix a client may use: `outer` is where this installation runs the
     service, `prefixes` are part of the service. The longest first."""
-    inner = {
-        route,
-        *(prefix + path for prefix in prefixes for path in {route, *_inner(route, prefixes, case_sensitive)}),
-    }
+    forms = _inner(route, outer, prefixes, case_sensitive)
+    # as it is written, or with a prefix of the service in front
+    inner = {route, _below(outer, route, case_sensitive) or route, *(p + path for p in prefixes for path in forms)}
     found = {outer + path for path in inner}
     if outer:  # a profile may have it in its routes
         found |= {path for path in inner if _below(outer, path, case_sensitive) is not None}
@@ -146,12 +148,16 @@ def make_offer(
 
     if found.admin:
         return refuse("This is an admin route. Its fields always stay protected.")
-    if not all(has_fixed_part(path) for path in {route, *_inner(route, profile.prefixes, profile.case_sensitive)}):
+    if not all(has_fixed_part(path) for path in _inner(route, outer, profile.prefixes, profile.case_sensitive)):
         return refuse("The route has no fixed part, so an exception would apply almost everywhere.")
     if route.count("*}") > 1:
         return refuse("The route has more than one part that stands for any path, so it cannot be limited well.")
 
-    budget = MatchBudget()
+    if "}{" in route or any(len(PLACE.findall(part)) > 2 for part in route.split("/")):
+        # each more multiplies the time the agent may need to see that a path does not match
+        return refuse("The route has too many placeholders between two slashes, or some next to each other.")
+
+    budget = MatchBudget(seconds)
     paths = spellings(route, outer, profile.prefixes, profile.case_sensitive)
     candidates = [(path, url_pattern(path, profile.case_sensitive)) for path in paths]
     covered, used = [], {}
@@ -163,13 +169,15 @@ def make_offer(
                 covered.append(group)
                 used[path] = pattern
                 break
+    if budget.incomplete:
+        return refuse("Comparing the events with the route took too long.")
     if not covered:
         return refuse("No event of this field has a path that an exception for this route would match.")
 
     name = leaf(param).casefold()
     admin = {r.path for r in profile.routes if r.admin}  # whatever their fields are: the profile may lack some
     same = [f.path for f in profile.fields if leaf(f.name).casefold() == name and f.path != route]
-    also = _reached(profile, outer, list(used), dict.fromkeys([*admin, *same]), seconds)
+    also = _reached(profile, outer, list(used), dict.fromkeys([*admin, *same]), budget.remaining())
     if also is None:
         return refuse("The profile is too large to check which other routes the exception would reach.")
     if reached := sorted(admin.intersection(also)):
@@ -181,13 +189,14 @@ def _reached(profile: Profile, outer: str, used: list[str], routes: Iterable[str
     """Those of `routes` that share paths with the routes in `used`; None if that takes too long."""
     deadline = time.monotonic() + seconds
     fold = str if profile.case_sensitive else str.casefold
-    mine = [fold(path) for path in used]
+    # many services take a path with and without the slash at the end for the same
+    mine = [fold(path).rstrip("/") or "/" for path in used]
     found = []
     for route in routes:
         for path in spellings(route, outer, profile.prefixes, profile.case_sensitive):
             if time.monotonic() > deadline:
                 return None
-            if any(may_meet(own, fold(path)) for own in mine):
+            if any(may_meet(own, fold(path).rstrip("/") or "/") for own in mine):
                 found.append(route)
                 break
     return found
@@ -197,13 +206,18 @@ def _reached(profile: Profile, outer: str, used: list[str], routes: Iterable[str
 
 
 def deciding_rule(rule_names: Iterable[str], site: str, seen: Iterable[str]) -> str | None:
-    """The rule that decides for the site. If several wildcard rules fit, one that events name (`seen`).
-    None if a path of the site has a rule of its own: then no single rule decides."""
+    """The rule that decides for the site. If several wildcard rules fit, the one that events name
+    (`seen`). None if that leaves more than one, or if a path or port of the site has its own."""
     names = list(rule_names)
-    if any("/" in name and rules_for_host([name.partition("/")[0]], site) for name in names):
-        return None
+    for name in names:
+        host, slash, _ = name.strip().rpartition("://")[2].partition("/")
+        host, colon, _ = host.partition(":")
+        if (slash or colon) and (host in ("", "*") or rules_for_host([host], site)):
+            return None
     rules = rules_for_host(names, site)
-    return next((rule for rule in seen if rule in rules), next(iter(rules), DEFAULT_HOST))
+    if len(rules) > 1:
+        return next((rule for rule in seen if rule in rules), None)
+    return next(iter(rules), DEFAULT_HOST)
 
 
 def active(wanted: dict[str, list[str]], rule: str, exceptions: Collection[PolicyException]) -> PolicyException | None:

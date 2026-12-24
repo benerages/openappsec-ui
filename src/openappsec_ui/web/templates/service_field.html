@@ -20,7 +20,7 @@
 <div class="list scroll"><table class="tb"><thead><tr><th>Path</th><th>Events</th><th>Attack types</th><th>Last seen</th></tr></thead><tbody>
 {% for g in groups %}<tr><td class="wide"><a href="/events/{{ g.latest_id }}"><code>{{ g.path }}</code></a></td><td data-l="Events">{{ g.count }}</td><td data-l="Attack types">{{ g.incident_type or '–' }}</td><td data-l="Last seen">{{ g.last_seen|agenttime }}</td></tr>{% endfor %}
 </tbody></table></div>
-{% if offer.groups|length > groups|length %}<p class="muted">The first {{ groups|length }} of {{ offer.groups|length }} paths.</p>{% endif %}
+{% if offer.groups|length > groups|length %}<p class="muted">The first {{ groups|length }} of {{ offer.groups|length }} rows.</p>{% endif %}
 {% endif %}
 
 {% if r.exc and not r.refused %}
@@ -30,7 +30,7 @@
   <li>It applies to every method, and to a field of this name in the address as well.</li>
   {% if offer.type == 'code' %}<li>This field holds code. If the service runs it, as Git hooks do, an attack in it can take over the server.</li>{% endif %}
   {% if offer.also %}<li>The pattern may also match these routes with the same field: {% for path in offer.also %}<code>{{ path }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</li>{% endif %}
-  <li>Everything else stays protected: other fields, other paths, other sites.</li>
+  <li>Everything else stays protected: other fields, paths the pattern does not match, other sites.</li>
 </ul>
 {% if r.learned %}<div class="note warn">{{ r.learned }} <a href="/tuning?host={{ r.rule|urlencode }}">Learning</a></div>{% endif %}
 <p>Paths it applies to:</p>

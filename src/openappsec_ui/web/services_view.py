@@ -10,10 +10,10 @@ from fastapi import HTTPException, Request
 from ..app_state import state
 from ..db import EventFilter, EventGroup, ServiceProfile
 from ..service_profile import Source
+from ..service_report import GroupKey
 
 PAGE = "/services/site"
 MAX_EVENT_GROUPS = 5000
-type GroupKey = tuple[str, str, str, str]  # host, path, attack type, parameter
 
 
 def stored_service(request: Request, site: str) -> ServiceProfile:
