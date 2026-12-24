@@ -199,6 +199,14 @@ reads `operand1` and `operand2` only (`WaapOverride.h`).
 The agent image `ghcr.io/benerages/openappsec-agent` checks everything from version 1.1.38-2 on. The UI
 does not know which agent reads the policy, so it refuses such exceptions with every agent.
 
+## Learning from skipped fields
+
+The agent learns for the name of a parameter, whatever the path. Up to 1.1.38-5, and in open-appsec's own
+agent, it also learns from what an exception with `skip` leaves uninspected. An exception for one form can
+so turn off the protection of a field of the same name in all others. From 1.1.38-6 on, the agent image
+`ghcr.io/benerages/openappsec-agent` does not learn from it. What was learned before stays. The UI offers
+exceptions from a service profile only with such an agent, which it knows by the labels of the image.
+
 ## Requests without a finding
 
 When an exception matches a request, the agent logs it, also if it found nothing in it. In such an
