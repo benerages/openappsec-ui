@@ -119,6 +119,18 @@ def test_left_out_only_where_it_could_apply():
     assert left(APP, "^new\\.example\\.com$", "^app\\..*$") == [APP]
     assert left("*.example.com", "^new\\.example\\.com$") == ["*.example.com"]  # cannot tell
     assert left(APP, "(") == [APP]  # cannot tell
+    # every way a client may write the name of the site
+    for pattern in ("^App\\.Example\\.com$", "^app\\.example\\.com:8443$", "^app\\.example\\.com\\.$"):
+        assert left(APP, pattern) == [APP], pattern
+    assert left(APP, "^new\\.example\\.com:8443$") == []
+
+
+def test_left_out_where_the_agent_ignores_the_host():
+    """Of an Allow it reads two conditions, and both country fields come before the host."""
+    conditions = {"countryCode": ["CH"], "countryName": ["Switzerland"], "hostName": ["^new\\.example\\.com$"]}
+    own = exc("own", [APP])
+    assert rules_left_out([exc("d", ["Any"], **conditions), own]) == {"d": [APP]}
+    assert rules_left_out([exc("d", ["Any"], action="skip", **conditions), own]) == {}
 
 
 def test_apply_there_too(pf):

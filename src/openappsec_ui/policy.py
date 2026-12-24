@@ -118,15 +118,19 @@ def rule_for_host(rule_names: Iterable[str], host: str) -> str:
 
 def _may_concern(exc: PolicyException, rule: str) -> bool:
     """Whether requests that the rule decides can meet the exception's host condition; True if that
-    cannot be told."""
+    cannot be told. A client may write the name in capitals, with a dot at the end or with a port."""
     patterns = exc.conditions.get("hostName")
     host = rule.strip().lower().rstrip(".").partition("/")[0]
     if not patterns or "*" in host or host.startswith("."):
         return True
+    if exc.action != "skip" and exc.conditions.get("countryCode") and exc.conditions.get("countryName"):
+        return True  # the agent reads only these two, see exception_builder.AGENT_ORDER
     for pattern in patterns:
+        ports = ["", *(f":{port}" for port in re.findall(r":([0-9]+)", pattern))]
         try:
-            if regex.fullmatch(pattern, host, timeout=HOST_TIMEOUT_SECONDS):
-                return True
+            for spelling in (name + port for name in (host, f"{host}.") for port in ports):
+                if regex.fullmatch(pattern, spelling, regex.IGNORECASE, timeout=HOST_TIMEOUT_SECONDS):
+                    return True
         except (regex.error, ValueError, TimeoutError):
             return True
     return False
