@@ -196,8 +196,8 @@ The reason is in the agent's source: the policy is written with as many operands
 values (`appsec_practice_section.cc`), but the part that applies `accept`, `drop` and `suppressLog`
 reads `operand1` and `operand2` only (`WaapOverride.h`).
 
-The agent image `ghcr.io/benerages/openappsec-agent` checks everything from version 1.1.38-2 on. The UI
-does not know which agent reads the policy, so it refuses such exceptions with every agent.
+The agent image `ghcr.io/benerages/openappsec-agent` checks everything from version 1.1.38-2 on. Another
+agent may read the same policy later, so the UI refuses such exceptions with every agent.
 
 ## Learning from skipped fields
 

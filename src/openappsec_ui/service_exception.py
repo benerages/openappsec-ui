@@ -61,19 +61,23 @@ def _below(prefix: str, path: str, case_sensitive: bool) -> str | None:
 
 
 def _inner(route: str, outer: str, prefixes: tuple[str, ...], case_sensitive: bool) -> set[str]:
-    """The route as the profile has it, and without the prefixes that it may be written with."""
-    forms = {route, _below(outer, route, case_sensitive) or route}
-    return forms | {
-        rest for path in forms for prefix in prefixes if (rest := _below(prefix, path, case_sensitive)) is not None
-    }
+    """The route as the profile has it, and without the prefixes it may be written with, in any order."""
+    forms, todo = {route}, [route]
+    while todo:
+        path = todo.pop()
+        for prefix in (outer, *prefixes):
+            rest = _below(prefix, path, case_sensitive)
+            if rest is not None and rest not in forms:
+                forms.add(rest)
+                todo.append(rest)
+    return forms
 
 
 def spellings(route: str, outer: str, prefixes: tuple[str, ...], case_sensitive: bool) -> list[str]:
     """The route under every prefix a client may use: `outer` is where this installation runs the
     service, `prefixes` are part of the service. The longest first."""
     forms = _inner(route, outer, prefixes, case_sensitive)
-    # as it is written, or with a prefix of the service in front
-    inner = {route, _below(outer, route, case_sensitive) or route, *(p + path for p in prefixes for path in forms)}
+    inner = forms | {prefix + path for prefix in prefixes for path in forms}
     found = {outer + path for path in inner}
     if outer:  # a profile may have it in its routes
         found |= {path for path in inner if _below(outer, path, case_sensitive) is not None}
@@ -207,12 +211,13 @@ def _reached(profile: Profile, outer: str, used: list[str], routes: Iterable[str
 
 def deciding_rule(rule_names: Iterable[str], site: str, seen: Iterable[str]) -> str | None:
     """The rule that decides for the site. If several wildcard rules fit, the one that events name
-    (`seen`). None if that leaves more than one, or if a path or port of the site has its own."""
+    (`seen`). None if that leaves more than one, or if a rule is only for a scheme, port or path of the site."""
     names = list(rule_names)
     for name in names:
-        host, slash, _ = name.strip().rpartition("://")[2].partition("/")
+        _, scheme, rest = name.strip().rpartition("://")
+        host, slash, _ = rest.partition("/")
         host, colon, _ = host.partition(":")
-        if (slash or colon) and (host in ("", "*") or rules_for_host([host], site)):
+        if (scheme or slash or colon) and (host in ("", "*") or rules_for_host([host], site)):
             return None
     rules = rules_for_host(names, site)
     if len(rules) > 1:

@@ -187,7 +187,17 @@ def test_the_reported_name_counts():
         ),
         (["/a/b/"], ["/a/{x}/", "/a/admin"], {"at": "/a/{x}/", "admin": ["/a/admin"]}, "admin route"),
         (["/a/b"], ["/a/{x}", "/a/admin/"], {"at": "/a/{x}", "admin": ["/a/admin/"]}, "admin route"),
-        (["/a/bcd"], ["/a/{x}{y}{z}"], {"at": "/a/{x}{y}{z}"}, "next to each other"),
+        (["/app/a"], ["/v1/app/{x*}"], {"at": "/v1/app/{x*}", "outer": "/app", "prefixes": ["", "/v1"]}, "fixed part"),
+        (["/v1/a"], ["/v1/v1/{x*}"], {"at": "/v1/v1/{x*}", "prefixes": ["", "/v1"]}, "fixed part"),
+        (["/b/a"], ["/a/b/{x*}"], {"at": "/a/b/{x*}", "prefixes": ["", "/a", "/b"]}, "fixed part"),
+        (
+            ["/a/foo"],
+            ["/a/{x}", "/v1/a/admin"],
+            {"at": "/a/{x}", "admin": ["/v1/a/admin"], "prefixes": ["/v1"]},
+            "admin route",
+        ),
+        (["/a/bc"], ["/a/{x}{y}"], {"at": "/a/{x}{y}"}, "next to each other"),
+        (["/a/b-c-d"], ["/a/{x}-{y}-{z}"], {"at": "/a/{x}-{y}-{z}"}, "too many placeholders"),
         (["/o/r/_edit/a"], [], {"param": "a\u202eb.content"}, "cannot be shown"),
         (["/o/r/_edit/a"], [], {"param": "a" * 200 + ".content"}, "cannot be shown"),
     ],
@@ -196,6 +206,10 @@ def test_not_offered(groups, paths, kw, says):
     param = kw.get("param", "content")
     found = offer([group(path, param) for path in groups], *paths, **kw)
     assert says in found.refused
+
+
+def test_two_separate_placeholders_are_offered():
+    assert offer([group("/a/b-c")], "/a/{x}-{y}", at="/a/{x}-{y}").urls
 
 
 def test_no_offer_without_time():
@@ -259,6 +273,10 @@ def test_prefixes_count_for_other_routes_too():
         ([SITE + ":8443"], [], None),
         ([SITE + ":8443/api"], [], None),
         (["https://" + SITE + "/api"], [], None),
+        (["https://" + SITE], [], None),
+        (["https://*.example.com"], [], None),
+        (["https://*"], [], None),
+        (["https://b.example.com"], [], "Any"),
         (["https://b.example.com/api", "b.example.com:8443"], [], "Any"),
     ],
 )
