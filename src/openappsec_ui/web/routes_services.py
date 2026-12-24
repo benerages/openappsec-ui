@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 import zlib
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
@@ -14,7 +15,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
 from ..csrf import verify_csrf
-from ..db import EventFilter, ServiceProfile
+from ..db import EventFilter, EventGroup, ServiceProfile
 from ..service_profile import (
     MAX_BYTES,
     Profile,
@@ -36,6 +37,7 @@ router = APIRouter()
 
 PAGE = "/services/site"
 MAX_EVENT_GROUPS = 5000
+type GroupKey = tuple[str, str, str, str]  # host, path, attack type, parameter
 _reporting = threading.Lock()  # one report at a time: each holds its log lines in memory
 
 
@@ -43,19 +45,21 @@ def _list(request: Request, status_code: int = 200, **extra) -> Response:
     rows = []
     for stored in state(request).store.service_profiles():
         report = json.loads(stored.report) if stored.report else None
-        rows.append({"stored": stored, "verdict": verdict(report, _source(stored)) if stored.answered_at else None})
+        rows.append(
+            {"stored": stored, "verdict": verdict(report, service_source(stored)) if stored.answered_at else None}
+        )
     context = {"rows": rows, "sites": known_sites(request), "error": "", "form": {}, **extra}
     return render(request, "services.html", context, status_code)
 
 
-def _stored(request: Request, site: str) -> ServiceProfile:
+def stored_service(request: Request, site: str) -> ServiceProfile:
     stored = state(request).store.service_profile(site)
     if stored is None:
         raise HTTPException(status_code=404, detail="No service is entered for this site")
     return stored
 
 
-def _source(stored: ServiceProfile) -> Source:
+def service_source(stored: ServiceProfile) -> Source:
     return Source(tuple(stored.repos.split()), stored.ref, stored.prefix)
 
 
@@ -77,7 +81,7 @@ def _page(request: Request, stored: ServiceProfile, status_code: int = 200, **ex
             profile = parse_profile(stored.answer)
         except ProfileError as exc:  # stored by an earlier version with other rules
             broken = str(exc)
-    source = _source(stored)
+    source = service_source(stored)
     report = json.loads(stored.report) if stored.report else None
     context = {
         "stored": stored,
@@ -102,6 +106,22 @@ def _back(site: str) -> Response:
     return RedirectResponse(f"{PAGE}?site={quote(site, safe='')}", status_code=303)
 
 
+def _event_filter(request: Request, site: str) -> EventFilter:
+    since = datetime.now(UTC) - timedelta(days=state(request).settings.retention_days)
+    return EventFilter(since=since, until=None, sites=(site,), flagged_only=True)
+
+
+def site_events(request: Request, site: str) -> list[EventGroup]:
+    """The events of a site in which the agent found something, the newest groups first."""
+    found = _event_filter(request, site)
+    return state(request).store.query_groups(found, per_page=MAX_EVENT_GROUPS, order="recent")[0]
+
+
+def event_sources(request: Request, site: str, groups: Iterable[EventGroup]) -> dict[GroupKey, set[str]]:
+    keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in groups]
+    return state(request).store.group_sources(_event_filter(request, site), keys)
+
+
 def _evaluate(request: Request, stored: ServiceProfile, profile: Profile) -> str:
     """Make and store the report; why there is none, or ""."""
     settings, store = state(request).settings, state(request).store
@@ -117,9 +137,7 @@ def _evaluate(request: Request, stored: ServiceProfile, profile: Profile) -> str
             return f"There is no {stored.site}.access.log in the log directory."
         if not requests:
             return "The access log has no request in the combined format."
-        since = datetime.now(UTC) - timedelta(days=settings.retention_days)
-        found = EventFilter(since=since, until=None, sites=(stored.site,), flagged_only=True)
-        events, _total = store.query_groups(found, per_page=MAX_EVENT_GROUPS, order="recent")
+        events = site_events(request, stored.site)
         try:
             report = make_report(profile, stored.prefix, requests, events, unread=unread, cut=cut)
         except TooSlow:
@@ -136,7 +154,7 @@ def services(request: Request) -> Response:
 
 @router.get(PAGE)
 def service(request: Request, site: str = "") -> Response:
-    return _page(request, _stored(request, site))
+    return _page(request, stored_service(request, site))
 
 
 @router.post("/services")
@@ -153,7 +171,7 @@ def save_source(
     verify_csrf(request, csrf)
     store = state(request).store
     form = {"site": site, "repos": repos, "ref": ref, "prefix": prefix}
-    stored = _stored(request, site) if change else None
+    stored = stored_service(request, site) if change else None
     try:
         name = read_site(site)
         source = read_source(repos, ref, prefix)
@@ -179,7 +197,7 @@ def save_answer(
 ) -> Response:
     """Check the answer of the AI and store it if all of it is valid, then compare it with the traffic."""
     verify_csrf(request, csrf)
-    stored = _stored(request, site)
+    stored = stored_service(request, site)
     data = file.file.read(MAX_BYTES + 1) if file is not None and file.filename else text.encode("utf-8", "replace")
     try:
         profile = parse_profile(data)
@@ -188,7 +206,7 @@ def save_answer(
         return _page(request, stored, 400, error=f"Not accepted. {exc}{kept}")
     store = state(request).store
     store.set_service_answer(site, data, request.state.user)
-    stored = _stored(request, site)
+    stored = stored_service(request, site)
     problem = _evaluate(request, stored, profile)
     if problem:
         return _page(request, stored, report_error=problem)
@@ -199,17 +217,17 @@ def save_answer(
 def report(request: Request, site: str = Form(""), csrf: str | None = Form(None)) -> Response:
     """Compare the stored profile with the logs and events there are now."""
     verify_csrf(request, csrf)
-    stored = _stored(request, site)
+    stored = stored_service(request, site)
     try:
         profile = parse_profile(stored.answer)
     except ProfileError as exc:
         return _page(request, stored, 400, report_error=str(exc))
     problem = _evaluate(request, stored, profile)
-    return _page(request, _stored(request, site), report_error=problem) if problem else _back(site)
+    return _page(request, stored_service(request, site), report_error=problem) if problem else _back(site)
 
 
 @router.post("/services/remove")
 def remove(request: Request, site: str = Form(""), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
-    state(request).store.remove_service_profile(_stored(request, site).site)
+    state(request).store.remove_service_profile(stored_service(request, site).site)
     return RedirectResponse("/services", status_code=303)

@@ -15,6 +15,8 @@ from .service_report import MIN_COVERAGE
 MIN_ROUTES = 10  # different ones in use; many paths can belong to one route, such as /static/{path*}
 MIN_PATHS = 20  # different ones; below it a low share of known paths can be chance
 MIN_CONTRADICTED = 3  # routes; fewer can be single mistakes of the AI
+NOT_COMPARED = "Not compared yet"
+NOT_RECOMMENDED = "Not recommended"
 
 
 @dataclass(frozen=True)
@@ -23,13 +25,18 @@ class Verdict:
     kind: str  # the class of the pill
     why: str
 
+    @property
+    def usable(self) -> bool:
+        """Whether exceptions may be made from the profile: it was compared, and nothing speaks against it."""
+        return self.label not in (NOT_COMPARED, NOT_RECOMMENDED)
+
 
 def verdict(report: dict[str, Any] | None, source: Source) -> Verdict:
     """What to tell the user. `report` is None if there is none; one of an older version lacks what is needed."""
     if not report or "free_fields" not in report:
-        return Verdict("Not compared yet", "none", "Compare the profile with your traffic first.")
+        return Verdict(NOT_COMPARED, "none", "Compare the profile with your traffic first.")
     if wrong := _wrong(report, source):
-        return Verdict("Not recommended", "bad", wrong)
+        return Verdict(NOT_RECOMMENDED, "bad", wrong)
     fields, used, named = report["free_fields"], report["fields_used"], report["named"]
     needed = min(MIN_ROUTES, report["nameable"])
     if not fields:

@@ -308,11 +308,11 @@ class _Row:
             "answered": self.answered,
             "addresses": len(self.addresses),
             "examples": [ip for ip, _n in self.addresses.most_common(MAX_ADDRESSES)],
-            "outside": sum(_is_public(ip) for ip in self.addresses),
+            "outside": sum(is_public(ip) for ip in self.addresses),
         }
 
 
-def _is_public(ip: str) -> bool:
+def is_public(ip: str) -> bool:
     try:
         return ipaddress.ip_address(ip).is_global
     except ValueError:
@@ -389,7 +389,7 @@ def make_report(
         "admin_total": len(admin),
         "admins": _rows(admins, lambda ip: {"ip": ip, "routes": str(len(admin_routes[ip]))}),
         "admins_total": len(admins),
-        "admins_public": sum(_is_public(ip) for ip in admins),
+        "admins_public": sum(is_public(ip) for ip in admins),
         "methods": _rows(methods, lambda key: {"method": key[0], "path": key[1]}),
         "methods_total": len(methods),
         "methods_requests": sum(row.requests for row in methods.values()),
