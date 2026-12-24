@@ -5,7 +5,8 @@
 <h1 align="center">openappsec-ui</h1>
 
 <p align="center">
-  Unofficial web UI for <strong>locally managed</strong> <a href="https://www.openappsec.io/">open-appsec</a> behind nginx: Docker, without the SaaS portal.
+  Unofficial web UI for <strong>locally managed</strong> <a href="https://www.openappsec.io/">open-appsec</a> behind nginx: Docker, without the SaaS portal.<br>
+  With a complete stack, built from <a href="#our-builds-of-open-appsec">our own forks</a> of all open-appsec components it uses.
 </p>
 
 <p align="center">
@@ -33,6 +34,25 @@
 - **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users. People can also [sign in through OpenID Connect](#sign-in-with-openid-connect), with Authelia, authentik or Keycloak.
 
 It works on phones as well, in light and dark colors, and loads nothing from other servers.
+
+## Our builds of open-appsec
+
+This project began as a UI only. Working with it showed errors in open-appsec itself that a UI cannot fix: exceptions that cover more than they say, settings without effect, decisions that never reach the agent. So the stack in [deploy/](deploy/) now uses our own forks of every open-appsec component it needs:
+
+| Component | Fork | What is different |
+|---|---|---|
+| Agent | [openappsec-agent](https://github.com/benerages/openappsec-agent) | reads all conditions and values of an exception, sends the block page or response code of your policy, applies `csrf-protection`, `error-disclosure` and `open-redirect`, no longer takes words with letters such as ä or é for commands, and has a memory leak fixed ([more](#the-agent-image)) |
+| NGINX with the attachment | [openappsec-attachment](https://github.com/benerages/openappsec-attachment) | the newest stable NGINX, built again by itself when the official image changes, with Brotli and the host name of HTTP/3 requests ([more](#the-nginx-image)) |
+| SmartSync (learning) | [openappsec-smartsync](https://github.com/benerages/openappsec-smartsync) | recognizes scanners and leaves them out of the learning, and keeps what sites with few visitors have learned ([more](#the-learning-services)) |
+| Storage of SmartSync | [openappsec-smartsync-shared-files](https://github.com/benerages/openappsec-smartsync-shared-files) | keeps the data between two learning windows long enough, and checks paths |
+| Tuning service | [openappsec-smartsync-tuning](https://github.com/benerages/openappsec-smartsync-tuning) | writes decisions about parameters so that the agent and SmartSync understand them |
+
+- The READMEs of the forks list every change. The source is public, and GitHub Actions builds and tests each image before it is published; the agent and NGINX are tested with a real attack.
+- The images replace open-appsec's own and use the same policy and data, so you can switch an existing installation, and go back. The agent has [one limit](#the-agent-image): `CROWDSEC_ENABLED=true` does not work with it.
+- The images are for x64 only, as open-appsec has none for ARM.
+- The UI also works with open-appsec's own images.
+
+The forks are as unofficial as the UI. Please report problems with them in the fork, not to open-appsec.
 
 ## Screenshots
 
