@@ -47,7 +47,7 @@ OLD_AGENT = (
 NO_AGENT = "The version of the agent could not be read, so nothing can be allowed now."
 CHANGED = "The policy, the profile or the events changed in the meantime. This is how it looks now; check it again."
 PATH_RULE = (
-    "It is not clear which rule of the policy decides for this site: several fit, or a path or port of it has a rule "
+    "It is not clear which rule of the policy decides for this site: several fit, or a scheme, path or port of it has a rule "
     "of its own. Create the exception from an event instead."
 )
 TUNING_SECONDS = 2.5

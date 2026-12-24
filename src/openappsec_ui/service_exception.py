@@ -214,10 +214,12 @@ def deciding_rule(rule_names: Iterable[str], site: str, seen: Iterable[str]) -> 
     (`seen`). None if that leaves more than one, or if a rule is only for a scheme, port or path of the site."""
     names = list(rule_names)
     for name in names:
-        _, scheme, rest = name.strip().rpartition("://")
+        before, scheme, rest = name.strip().partition("://")
+        if not scheme or "/" in before:  # none, or only in the path
+            scheme, rest = "", name.strip()
         host, slash, _ = rest.partition("/")
         host, colon, _ = host.partition(":")
-        if (scheme or slash or colon) and (host in ("", "*") or rules_for_host([host], site)):
+        if host == "*" or ((scheme or slash or colon) and (not host or rules_for_host([host], site))):
             return None
     rules = rules_for_host(names, site)
     if len(rules) > 1:
@@ -264,13 +266,20 @@ def shown_param(exc: PolicyException) -> str:
     return re.sub(r"\\(.)", r"\1", exc.conditions["paramName"][0].removeprefix("^").removesuffix("$"))
 
 
-def is_gone(exc: PolicyException, profile: Profile, outer: str) -> bool:
-    """Whether the profile no longer has the field an exception of from_profile was made for."""
+def is_gone(exc: PolicyException, profile: Profile, outer: str, deadline: float | None = None) -> bool:
+    """Whether the profile no longer has the field an exception of from_profile was made for. False if
+    that cannot be told before `deadline`."""
     name = leaf(shown_param(exc)).casefold()
     urls = {_bare(url) for url in exc.conditions["url"]}
     admin = {route.path for route in profile.routes if route.admin}
-    return not any(
-        urls <= {url_pattern(path, True) for path in spellings(route, outer, profile.prefixes, profile.case_sensitive)}
-        for route, field in free_text(profile)
-        if field == name and route not in admin
-    )
+    for route, field in free_text(profile):
+        if field != name or route in admin:
+            continue
+        missing = set(urls)
+        for path in spellings(route, outer, profile.prefixes, profile.case_sensitive):
+            if deadline is not None and time.monotonic() > deadline:
+                return False
+            missing.discard(url_pattern(path, True))
+            if not missing:
+                return False
+    return True

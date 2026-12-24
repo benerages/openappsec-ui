@@ -4,6 +4,7 @@ import asyncio
 import html
 import json
 import re
+import time
 
 import httpx
 import pytest
@@ -380,3 +381,14 @@ def test_a_slow_or_wrong_tuning_service_does_not_stop_the_page(site, monkeypatch
 
     site.app.state.tuning = TuningClient(site.app.state.settings, transport=httpx.MockTransport(wrong))
     assert "could not be checked" in review(site).text
+
+
+def test_a_huge_profile_does_not_hold_the_page_up(site, monkeypatch):
+    allow(site)
+    monkeypatch.setattr("openappsec_ui.web.routes_services.CHECK_SECONDS", 0.2)
+    prefixes = [f"/{c}" for c in "abcdefghij"]
+    routes = [route("/a" * 240 + f"/r{i}", ["POST"]) for i in range(100)]
+    assert store_answer(site, *routes, matching={"case_sensitive": True, "prefixes": prefixes}).status_code == 303
+    start = time.monotonic()
+    page = page_text(site)
+    assert time.monotonic() - start < 1.5 and "No longer in the profile" not in page

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import zlib
 from urllib.parse import quote
 
@@ -16,7 +17,7 @@ from ..app_state import state
 from ..csrf import verify_csrf
 from ..db import ServiceProfile
 from ..policy import UNREADABLE
-from ..service_exception import active, conditions, deciding_rule, from_profile, is_gone, shown_param
+from ..service_exception import CHECK_SECONDS, active, conditions, deciding_rule, from_profile, is_gone, shown_param
 from ..service_profile import (
     MAX_BYTES,
     Profile,
@@ -76,12 +77,13 @@ def _exceptions(request: Request, stored: ServiceProfile, report: dict | None, p
             allowed = active(conditions(stored.site, f["param"], f["urls"]), rule, snapshot.exceptions)
             if allowed:
                 found["active"][number] = allowed.name
+    deadline = time.monotonic() + CHECK_SECONDS
     found["made"] = [
         {
             "name": exc.name,
             "param": shown_param(exc),
             "comment": exc.comment,
-            "gone": profile is not None and is_gone(exc, profile, stored.prefix),
+            "gone": profile is not None and is_gone(exc, profile, stored.prefix, deadline),
         }
         for exc in from_profile(stored.site, snapshot.exceptions)
     ]

@@ -274,6 +274,9 @@ def test_prefixes_count_for_other_routes_too():
         ([SITE + ":8443/api"], [], None),
         (["https://" + SITE + "/api"], [], None),
         (["https://" + SITE], [], None),
+        (["https://" + SITE + "/a://b"], [], None),
+        ([SITE + "/a://b"], [], None),
+        (["Any", "*"], ["*"], None),
         (["https://*.example.com"], [], None),
         (["https://*"], [], None),
         (["https://b.example.com"], [], "Any"),
@@ -327,3 +330,8 @@ def test_gone():
     assert is_gone(exc(), profile(admin=[EDIT]), "")
     two = exc(urls=[url_pattern(EDIT, True), url_pattern("/x" + EDIT, True)])
     assert not is_gone(two, profile(prefixes=["", "/x"]), "") and is_gone(two, profile(), "")
+
+
+def test_not_called_gone_without_time_to_tell():
+    assert not is_gone(exc(), profile(COMMENTS), "", deadline=time.monotonic() - 1)
+    assert is_gone(exc(), profile(COMMENTS), "", deadline=time.monotonic() + 60)
