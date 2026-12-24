@@ -33,6 +33,7 @@ _SITE = re.compile(r"(?=.{1,253}\Z)[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_](
 _PLAIN = r"[A-Za-z0-9._~!$&'()*+,;=:@%-]"
 _PATH = re.compile(rf"(?:/(?:{_PLAIN}|\{{[A-Za-z0-9_-]{{1,64}}\*?\}})*)+")
 _PREFIX = re.compile(rf"(?:/{_PLAIN}+)+")
+PLACE = re.compile(r"\{[A-Za-z0-9_-]+\*?\}")  # a placeholder in a path
 _NAME = re.compile(r"[A-Za-z0-9_.\[\]$@:-]{1,200}")
 
 # Words in the name of a field that say it holds no free text. Such a field is never proposed for an
@@ -155,6 +156,18 @@ def is_free_text(item: Field) -> bool:
 def free_text(profile: Profile) -> dict[tuple[str, str], Field]:
     """The fields that may be proposed, by route and name. One that several methods take counts once."""
     return {(f.path, leaf(f.name).casefold()): f for f in profile.fields if is_free_text(f)}
+
+
+def has_fixed_part(route: Route) -> bool:
+    """False for routes such as /{path*} or /{owner}/{repo}, which fit almost any path."""
+    return "{" not in route.path or any(part and "{" not in part for part in route.path.split("/"))
+
+
+def without(prefix: str, path: str) -> str | None:
+    """The path below a prefix, None if it is not there."""
+    if path == prefix:
+        return "/"
+    return path[len(prefix) :] if path.startswith(prefix + "/") else None
 
 
 def differs(sources: list[dict[str, str]], source: Source) -> str:

@@ -19,7 +19,7 @@ from typing import IO, Any
 from urllib.parse import unquote_to_bytes
 
 from .db import EventGroup
-from .service_profile import Profile, Route, free_text, is_free_text, leaf
+from .service_profile import PLACE, Profile, Route, free_text, has_fixed_part, is_free_text, leaf, without
 from .timefmt import to_agent_ts
 from .traffic import LOG_SUFFIX
 
@@ -38,7 +38,6 @@ _LINE = re.compile(
 )
 _ESCAPE = re.compile(r"\\x([0-9A-Fa-f]{2})")
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_PLACE = re.compile(r"\{[A-Za-z0-9_-]+\*?\}")
 
 
 class TooSlow(Exception):
@@ -134,7 +133,7 @@ class Matcher:
         for route in profile.routes:
             node = self._root
             for part in self._fold(route.path)[1:].split("/"):
-                pieces = tuple(_PLACE.split(part))
+                pieces = tuple(PLACE.split(part))
                 if len(pieces) == 1:
                     node = node.fixed.setdefault(part, _Node())
                 else:
@@ -159,12 +158,12 @@ class Matcher:
         """The path as the profile may write it: without the prefix of this installation, and with each
         prefix of the service in the place of the one it has."""
         forms = {path: None}
-        for text in (path, _without(self._outer, path)):
+        for text in (path, without(self._outer, path)):
             if text is None:
                 continue
             forms[text] = None
             for prefix in self._prefixes:
-                rest = _without(prefix, text)
+                rest = without(prefix, text)
                 if rest is not None:
                     forms[rest] = None
                     forms.update(dict.fromkeys(other + rest for other in self._prefixes))
@@ -195,18 +194,6 @@ class Matcher:
                 return
         for node in nodes.values():
             yield from node.routes
-
-
-def _has_fixed_part(route: Route) -> bool:
-    """False for routes such as /{path*} or /{owner}/{repo}, which fit almost any path."""
-    return "{" not in route.path or any(part and "{" not in part for part in route.path.split("/"))
-
-
-def _without(prefix: str, path: str) -> str | None:
-    """The path below a prefix, None if it is not there."""
-    if path == prefix:
-        return "/"
-    return path[len(prefix) :] if path.startswith(prefix + "/") else None
 
 
 # access logs
@@ -365,7 +352,7 @@ def make_report(
             else:
                 seen.update(route.path for route in routes)
                 known.add(request.path)
-                fixed = next((route.path for route in routes if _has_fixed_part(route)), None)
+                fixed = next((route.path for route in routes if has_fixed_part(route)), None)
                 if fixed is None:
                     broad.add(request.path)
                 else:
@@ -413,7 +400,7 @@ def make_report(
         # for the verdict
         "sources": profile.sources,
         "named": len(named),
-        "nameable": sum(_has_fixed_part(route) for route in profile.routes),
+        "nameable": sum(has_fixed_part(route) for route in profile.routes),
         "free_fields": len({(path, name) for (path, _method), names in writable.items() for name in names}),
         "fields_used": len(used),
         "contradicted": len(

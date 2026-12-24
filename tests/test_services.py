@@ -33,27 +33,7 @@ from openappsec_ui.service_report import (
     read_requests,
 )
 from openappsec_ui.service_verdict import verdict
-from support import add, ev
-
-REPO = "https://github.com/example/app"
-
-
-def route(path="/items/{id}", methods=("GET",), **kw):
-    base = {"path": path, "methods": list(methods), "methods_complete": True, "admin": False, "evidence": "app.py:1"}
-    return {**base, "auth": "unknown", "condition": "", **kw}
-
-
-def answer(*routes, **kw):
-    base = {"schema": 1, "source": [{"repo": REPO, "ref": "v1", "commit": "abc"}], "routes": list(routes) or [route()]}
-    return {**base, "fields": [], "uploads": [], "unresolved": [], **kw}
-
-
-def parse(value):
-    return parse_profile(json.dumps(value).encode())
-
-
-def text_field(name="body", path="/items/{id}", method="GET", **kw):
-    return {"path": path, "method": method, "in": "body", "name": name, "type": "text", "evidence": "a.py:2", **kw}
+from support import REPO, add, answer, ev, parse, route, text_field
 
 
 def line(path="/", method="GET", status=200, ip="192.0.2.1", when="23/Dec/2026:10:00:00 +0100"):

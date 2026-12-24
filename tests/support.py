@@ -11,6 +11,7 @@ from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
 from openappsec_ui.db import EventFilter
 from openappsec_ui.events import Event, read_line
 from openappsec_ui.proxy_hosts import file_version
+from openappsec_ui.service_profile import parse_profile
 from openappsec_ui.timefmt import to_agent_ts
 
 
@@ -126,3 +127,26 @@ def add(client, *events):
     for e in store.query_events(EventFilter(since=None, until=None), per_page=500)[0]:
         ids.append(e.id)
     return ids
+
+
+# service profiles
+
+REPO = "https://github.com/example/app"
+
+
+def route(path="/items/{id}", methods=("GET",), **kw):
+    base = {"path": path, "methods": list(methods), "methods_complete": True, "admin": False, "evidence": "app.py:1"}
+    return {**base, "auth": "unknown", "condition": "", **kw}
+
+
+def answer(*routes, **kw):
+    base = {"schema": 1, "source": [{"repo": REPO, "ref": "v1", "commit": "abc"}], "routes": list(routes) or [route()]}
+    return {**base, "fields": [], "uploads": [], "unresolved": [], **kw}
+
+
+def parse(value):
+    return parse_profile(json.dumps(value).encode())
+
+
+def text_field(name="body", path="/items/{id}", method="GET", **kw):
+    return {"path": path, "method": method, "in": "body", "name": name, "type": "text", "evidence": "a.py:2", **kw}
