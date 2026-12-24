@@ -15,7 +15,7 @@ services:
 
   appsec-agent:
     container_name: openappsec-agent # the UI reads this container's logs (AGENT_CONTAINER)
-    image: ghcr.io/benerages/openappsec-agent:${AGENT_VERSION:-1.1.38-4} # see README, "The agent image"
+    image: ghcr.io/benerages/openappsec-agent:${AGENT_VERSION:-1.1.38-5} # see README, "The agent image"
     restart: unless-stopped
     ipc: shareable # NGINX joins it for the attachment
     security_opt: ["no-new-privileges:true"]
