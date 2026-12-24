@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Collection, Iterable
+from dataclasses import replace
 from datetime import datetime
 
 from .exception_builder import (
@@ -19,7 +20,7 @@ from .exception_builder import (
     overlooked_values,
     regex_literal,
 )
-from .policy import DEFAULT_HOST, PolicyException
+from .policy import DEFAULT_HOST, PolicyException, rules_left_out
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
@@ -114,7 +115,7 @@ def build_trusted(
     network: Network, site: str, comment: str, rule_names: Collection[str], now: datetime, taken: Collection[str] = ()
 ) -> PolicyException:
     """The entry for one address or network. A site's own rule takes it if there is one; a site without
-    one gets an exception on the default rule, which applies to every host, limited to its name."""
+    one gets an exception on the default rule, limited to its name."""
     address = written(network)
     conditions = {"sourceIp": [address]}
     host = DEFAULT_HOST
@@ -132,14 +133,22 @@ def build_trusted(
     )
 
 
-def covered_by(new: PolicyException, existing: Iterable[PolicyException]) -> PolicyException | None:
-    """The entry that already trusts everything the new one would."""
+def covered_by(new: PolicyException, existing: Collection[PolicyException]) -> PolicyException | None:
+    """The entry that already trusts everything the new one would. `existing`: all exceptions of the policy."""
+    left_out = rules_left_out(existing)
+    if DEFAULT_HOST in new.hosts:  # the rules it would be attached to as well
+        wanted = set(rules_left_out([*existing, replace(new, name="")]).get("", []))
+    else:
+        wanted = set(new.hosts)
     network = ipaddress.ip_network(new.conditions["sourceIp"][0])
     for exc in existing:
         if not is_trusted(exc):
             continue
         hosts = exc.conditions.get("hostName")
-        if DEFAULT_HOST not in exc.hosts and not set(new.hosts) <= set(exc.hosts):
+        if DEFAULT_HOST in exc.hosts:
+            if wanted & set(left_out.get(exc.name, [])):
+                continue
+        elif not set(new.hosts) <= set(exc.hosts):
             continue
         if hosts and not set(new.conditions.get("hostName", [""])) <= set(hosts):
             continue

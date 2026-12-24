@@ -35,7 +35,9 @@ blocked (`403`, event `securityAction: Prevent`). The event reports
 | `url` + `paramName` | `/search` + `id` | allowed |
 | `url` + `paramName` | `/search` + `zzz` | blocked |
 | `url` on the default rule, request to a host without its own rule | `/search` | allowed |
-| `url` on the default rule, request to a host with its own rule | `/search` | allowed |
+| `url` on the default rule, request to a host whose own rule has no exceptions | `/search` | allowed |
+| `url` on the default rule, request to a host whose own rule has another exception | `/search` | blocked |
+| `url` on the default rule and on the host's own rule, next to another exception | `/search` | allowed |
 | `url` on the `app.example.com` rule, request to another host | `/search` | blocked |
 
 "Allowed" means `200`, and the events carry `securityAction: Detect` and
@@ -223,9 +225,14 @@ requests without a finding out of the lists and counts, with a link that shows t
   [only two of them](#only-two-fields-and-two-values). The UI refuses more than two with these
   actions, marks saved exceptions that have more, and suggests `skip` then.
 - An exception on a host's rule applies only to that host. An exception on the
-  default rule (`Any`) applies to every host, including hosts with their own
-  rule. To limit it to one host, keep the `hostName` condition (the UI
-  preselects it).
+  default rule (`Any`) applies to hosts without a rule and to hosts whose rule
+  has no exceptions of its own: the agent takes the default rule's list only
+  while a rule's own list is empty (measured on 2026-12-24 with agent
+  1.1.38-5). So the UI attaches a new exception of the default rule to every
+  rule with its own exceptions as well, and gives a rule that gets its first one
+  the default rule's too. For a policy where some are left out, the Exceptions
+  page says so and offers to attach them. To limit an exception to one host, keep
+  the `hostName` condition (the UI preselects it).
 - `suppressLog` does not unblock a request; it only stops the logging. The UI
   labels it "Stop logging only".
 - The UI offers all four actions. With the event's parameter or more than two fields checked it

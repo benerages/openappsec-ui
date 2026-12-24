@@ -18,7 +18,18 @@
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if updated %}<div class="note ok" role="status">Exception {{ updated }} updated. {{ load_hint }}</div>{% endif %}
 {% if added %}<div class="note ok" role="status">Attacks from {% for a in added %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %} are no longer blocked, only logged. {{ load_hint }}</div>{% endif %}
+{% if applied and not left_out_rules %}<div class="note ok" role="status">The exceptions of the default rule now apply to every site. {{ load_hint }}</div>{% endif %}
 {{ wide_note(wide) }}
+{% if left_out_rules %}
+<div class="note warn" role="status">
+  <p>{{ 'One exception of the default rule is' if left_out|length == 1 else left_out|length ~ ' exceptions of the default rule are' }} not in force on {{ left_out_rules|join(', ') }}. The agent uses the default rule's exceptions for a site only while the site has none of its own.</p>
+  <form class="inline" method="post" action="/exceptions/apply" data-confirm="Apply the exceptions of the default rule on {{ left_out_rules|join(', ') }} too?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="sha256" value="{{ sha256 }}">
+    <button type="submit">Apply them there too</button>
+  </form>
+</div>
+{% endif %}
 
 {% if sha256 %}
 <section id="trusted">
@@ -31,6 +42,7 @@
   <div>
     <h3>{{ texts(x.sources, 'and') }}</h3>
     <p class="muted">{% if x.sites %}{{ texts(x.sites, 'and') }}{% if x.rules %}, only in the {{ 'rule' if x.rules|length == 1 else 'rules' }} {{ x.rules|join(', ') }}{% endif %}{% elif x.every_site %}every site{% else %}{{ e.hosts|join(', ') }}{% endif %}{% if e.comment %}. {{ e.comment }}{% endif %}</p>
+    {% if left_out[e.name] %}<p class="warn-text">Not in force on {{ left_out[e.name]|join(', ') }}</p>{% endif %}
   </div>
   <div class="actions">
     <a class="button quiet" href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
@@ -83,6 +95,7 @@
     {% if e.name in broad %}<p class="warn-text" title="An Allow exception with a parameter or value condition lets the whole request through, also an attack in another parameter. Edit it and choose Skip inspection to leave only that parameter uninspected.">This lets the whole request through, also an attack in another parameter.</p>
     {% elif x.effect %}<p class="small-text">{{ x.effect[0]|upper }}{{ x.effect[1:] }}.</p>{% endif %}
     {% if overlooked[e.name] %}<p class="warn-text">{{ overlooked[e.name] }}</p>{% endif %}
+    {% if left_out[e.name] %}<p class="warn-text">Not in force on {{ left_out[e.name]|join(', ') }}</p>{% endif %}
     {% if avoidable[e.name] %}<p class="warn-text">{{ avoidable[e.name] }}</p>{% endif %}
     <details><summary>Name and patterns</summary>
       <p><code>{{ e.name }}</code>, {{ labels.get(e.action, e.action) }}, attached to {% for h in e.hosts %}{{ 'the default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no rule{% endfor %}</p>

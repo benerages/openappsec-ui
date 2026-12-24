@@ -3,6 +3,7 @@ new one, and the way back to the event list. Shared by the event and exception p
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from fastapi import HTTPException, Request
@@ -19,7 +20,7 @@ from ..exception_builder import (
     overlooked_fields,
     reaching,
 )
-from ..policy import DEFAULT_HOST, PolicyException
+from ..policy import DEFAULT_HOST, PolicyException, rules_left_out
 from .common import policy_file
 
 PRESELECTED = ("hostName", "url", "paramName")
@@ -33,10 +34,11 @@ ACTION_EFFECTS = {
 SKIP_PARAMETER_EFFECT = "the matching parameter is not inspected; the rest of the request still is"
 
 
-def describe(exc: PolicyException) -> dict[str, str]:
-    """What an exception does and where it applies, for markers and warnings."""
+def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, str]:
+    """What an exception does and where it applies, for markers and warnings. `left_out`: the rules an
+    exception of the default rule does not reach, see rules_left_out."""
     if DEFAULT_HOST in exc.hosts:
-        scope = "the default rule, so every host"
+        scope = "the default rule, so every host" + (f" except {', '.join(left_out)}" if left_out else "")
     else:
         scope = ", ".join(exc.hosts) or "no rule"
     label = ACTION_LABELS.get(exc.action, exc.action)
@@ -54,7 +56,9 @@ def too_wide(exceptions: list[PolicyException]) -> list[PolicyException]:
 def covering_details(
     event: Event, exceptions: list[PolicyException], budget: MatchBudget | None = None
 ) -> list[dict[str, str]]:
-    return [describe(exc) for exc in Matcher(exceptions, budget or MatchBudget()).covering(event)]
+    left_out = rules_left_out(exceptions)
+    found = Matcher(exceptions, budget or MatchBudget()).covering(event)
+    return [describe(exc, left_out.get(exc.name, ())) for exc in found]
 
 
 EVENTS = "/events"
