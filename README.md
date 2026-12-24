@@ -361,6 +361,17 @@ Sites, tab Services. The aim is a base rule set for each service; so far the UI 
 
 The answer describes routes, methods, fields and uploads. It cannot hold rules, patterns or configuration: with any unknown key or unexpected character the whole answer is refused. Entries without evidence are left out, and fields whose name looks like a password, a search, a file, an address or a command are never treated as free text.
 
+Each service gets a verdict, because the share of known paths alone misleads: a route such as `/{path*}` knows them all. Routes without any fixed part therefore do not count.
+
+| Verdict | Meaning |
+|---|---|
+| Recommended | At least 10 of its routes are in use (all of them if it has fewer), and something was sent to a route with a free-text field. |
+| Not enough traffic yet | Nothing speaks against it, but one of the two is missing. Use the service and compare again. |
+| No benefit | The service has no free-text fields. Harmless input rarely looks like an attack there. |
+| Not recommended | It was made from another repository or version, knows less than 80 % of the paths in use, or the service accepts methods on several routes that the profile excludes. |
+
+So far the verdict is only a hint: a profile is not used for learning yet.
+
 The report reads at most the newest 32 MB or 300,000 lines of the access logs, also rotated ones, and the stored events of the site. An AI can miss or invent routes, so read the report as a hint: a profile that knows few of the paths in use does not describe your service well. Reports hold addresses and paths, and are removed after `RETENTION_DAYS`.
 
 ### nginx

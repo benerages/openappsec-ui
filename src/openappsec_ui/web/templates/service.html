@@ -19,6 +19,10 @@
 {% if report_error %}<div class="note warn" role="status">No comparison with the traffic. {{ report_error }}</div>{% endif %}
 
 {% if profile %}
+<h2>Verdict</h2>
+<p><span class="pill {{ verdict.kind }}">{{ verdict.label }}</span> {{ verdict.why }}</p>
+<p class="muted small-text">It says whether the profile fits this site and is worth using for learning later. It cannot prove that the AI found every route and field.</p>
+
 <h2>Profile</h2>
 <dl class="fields">
   <dt>Received</dt><dd>{{ stored.answered_at|agenttime }} by {{ stored.answered_by }}</dd>
@@ -44,7 +48,7 @@
 {% if report.coverage is none %}<p class="muted">No request was answered successfully yet.</p>
 {% else %}
 <p>The profile knows <strong>{{ report.known }} of {{ report.paths }}</strong> paths that were answered successfully ({{ report.coverage }} %). {{ report.routes_seen }} of {{ facts.routes }} routes were used.</p>
-{% if report.broad %}<p class="muted">{{ report.broad }} of the known paths fit only a route that starts with a placeholder, such as <code>/{owner}/{repo}</code>. Such a route fits almost any path, so this says little.</p>{% endif %}
+{% if report.broad %}<p class="muted">{{ report.broad }} of the known paths fit only a route without any fixed part, such as <code>/{owner}/{repo}</code>. Such a route fits almost any path, so this says little.</p>{% endif %}
 {% if report.coverage < min_coverage %}<div class="note warn">Below {{ min_coverage }} % the profile is not reliable enough for rules about methods.</div>{% endif %}
 {% if report.unknown %}<details><summary>Paths the profile does not know</summary>
 <table class="tb"><thead><tr><th>Path</th><th>Requests</th></tr></thead><tbody>{% for u in report.unknown %}<tr><td class="wide"><code>{{ u.path }}</code></td><td data-l="Requests">{{ u.requests }}</td></tr>{% endfor %}</tbody></table>
