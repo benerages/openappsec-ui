@@ -15,7 +15,7 @@ services:
 
   appsec-agent:
     container_name: openappsec-agent # the UI reads this container's logs (AGENT_CONTAINER)
-    image: ghcr.io/benerages/openappsec-agent:${AGENT_VERSION:-1.1.38-7} # see README, "The agent image"
+    image: ghcr.io/benerages/openappsec-agent:${AGENT_VERSION:-1.1.38-8} # see README, "The agent image"
     restart: unless-stopped
     ipc: shareable # NGINX joins it for the attachment
     security_opt: ["no-new-privileges:true"]
@@ -67,7 +67,7 @@ services:
     networks: [default, ui]
 
   appsec-smartsync:
-    image: ghcr.io/benerages/openappsec-smartsync:${SMARTSYNC_VERSION:-1.1.38-4} # see README, "The learning services"
+    image: ghcr.io/benerages/openappsec-smartsync:${SMARTSYNC_VERSION:-1.1.38-5} # see README, "The learning services"
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -77,7 +77,7 @@ services:
     networks: [appsec-backend]
 
   appsec-shared-storage:
-    image: ghcr.io/benerages/openappsec-smartsync-shared-files:${STORAGE_VERSION:-1.1.38-3}
+    image: ghcr.io/benerages/openappsec-smartsync-shared-files:${STORAGE_VERSION:-1.1.38-4}
     restart: unless-stopped
     ipc: host # as in the official compose file
     user: root # as in the official compose file
@@ -93,7 +93,7 @@ services:
     networks: [appsec-backend]
 
   appsec-tuning-svc:
-    image: ghcr.io/benerages/openappsec-smartsync-tuning:${TUNING_VERSION:-1.1.38-2}
+    image: ghcr.io/benerages/openappsec-smartsync-tuning:${TUNING_VERSION:-1.1.38-3}
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     environment:
