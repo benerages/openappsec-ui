@@ -509,14 +509,23 @@ class Store:
 
     def _mask_hides(self) -> None:
         """The key of a hidden group must stay the one of its events."""
-        rows = self._db.execute("SELECT id, path FROM hides ORDER BY upto_id, id").fetchall()
-        updates = [(path_for_storage(path), id) for id, path in rows if path_for_storage(path) != path]
-        if not updates:
+        updates, removed, keys = [], [], set()
+        for id, path, *key in self._db.execute(
+            "SELECT id, path, kind, host, incident_type, matched_parameter, source_ip FROM hides "
+            "ORDER BY upto_id DESC, id DESC"
+        ):
+            masked = path_for_storage(path)
+            if (masked, *key) in keys:  # of several that are the same now, the latest stays
+                removed.append((id,))
+            elif masked != path:
+                updates.append((masked, id))
+            keys.add((masked, *key))
+        if not updates and not removed:
             return
         self._db.execute("BEGIN IMMEDIATE")
         try:
-            # of several that are the same now, the latest stays
-            self._db.executemany("UPDATE OR REPLACE hides SET path = ? WHERE id = ?", updates)
+            self._db.executemany("DELETE FROM hides WHERE id = ?", removed)
+            self._db.executemany("UPDATE hides SET path = ? WHERE id = ?", updates)
             self._db.execute("INSERT OR REPLACE INTO state (key, value) VALUES ('mask_checkpoint_due', '1')")
             self._db.execute("COMMIT")
         except BaseException:

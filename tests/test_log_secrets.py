@@ -7,6 +7,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -222,6 +223,26 @@ def test_addresses_with_a_port_stay():
         assert line_for_storage(text) == text
     text = line("[referer: http://a.b/" + "x" * 160 + "?a=http://a.b:8080" + "]", ("x" * 1518 + "http://a.b:80800"))
     assert line_for_storage(text) == text
+
+
+@pytest.mark.parametrize(
+    "end", ["&url=http://a.b:8080&foo=bar", "&url=http://a.b&ref=foo:bar", "&url=https://***@a.b:8080&foo=bar:x"]
+)
+def test_what_follows_an_address_in_a_long_query_stays(end):
+    query = "pad=" + "x" * (1532 - len(end)) + end
+    headers = f"[host: x; referer: https://a.b/?{query[-188:]}]"
+    text = line(headers, query, httpUriPath=f"/a;{query}")
+    assert line_for_storage(text) == text
+
+
+@pytest.mark.parametrize(
+    "piece", ["://", "://a:", "://a:b", "://a:1", "://a:}", "a:", "&", ";", "?", "%", "[", "; a: "]
+)
+def test_long_lines_take_linear_time(piece):
+    text = piece * (300_000 // len(piece))
+    start = time.perf_counter()
+    line_for_storage(line(f"[a: {text}]", text, httpUriPath=text))
+    assert time.perf_counter() - start < 5
 
 
 def test_other_lines_stay_exactly_the_same():
@@ -457,6 +478,22 @@ def test_hidden_groups_stay_hidden(tmp_path):
     store.close()
     assert SECRET not in everything(path)
     assert not wal_has_secret(tmp_path)
+
+
+def test_a_newer_hide_is_not_replaced_by_an_older_one(tmp_path):
+    path = str(tmp_path / "t.db")
+    store = Store(path)
+    store.add_hide("group", ("a.b", f"/p;jsessionid={SECRET}", "SQL", "q"), "", "bad_actor", "old")
+    insert_event(store, "t", "h", ev())
+    store.add_hide("group", ("a.b", "/p;jsessionid=***", "SQL", "q"), "", "noise", "new")
+    store.add_hide("group", ("a.b", f"/p;jsessionid={SECRET}", "SQL", "other"), "", "noise", "other")
+    store.close()
+    store = Store(path)
+    assert {(hide.path, hide.matched_parameter, hide.created_by) for hide in store.hides()} == {
+        ("/p;jsessionid=***", "q", "new"),
+        ("/p;jsessionid=***", "other", "other"),
+    }
+    store.close()
 
 
 def test_only_the_ui_can_read_the_database(tmp_path):
