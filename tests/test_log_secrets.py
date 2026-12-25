@@ -5,6 +5,8 @@ import json
 import os
 import sqlite3
 import stat
+import subprocess
+import sys
 from contextlib import contextmanager
 
 import pytest
@@ -38,7 +40,8 @@ def stored_headers(text):
     "name",
     ["authorization", "Proxy-Authorization", "cookie", "Set-Cookie", "x-api-key", "X-ApiKey", "x-csrf-token"]
     + ["Private-Token", "X-Vault-Token", "CF-Access-Client-Secret", "Cf-Access-Jwt-Assertion", "X-Auth-Key"]
-    + ["X-Session-Id", "x-amz-credential", "X-Auth", "X-API_Key", "X-Authentication"],
+    + ["X-Session-Id", "x-amz-credential", "X-Auth", "X-API_Key", "X-Authentication"]
+    + ["X-CSRF", "X-XSRF", "Ocp-Apim-Subscription-Key", "x-functions-key", "X-Access-Key"],
 )
 def test_headers_with_credentials(name):
     assert header_for_log(name, "abc") == "***"
@@ -73,7 +76,9 @@ def test_query(query, expected):
     "name",
     ["%61uth", "access%5ftoken", "access-token", "token[]", "auth[0]", "user[password]", "user%5Bpassword%5D"]
     + ["user.password", "jsessionid", "PHPSESSID", "sid", "csrf_token", "csrfmiddlewaretoken", "X-Amz-Signature"]
-    + ["sig", "X-Amz-Security-Token", "client-secret", "x-api-key", "pwd", "a%2bauth", "auth%2b1"],
+    + ["sig", "X-Amz-Security-Token", "client-secret", "x-api-key", "pwd", "a%2bauth", "auth%2b1"]
+    + ["_csrf", "XSRF", "password_confirmation", "password1", "secretKey", "secret_key", "access-key"]
+    + ["client_assertion"],
 )
 def test_names_of_parameters(name):
     assert query_for_log(f"{name}=abc&b=1") == f"{name}=***&b=1"
@@ -182,6 +187,41 @@ def test_a_line_that_is_cut():
 
 def test_a_header_text_that_cannot_be_read_is_not_kept():
     assert line_for_storage(f'{{"httpRequestHeaders": "\\q {SECRET}"}}') == '{"httpRequestHeaders": "***"}'
+
+
+JWT = "eyJhbGci" * 40
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        "[host: a.b; x-original-url: " + f"/import?repo=https://oauth2:{JWT}"[:200] + "]",
+        "[host: a.b; referer: " + f"https://oauth2:{JWT}"[:200] + "; x-z: 1]",
+        ("[a: " + "x" * 1450 + f"; referer: https://oauth2:{JWT}")[:1536],
+        ("Host: a.b, A: " + "x" * 1450 + f", Referer: https://oauth2:{JWT}")[:1536],
+    ],
+)
+def test_a_password_in_an_address_that_older_agents_cut(headers):
+    assert "eyJ" not in line_for_storage(line(headers))
+    assert "://***" in line_for_storage(line(headers))
+
+
+def test_a_password_in_a_query_that_older_agents_cut():
+    query = ("pad=" + "x" * 1450 + f"&repo=https://oauth2:{JWT}")[:1536]
+    assert "eyJ" not in line_for_storage(line(query=query, httpUriPath=f"/a;b?{query}"[:1536]))
+
+
+def test_addresses_with_a_port_stay():
+    for address in (
+        "http://a.b:8080",
+        "http://[2001:db8::1]:80",
+        "http://[2001:db8::1]",
+        "${jndi:ldap://192.0.2.1:1389}",
+    ):
+        text = line(f"[host: x; referer: {address}]", f"a={address}")
+        assert line_for_storage(text) == text
+    text = line("[referer: http://a.b/" + "x" * 160 + "?a=http://a.b:8080" + "]", ("x" * 1518 + "http://a.b:80800"))
+    assert line_for_storage(text) == text
 
 
 def test_other_lines_stay_exactly_the_same():
@@ -355,6 +395,68 @@ def test_files_beside_a_database_of_somebody_else(tmp_path, monkeypatch):
     modes = {name: stat.S_IMODE(os.stat(tmp_path / name).st_mode) for name in os.listdir(tmp_path)}
     store.close()
     assert modes == {"t.db": 0o664, "t.db-wal": 0o600, "t.db-shm": 0o600}
+
+
+def test_another_process_does_not_take_the_log_of_the_running_ui(tmp_path):
+    """SQLite deletes the write-ahead log with the last user of the database. The UI is one as long as it has its lock,
+    and that is gone as soon as the process closes the file by itself."""
+    path = str(tmp_path / "t.db")
+    store = Store(path)
+    other = "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); print(db.execute('SELECT count(*) FROM events').fetchone()[0])"
+    for i in range(3):
+        insert_event(store, "t", f"h{i}", ev())
+        seen = subprocess.run([sys.executable, "-c", other, path], capture_output=True, text=True, check=True)
+        assert seen.stdout.strip() == str(i + 1)
+        assert os.path.exists(f"{path}-wal")
+    store.close()
+
+
+def test_a_full_disk_does_not_keep_the_ui_from_starting(tmp_path, monkeypatch, caplog):
+    path = str(tmp_path / "t.db")
+    store = Store(path)
+    text = line(f"[cookie: {SECRET}; host: x]")
+    with an_earlier_version(store):
+        for i in range(3):
+            insert_event(store, "t", f"h{i}", ev(raw=text))
+    store.close()
+    monkeypatch.setattr(db, "MASK_BATCH", 1)
+    mask_table = Store._mask_table
+
+    def full(self, table, *more):
+        if table == "agent_log":
+            raise sqlite3.OperationalError("database or disk is full")
+        return mask_table(self, table, *more)
+
+    def full_at_once(self, *more):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    for error in (full_at_once, full):
+        monkeypatch.setattr(Store, "_mask_table", error)
+        store = Store(path)
+        assert "next start" in caplog.text
+        caplog.clear()
+        insert_event(store, "t", error.__name__, ev())  # must not make the next start skip the others
+        store.close()
+    monkeypatch.setattr(Store, "_mask_table", mask_table)
+    Store(path).close()
+    assert SECRET not in everything(path)
+    assert not wal_has_secret(tmp_path)
+
+
+def test_hidden_groups_stay_hidden(tmp_path):
+    path = str(tmp_path / "t.db")
+    store = Store(path)
+    for i in (1, 2):
+        store.add_hide("group", ("a.b", f"/p;jsessionid={SECRET}{i}", "SQL", "q"), "", "noise", "admin")
+        with an_earlier_version(store):
+            insert_event(store, "t", f"h{i}", ev(path=f"/p;jsessionid={SECRET}{i}"))
+    latest = store.hides()[0].upto_id
+    store.close()
+    store = Store(path)
+    assert [(hide.path, hide.upto_id) for hide in store.hides()] == [("/p;jsessionid=***", latest)]
+    store.close()
+    assert SECRET not in everything(path)
+    assert not wal_has_secret(tmp_path)
 
 
 def test_only_the_ui_can_read_the_database(tmp_path):
