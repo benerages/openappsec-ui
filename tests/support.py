@@ -73,16 +73,18 @@ def login(client, password="secret-pw", user="admin", next_url="/", headers=None
 
 def insert_event(store, docker_ts, line_hash, e):
     """Store one event the way the log follower does; whether it was new."""
-    before = store._db.total_changes
+    count = "SELECT count(*) FROM events"
+    before = store._q(count, [])[0][0]
     store.ingest([], [(docker_ts, line_hash, e)], {})
-    return store._db.total_changes > before
+    return store._q(count, [])[0][0] > before
 
 
 def insert_agent_line(store, *line):
     """Store one agent line (docker_ts, line_hash, log_time, kind, name, severity, raw); whether it was new."""
-    before = store._db.total_changes
+    count = "SELECT count(*) FROM agent_log"
+    before = store._q(count, [])[0][0]
     store.ingest([line], [], {})
-    return store._db.total_changes > before
+    return store._q(count, [])[0][0] > before
 
 
 def parse_line(line):

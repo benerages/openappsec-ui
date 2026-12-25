@@ -1,16 +1,19 @@
 """Sessions, tokens and passwords of the requests must not get into the database."""
 
+import hashlib
 import json
 import os
 import sqlite3
 import stat
+from contextlib import contextmanager
 
 import pytest
 
+from openappsec_ui import db
 from openappsec_ui.config import Settings
 from openappsec_ui.db import Store
 from openappsec_ui.ingest import LogFollower
-from openappsec_ui.log_secrets import header_for_log, line_for_storage, query_for_log
+from openappsec_ui.log_secrets import header_for_log, line_for_storage, query_for_log, url_for_log
 from support import ev, insert_agent_line, insert_event
 
 SECRET = "Zm9yLXRoZS10ZXN0"
@@ -35,13 +38,15 @@ def stored_headers(text):
     "name",
     ["authorization", "Proxy-Authorization", "cookie", "Set-Cookie", "x-api-key", "X-ApiKey", "x-csrf-token"]
     + ["Private-Token", "X-Vault-Token", "CF-Access-Client-Secret", "Cf-Access-Jwt-Assertion", "X-Auth-Key"]
-    + ["X-Session-Id", "x-amz-credential"],
+    + ["X-Session-Id", "x-amz-credential", "X-Auth", "X-API_Key", "X-Authentication"],
 )
 def test_headers_with_credentials(name):
     assert header_for_log(name, "abc") == "***"
 
 
-@pytest.mark.parametrize("name", ["host", ":authority", "user-agent", "x-forwarded-for", "sec-websocket-key"])
+@pytest.mark.parametrize(
+    "name", ["host", ":authority", "x-author", "user-agent", "x-forwarded-for", "sec-websocket-key"]
+)
 def test_other_headers_stay(name):
     assert header_for_log(name, "abc") == "abc"
 
@@ -62,6 +67,76 @@ def test_address_in_a_header():
 )
 def test_query(query, expected):
     assert query_for_log(query) == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["%61uth", "access%5ftoken", "access-token", "token[]", "auth[0]", "user[password]", "user%5Bpassword%5D"]
+    + ["user.password", "jsessionid", "PHPSESSID", "sid", "csrf_token", "csrfmiddlewaretoken", "X-Amz-Signature"]
+    + ["sig", "X-Amz-Security-Token", "client-secret", "x-api-key", "pwd"],
+)
+def test_names_of_parameters(name):
+    assert query_for_log(f"{name}=abc&b=1") == f"{name}=***&b=1"
+
+
+@pytest.mark.parametrize(
+    "name", ["author", "tokens", "sidebar", "design", "session_count", "%", "%4", "%zz", "[", "a[b"]
+)
+def test_names_of_other_parameters(name):
+    assert query_for_log(f"{name}=abc") == f"{name}=abc"
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("page=1;auth=x&b=2", "page=1;auth=***&b=2"),
+        ("v=1?auth=x", "v=1?auth=***"),
+        ("auth=x;y?z&b=2", "auth=***&b=2"),  # these characters may be part of the value
+        ("a=1;b=2?c&&;d", "a=1;b=2?c&&;d"),
+        ("next=https://me:x@a.b/c&d=1", "next=https://***@a.b/c&d=1"),
+    ],
+)
+def test_other_separators(query, expected):
+    assert query_for_log(query) == expected
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("/a/token=b", "/a/token=b"),
+        ("/a;b?auth=x", "/a;b?auth=***"),
+        ("/a;jsessionid=x?b=1&c=2", "/a;jsessionid=***&c=2"),
+        ("/a?b=1#access_token=x&c=2", "/a?b=1#access_token=***&c=2"),
+        ("https://me:x@y@a.b/c@d", "https://***@a.b/c@d"),
+        ("https://a.b/c@d ://", "https://a.b/c@d ://"),
+    ],
+)
+def test_urls(url, expected):
+    assert url_for_log(url) == expected
+
+
+def test_the_path_of_a_line():
+    text = line(httpUriPath=f"/a;b?auth={SECRET}")
+    assert json.loads(line_for_storage(text))["eventData"]["httpUriPath"] == "/a;b?auth=***"
+
+
+@pytest.mark.parametrize(
+    "headers, expected",
+    [
+        ("[cookie: a=1, note: hi, b=SECRET; host: x]", "[cookie: ***; host: x]"),
+        ("[cookie: a=1; auth: SECRET; host: x]", "[cookie: ***; host: x]"),  # the names are in order
+        ("[cookie: a=1; note: hi; session=SECRET; host: x]", "[cookie: ***; note: hi; session=***; host: x]"),
+        ("[accept: a; zz: 1; authorization: SECRET]", "[accept: a; zz: 1; authorization: ***]"),
+        ("Host: x\r\nCookie: a=1; note: hi, b: SECRET\r\nAccept: b\r\n", "Host: x\r\nCookie: ***\r\nAccept: b\r\n"),
+        ("Host: x, Cookie: a=1; note: SECRET, Accept: b", "Host: x, Cookie: ***, Accept: b"),
+        (
+            "[host: x; referer: https://a.b/c?x=1, y: 2&token=SECRET]",
+            "[host: x; referer: https://a.b/c?x=1, y: 2&token=***]",
+        ),
+    ],
+)
+def test_text_in_a_value_that_looks_like_a_header(headers, expected):
+    assert stored_headers(line(headers)) == expected
 
 
 def test_headers_as_the_agent_writes_them():
@@ -110,11 +185,21 @@ def test_other_lines_stay_exactly_the_same():
 
 
 def everything(path):
-    db = sqlite3.connect(path)
+    connection = sqlite3.connect(path)
     try:
-        return "\n".join(db.iterdump())
+        return "\n".join(connection.iterdump())
     finally:
-        db.close()
+        connection.close()
+
+
+@contextmanager
+def an_earlier_version(store):
+    """What is stored in here is stored as by a version that knows nothing of the cleaning."""
+    keys = "SELECT key, value FROM state WHERE key LIKE '%masked_id'"
+    before = store._q(keys, [])
+    yield
+    store._db.execute("DELETE FROM state WHERE key LIKE '%masked_id'")
+    store._db.executemany("INSERT INTO state (key, value) VALUES (?, ?)", [tuple(row) for row in before])
 
 
 def test_the_log_follower_stores_no_credentials(tmp_path):
@@ -132,29 +217,137 @@ def test_the_log_follower_stores_no_credentials(tmp_path):
     assert SECRET not in everything(path)
 
 
+def test_a_line_stored_by_an_earlier_version_is_not_stored_again(tmp_path):
+    path = str(tmp_path / "t.db")
+    store = Store(path)
+    text = line(f"[cookie: {SECRET}; host: x]")
+    docker_line = f"2026-12-25T10:00:00.000000000Z {text}"
+    with an_earlier_version(store):
+        insert_event(
+            store, "2026-12-25T10:00:00.000000000Z", hashlib.sha256(docker_line.encode()).hexdigest(), ev(raw=text)
+        )
+    store.close()
+    store = Store(path)
+    settings = Settings(base_url="https://appsec.example.com", docker_host="tcp://socket-proxy:2375")
+    LogFollower(settings, store)._handle_lines([docker_line])
+    assert store._q("SELECT count(*) FROM events", [])[0][0] == 1
+    store.close()
+
+
 def test_what_earlier_versions_stored_is_cleaned(tmp_path):
     path = str(tmp_path / "t.db")
     store = Store(path)
     text = line(f"[cookie: {SECRET}; host: x]", f"auth={SECRET}")
-    for i in range(7):
-        insert_event(store, "t", f"h{i}", ev(raw=text, query=f"auth={SECRET}"))
-        insert_agent_line(store, "t", f"h{i}", "2099-01-01T00:00:00.000", "security", "Web Request", "Info", text)
-    insert_event(store, "t", "plain", ev(query="id=1"))
+    with an_earlier_version(store):
+        for i in range(7):
+            insert_event(store, "t", f"h{i}", ev(raw=text, query=f"auth={SECRET}"))
+            insert_agent_line(store, "t", f"h{i}", "2099-01-01T00:00:00.000", "security", "Web Request", "Info", text)
+        insert_event(store, "t", "plain", ev(query="id=1"))
+        insert_event(store, "t", "path", ev(path=f"/a;b?auth={SECRET}"))
     store.close()
 
     store = Store(path)
     assert store.get_events([1])[1].query == "auth=***"
     assert "host: x" in store.get_events([7])[7].raw
     assert store.get_events([8])[8].query == "id=1"
+    assert store.get_events([9])[9].path == "/a;b?auth=***"
     assert SECRET not in everything(path)
     # nor in pages of the file that are no longer used, or in the write-ahead log
     for name in os.listdir(tmp_path):
         assert SECRET.encode() not in (tmp_path / name).read_bytes(), name
 
-    insert_event(store, "t", "later", ev(raw=text))  # as an older version would write it
+    with an_earlier_version(store):
+        insert_event(store, "t", "later", ev(raw=text))  # as an older version would write it
     store.close()
     Store(path).close()
     assert SECRET not in everything(path)
+
+
+def wal_has_secret(tmp_path):
+    return any(SECRET.encode() in (tmp_path / name).read_bytes() for name in os.listdir(tmp_path))
+
+
+def test_an_interrupted_cleaning_continues(tmp_path, monkeypatch):
+    path = str(tmp_path / "t.db")
+    store = Store(path)
+    text = line(f"[cookie: {SECRET}; host: x]")
+    with an_earlier_version(store):
+        for i in range(5):
+            insert_event(store, "t", f"h{i}", ev(raw=text))
+    store.close()
+    monkeypatch.setattr(db, "MASK_BATCH", 2)
+    seen = []
+
+    def stops(raw):
+        seen.append(raw)
+        if len(seen) == 4:
+            raise KeyboardInterrupt
+        return line_for_storage(raw)
+
+    monkeypatch.setattr(db, "line_for_storage", stops)
+    with pytest.raises(KeyboardInterrupt):
+        Store(path)
+    monkeypatch.setattr(db, "line_for_storage", lambda raw: seen.append(raw) or line_for_storage(raw))
+    seen.clear()
+    Store(path).close()
+    assert len(seen) == 3  # not the first two again
+    assert not wal_has_secret(tmp_path)
+    seen.clear()
+    Store(path).close()
+    assert seen == []
+
+
+def test_old_text_goes_from_the_files_once_no_reader_holds_it(tmp_path):
+    path = str(tmp_path / "t.db")
+    store = Store(path)
+    with an_earlier_version(store):
+        insert_event(store, "t", "h", ev(raw=line(f"[cookie: {SECRET}; host: x]")))
+    store.close()
+    reader = sqlite3.connect(path, isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute("SELECT raw FROM events").fetchall()
+    store = Store(path)
+    assert wal_has_secret(tmp_path)  # the reader still sees the old state
+    reader.execute("COMMIT")
+    store._db.close()  # as if the UI was killed: no clean end
+    os.sync()
+    holder = sqlite3.connect(path)  # keeps the last connection from cleaning up in place of the UI
+    holder.execute("SELECT count(*) FROM events").fetchall()
+    store = Store(path)
+    assert not wal_has_secret(tmp_path)
+    store.close()
+    holder.close()
+    reader.close()
+
+
+def test_what_the_log_follower_stored_is_not_looked_at_again(tmp_path, monkeypatch):
+    path = str(tmp_path / "t.db")
+    store = Store(path)
+    settings = Settings(base_url="https://appsec.example.com", docker_host="tcp://socket-proxy:2375")
+    LogFollower(settings, store)._handle_lines([f"2026-12-25T10:00:00.000000000Z {line('[host: x]')}"])
+    store.close()
+    seen = []
+    monkeypatch.setattr(db, "line_for_storage", lambda raw: seen.append(raw) or raw)
+    Store(path).close()
+    assert seen == []
+
+
+def test_files_beside_a_database_of_somebody_else(tmp_path, monkeypatch):
+    path = tmp_path / "t.db"
+    path.touch()
+    path.chmod(0o664)
+    chmod = os.chmod
+
+    def refused(name, mode):
+        if name == str(path):
+            raise PermissionError(name)
+        chmod(name, mode)
+
+    monkeypatch.setattr(os, "chmod", refused)
+    store = Store(str(path))
+    modes = {name: stat.S_IMODE(os.stat(tmp_path / name).st_mode) for name in os.listdir(tmp_path)}
+    store.close()
+    assert modes == {"t.db": 0o664, "t.db-wal": 0o600, "t.db-shm": 0o600}
 
 
 def test_only_the_ui_can_read_the_database(tmp_path):

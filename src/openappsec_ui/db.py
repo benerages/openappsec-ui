@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
 from .events import Event
-from .log_secrets import line_for_storage, query_for_log
+from .log_secrets import line_for_storage, query_for_log, url_for_log
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
 log = logging.getLogger(__name__)
@@ -398,7 +398,7 @@ class Store:
         self._path = path
         self._health_written = float("-inf")  # time.monotonic() of the last write by check_health
         self._removals = 0  # times events were removed; see events_stamp
-        self._make_private()
+        self._make_private()  # before anything is written
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -406,6 +406,7 @@ class Store:
             self._migrate()
             self._fill_override()
             self._mask_credentials()
+            self._make_private()  # the files beside a database of somebody else are ours
             # Every request reads the admin list and the state. On a connection of its own that does not
             # wait for a long query: with WAL it sees what was committed last.
             self._small_lock = threading.Lock()
@@ -421,7 +422,7 @@ class Store:
 
     def _make_private(self) -> None:
         """Only the UI's user may read the database: it holds addresses and requests. SQLite gives its other files the
-        mode of the database; those of an earlier version may still be there."""
+        mode of the database."""
         os.close(os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600))
         for path in (self._path, f"{self._path}-wal", f"{self._path}-shm"):
             try:
@@ -481,42 +482,48 @@ class Store:
         version writes later on this database, at the next start."""
         secure = self._db.execute("PRAGMA secure_delete").fetchone()[0]
         self._db.execute("PRAGMA secure_delete = ON")  # overwrite what is replaced, do not only release it
-        changed = 0
         try:
-            for table, columns in (("events", "id, raw, query"), ("agent_log", "id, raw, ''")):
-                changed += self._mask_table(table, columns)
+            changed = self._mask_table("events", "raw, query, path", (line_for_storage, query_for_log, url_for_log))
+            changed += self._mask_table("agent_log", "raw", (line_for_storage,))
             if changed:
                 log.info("took credentials out of %d stored lines", changed)
-                self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # the old text is in there too
+            # The old text is in the write-ahead log and the file until the log is written back completely.
+            if self._db.execute("SELECT 1 FROM state WHERE key = 'mask_checkpoint_due'").fetchone():
+                if self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                    log.warning("the database is in use; old credentials leave its files at the next start")
+                else:
+                    self._db.execute("DELETE FROM state WHERE key = 'mask_checkpoint_due'")
         finally:
             self._db.execute(f"PRAGMA secure_delete = {secure}")
 
-    def _mask_table(self, table: str, columns: str) -> int:
+    def _mask_table(self, table: str, columns: str, masks: tuple[Callable[[str], str], ...]) -> int:
         key = f"{table}_masked_id"
         row = self._db.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
         last = int(row[0]) if row and row[0].isdigit() else 0
+        assignments = ", ".join(f"{column} = ?" for column in columns.split(", "))
         changed = 0
         while rows := self._db.execute(
-            f"SELECT {columns} FROM {table} WHERE id > ? ORDER BY id LIMIT ?", (last, MASK_BATCH)
+            f"SELECT id, {columns} FROM {table} WHERE id > ? ORDER BY id LIMIT ?", (last, MASK_BATCH)
         ).fetchall():
+            updates = []
+            for id, *old in rows:
+                new = [mask(text) for mask, text in zip(masks, old, strict=True)]
+                if new != old:
+                    updates.append((*new, id))
+            last = rows[-1][0]
+            state = [(key, str(last))] + ([("mask_checkpoint_due", "1")] if updates else [])
             self._db.execute("BEGIN IMMEDIATE")
             try:
-                for id, raw, query in rows:
-                    masked, masked_query = line_for_storage(raw), query_for_log(query)
-                    if masked != raw:
-                        self._db.execute(f"UPDATE {table} SET raw = ? WHERE id = ?", (masked, id))
-                    if masked_query != query:
-                        self._db.execute(f"UPDATE {table} SET query = ? WHERE id = ?", (masked_query, id))
-                    changed += (masked, masked_query) != (raw, query)
-                last = rows[-1][0]
-                self._db.execute(
+                self._db.executemany(f"UPDATE {table} SET {assignments} WHERE id = ?", updates)
+                self._db.executemany(
                     "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (key, str(last)),
+                    state,
                 )
                 self._db.execute("COMMIT")
             except BaseException:
                 self._rollback()
                 raise
+            changed += len(updates)
         return changed
 
     def _rollback(self) -> None:
@@ -1012,6 +1019,12 @@ class Store:
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     list(state.items()),
                 )
+                for table in ("events", "agent_log"):  # these lines have no credentials, see _mask_credentials
+                    self._db.execute(
+                        "INSERT INTO state (key, value) "
+                        f"SELECT '{table}_masked_id', CAST(coalesce(max(id), 0) AS TEXT) FROM {table} WHERE true "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                    )
                 self._db.execute("COMMIT")
             except BaseException:
                 self._rollback()
