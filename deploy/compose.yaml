@@ -115,7 +115,7 @@ services:
     networks: [appsec-backend]
 
   appsec-db:
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:19
     restart: unless-stopped
     shm_size: 128mb
     security_opt: ["no-new-privileges:true"]
