@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
 from .events import Event
+from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
 log = logging.getLogger(__name__)
@@ -387,6 +388,7 @@ class DashboardEvents:
 
 
 PURGE_BATCH = 5000
+MASK_BATCH = 2000
 SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
 
 
@@ -396,12 +398,18 @@ class Store:
         self._path = path
         self._health_written = float("-inf")  # time.monotonic() of the last write by check_health
         self._removals = 0  # times events were removed; see events_stamp
+        # Before anything is written. Only here: closing the file later would drop SQLite's lock on it, and another
+        # process would then delete the write-ahead log of the running UI.
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
+        self._make_private()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         try:
             self._migrate()
             self._fill_override()
+            self._cleaned = self._mask_credentials()
+            self._make_private()  # the files beside a database of somebody else are ours
             # Every request reads the admin list and the state. On a connection of its own that does not
             # wait for a long query: with WAL it sees what was committed last.
             self._small_lock = threading.Lock()
@@ -414,6 +422,17 @@ class Store:
         except BaseException:
             self._db.close()
             raise
+
+    def _make_private(self) -> None:
+        """Only the UI's user may read the database: it holds addresses and requests. SQLite gives its other files the
+        mode of the database."""
+        for path in (self._path, f"{self._path}-wal", f"{self._path}-shm"):
+            try:
+                os.chmod(path, 0o600)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:  # it belongs to somebody else
+                log.warning("could not make %s private: %s", path, exc)
 
     def _migrate(self) -> None:
         """Run the steps the database has not had yet, each in its own transaction with the version
@@ -459,6 +478,89 @@ class Store:
         except BaseException:
             self._rollback()
             raise
+
+    def _mask_credentials(self) -> bool:
+        """Versions before 0.27.1 stored the headers with sessions and tokens. Rows are looked at once; those an older
+        version writes later on this database, at the next start. Whether it got through."""
+        secure = self._db.execute("PRAGMA secure_delete").fetchone()[0]
+        self._db.execute("PRAGMA secure_delete = ON")  # overwrite what is replaced, do not only release it
+        try:
+            changed = self._mask_table(
+                "events", "raw, query, path", (line_for_storage, query_for_storage, path_for_storage)
+            )
+            changed += self._mask_table("agent_log", "raw", (line_for_storage,))
+            self._mask_hides()
+            if changed:
+                log.info("took credentials out of %d stored lines", changed)
+            # The old text is in the write-ahead log and the file until the log is written back completely.
+            if self._db.execute("SELECT 1 FROM state WHERE key = 'mask_checkpoint_due'").fetchone():
+                if self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                    log.warning("the database is in use; old credentials leave its files at the next start")
+                else:
+                    self._db.execute("DELETE FROM state WHERE key = 'mask_checkpoint_due'")
+            return True
+        except sqlite3.DatabaseError as exc:  # a full disk, a damaged page: the UI is of more use with the old rows
+            log.warning(
+                "could not take the credentials out of all stored lines, trying again at the next start: %s", exc
+            )
+            return False
+        finally:
+            self._db.execute(f"PRAGMA secure_delete = {secure}")
+
+    def _mask_hides(self) -> None:
+        """The key of a hidden group must stay the one of its events."""
+        updates, removed, keys = [], [], set()
+        for id, path, *key in self._db.execute(
+            "SELECT id, path, kind, host, incident_type, matched_parameter, source_ip FROM hides "
+            "ORDER BY upto_id DESC, id DESC"
+        ):
+            masked = path_for_storage(path)
+            if (masked, *key) in keys:  # of several that are the same now, the latest stays
+                removed.append((id,))
+            elif masked != path:
+                updates.append((masked, id))
+            keys.add((masked, *key))
+        if not updates and not removed:
+            return
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            self._db.executemany("DELETE FROM hides WHERE id = ?", removed)
+            self._db.executemany("UPDATE hides SET path = ? WHERE id = ?", updates)
+            self._db.execute("INSERT OR REPLACE INTO state (key, value) VALUES ('mask_checkpoint_due', '1')")
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._rollback()
+            raise
+
+    def _mask_table(self, table: str, columns: str, masks: tuple[Callable[[str], str], ...]) -> int:
+        key = f"{table}_masked_id"
+        row = self._db.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
+        last = int(row[0]) if row and row[0].isdigit() else 0
+        assignments = ", ".join(f"{column} = ?" for column in columns.split(", "))
+        changed = 0
+        while rows := self._db.execute(
+            f"SELECT id, {columns} FROM {table} WHERE id > ? ORDER BY id LIMIT ?", (last, MASK_BATCH)
+        ).fetchall():
+            updates = []
+            for id, *old in rows:
+                new = [mask(text) for mask, text in zip(masks, old, strict=True)]
+                if new != old:
+                    updates.append((*new, id))
+            last = rows[-1][0]
+            state = [(key, str(last))] + ([("mask_checkpoint_due", "1")] if updates else [])
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.executemany(f"UPDATE {table} SET {assignments} WHERE id = ?", updates)
+                self._db.executemany(
+                    "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    state,
+                )
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
+            changed += len(updates)
+        return changed
 
     def _rollback(self) -> None:
         """Roll back, unless SQLite already did (it does on some errors, such as a full disk);
@@ -953,6 +1055,13 @@ class Store:
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     list(state.items()),
                 )
+                # these lines have no credentials, see _mask_credentials
+                for table in ("events", "agent_log") if self._cleaned else ():
+                    self._db.execute(
+                        "INSERT INTO state (key, value) "
+                        f"SELECT '{table}_masked_id', CAST(coalesce(max(id), 0) AS TEXT) FROM {table} WHERE true "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                    )
                 self._db.execute("COMMIT")
             except BaseException:
                 self._rollback()
