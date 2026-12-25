@@ -45,7 +45,7 @@ def test_headers_with_credentials(name):
 
 
 @pytest.mark.parametrize(
-    "name", ["host", ":authority", "x-author", "user-agent", "x-forwarded-for", "sec-websocket-key"]
+    "name", ["host", ":authority", "x-author", "foo-x-auth", "user-agent", "x-forwarded-for", "sec-websocket-key"]
 )
 def test_other_headers_stay(name):
     assert header_for_log(name, "abc") == "abc"
@@ -73,7 +73,7 @@ def test_query(query, expected):
     "name",
     ["%61uth", "access%5ftoken", "access-token", "token[]", "auth[0]", "user[password]", "user%5Bpassword%5D"]
     + ["user.password", "jsessionid", "PHPSESSID", "sid", "csrf_token", "csrfmiddlewaretoken", "X-Amz-Signature"]
-    + ["sig", "X-Amz-Security-Token", "client-secret", "x-api-key", "pwd"],
+    + ["sig", "X-Amz-Security-Token", "client-secret", "x-api-key", "pwd", "a%2bauth", "auth%2b1"],
 )
 def test_names_of_parameters(name):
     assert query_for_log(f"{name}=abc&b=1") == f"{name}=***&b=1"
@@ -94,6 +94,8 @@ def test_names_of_other_parameters(name):
         ("auth=x;y?z&b=2", "auth=***&b=2"),  # these characters may be part of the value
         ("a=1;b=2?c&&;d", "a=1;b=2?c&&;d"),
         ("next=https://me:x@a.b/c&d=1", "next=https://***@a.b/c&d=1"),
+        ("a=http://a.b&next=https://me:x@c.d/e", "a=http://a.b&next=https://***@c.d/e"),
+        ("a=http://a.b&email=me@c.d", "a=http://a.b&email=me@c.d"),
     ],
 )
 def test_other_separators(query, expected):
@@ -109,6 +111,10 @@ def test_other_separators(query, expected):
         ("/a?b=1#access_token=x&c=2", "/a?b=1#access_token=***&c=2"),
         ("https://me:x@y@a.b/c@d", "https://***@a.b/c@d"),
         ("https://a.b/c@d ://", "https://a.b/c@d ://"),
+        ("/a#access_token=x&b=1", "/a#access_token=***&b=1"),
+        ("http://a://me:x@b/c", "http://a://***@b/c"),
+        ("https://me:x&y;z@a.b/c", "https://***@a.b/c"),
+        ("/a?a=http://a.b&email=me@c.d", "/a?a=http://a.b&email=me@c.d"),
     ],
 )
 def test_urls(url, expected):
@@ -126,6 +132,7 @@ def test_the_path_of_a_line():
         ("[cookie: a=1, note: hi, b=SECRET; host: x]", "[cookie: ***; host: x]"),
         ("[cookie: a=1; auth: SECRET; host: x]", "[cookie: ***; host: x]"),  # the names are in order
         ("[cookie: a=1; note: hi; session=SECRET; host: x]", "[cookie: ***; note: hi; session=***; host: x]"),
+        ("[x_api_key: a; b: SECRET; z: 1]", "[x_api_key: ***; z: 1]"),
         ("[accept: a; zz: 1; authorization: SECRET]", "[accept: a; zz: 1; authorization: ***]"),
         ("Host: x\r\nCookie: a=1; note: hi, b: SECRET\r\nAccept: b\r\n", "Host: x\r\nCookie: ***\r\nAccept: b\r\n"),
         ("Host: x, Cookie: a=1; note: SECRET, Accept: b", "Host: x, Cookie: ***, Accept: b"),

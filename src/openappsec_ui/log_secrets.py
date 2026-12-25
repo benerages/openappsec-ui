@@ -15,18 +15,20 @@ MASKED = "***"
 
 # in names with "-" instead of "_"
 _SECRET_HEADER = re.compile(
-    "authorization|authentication|cookie|token|secret|password|passwd|api-key|apikey|x-auth$|x-auth-|session|jwt"
+    "authorization|authentication|cookie|token|secret|password|passwd|api-key|apikey|^x-auth$|x-auth-|session|jwt"
     "|credential",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 # in names with "_" instead of "-"
 _SECRET_PARAMETER = re.compile(
     "(?:auth|authorization|jwt|session|sid|sig|pass|pwd"
     "|.*(?:token|password|passwd|secret|signature|sessionid|session_id|sessid|api_key|apikey))",
-    re.IGNORECASE | re.DOTALL,
+    re.IGNORECASE | re.DOTALL | re.ASCII,
 )
-_NAME_PARTS = re.compile(r"[\[\].\s]+")  # of "user[password]"
-_USERINFO = re.compile(r"""(://)[^/?#\s"<>]*@""")
+_NAME_PARTS = re.compile(r"[\[\].+\s]+", re.ASCII)  # of "user[password]"
+# "https://user:password@host"; within a query, "&" ends the address
+_USERINFO = re.compile(r"""(://)[^/?#\s"<>]*@""", re.ASCII)
+_USERINFO_IN_QUERY = re.compile(r"""(://)[^/?#&\s"<>]*@""", re.ASCII)
 # A string in the JSON of a line; without its end if the line is cut. Inside of another string the quotes have a
 # backslash, so a request cannot place such a field there.
 _FIELD = re.compile(r'"(httpRequestHeaders|httpUriQuery|httpUriPath)":(\s*)"((?:[^"\\]|\\.)*+)("|\\?$)', re.DOTALL)
@@ -56,18 +58,24 @@ def _parameters(text: str) -> str:
 
 def query_for_log(query: str) -> str:
     """The query of a URL, without the "?"."""
-    return _parameters(_USERINFO.sub(rf"\1{MASKED}@", query))
+    return _parameters(_USERINFO_IN_QUERY.sub(rf"\1{MASKED}@", query))
 
 
 def url_for_log(url: str) -> str:
-    """A URL or its path; parameters are what follows the first "?" or ";"."""
-    url = _USERINFO.sub(rf"\1{MASKED}@", url)
-    start = re.search("[?;]", url)
+    """A URL or its path; parameters are what follows the first "?", ";" or "#"."""
+    query = re.search("[?#]|$", url)
+    split = query.start() if query else len(url)
+    url = _USERINFO.sub(rf"\1{MASKED}@", url[:split]) + _USERINFO_IN_QUERY.sub(rf"\1{MASKED}@", url[split:])
+    start = re.search("[?;#]", url)
     return url[: start.end()] + _parameters(url[start.end() :]) if start else url
 
 
+def _is_secret_header(name: str) -> bool:
+    return bool(_SECRET_HEADER.search(name.replace("_", "-")))
+
+
 def header_for_log(name: str, value: str) -> str:
-    return MASKED if _SECRET_HEADER.search(name.replace("_", "-")) else url_for_log(value)
+    return MASKED if _is_secret_header(name) else url_for_log(value)
 
 
 def _headers(text: str) -> str:
@@ -85,7 +93,7 @@ def _headers(text: str) -> str:
     starts: list[re.Match[str]] = []
     for match in re.finditer(f"(?:^|{separator}){_NAME}", text):
         # a value may contain something that looks like a header; in the ordered list it is one only after the last
-        if begin and starts and _SECRET_HEADER.search(starts[-1][1]) and match[1] <= starts[-1][1]:
+        if begin and starts and _is_secret_header(starts[-1][1]) and match[1] <= starts[-1][1]:
             continue
         starts.append(match)
     if not starts:
