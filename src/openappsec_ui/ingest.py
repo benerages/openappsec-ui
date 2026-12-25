@@ -16,6 +16,7 @@ import httpx
 from .config import Settings
 from .db import Store
 from .events import Event, PolicyLoaded, read_line
+from .log_secrets import line_for_storage
 from .threads import in_thread
 from .timefmt import normalize_ts, to_agent_ts
 
@@ -151,6 +152,7 @@ class LogFollower:
             log_time = normalize_ts(docker_ts) or to_agent_ts(now)
             if log_time <= horizon:
                 progress = max(progress, docker_ts)
+            rest = line_for_storage(rest)  # after the hash, which must stay the same for a line read again
             (kind, name, severity), parsed = read_line(rest)
             if rest.strip() and log_time >= agent_cutoff:
                 agent_lines.append((docker_ts, line_hash, log_time, kind, name, severity, rest))
