@@ -499,7 +499,7 @@ class Store:
                 else:
                     self._db.execute("DELETE FROM state WHERE key = 'mask_checkpoint_due'")
             return True
-        except sqlite3.OperationalError as exc:  # such as a full disk; the UI is of more use with the old rows
+        except sqlite3.DatabaseError as exc:  # a full disk, a damaged page: the UI is of more use with the old rows
             log.warning(
                 "could not take the credentials out of all stored lines, trying again at the next start: %s", exc
             )

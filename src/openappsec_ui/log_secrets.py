@@ -32,11 +32,12 @@ _NAME_PARTS = re.compile(r"[\[\].+\s]+", re.ASCII)  # of "user[password]"
 _USERINFO = re.compile(r"""(://)[^/?#\s"<>]*@""", re.ASCII)
 _USERINFO_IN_QUERY = re.compile(r"""(://)[^/?#&\s"<>]*@""", re.ASCII)
 # The same without its end, but not a port or an address of IPv6
-_CUT_USERINFO = re.compile(r"""(://)(?!\[)[^/?#\s"<>:@]*:(?!\d{0,5}[^\w/?#\s"<>@]*$)[^/?#\s"<>@]*$""", re.ASCII)
+_CUT_USERINFO = re.compile(r"""(://)(?!\[)[^/?#\s"<>:@{]*:(?!\d{0,5}(?:[&})',;\]]|$))[^/?#\s"<>@]*$""", re.ASCII)
 _CUT_USERINFO_IN_QUERY = re.compile(
-    r"""(://)(?!\[)[^/?#&\s"<>:@]*:(?!\d{0,5}[^\w/?#\s"<>@]*$)[^/?#&\s"<>@]*$""", re.ASCII
+    r"""(://)(?!\[)[^/?#&\s"<>:@{]*:(?!\d{0,5}(?:[&})',;\]]|$))[^/?#&\s"<>@]*$""", re.ASCII
 )
-_CUT_VALUE, _CUT_FIELD = 200, 1536  # where the agent cuts the value of a header, and a whole field
+# where the agent cuts the value of a header, and a whole field; in bytes, so a character may be lost there
+_CUT_VALUE, _CUT_FIELD = 200, 1536
 # A string in the JSON of a line; without its end if the line is cut. Inside of another string the quotes have a
 # backslash, so a request cannot place such a field there.
 _FIELD = re.compile(r'"(httpRequestHeaders|httpUriQuery|httpUriPath)":(\s*)"((?:[^"\\]|\\.)*+)("|\\?$)', re.DOTALL)
@@ -86,6 +87,10 @@ def header_for_log(name: str, value: str) -> str:
     return MASKED if _is_secret_header(name) else url_for_log(value)
 
 
+def _is_cut(text: str, limit: int) -> bool:
+    return len(text.encode("utf-8", "surrogatepass")) >= limit - 3
+
+
 def _without_cut_userinfo(text: str, cut: bool, in_query: bool = False) -> str:
     """Our agent masks before it cuts, others leave the start of a password there."""
     if not cut:
@@ -95,18 +100,18 @@ def _without_cut_userinfo(text: str, cut: bool, in_query: bool = False) -> str:
 
 
 def query_for_storage(query: str) -> str:
-    return _without_cut_userinfo(query_for_log(query), len(query) >= _CUT_FIELD, in_query=True)
+    return _without_cut_userinfo(query_for_log(query), _is_cut(query, _CUT_FIELD), in_query=True)
 
 
 def path_for_storage(path: str) -> str:
-    return _without_cut_userinfo(url_for_log(path), len(path) >= _CUT_FIELD)
+    return _without_cut_userinfo(url_for_log(path), _is_cut(path, _CUT_FIELD))
 
 
 def _headers(text: str) -> str:
     """The headers as one of the parts of the agent writes them: "[name: value; name: value]" with the names in
     order, or with line breaks or ", " between the headers."""
     begin, separator, end = "", ", ", ""
-    cut = len(text) >= _CUT_FIELD
+    cut = _is_cut(text, _CUT_FIELD)
     if text.startswith("["):
         begin, separator, text = "[", "; ", text[1:]
         if text.endswith("]"):
@@ -127,7 +132,7 @@ def _headers(text: str) -> str:
     for start, following in zip(starts, [*starts[1:], None], strict=True):
         value = text[start.end() : following.start() if following else len(text)]
         masked = header_for_log(start[1], value)
-        masked = _without_cut_userinfo(masked, len(value) >= _CUT_VALUE or (cut and following is None))
+        masked = _without_cut_userinfo(masked, _is_cut(value, _CUT_VALUE) or (cut and following is None))
         result.append(start.group() + masked)
     return "".join(result) + end
 
