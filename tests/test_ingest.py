@@ -707,3 +707,25 @@ def test_numbers_are_not_kept(store):
     cpp, oas = agent_states(store, both())
     assert cpp.stats() is None
     assert oas.stats() == ("2026-12-13T21:01:39.000", '{"kind":"stats","n":99}')
+
+
+def test_an_agent_that_starts_again_is_noticed_soon(store, monkeypatch):
+    """While it counts as stopped, a change is loaded without it. So Docker is asked often, however long it was away."""
+
+    def waits(names):
+        register(store, both(*names))
+        found = []
+
+        async def sleep(seconds):
+            found.append(seconds)
+            if len(found) == 8:
+                raise asyncio.CancelledError
+
+        monkeypatch.setattr("openappsec_ui.ingest.asyncio.sleep", sleep)
+        gone = httpx.MockTransport(lambda _r: httpx.Response(404))
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(LogFollower(both(*names), store, gone, container=names[-1]).run())
+        return found
+
+    assert waits(("openappsec-agent",)) == [1, 2, 4, 8, 16, 32, 60, 60]  # the only one, as before
+    assert waits(BOTH) == [1, 2, 4, 8, 10, 10, 10, 10]

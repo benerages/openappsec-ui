@@ -26,6 +26,9 @@ log = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 30  # how often the agent container is checked while its logs are followed
 MAX_BACKOFF_SECONDS = 60
+# The same for one of several agents that does not run. Until it is seen again, a change of the policy counts
+# as loaded without it, so this is shorter than an agent usually takes to load one.
+MAX_BACKOFF_STOPPED = 10
 INSPECT_TIMEOUT = httpx.Timeout(10.0)
 # The log stream may be idle for hours, so reading it has no time limit. A connection that died
 # without being closed is found by TCP keepalive and by the check every HEARTBEAT_SECONDS.
@@ -355,6 +358,14 @@ class LogFollower:
         except Exception:  # e.g. the database itself is broken
             log.exception("could not record the ingest status")
 
+    def _longest_wait(self) -> int:
+        try:
+            if len(self.settings.agent_containers) > 1 and not self.state.counts():
+                return MAX_BACKOFF_STOPPED
+        except Exception:
+            log.exception("could not read whether %s is running", self.container)
+        return MAX_BACKOFF_SECONDS
+
     async def run(self) -> None:
         backoff = 1
         while True:
@@ -362,5 +373,5 @@ class LogFollower:
             await self.run_once()
             if asyncio.get_running_loop().time() - started > MAX_BACKOFF_SECONDS:
                 backoff = 1
-            await asyncio.sleep(backoff)
+            await asyncio.sleep(min(backoff, await in_thread(self._longest_wait)))
             backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
