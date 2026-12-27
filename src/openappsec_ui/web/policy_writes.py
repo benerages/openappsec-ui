@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import os
+from datetime import UTC, datetime, timedelta
 
 from starlette.requests import Request
 
@@ -10,6 +11,7 @@ from ..app_state import state
 from ..policy import PolicyWriteError
 from ..timefmt import to_agent_ts
 
+WRITE_TAKES = timedelta(seconds=5)  # at most, from the file to the note of it
 CONFLICT = "The policy was changed in the meantime. Reload the page."
 
 
@@ -18,4 +20,12 @@ def write_error(exc: PolicyWriteError) -> str:
 
 
 def mark_written(request: Request) -> None:
-    state(request).store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC)))
+    """Note when the policy was written: the time of the file, which is before any agent could load it."""
+    now = datetime.now(UTC)
+    try:
+        written = datetime.fromtimestamp(os.stat(state(request).settings.policy_path).st_mtime, UTC)
+    except OSError:
+        written = now
+    if not timedelta(0) <= now - written <= WRITE_TAKES:  # another clock, for example of a file server
+        written = now
+    state(request).store.set_state("policy_written_at", to_agent_ts(written))

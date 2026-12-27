@@ -166,6 +166,7 @@ services:
       # only NGINX shares this network, so its X-Real-IP header can be trusted
       TRUSTED_PROXIES: ${UI_SUBNET:-172.30.80.0/24}
       POLICY_PATH: /ext/appsec/local_policy.yaml
+      # a second agent beside it, with commas: openappsec-agent,oas-agent (see README, "Two agents")
       AGENT_CONTAINER: openappsec-agent
       DOCKER_HOST: tcp://socket-proxy:2375
       TUNING_URL: http://appsec-tuning-svc

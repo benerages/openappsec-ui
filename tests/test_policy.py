@@ -535,3 +535,83 @@ def test_a_link_to_the_policy_stays_a_link(pf):
     path.symlink_to("prod.yaml")
     pf.set_mode("Any", "prevent", pf.read().sha256)
     assert path.is_symlink() and "mode: prevent\n" in target.read_text() and pf.read().rules[0].mode == "prevent"
+
+
+# keys that only oas-agent knows, in the forms people write them
+OAS_POLICY = """\
+apiVersion: v1beta1
+rule-pack-version: "2026.12"   # stay on this one
+policies:
+  default:
+    mode: detect-learn
+    practices: [web]
+    triggers: [log]
+    access-control-practices: [doors]
+  specific-rules:
+    - host: api.example.com/v1/
+      mode: detect-learn
+      asset-type: web-api
+      practices:
+          - web
+      access-control-practices:
+          - doors
+practices:
+  - name: web
+    web-attacks:
+      override-mode: as-top-level
+      large-body: check-start
+      inspection-limit-kb: 0x1000
+      rule-modes: {OAS-1001: prevent,   "local-login": inactive}
+    openapi-schema-validation:
+      override-mode: detect
+      files:
+      - /ext/appsec/api.yaml
+      enforcement-level: endpointOnly
+      base-path: /v1
+      unknown-parameters: block
+      event-severity: high
+access-control-practices:
+  - name: doors
+    rate-limit:
+      override-mode: prevent
+      rules:
+        - {uri: /login, limit: 5, unit: minute, count: failed-auth, by: identifier, event-severity: high}
+        - uri: "/*"
+          limit: 010
+          unit: second
+          comment: 'a "quoted" text'
+    geo-filter:
+      override-mode: as-top-level
+      allow: [CH, "NO", de]
+      deny: []
+      unknown-country: ~
+      private-address: pass
+      no-database: pass
+      event-severity: medium
+rules:
+  - name: local-login
+    when: >-
+      path == "/login"
+      and method == "POST"
+    action: block
+log-triggers:
+  - name: log
+    appsec-logging: {prevent-events: true}
+"""
+
+
+def test_unknown_keys_survive_a_change(pf):
+    path = Path(pf.path)
+    path.write_text(OAS_POLICY)
+    host = "api.example.com/v1/"
+    pf.set_mode(host, "prevent-learn", pf.sha256())
+    rule = f"    - host: {host}\n      mode: "
+    expected = OAS_POLICY.replace(rule + "detect-learn", rule + "prevent-learn")
+    assert path.read_text() == expected
+
+    pf.add_exception(host, PolicyException("new", "skip", "", {"paramName": ["^q$"]}), pf.sha256())
+    expected = expected.replace("          - doors\n", "          - doors\n      exceptions: [new]\n")
+    expected += "exceptions:\n  - name: new\n    action: skip\n    paramName:\n      - ^q$\n"
+    assert path.read_text() == expected
+    pf.remove_exception("new", pf.sha256())
+    assert path.read_text() == OAS_POLICY.replace(rule + "detect-learn", rule + "prevent-learn")

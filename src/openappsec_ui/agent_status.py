@@ -22,6 +22,7 @@ from urllib.parse import quote
 
 import httpx
 
+from .agents import agent_state
 from .config import Settings
 from .db import AgentLogSummary, Store
 from .ingest import docker_base_url
@@ -40,6 +41,7 @@ LIVE_TIMEOUT = 4.5
 CACHE_SECONDS = 8.0
 CPU_SAMPLE_DELAY = 0.25
 FORK = "https://github.com/benerages/openappsec-agent"
+OAS = "https://github.com/oas-waf/openappsec-rust"  # oas-agent, the one in Rust
 _FORK_VERSION = re.compile(r"v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})-(\d{1,4})", re.ASCII)
 RECENT_WINDOW = timedelta(hours=24)
 
@@ -85,6 +87,8 @@ class ContainerInfo:
     compose_project: str = ""
     compose_service: str = ""
     fork_version: tuple[int, ...] | None = None  # of the agent built from FORK, such as (1, 1, 38, 6)
+    is_oas: bool = False
+    version: str = ""  # as its image says
     stats: ContainerStats | None = None
     stats_error: str = ""
     not_found: bool = False
@@ -129,6 +133,16 @@ class LiveStatus:
     siblings_error: str
     tuning: TuningHealth
     policy: PolicySummary
+    agents: list[tuple[str, ContainerInfo]] = field(default_factory=list)  # all of them; the first one is `info`
+
+
+@dataclass
+class AgentView:
+    """What the health of one agent is judged by."""
+
+    name: str
+    info: ContainerInfo
+    ingest_status: str
 
 
 @dataclass
@@ -274,6 +288,8 @@ def parse_container_inspect(data: dict[str, Any]) -> ContainerInfo:
         compose_project=str(labels.get("com.docker.compose.project") or ""),
         compose_service=str(labels.get("com.docker.compose.service") or ""),
         fork_version=_fork_version(labels),
+        is_oas=labels.get("org.opencontainers.image.source") == OAS,
+        version=str(labels.get("org.opencontainers.image.version") or ""),
     )
 
 
@@ -470,15 +486,16 @@ class AgentMonitor:
         cache_seconds: float = CACHE_SECONDS,
         sample_delay: float = CPU_SAMPLE_DELAY,
     ) -> None:
+        self._settings = settings
         self._base = docker_base_url(settings.docker_host)
-        self._container = settings.agent_container
+        self._containers = settings.agent_containers
         self._transport = transport
         self._cache_seconds = cache_seconds
         self._sample_delay = sample_delay
         self._client: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
         self._cache: tuple[float, LiveStatus] | None = None
-        self._cpu_sample: tuple[str, float, float] | None = None
+        self._cpu_samples: dict[str, tuple[float, float]] = {}  # by container
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -494,8 +511,15 @@ class AgentMonitor:
             await self._client.aclose()
             self._client = None
 
-    async def inspect_agent(self) -> ContainerInfo:
-        path = f"/containers/{quote(self._container, safe='')}/json"
+    async def inspect_agents(self) -> list[tuple[str, ContainerInfo]]:
+        """Every agent with its name, in the order of AGENT_CONTAINER."""
+        return list(
+            zip(self._containers, await asyncio.gather(*map(self.inspect_agent, self._containers)), strict=True)
+        )
+
+    async def inspect_agent(self, name: str = "") -> ContainerInfo:
+        name = name or self._containers[0]
+        path = f"/containers/{quote(name, safe='')}/json"
         try:
             resp = await self._http().get(path, timeout=INSPECT_TIMEOUT)
         except httpx.TimeoutException:
@@ -503,7 +527,7 @@ class AgentMonitor:
         except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
             return ContainerInfo(error=str(exc) or exc.__class__.__name__)
         if resp.status_code == 404:
-            return ContainerInfo(not_found=True, error=f"Container {self._container!r} was not found")
+            return ContainerInfo(not_found=True, error=f"Container {name!r} was not found")
         if resp.status_code != 200:
             return ContainerInfo(error=f"Docker API returned HTTP {resp.status_code}")
         try:
@@ -537,16 +561,16 @@ class AgentMonitor:
         return data, ""
 
     async def agent_stats(self, container_id: str) -> tuple[ContainerStats | None, str]:
-        ref = container_id or self._container
+        ref = container_id or self._containers[0]
         data, err = await self._fetch_stats_once(ref)
         if err or data is None:
             return None, err
 
-        prev = self._cpu_sample[1:] if (self._cpu_sample and self._cpu_sample[0] == ref) else None
+        prev = self._cpu_samples.get(ref)
         stats = parse_container_stats(data, prev_cpu=prev)
         sample = _cpu_sample_from_stats(data)
         if sample is not None:
-            self._cpu_sample = (ref, sample[0], sample[1])
+            self._cpu_samples[ref] = sample
 
         # First-ever one-shot sample may have zeroed precpu_stats; take one quick second sample so CPU % works immediately
         if (
@@ -562,7 +586,7 @@ class AgentMonitor:
                 stats2 = parse_container_stats(data2, prev_cpu=sample)
                 sample2 = _cpu_sample_from_stats(data2)
                 if sample2 is not None:
-                    self._cpu_sample = (ref, sample2[0], sample2[1])
+                    self._cpu_samples[ref] = sample2
                 if stats2 is not None:
                     stats = stats2
         if stats is None:
@@ -620,29 +644,34 @@ class AgentMonitor:
             ms = int(round((time.monotonic() - start) * 1000))
             return TuningHealth(ok=ok, latency_ms=ms, detail=detail)
 
-        info = ContainerInfo()
+        infos = [ContainerInfo() for _ in self._containers]
         siblings: list[SiblingContainer] = []
         siblings_error = ""
         tuning_health = TuningHealth(ok=False, detail=f"did not finish within {LIVE_TIMEOUT:g} s")
         policy_summary = PolicySummary(readable=False, error=f"did not finish within {LIVE_TIMEOUT:g} s")
 
         async def _docker_chain() -> None:
-            nonlocal info, siblings, siblings_error
-            info = await self.inspect_agent()
-            can_read_stats = (
-                info.running and not info.restarting and info.status not in ("restarting", "paused", "dead")
-            )
+            nonlocal siblings, siblings_error
+
+            async def _inspect(number: int, name: str) -> None:
+                infos[number] = await self.inspect_agent(name)
+
+            async def _stats(number: int, name: str) -> None:
+                info = infos[number]
+                if info.running and not info.restarting and info.status not in ("restarting", "paused", "dead"):
+                    info.stats, info.stats_error = await self.agent_stats(info.id or name)
+
             async with asyncio.TaskGroup() as sub_tg:
-                stats_t = sub_tg.create_task(self.agent_stats(info.id)) if can_read_stats else None
-                sib_t = (
-                    sub_tg.create_task(self.sibling_containers(info.compose_project, info.id))
-                    if info.compose_project
-                    else None
-                )
-            if stats_t is not None:
-                info.stats, info.stats_error = stats_t.result()
+                for number, name in enumerate(self._containers):
+                    sub_tg.create_task(_inspect(number, name))
+            first = next((info for info in infos if info.compose_project), None)
+            async with asyncio.TaskGroup() as sub_tg:
+                for number, name in enumerate(self._containers):
+                    sub_tg.create_task(_stats(number, name))
+                sib_t = sub_tg.create_task(self.sibling_containers(first.compose_project, first.id)) if first else None
             if sib_t is not None:
-                siblings, siblings_error = sib_t.result()
+                found, siblings_error = sib_t.result()
+                siblings = [s for s in found if s.name not in self._containers] if len(infos) > 1 else found
 
         try:
             async with asyncio.timeout(LIVE_TIMEOUT):
@@ -653,84 +682,74 @@ class AgentMonitor:
                 tuning_health = tuning_t.result()
                 policy_summary = policy_t.result()
         except TimeoutError:
-            if not info.id and not info.error:
-                info = ContainerInfo(error=f"Docker API did not answer within {LIVE_TIMEOUT:g} s")
+            for info in infos:
+                if not info.id and not info.error:
+                    info.error = f"Docker API did not answer within {LIVE_TIMEOUT:g} s"
 
         # Fall back to the stored container ID if Docker API was temporarily unreachable
-        if not info.short_id:
-            stored_id = await in_thread(store.get_state, "agent_container_id")
-            if stored_id:
-                info.short_id = stored_id[:12]
+        for name, info in zip(self._containers, infos, strict=True):
+            if not info.short_id:
+                agent = await in_thread(agent_state, store, self._settings, name)
+                info.short_id = (await in_thread(agent.get, "agent_container_id") or "")[:12]
 
         return LiveStatus(
-            info=info,
+            info=infos[0],
             siblings=siblings,
             siblings_error=siblings_error,
             tuning=tuning_health,
             policy=policy_summary,
+            agents=list(zip(self._containers, infos, strict=True)),
         )
 
 
-def assess_health(
-    info: ContainerInfo,
-    siblings: Sequence[SiblingContainer],
-    tuning: TuningHealth,
-    policy_summary: PolicySummary,
-    policy_state: dict[str, str],
-    ingest_status: str,
-    log_summary: AgentLogSummary,
-    recent_gaps_count: int,
-    siblings_error: str = "",
-    now: datetime | None = None,
-) -> tuple[HealthVerdict, list[HealthCheck]]:
-    """Produce a plain-English overall verdict and structured component checks."""
-    now = now or datetime.now(UTC)
-    issues: list[tuple[str, str]] = []
-    checks: list[HealthCheck] = []
-
-    # 1. Agent container check (order matches container_badge)
+def _assess_container(
+    info: ContainerInfo, name: str, now: datetime, checks: list[HealthCheck], issues: list[tuple[str, str]]
+) -> None:
+    """`name`: which one it is, "" if there is only one agent."""
+    title, of = (f"Container {name}", f" {name}") if name else ("Agent container", "")
+    # order matches container_badge
     uptime = format_uptime(info.started_at, now)
     recent_restart = info.restart_count > 0 and started_recently(info.started_at, now)
     if info.not_found:
-        checks.append(HealthCheck("Agent container", "bad", "Container not found", info.error))
+        checks.append(HealthCheck(title, "bad", "Container not found", info.error))
         issues.append(("bad", f"{info.error}."))
     elif info.error:
-        checks.append(HealthCheck("Agent container", "warn", "Docker status unavailable", info.error))
-        issues.append(("warn", f"Could not inspect the agent container via Docker: {info.error}."))
+        checks.append(HealthCheck(title, "warn", "Docker status unavailable", info.error))
+        issues.append(("warn", f"Could not inspect the agent container{of} via Docker: {info.error}."))
     elif info.restarting or info.status == "restarting":
         detail = f"{info.restart_count} restart{'s' if info.restart_count != 1 else ''}" if info.restart_count else ""
-        checks.append(HealthCheck("Agent container", "bad", "Crash-looping (restarting)", detail))
-        issues.append(("bad", "The agent container is stuck in a restart loop."))
+        checks.append(HealthCheck(title, "bad", "Crash-looping (restarting)", detail))
+        issues.append(("bad", f"The agent container{of} is stuck in a restart loop."))
     elif info.status == "paused":
-        checks.append(HealthCheck("Agent container", "bad", "Paused", "Not inspecting traffic while paused"))
-        issues.append(("bad", "The agent container is paused and cannot inspect traffic."))
+        checks.append(HealthCheck(title, "bad", "Paused", "Not inspecting traffic while paused"))
+        issues.append(("bad", f"The agent container{of} is paused and cannot inspect traffic."))
     elif info.status == "dead" or not info.running:
         state_word = info.status or "stopped"
         if info.oom_killed:
             detail = f"Out of memory (exit code {info.exit_code})" if info.exit_code else "Out of memory (OOM)"
-            checks.append(HealthCheck("Agent container", "bad", f"Stopped after out-of-memory ({state_word})", detail))
+            checks.append(HealthCheck(title, "bad", f"Stopped after out-of-memory ({state_word})", detail))
             issues.append(
-                ("bad", f"The agent container stopped because it ran out of memory (OOM, status: {state_word}).")
+                ("bad", f"The agent container{of} stopped because it ran out of memory (OOM, status: {state_word}).")
             )
         else:
             detail = f"Exit code {info.exit_code}" if info.exit_code else ""
-            checks.append(HealthCheck("Agent container", "bad", f"Not running ({state_word})", detail))
-            issues.append(("bad", f"The agent container is not running (status: {state_word})."))
+            checks.append(HealthCheck(title, "bad", f"Not running ({state_word})", detail))
+            issues.append(("bad", f"The agent container{of} is not running (status: {state_word})."))
     elif info.health == "unhealthy":
         detail = info.health_output or f"{info.health_streak} failed checks"
-        checks.append(HealthCheck("Agent container", "bad", "Running, but health check failed", detail))
-        msg = "The agent container is marked unhealthy"
+        checks.append(HealthCheck(title, "bad", "Running, but health check failed", detail))
+        msg = f"The agent container{of} is marked unhealthy"
         if info.health_output:
             msg += f" (last check: {info.health_output})"
         issues.append(("bad", msg + "."))
     elif info.oom_killed:
-        checks.append(
-            HealthCheck("Agent container", "bad", "Process ran out of memory (OOM)", f"Up {uptime}" if uptime else "")
+        checks.append(HealthCheck(title, "bad", "Process ran out of memory (OOM)", f"Up {uptime}" if uptime else ""))
+        issues.append(
+            ("bad", f"A process inside the agent container{of} was killed because it ran out of memory (OOM).")
         )
-        issues.append(("bad", "A process inside the agent container was killed because it ran out of memory (OOM)."))
     elif info.health == "starting":
-        checks.append(HealthCheck("Agent container", "warn", "Starting up", f"Up {uptime}" if uptime else ""))
-        issues.append(("warn", "The agent container is still starting up."))
+        checks.append(HealthCheck(title, "warn", "Starting up", f"Up {uptime}" if uptime else ""))
+        issues.append(("warn", f"The agent container{of} is still starting up."))
     else:
         summary = "Running & healthy" if info.health == "healthy" else "Running"
         parts = [p for p in (f"Up {uptime}" if uptime else "", short_image(info.image)) if p]
@@ -741,11 +760,11 @@ def assess_health(
             issues.append(
                 (
                     "warn",
-                    f"The agent container restarted recently ({info.restart_count} "
+                    f"The agent container{of} restarted recently ({info.restart_count} "
                     f"restart{'s' if info.restart_count != 1 else ''} total, up {uptime or '< 1m'}).",
                 )
             )
-        checks.append(HealthCheck("Agent container", level, summary, " · ".join(parts)))
+        checks.append(HealthCheck(title, level, summary, " · ".join(parts)))
 
     # Sustained resource pressure checks (memory only; single CPU sample is shown on the card without flipping verdict)
     if info.stats is not None:
@@ -753,7 +772,7 @@ def assess_health(
             issues.append(
                 (
                     "bad",
-                    f"Agent memory usage is critical: {format_bytes(info.stats.mem_used)} "
+                    f"Agent{of} memory usage is critical: {format_bytes(info.stats.mem_used)} "
                     f"of {format_bytes(info.stats.mem_limit)} ({info.stats.mem_pct:.0f}%).",
                 )
             )
@@ -761,35 +780,88 @@ def assess_health(
             issues.append(
                 (
                     "warn",
-                    f"Agent memory usage is high: {format_bytes(info.stats.mem_used)} "
+                    f"Agent{of} memory usage is high: {format_bytes(info.stats.mem_used)} "
                     f"of {format_bytes(info.stats.mem_limit)} ({info.stats.mem_pct:.0f}%).",
                 )
             )
 
-    # 2. Log stream check
+
+def _assess_log(
+    ingest_status: str, name: str, last_line: str, checks: list[HealthCheck], issues: list[tuple[str, str]]
+) -> None:
+    title, of, from_ = (f"Log of {name}", f" {name}", f" from {name}") if name else ("Log collection", "", "")
     if ingest_status == "connected":
-        last_ago = format_ago(log_summary.last_line_time, now)
-        detail = f"Last line {last_ago}" if last_ago else "No log lines recorded yet"
-        checks.append(HealthCheck("Log collection", "ok", "Connected", detail))
+        checks.append(HealthCheck(title, "ok", "Connected", last_line))
     elif ingest_status == "not started":
-        checks.append(
-            HealthCheck("Log collection", "warn", "Not connected yet", "Waiting for the log follower to start")
-        )
-        issues.append(("warn", "Log collection has not connected to the agent yet."))
+        checks.append(HealthCheck(title, "warn", "Not connected yet", "Waiting for the log follower to start"))
+        issues.append(("warn", f"Log collection has not connected to the agent{of} yet."))
     else:
-        checks.append(HealthCheck("Log collection", "bad", "Disconnected", ingest_status))
-        issues.append(("bad", f"Log collection is disconnected ({ingest_status}): new events are not being recorded."))
+        checks.append(HealthCheck(title, "bad", "Disconnected", ingest_status))
+        issues.append(
+            ("bad", f"Log collection{from_} is disconnected ({ingest_status}): new events are not being recorded.")
+        )
+
+
+def _container_summary(info: ContainerInfo, name: str, now: datetime) -> str:
+    before = f"{name}: " if name else ""
+    if info.error and not info.not_found:
+        return f"{before}Docker API unreachable"
+    if info.not_found:
+        return f"{before}Container not found"
+    if info.restarting or info.status == "restarting":
+        return f"{before}Container restarting"
+    if info.status in ("paused", "dead") or not info.running:
+        return f"{before}Container {info.status or 'stopped'}"
+    uptime = format_uptime(info.started_at, now)
+    return before + " · ".join([f"Up {uptime}" if uptime else "Running", *([info.health] if info.health else [])])
+
+
+def assess_health(
+    info: ContainerInfo,
+    siblings: Sequence[SiblingContainer],
+    tuning: TuningHealth,
+    policy_summary: PolicySummary,
+    policy_state: dict[str, Any],
+    ingest_status: str,
+    log_summary: AgentLogSummary,
+    recent_gaps_count: int,
+    siblings_error: str = "",
+    now: datetime | None = None,
+    agents: Sequence[AgentView] = (),
+) -> tuple[HealthVerdict, list[HealthCheck]]:
+    """Produce a plain-English overall verdict and structured component checks. With several
+    `agents`, each has checks of its own, and the verdict is the worst of them."""
+    now = now or datetime.now(UTC)
+    issues: list[tuple[str, str]] = []
+    checks: list[HealthCheck] = []
+
+    # 1. The containers and the reading of their logs
+    several = len(agents) > 1
+    views = agents or [AgentView("", info, ingest_status)]
+    for view in views:
+        _assess_container(view.info, view.name if several else "", now, checks, issues)
+    last_ago = format_ago(log_summary.last_line_time, now)
+    last_line = "" if several else f"Last line {last_ago}" if last_ago else "No log lines recorded yet"
+    for view in views:
+        _assess_log(view.ingest_status, view.name if several else "", last_line, checks, issues)
 
     # 3. Policy check
     pstate = policy_state.get("state", "unknown")
     if not policy_summary.readable:
         checks.append(HealthCheck("Policy", "bad", "Cannot read policy file", policy_summary.error))
         issues.append(("bad", f"The policy file could not be read: {policy_summary.error}."))
+    elif pstate == "refused":
+        names = " and ".join(r["name"] for r in policy_state["refused"])
+        first = policy_state["refused"][0]
+        detail = f"{first['at']}: {first['text']}" if first["at"] else first["text"]
+        checks.append(HealthCheck("Policy", "bad", f"Refused by {names}", detail))
+        issues.append(("bad", f"{names} refused the policy file, so the policy before it stays in force there."))
     elif pstate == "unconfirmed":
         checks.append(
             HealthCheck("Policy", "warn", "Reload not confirmed yet", "Written, waiting for agent confirmation")
         )
-        issues.append(("warn", "The last policy change has not been confirmed by the agent yet."))
+        by = " and ".join(policy_state["missing"]) if several else "the agent"
+        issues.append(("warn", f"The last policy change has not been confirmed by {by} yet."))
     elif pstate == "waiting":
         checks.append(HealthCheck("Policy", "warn", "Reloading policy…", "Usually confirmed within 30–90 seconds"))
     else:
@@ -849,32 +921,21 @@ def assess_health(
     # Overall verdict
     has_bad = any(lvl == "bad" for lvl, _ in issues)
     has_warn = any(lvl == "warn" for lvl, _ in issues)
+    running = "All agents are running" if several else "Agent is running"
     if has_bad:
         level = "bad"
-        headline = "Agent needs attention"
-    elif info.error:
+        headline = "The agents need attention" if several else "Agent needs attention"
+    elif any(view.info.error for view in views):
         level = "warn"
-        headline = "Agent status is unknown"
+        headline = "The status of an agent is unknown" if several else "Agent status is unknown"
     elif has_warn:
         level = "warn"
-        headline = "Agent is running, with something to check"
+        headline = f"{running}, with something to check"
     else:
         level = "ok"
-        headline = "Agent is running normally"
+        headline = f"{running} normally"
 
-    summary_parts: list[str] = []
-    if info.error and not info.not_found:
-        summary_parts.append("Docker API unreachable")
-    elif info.not_found:
-        summary_parts.append("Container not found")
-    elif info.restarting or info.status == "restarting":
-        summary_parts.append("Container restarting")
-    elif info.status in ("paused", "dead") or not info.running:
-        summary_parts.append(f"Container {info.status or 'stopped'}")
-    else:
-        summary_parts.append(f"Up {uptime}" if uptime else "Running")
-        if info.health:
-            summary_parts.append(info.health)
+    summary_parts = [_container_summary(view.info, view.name if several else "", now) for view in views]
     loaded_ago = format_ago(policy_state.get("loaded_at", ""), now)
     if loaded_ago:
         summary_parts.append(f"policy loaded {loaded_ago}")

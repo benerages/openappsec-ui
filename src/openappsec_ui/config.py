@@ -19,6 +19,13 @@ def _split(value: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
+def _agents(value: str) -> tuple[str, ...]:
+    names = _split(value)
+    if twice := sorted({name for name in names if names.count(name) > 1}):
+        raise ValueError(f"AGENT_CONTAINER has a name twice: {', '.join(twice)}")
+    return names
+
+
 def _networks(name: str, value: str) -> tuple[str, ...]:
     """Addresses or CIDR networks; a typo must stop the start, not lock someone out silently."""
     entries = _split(value)
@@ -129,7 +136,7 @@ LOCAL_TENANT = "d62213d2-7dda-4b14-9003-b0a407809f91"
 class Settings:
     base_url: str
     policy_path: str = "/ext/appsec/local_policy.yaml"
-    agent_container: str = "openappsec-agent"
+    agent_container: str = "openappsec-agent"  # the first of agent_containers
     docker_host: str = "tcp://socket-proxy:2375"
     tuning_url: str = "http://appsec-tuning-svc"
     tuning_tenant: str = LOCAL_TENANT
@@ -171,6 +178,12 @@ class Settings:
     nginx_update_check: bool = True
     update_check: bool = True
     tz: str = "Europe/Zurich"
+    agent_containers: tuple[str, ...] = ()  # every agent; if it is given, it decides about agent_container too
+
+    def __post_init__(self) -> None:
+        names = self.agent_containers or (self.agent_container,)
+        object.__setattr__(self, "agent_containers", names)
+        object.__setattr__(self, "agent_container", names[0])
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -195,7 +208,7 @@ class Settings:
         settings = cls(
             base_url=base_url,
             policy_path=get("POLICY_PATH", defaults.policy_path),
-            agent_container=get("AGENT_CONTAINER", defaults.agent_container),
+            agent_containers=_agents(env.get("AGENT_CONTAINER", "")) or defaults.agent_containers,
             docker_host=get("DOCKER_HOST", defaults.docker_host),
             tuning_url=get("TUNING_URL", defaults.tuning_url).rstrip("/"),
             tuning_tenant=get("TUNING_TENANT", defaults.tuning_tenant),

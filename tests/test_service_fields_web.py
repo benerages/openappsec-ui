@@ -5,6 +5,7 @@ import html
 import json
 import re
 import time
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -392,3 +393,27 @@ def test_a_huge_profile_does_not_hold_the_page_up(site, monkeypatch):
     start = time.monotonic()
     page = page_text(site)
     assert time.monotonic() - start < 1.5 and "No longer in the profile" not in page
+
+
+def test_a_profile_needs_every_agent(site):
+    """Each running agent decides for some site, so none of them may learn from a skipped field."""
+    old, new = labels("v1.1.38-5"), labels("v1.1.38-6")
+    oas = labels("0.4.0", "https://github.com/oas-waf/openappsec-rust")
+    both = replace(site.app.state.settings, agent_containers=("openappsec-agent", "oas-agent"))
+
+    def agents(cpp, other, running=True):
+        def docker(request):
+            found, runs = (cpp, True) if "openappsec-agent" in request.url.path else (other, running)
+            if found is None:
+                return httpx.Response(404)
+            if found == "error":
+                return httpx.Response(500)
+            return httpx.Response(200, json={"Id": "1", "Config": {"Labels": found}, "State": {"Running": runs}})
+
+        site.app.state.agent_monitor = AgentMonitor(both, transport=httpx.MockTransport(docker))
+        page = html.unescape(review(site).text)
+        return "allowed" if 'id="allow"' in page else page
+
+    assert agents(new, oas) == agents(new, None) == agents(new, old, running=False) == "allowed"
+    assert "from version 1.1.38-6 on" in agents(old, oas) and "from version 1.1.38-6 on" in agents(new, old)
+    assert "could not be read" in agents(new, "error") and "could not be read" in agents(None, None)

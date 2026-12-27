@@ -22,7 +22,7 @@
   <a class="close" href="#main">Close menu</a>
   <div class="sys">
     {% include "_policy_status.html" %}
-    <span title="{{ ingest_status }}"><span class="dot {{ 'ok' if ingest_ok else 'bad' }}"></span>{{ 'Agent connected' if ingest_ok else 'Event collection disconnected' }}</span>
+    <span title="{{ ingest_status }}"><span class="dot {{ 'ok' if ingest_ok else 'bad' }}"></span>{{ ingest_label }}</span>
     {% if user %}
     <form class="who" method="post" action="/logout">
       <input type="hidden" name="csrf" value="{{ csrf }}">

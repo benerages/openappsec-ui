@@ -53,10 +53,10 @@ from .common import known_sites, policy_file, render, ui_host
 from .display import readable
 from .exception_views import (
     AUTO,
-    PRESELECTED,
     back_param,
     covering_details,
     describe,
+    preselected,
     safe_back,
     stored_event,
     too_wide,
@@ -224,6 +224,8 @@ async def _cond_texts(request: Request) -> dict[str, str | None]:
 
 
 def _suggestions(request: Request, event: Event) -> list[ConditionSuggestion]:
+    if event.by_country_or_limit:  # they are for the path
+        return []
     store = state(request).store
     paths = store.similar_paths(
         event.host, event.http_host, event.matched_parameter, event.incident_type, event_time=event.event_time
@@ -288,7 +290,7 @@ def _form(
     auto_action: bool | None = None,
     texts: dict[str, str | None] | None = None,
 ) -> Response:
-    selected = set(PRESELECTED if fields is None else fields)
+    selected = set(preselected(event) if fields is None else fields)
     action = action or default_action(event, selected)
     rows = []
     for key, label, getter in FIELDS:

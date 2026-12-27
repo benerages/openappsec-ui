@@ -1,11 +1,16 @@
 import json
+import os
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import httpx
 
 from openappsec_ui.agent_status import AgentMonitor
+from openappsec_ui.agents import agent_states
+from openappsec_ui.ingest import LogFollower
 from openappsec_ui.timefmt import to_agent_ts
 from openappsec_ui.tuning import TuningClient
+from openappsec_ui.web.policy_writes import mark_written
 from support import insert_agent_line
 
 
@@ -252,3 +257,51 @@ def test_agent_page_issues_filter_and_escaping(client):
     assert "Check Point Nano Agent started" not in issues_html
     assert "Health check passed with 0 errors" not in issues_html
     assert "Web Request" not in issues_html
+
+
+def test_a_change_counts_from_when_the_file_was_written(client, policy):
+    """An agent that watches the file can load it before the UI has noted the write."""
+    written = datetime.now(UTC) - timedelta(seconds=1)
+    os.utime(policy, (written.timestamp(), written.timestamp()))
+    mark_written(SimpleNamespace(app=client.app))
+    assert client.app.state.store.get_state("policy_written_at") == to_agent_ts(written)
+
+
+def test_the_pages_show_what_both_agents_say(make_client, policy):
+    client = make_client(agent_containers=("openappsec-agent", "oas-agent"))
+    store, now = client.app.state.store, datetime.now(UTC)
+    cpp, oas = agent_states(store, client.app.state.settings)
+    store.set_state("policy_written_at", to_agent_ts(now))
+    cpp.set("ingest_status", "connected")
+    oas.set("ingest_status", "disconnected: log stream ended")
+    oas.set("agent_running", "stopped")
+    header = client.get("/_status").text
+    assert "Waiting for openappsec-agent" in header and "oas-agent is not running" in header
+    store.set_state("policy_written_at", to_agent_ts(now - timedelta(minutes=3)))
+    assert "docker restart openappsec-agent<" in client.get("/_status").text
+
+    lines = [
+        {"kind": "stats", "seen": 7},
+        {
+            "eventName": "Web AppSec Policy Not Loaded",
+            "eventAudience": "Security",
+            "eventTime": to_agent_ts(now),
+            "eventData": {
+                "policyProblems": [
+                    {"weight": "error", "at": "policies.default", "text": "<b>unknown</b> mode"},
+                    {"weight": "warning", "at": "practices[1]", "text": "not used"},
+                ],
+                "policyProblemsLeftOut": 4,
+            },
+        },
+    ]
+    follower = LogFollower(client.app.state.settings, store, container="oas-agent")
+    follower._handle_lines([f"{now:%Y-%m-%dT%H:%M:%S.%fZ} {json.dumps(line)}" for line in lines])
+    oas.set("agent_running", "running")
+    header = client.get("/_status").text
+    assert "oas-agent refused the policy" in header and "policies.default" in header and "5 more" in header
+    assert "&lt;b&gt;unknown&lt;/b&gt; mode" in header and "docker restart" not in header
+    page = client.get("/agent").text
+    assert "Container openappsec-agent" in page and "Container oas-agent" in page
+    assert "not used" in page and "4 more" in page and "&#34;seen&#34;: 7" in page
+    assert "Event collection disconnected: oas-agent" in page

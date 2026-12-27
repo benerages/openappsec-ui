@@ -82,8 +82,8 @@
 
 {% if show_bans and crowdsec_error %}<div class="note warn">CrowdSec could not say whether some addresses are banned: {{ crowdsec_error }}</div>{% endif %}
 
-{% for start, end in gaps %}
-<div class="note warn">Gap in event collection {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>
+{% for start, end, agent in gaps %}
+<div class="note warn">Gap in event collection{{ ' from ' ~ agent if agent }} {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>
 {% endfor %}
 
 {% if exact.values()|reject('none')|list %}<p>

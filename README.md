@@ -184,6 +184,23 @@ It has no installers for CrowdSec and agent intelligence, which open-appsec ship
 
 To use open-appsec's own agent instead, set `image: ghcr.io/openappsec/agent:1.1.38` for `appsec-agent`; both read the same policy and data. It works with either version of [the learning services](#the-learning-services), but decisions about parameters then have no effect in the agent.
 
+### Two agents
+
+The UI can follow two agents at the same time: open-appsec's, and `oas-agent`, the [new one in Rust](https://github.com/oas-waf/openappsec-rust). Both read the same policy file, and each site is decided by one of them. Set both names, the one you already have first:
+
+```yaml
+AGENT_CONTAINER: openappsec-agent,oas-agent
+```
+
+- Events and log lines of both are collected, each from where it was read last. A name can be added or removed later, and the order can change.
+- A change of the policy counts as loaded once every running agent has loaded it. If one refuses the file, the menu says so at once, with the agent, the place in the file and the reason; the policy before it stays in force there. The Agent page lists all problems.
+- An agent that is stopped does not hold this up, but the menu and the Agent page say that it is not running.
+- The Agent page shows the containers side by side. The state at the top is the worst of them.
+- Exceptions from a [service profile](#service-profiles) need every running agent to be one that does not learn from skipped fields. `oas-agent` is one.
+- Keys of the policy that only `oas-agent` knows stay as they are when the UI changes the file. There are no pages for them yet.
+
+Neither agent needs the other: with `AGENT_CONTAINER: oas-agent` the UI follows only that one.
+
 ### The learning services
 
 [SmartSync](https://github.com/benerages/openappsec-smartsync), its [storage](https://github.com/benerages/openappsec-smartsync-shared-files) and the [tuning service](https://github.com/benerages/openappsec-smartsync-tuning) are built from forks of open-appsec's source too. With them, decisions about parameters on the Learning page take effect, sites with few visitors no longer lose part of what was learned, a full disk does not destroy it, logs are not lost when many arrive at once, and scanners do not count as visitors, unless you mark the address or the parameter "Benign". Paths that only scanners ask for, such as `/.env`, are never learned as normal. Their READMEs list all changes. The images replace open-appsec's own without other changes and use the same data; use all three and the agent image together: SmartSync from 1.1.38-4 on, the storage from 1.1.38-3, the tuning service from 1.1.38-2 and the agent from 1.1.38-4.
@@ -245,7 +262,7 @@ When the first or second number of the version changes, read NGINX's [changes](h
 
 Copy the services `socket-proxy` and `openappsec-ui`, the volume `openappsec-ui-data` and the networks `ui` and `docker-api` from [deploy/compose.yaml](deploy/compose.yaml) into the compose project that runs the agent, and adjust:
 
-- `AGENT_CONTAINER`: the agent's container name, as `docker ps` shows it.
+- `AGENT_CONTAINER`: the agent's container name, as `docker ps` shows it. For more than one, see [Two agents](#two-agents).
 - `TUNING_URL`: `http://<tuning service name>`, on a network the UI shares with it (`appsec-backend` in the example).
 - The policy directory: the host directory that the agent mounts at `/ext/appsec`, writable for UID 10001.
 - Settings you used before: the service lists its variables in `environment:`, so a value only in `.env` has no effect unless the service passes it. Carry over every variable that differs from the default, in particular `RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS` and `TUNING_TENANT`. The UI deletes records older than the retention period on start, so a shorter value loses data for good.
@@ -610,7 +627,7 @@ Whoever can sign in to the UI can change these files, and with them who reaches 
 | `ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list for the UI. Use it to regain access. nginx access lists that follow the admin list keep following the stored list. |
 | `TRUSTED_PROXIES` | empty | Addresses or networks of reverse proxies whose `X-Real-IP` header is trusted. |
 | `POLICY_PATH` | `/ext/appsec/local_policy.yaml` | Policy file. |
-| `AGENT_CONTAINER` | `openappsec-agent` | Name of the agent container whose logs are read. |
+| `AGENT_CONTAINER` | `openappsec-agent` | Name of the agent container whose logs are read. Several with commas, see [Two agents](#two-agents). |
 | `DOCKER_HOST` | `tcp://socket-proxy:2375` | Docker socket proxy. |
 | `TUNING_URL` | `http://appsec-tuning-svc` | Tuning service. |
 | `TUNING_TENANT` | `d62213d2-7dda-4b14-9003-b0a407809f91` | Sent as `X-Tenant-Id`. The default is the tenant of agents with local management. Only if `Tenant ID` in `/etc/cp/conf/agent_details.json` of your agent is another one, set that; otherwise decisions do not reach the agent. |

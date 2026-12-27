@@ -554,3 +554,17 @@ def test_an_hour_that_comes_twice_before_midnight_belongs_to_its_day(make_client
         return [p for p in ("/first", "/second", "/next") if p in html]
 
     assert day(4) == ["/first", "/second"] and day(5) == ["/next"]
+
+
+def test_no_exception_is_suggested_for_a_country_or_a_limit(client, policy):
+    """An exception for the path would let everybody through there, without any inspection."""
+    types = ("Geo Filter", "Request Rate Limit", "Inspection limit")
+    ids = add(client, *(ev(incident_type=t, matched_parameter="", path=f"/{n}") for n, t in enumerate(types)), ev())
+    pages = [client.get(f"/events/{i}").text for i in ids]
+    assert sum("False alarm?" in page for page in pages) == 1
+    assert sum("not because of an attack" in page for page in pages) == 3
+    form = client.get(
+        f"/exceptions/new?event={next(i for i, p in zip(ids, pages, strict=True) if 'Geo Filter' in p)}"
+    ).text
+    checked = re.findall(r'name="fields" value="(\w+)"[^>]* checked', form)
+    assert checked == ["hostName", "sourceIp"]

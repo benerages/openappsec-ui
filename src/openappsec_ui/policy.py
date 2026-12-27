@@ -424,6 +424,25 @@ class PolicyFile:
         out = buf.getvalue()
         return self._head + (out.replace("\n", "\r\n") if self._newline == "\r\n" else out)
 
+    def _with_old_layout(self, old_text: str, new_text: str) -> str:
+        """The new text with the old lines wherever nothing changed. ruamel.yaml writes the whole file in one
+        style, so in a file with several (another indentation in one list, more spaces in another) it
+        also touches lines that have nothing to do with the change."""
+        plain = self.render(self.load_document(old_text))  # what the style alone changes
+        if plain == old_text:
+            return new_text
+        old, before, after = (text.split("\n") for text in (old_text, plain, new_text))
+        if len(old) != len(before):
+            return new_text
+        lines: list[str] = []
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=before, b=after).get_opcodes():
+            lines += old[i1:i2] if tag == "equal" else after[j1:j2]
+        kept = "\n".join(lines)
+        try:  # a new line may not fit between the old ones
+            return kept if self.load_document(kept) == self.load_document(new_text) else new_text
+        except YAMLError:
+            return new_text
+
     @staticmethod
     def _policies(doc: CommentedMap) -> CommentedMap:
         policies = doc.get("policies")
@@ -550,7 +569,7 @@ class PolicyFile:
             except (OSError, UnicodeDecodeError, YAMLError) as exc:
                 raise PolicyInvalid(f"{UNREADABLE}: {exc}") from exc
             mutate(doc)
-            new_text = self.render(doc)
+            new_text = self._with_old_layout(old_text, self.render(doc))
             if new_text == old_text:
                 return expected_sha256  # nothing to change: no write, no backup
             return self._write(new_text, old_text.encode())
@@ -688,7 +707,7 @@ class PolicyFile:
         old_text = self._text()
         doc = self.load_document(old_text)
         mutate(doc)
-        new_text = self.render(doc)
+        new_text = self._with_old_layout(old_text, self.render(doc))
         self._validate(new_text)
         return "\n".join(
             difflib.unified_diff(

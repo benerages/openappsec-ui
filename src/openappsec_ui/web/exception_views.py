@@ -24,6 +24,13 @@ from ..policy import DEFAULT_HOST, PolicyException, rules_left_out
 from .common import policy_file
 
 PRESELECTED = ("hostName", "url", "paramName")
+FOR_ONE_SOURCE = ("hostName", "sourceIp")  # if the country or a limit was the reason
+
+
+def preselected(event: Event) -> tuple[str, ...]:
+    return FOR_ONE_SOURCE if event.by_country_or_limit else PRESELECTED
+
+
 ACTION_EFFECTS = {
     "accept": "the whole request passes, also an attack in another parameter",
     "suppressLog": "the request is no longer logged; whether the request is blocked does not change",

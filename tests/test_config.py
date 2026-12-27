@@ -144,3 +144,16 @@ def test_base_url_is_stored_as_browsers_write_an_origin(value, stored):
 def test_a_base_url_nobody_could_sign_in_with_stops_the_start(value):
     with pytest.raises(ValueError, match="BASE_URL"):
         Settings.from_env({"BASE_URL": value})
+
+
+def test_several_agents():
+    def names(value):
+        s = Settings.from_env({"BASE_URL": "https://a.example.com", "AGENT_CONTAINER": value})
+        assert s.agent_container == s.agent_containers[0]
+        return s.agent_containers
+
+    assert names("") == names(" , ") == ("openappsec-agent",)
+    assert names("mine") == ("mine",)
+    assert names(" openappsec-agent, ,oas-agent,") == ("openappsec-agent", "oas-agent")
+    with pytest.raises(ValueError, match="AGENT_CONTAINER.*oas-agent"):
+        names("oas-agent,openappsec-agent, oas-agent")

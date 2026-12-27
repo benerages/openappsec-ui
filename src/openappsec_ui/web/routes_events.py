@@ -12,6 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from .. import open_groups
+from ..agents import log_gaps
 from ..db import EventFilter
 from ..open_groups import (
     cached_scan,
@@ -205,10 +206,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
             older_from = oldest.astimezone(tz).date().isoformat()
 
     gaps = []
-    for start, end in await in_thread(store.gaps, since):
-        start_dt = parse_agent_time(start)
+    for gap in await in_thread(log_gaps, store, settings, since):
+        start_dt = parse_agent_time(gap.start)
         if start_dt is None or until is None or start_dt <= until:
-            gaps.append((start, end))
+            gaps.append(gap)
 
     crowdsec = request.app.state.crowdsec
     bans: dict[str, bool | None] = {}

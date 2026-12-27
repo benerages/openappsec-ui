@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 import socket
@@ -13,9 +14,10 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from .agents import MISSING, RUNNING, STATS, STOPPED, agent_state
 from .config import Settings
 from .db import Store
-from .events import Event, PolicyLoaded, read_line
+from .events import Event, PolicyLoaded, PolicyRefused, Report, Stats, read_line
 from .log_secrets import line_for_storage
 from .threads import in_thread
 from .timefmt import normalize_ts, to_agent_ts
@@ -117,26 +119,38 @@ def since_param(docker_ts: str | None) -> str:
     return f"{seconds}.{nanos}"
 
 
-class LogFollower:
-    """Follows the agent's logs. Every database call runs in a worker thread, so a slow
-    disk or a held store lock never stops the event loop."""
+def _report_json(report: Report) -> str:
+    return json.dumps(report._asdict()) if report != Report() else ""
 
-    def __init__(self, settings: Settings, store: Store, transport: httpx.AsyncBaseTransport | None = None) -> None:
+
+class LogFollower:
+    """Follows the logs of one agent, the first one if `container` is not given. Every database call runs
+    in a worker thread, so a slow disk or a held store lock never stops the event loop."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        store: Store,
+        transport: httpx.AsyncBaseTransport | None = None,
+        container: str = "",
+    ) -> None:
         self.settings = settings
         self.store = store
         self.transport = transport
+        self.container = container or settings.agent_container
+        self.state = agent_state(store, settings, self.container)
 
     def _now(self) -> str:
         return to_agent_ts(_utcnow())
 
     async def _status(self, value: str) -> None:
-        await in_thread(self.store.set_state, "ingest_status", value)
+        await in_thread(self.state.set, "ingest_status", value)
 
     def _handle_lines(self, lines: list[str]) -> None:
         """Store the lines and the read position in one transaction. If that fails, nothing of
         them is stored and the position stays, so the next connection reads them again."""
         now = _utcnow()
-        get = self.store.get_state
+        get = self.state.get
         backfilling = get("agent_log_backfilled") is None
         resume = self._resume_from() if backfilling else None  # before this batch moves it
         cutoff = to_agent_ts(now - timedelta(days=self.settings.retention_days))
@@ -144,16 +158,23 @@ class LogFollower:
         horizon = to_agent_ts(now + CLOCK_TOLERANCE)
         progress = ""
         policy_loaded = get("policy_loaded_at") or ""
+        policy_refused = get("policy_refused_at") or ""
+        reports: dict[str, str] = {}
+        numbers = get(STATS) or ""
+        hash_prefix = self.state.hash_prefix
         agent_lines: list[tuple[str, str, str, str, str, str, str]] = []
         events: list[tuple[str, str, Event]] = []
         for line in lines:
             docker_ts, rest = split_ts(line)
-            line_hash = hashlib.sha256(line.encode()).hexdigest()
+            line_hash = hashlib.sha256((hash_prefix + line).encode()).hexdigest()
             log_time = normalize_ts(docker_ts) or to_agent_ts(now)
             if log_time <= horizon:
                 progress = max(progress, docker_ts)
             rest = line_for_storage(rest)  # after the hash, which must stay the same for a line read again
             (kind, name, severity), parsed = read_line(rest)
+            if isinstance(parsed, Stats):
+                numbers = max(numbers, f"{log_time} {rest}")
+                continue
             if rest.strip() and log_time >= agent_cutoff:
                 agent_lines.append((docker_ts, line_hash, log_time, kind, name, severity, rest))
             if isinstance(parsed, Event):
@@ -164,10 +185,17 @@ class LogFollower:
                 events.append((docker_ts, line_hash, parsed))
             elif isinstance(parsed, PolicyLoaded):
                 # replaying older logs must not move the last policy load back in time
-                policy_loaded = max(policy_loaded, parsed.event_time)
+                if parsed.event_time >= policy_loaded:
+                    policy_loaded = parsed.event_time
+                    reports["policy_loaded_report"] = _report_json(parsed.report)
+            elif isinstance(parsed, PolicyRefused):
+                refused_at = normalize_ts(parsed.event_time) or log_time
+                if refused_at >= policy_refused:
+                    policy_refused = refused_at
+                    reports["policy_refused_report"] = _report_json(parsed.report)
         state: dict[str, str] = {}
-        if policy_loaded and policy_loaded != get("policy_loaded_at"):
-            state["policy_loaded_at"] = policy_loaded
+        found = {"policy_loaded_at": policy_loaded, "policy_refused_at": policy_refused, STATS: numbers, **reports}
+        state |= {key: value for key, value in found.items() if value != (get(key) or "")}
         if progress and backfilling:
             # the replay of older lines has caught up once it reaches where reading had got to
             if resume is None or progress >= resume:
@@ -177,7 +205,7 @@ class LogFollower:
         position = normalize_ts(get("last_docker_ts") or "")
         if progress and (normalize_ts(progress) >= position or position > horizon):
             state["last_docker_ts"] = progress
-        self.store.ingest(agent_lines, events, state)
+        self.store.ingest(agent_lines, events, {self.state.key(key): value for key, value in state.items()})
 
     def _take(self, decoder: StreamDecoder, chunk: bytes) -> None:
         """Decode a chunk and store its complete lines; runs in a worker thread."""
@@ -188,9 +216,9 @@ class LogFollower:
     def _resume_from(self) -> str | None:
         """Docker timestamp to resume from; kept apart from the events, which retention deletes. Docker
         leaves out everything before it, so one in the future would hide the lines until then."""
-        ts = self.store.get_state("last_docker_ts") or ""
+        ts = self.state.get("last_docker_ts") or ""
         if not normalize_ts(ts):
-            ts = self.store.last_docker_ts() or ""
+            ts = self.state.first_position() or ""
         if not normalize_ts(ts):
             return None
         now = _utcnow()
@@ -203,20 +231,42 @@ class LogFollower:
         keeps lines, continuing where an interrupted fill stopped; lines read twice are ignored
         by their hash."""
         resume = self._resume_from()
-        if self.store.get_state("agent_log_backfilled") is None and resume is not None:
+        if self.state.get("agent_log_backfilled") is None and resume is not None:
             floor = (_utcnow() - timedelta(days=self.settings.agent_log_retention_days)).strftime(
                 "%Y-%m-%dT%H:%M:%S.%fZ"
             )
-            start = max(floor, self.store.get_state("agent_backfill_ts") or "")
+            start = max(floor, self.state.get("agent_backfill_ts") or "")
             return min(resume, start)
         return resume
 
     def _note_container(self, info: dict, container_id: str) -> None:
-        known_id = self.store.get_state("agent_container_id")
-        last_seen = self.store.get_state("last_seen_at")
+        known_id = self.state.get("agent_container_id")
+        last_seen = self.state.get("last_seen_at")
         if known_id and known_id != container_id and last_seen:
-            self.store.add_gap(last_seen, normalize_ts(info.get("Created", "")) or self._now())
-        self.store.set_state("agent_container_id", container_id)
+            self.state.add_gap(last_seen, normalize_ts(info.get("Created", "")) or self._now())
+        self.state.set("agent_container_id", container_id)
+
+    async def _inspect(self, client: httpx.AsyncClient) -> httpx.Response:
+        """Ask Docker about the container, and note whether it runs."""
+        response = await client.get(f"/containers/{self.container}/json", timeout=INSPECT_TIMEOUT)
+        await in_thread(self._note_running, response)
+        return response
+
+    def _note_running(self, response: httpx.Response) -> None:
+        """Without an answer about it, the last known state stays."""
+        try:
+            running = MISSING if response.status_code == 404 else ""
+            if response.status_code == 200:
+                info = response.json()
+                state = info.get("State") if isinstance(info, dict) else None
+                is_running = state.get("Running") if isinstance(state, dict) else None
+                running = "" if is_running is None else RUNNING if is_running else STOPPED
+            if running and running != self.state.get("agent_running"):
+                self.state.set("agent_running", running)
+        except ValueError:  # no JSON; whoever asked says so
+            pass
+        except Exception:
+            log.exception("could not note whether %s is running", self.container)
 
     async def _read(self, response: httpx.Response, decoder: StreamDecoder) -> None:
         async for chunk in response.aiter_bytes():
@@ -229,18 +279,16 @@ class LogFollower:
         while True:
             await asyncio.sleep(HEARTBEAT_SECONDS)
             try:
-                response = await client.get(
-                    f"/containers/{self.settings.agent_container}/json", timeout=INSPECT_TIMEOUT
-                )
+                response = await self._inspect(client)
                 if response.status_code != 200:
-                    return f"container {self.settings.agent_container} not found (HTTP {response.status_code})"
+                    return f"container {self.container} not found (HTTP {response.status_code})"
                 current = response.json()["Id"]
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
                 return f"checking the agent failed: {exc.__class__.__name__}: {exc}"
             if current != container_id:
                 return "the agent container was replaced"
             try:
-                await in_thread(self.store.set_state, "last_seen_at", self._now())
+                await in_thread(self.state.set, "last_seen_at", self._now())
             except Exception:
                 log.exception("could not record that the agent was seen")
 
@@ -252,11 +300,10 @@ class LogFollower:
                 transport=self.transport or keepalive_transport(),
                 timeout=STREAM_TIMEOUT,
             ) as client:
-                inspect = await client.get(f"/containers/{self.settings.agent_container}/json", timeout=INSPECT_TIMEOUT)
+                inspect = await self._inspect(client)
                 if inspect.status_code != 200:
                     await self._status(
-                        f"disconnected: container {self.settings.agent_container} not found "
-                        f"(HTTP {inspect.status_code})"
+                        f"disconnected: container {self.container} not found (HTTP {inspect.status_code})"
                     )
                     return
                 info = inspect.json()
@@ -276,7 +323,7 @@ class LogFollower:
                         await self._status(f"disconnected: logs returned HTTP {resp.status_code}")
                         return
                     await self._status("connected")
-                    await in_thread(self.store.set_state, "last_seen_at", self._now())
+                    await in_thread(self.state.set, "last_seen_at", self._now())
                     reader = asyncio.create_task(self._read(resp, StreamDecoder(tty)))
                     watch = asyncio.create_task(self._watch(client, container_id))
                     try:

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 WEB_REQUEST = "Web Request"
 POLICY_LOADED = "Web AppSec Policy Loaded Successfully"
+POLICY_REFUSED = "Web AppSec Policy Not Loaded"  # only oas-agent writes it
+MAX_PROBLEMS = 100  # of a policy that are kept
+# Types of events of oas-agent that are not about what is in the request
+_NOT_AN_ATTACK = frozenset({"Geo Filter", "Request Rate Limit", "Inspection limit"})
 
 
 @dataclass
@@ -43,10 +47,47 @@ class Event:
             and self.override in ("Accept", "None")
         )
 
+    @property
+    def by_country_or_limit(self) -> bool:
+        """The country or a limit was the reason, not an attack. The usual exception, for the site and
+        the path, would let everybody through there uninspected."""
+        types = {part.strip() for part in self.incident_type.split(",") if part.strip()}
+        return bool(types) and types <= _NOT_AN_ATTACK
+
+
+class Problem(NamedTuple):
+    weight: str  # error or warning
+    at: str  # place in the file, such as practices[0].web-attacks
+    text: str
+
+
+class Report(NamedTuple):
+    """What an agent says about a policy file."""
+
+    problems: tuple[Problem, ...] = ()
+    left_out: int = 0  # so many more
+
 
 @dataclass
 class PolicyLoaded:
     event_time: str
+    report: Report = Report()
+
+
+@dataclass
+class PolicyRefused:
+    """The policy before it stays in force."""
+
+    event_time: str
+    report: Report = Report()
+
+
+@dataclass
+class Stats:
+    """The numbers that oas-agent writes once a minute."""
+
+
+type Line = Event | PolicyLoaded | PolicyRefused | Stats | None
 
 
 def _s(value: Any) -> str:
@@ -61,13 +102,33 @@ def _load(text: str) -> Any:
         return None
 
 
-def _event(doc: Any, line: str) -> Event | PolicyLoaded | None:
-    """An Event, a PolicyLoaded marker, or None for any other line."""
-    if not isinstance(doc, dict) or doc.get("eventAudience") != "Security":
+def _report(data: Any) -> Report:
+    if not isinstance(data, dict):
+        return Report()
+    found = data.get("policyProblems")
+    problems = [
+        Problem(_s(item.get("weight")), _s(item.get("at")), _s(item.get("text")))
+        for item in (found if isinstance(found, list) else [])
+        if isinstance(item, dict)
+    ]
+    left_out = data.get("policyProblemsLeftOut")
+    more = left_out if isinstance(left_out, int) and left_out > 0 else 0
+    return Report(tuple(problems[:MAX_PROBLEMS]), more + max(0, len(problems) - MAX_PROBLEMS))
+
+
+def _event(doc: Any, line: str) -> Line:
+    """An Event, what an agent did with the policy, its numbers, or None for any other line."""
+    if not isinstance(doc, dict):
         return None
     name = doc.get("eventName")
+    if doc.get("kind") == "stats" and name is None:
+        return Stats()
+    if doc.get("eventAudience") != "Security":
+        return None
     if name == POLICY_LOADED:
-        return PolicyLoaded(event_time=_s(doc.get("eventTime")))
+        return PolicyLoaded(_s(doc.get("eventTime")), _report(doc.get("eventData")))
+    if name == POLICY_REFUSED:
+        return PolicyRefused(_s(doc.get("eventTime")), _report(doc.get("eventData")))
     if name != WEB_REQUEST:
         return None
     data = doc.get("eventData")
@@ -106,7 +167,7 @@ def _kind(doc: Any) -> tuple[str, str, str]:
     return "system", name, severity
 
 
-def read_line(text: str) -> tuple[tuple[str, str, str], Event | PolicyLoaded | None]:
+def read_line(text: str) -> tuple[tuple[str, str, str], Line]:
     """What kind of line it is and the event in it, see _kind and _event. Never raises."""
     doc = _load(text)
     return _kind(doc), _event(doc, text)

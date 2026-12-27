@@ -18,6 +18,7 @@ from .. import backup
 from ..access import AccessMiddleware
 from ..admin_followers import sync_followers
 from ..agent_status import AgentMonitor
+from ..agents import register
 from ..app_state import app_state, state
 from ..auth import Authenticator
 from ..config import Settings
@@ -187,10 +188,12 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         os.makedirs(settings.data_dir, exist_ok=True)
         store = Store(os.path.join(settings.data_dir, "openappsec-ui.db"))
         app.state.store = store
+        register(store, settings)
         app_state(app).auth.sessions.attach(store)  # sign-outs are kept there
         tasks: list[asyncio.Task] = []
         if start_background:
-            tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
+            for name in settings.agent_containers:
+                tasks.append(asyncio.create_task(LogFollower(settings, store, container=name).run()))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
             if settings.backup_keep_days:
                 tasks.append(asyncio.create_task(_backup_loop(app)))

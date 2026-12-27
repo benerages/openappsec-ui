@@ -26,66 +26,78 @@
 </section>
 
 <div class="metric-grid" role="group" aria-label="Agent metrics">
+  {%- for a in agents %}
+  {%- set info = a.info %}
   <section class="metric-card">
-    <h2 class="metric-label">Container</h2>
+    <h2 class="metric-label">Container{{ ' ' ~ a.name if a.name }}</h2>
     <div class="metric-value">
-      <span class="dot {{ container_state.level }}" aria-hidden="true"></span>
-      <span>{{ container_state.label }}</span>
+      <span class="dot {{ a.container_state.level }}" aria-hidden="true"></span>
+      <span>{{ a.container_state.label }}</span>
       {% if info.running and not info.restarting and info.status not in ('restarting', 'paused', 'dead') and info.health == 'healthy' %}<span class="pill ok">healthy</span>{% endif %}
     </div>
     <div class="metric-sub">
-      {% if info.running and uptime and not info.restarting and info.status not in ('restarting', 'paused', 'dead') %}Up {{ uptime }} · {% endif %}
+      {% if info.running and a.uptime and not info.restarting and info.status not in ('restarting', 'paused', 'dead') %}Up {{ a.uptime }} · {% endif %}
       {% if info.not_found %}
         <span class="danger-text">Not found in Docker</span>
       {% elif info.error %}
         <span>Docker API unreachable</span>
       {% elif info.restart_count %}
-        <span class="{{ 'warn-text' if container_state.level != 'ok' else '' }}">{{ info.restart_count }} restart{{ '' if info.restart_count == 1 else 's' }}</span>
+        <span class="{{ 'warn-text' if a.container_state.level != 'ok' else '' }}">{{ info.restart_count }} restart{{ '' if info.restart_count == 1 else 's' }}</span>
       {% else %}
         0 restarts
       {% endif %}
     </div>
     <div class="metric-meta">
-      {% if image_short %}<span title="{{ info.image }}"><code>{{ image_short }}</code></span>{% endif %}
-      {% if status.container %}{% if image_short %} · {% endif %}<code>{{ status.container }}</code>{% endif %}
-      {% if not image_short and not status.container %}<span class="muted">–</span>{% endif %}
+      {% if a.image_short %}<span title="{{ info.image }}"><code>{{ a.image_short }}</code></span>{% endif %}
+      {% if info.short_id %}{% if a.image_short %} · {% endif %}<code>{{ info.short_id }}</code>{% endif %}
+      {% if not a.image_short and not info.short_id %}<span class="muted">–</span>{% endif %}
     </div>
+    {%- if a.details %}
+    {% if info.version %}<div class="metric-meta">Version {{ info.version }}</div>{% endif %}
+    {% if info.health_output %}<div class="metric-meta">Health check: <code>{{ info.health_output }}</code></div>{% endif %}
+    <div class="metric-meta">{% if a.db.refused_at %}<span class="danger-text">Policy refused {{ a.db.refused_at|agenttime }}</span>{% elif a.db.loaded_at %}Policy loaded {{ a.db.loaded_at|agenttime }}{% else %}No policy load seen yet{% endif %}</div>
+    {%- endif %}
   </section>
 
   <section class="metric-card">
-    <h2 class="metric-label">Resources</h2>
-    {% if resources.available %}
+    <h2 class="metric-label">Resources{{ ' of ' ~ a.name if a.name }}</h2>
+    {% if a.resources.available %}
     <div class="meter-block">
       <div class="meter-row">
-        <span>CPU{% if resources.online_cpus > 1 %} <span class="muted small-text">({{ resources.online_cpus }} cores)</span>{% endif %}</span>
-        <strong>{% if resources.cpu_pct is not none %}{{ '%.1f'|format(resources.cpu_pct) }}%{% else %}–{% endif %}</strong>
+        <span>CPU{% if a.resources.online_cpus > 1 %} <span class="muted small-text">({{ a.resources.online_cpus }} cores)</span>{% endif %}</span>
+        <strong>{% if a.resources.cpu_pct is not none %}{{ '%.1f'|format(a.resources.cpu_pct) }}%{% else %}–{% endif %}</strong>
       </div>
-      {% if resources.cpu_pct is not none %}
-      <svg class="meter" aria-hidden="true" focusable="false"><rect class="fill {{ resources.cpu_level }}" width="{{ '%.1f'|format([resources.cpu_bar, 1.0]|max) }}%" height="100%"></rect></svg>
+      {% if a.resources.cpu_pct is not none %}
+      <svg class="meter" aria-hidden="true" focusable="false"><rect class="fill {{ a.resources.cpu_level }}" width="{{ '%.1f'|format([a.resources.cpu_bar, 1.0]|max) }}%" height="100%"></rect></svg>
       {% endif %}
       <div class="meter-row">
         <span>Memory</span>
-        <strong>{{ resources.mem_used }}{% if resources.mem_limit %} <span class="muted small-text">/ {{ resources.mem_limit }}</span>{% endif %}{% if resources.mem_pct is not none %} ({{ '%.0f'|format(resources.mem_pct) }}%){% endif %}</strong>
+        <strong>{{ a.resources.mem_used }}{% if a.resources.mem_limit %} <span class="muted small-text">/ {{ a.resources.mem_limit }}</span>{% endif %}{% if a.resources.mem_pct is not none %} ({{ '%.0f'|format(a.resources.mem_pct) }}%){% endif %}</strong>
       </div>
-      {% if resources.mem_pct is not none %}
-      <svg class="meter" aria-hidden="true" focusable="false"><rect class="fill {{ resources.mem_level }}" width="{{ '%.1f'|format([resources.mem_bar, 1.0]|max) }}%" height="100%"></rect></svg>
+      {% if a.resources.mem_pct is not none %}
+      <svg class="meter" aria-hidden="true" focusable="false"><rect class="fill {{ a.resources.mem_level }}" width="{{ '%.1f'|format([a.resources.mem_bar, 1.0]|max) }}%" height="100%"></rect></svg>
       {% endif %}
     </div>
-    {% if resources.pids is not none %}<div class="metric-meta">{{ resources.pids }} processes and threads</div>{% endif %}
-    {% elif resources.error %}
+    {% if a.resources.pids is not none %}<div class="metric-meta">{{ a.resources.pids }} processes and threads</div>{% endif %}
+    {% elif a.resources.error %}
     <div class="metric-value muted">Could not read</div>
-    <div class="metric-sub">{{ resources.error }}</div>
+    <div class="metric-sub">{{ a.resources.error }}</div>
     {% else %}
     <div class="metric-value muted">Unavailable</div>
     <div class="metric-sub">Live CPU &amp; memory appear while the agent container is running and Docker is reachable.</div>
     {% endif %}
   </section>
+  {%- if not loop.last %}
+{% endif %}
+  {%- endfor %}
 
   <section class="metric-card">
     <h2 class="metric-label">Policy</h2>
     <div class="metric-value">
       {% if not policy_summary.readable %}
       <span class="dot bad" aria-hidden="true"></span>Unreadable
+      {% elif status.policy_state == 'refused' %}
+      <span class="dot bad" aria-hidden="true"></span>Refused
       {% elif status.policy_state == 'unconfirmed' %}
       <span class="dot warn" aria-hidden="true"></span>Not confirmed
       {% elif status.policy_state == 'waiting' %}
@@ -149,6 +161,32 @@
         {% endfor %}
       </div>
     </section>
+
+    {%- for a in agents if a.db.report.problems or a.db.report.left_out %}
+    <section{% if loop.first %} id="policy-problems"{% endif %} aria-label="Policy problems{{ ' of ' ~ a.name if a.name }}">
+      <div class="section-head"><h2>Problems in the policy</h2>{% if a.name %}<span class="tag">{{ a.name }}</span>{% endif %}</div>
+      <p class="muted small-text">{% if a.db.refused_at %}The agent refused the policy {{ a.db.refused_at|agenttime }}. The one before it stays in force.{% else %}The agent loaded the policy {{ a.db.loaded_at|agenttime }} and says this about it.{% endif %}</p>
+      <div class="list">
+        {% for p in a.db.report.problems %}
+        <div class="check-row">
+          <div class="check-main">
+            <span class="dot {{ 'bad' if p.weight == 'error' else 'warn' }}" aria-hidden="true"></span>
+            <span class="sr-only">{{ 'Error: ' if p.weight == 'error' else 'Warning: ' }}</span>
+            <code class="check-name">{{ p.at or 'the whole file' }}</code>
+          </div>
+          <div class="check-detail small-text">{{ p.text }}</div>
+        </div>
+        {% endfor %}
+        {% if a.db.report.left_out %}<div class="check-row"><div class="check-detail muted small-text">{{ a.db.report.left_out }} more</div></div>{% endif %}
+      </div>
+    </section>
+    {%- endfor %}
+    {%- for a in agents if a.stats %}
+    <section aria-label="Numbers{{ ' of ' ~ a.name if a.name }}">
+      <div class="section-head"><h2>Numbers</h2>{% if a.name %}<span class="tag">{{ a.name }}</span>{% endif %}</div>
+      <details class="agent-line"><summary>As the agent wrote them {{ a.stats[0]|agenttime }}</summary><pre class="raw">{{ a.stats[1] }}</pre></details>
+    </section>
+    {%- endfor %}
 
     {% if siblings or siblings_error %}
     <section aria-labelledby="stack-services">
@@ -214,8 +252,8 @@
   </div>
 </div>
 
-{% for start, end in gaps %}
-<div class="note warn">Gap in reading the agent's log {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>
+{% for start, end, agent in gaps %}
+<div class="note warn">Gap in reading {% if agent %}the log of {{ agent }}{% else %}the agent's log{% endif %} {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>
 {% endfor %}
 
 <div class="head">

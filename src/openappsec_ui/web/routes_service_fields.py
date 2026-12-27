@@ -117,10 +117,14 @@ def _review(request: Request, site: str, route: str, param: str) -> _Review:
     return found
 
 
-def _agent_problem(info: ContainerInfo) -> str:
-    if info.error:
+def _agent_problem(agents: list[tuple[str, ContainerInfo]]) -> str:
+    """Why nothing can be allowed: each running agent must be one that does not learn from skipped fields."""
+    infos = [info for _name, info in agents]
+    if len(infos) > 1:  # one that does not run learns nothing
+        infos = [info for info in infos if not info.not_found and (info.running or info.error)]
+    if not infos or any(info.error for info in infos):
         return NO_AGENT
-    return "" if info.fork_version and info.fork_version >= MIN_AGENT else OLD_AGENT
+    return "" if all(info.is_oas or (info.fork_version or ()) >= MIN_AGENT for info in infos) else OLD_AGENT
 
 
 async def _learned(request: Request, rule: str, param: str) -> str:
@@ -145,10 +149,10 @@ async def _learned(request: Request, rule: str, param: str) -> str:
 async def _checked(request: Request, site: str, route: str, param: str) -> _Review:
     found = await in_thread(_review, request, site, route, param)
     if not found.refused:
-        info, found.learned = await asyncio.gather(
-            state(request).agent_monitor.inspect_agent(), _learned(request, found.rule, param)
+        agents, found.learned = await asyncio.gather(
+            state(request).agent_monitor.inspect_agents(), _learned(request, found.rule, param)
         )
-        found.refused = _agent_problem(info)
+        found.refused = _agent_problem(agents)
     return found
 
 

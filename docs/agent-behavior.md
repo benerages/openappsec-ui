@@ -266,3 +266,8 @@ not change again. `open-appsec-ctl --apply-policy` does not help in that state
 The UI therefore waits up to 90 seconds for "Web AppSec Policy Loaded
 Successfully" after a write. After that it says the agent has not confirmed the
 policy and suggests restarting the agent or restoring a backup.
+
+With several agents in `AGENT_CONTAINER`, a change is loaded once every running agent has reported it, and
+the 90 seconds count for the ones that are missing. `oas-agent` also reports a file that it refuses, with
+"Web AppSec Policy Not Loaded" and the problems in it. The UI shows that at once, until this agent
+loads a policy or the file is written again.

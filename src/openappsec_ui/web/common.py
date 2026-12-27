@@ -18,8 +18,10 @@ from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 from starlette.responses import Response
 
+from ..agents import MISSING, STOPPED, AgentState, agent_states
 from ..app_state import state
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
+from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
 from ..policy import DEFAULT_HOST, PolicyFile
@@ -65,6 +67,7 @@ def asset(name: str) -> str:
 
 
 CONFIRM_TIMEOUT_SECONDS = 90  # the agent checks the file every 30 s; loads took up to 42 s
+NOT_RUNNING = {STOPPED: "is not running", MISSING: "does not exist"}
 # what the pages promise about a policy change, from the same numbers
 LOAD_HINT = (
     f"The agent usually loads it within 30 to {CONFIRM_TIMEOUT_SECONDS} seconds; "
@@ -72,17 +75,68 @@ LOAD_HINT = (
 )
 
 
-def policy_status(store: Store, now: datetime | None = None) -> dict[str, str]:
-    """State of the last policy write: loaded, waiting, unconfirmed or unknown."""
-    loaded = store.get_state("policy_loaded_at") or ""
+def _refusal(agent: AgentState) -> dict[str, Any]:
+    """What the status says about an agent that refused the policy: the first error."""
+    problems, left_out = agent.report("refused")
+    first = next((p for p in problems if p.weight == "error"), problems[0] if problems else None)
+    return {
+        "name": agent.name,
+        "at": first.at if first else "",
+        "text": first.text if first else "",
+        "more": max(0, len(problems) - 1) + left_out,
+        "time": agent.get("policy_refused_at") or "",
+    }
+
+
+def policy_status(store: Store, settings: Settings, now: datetime | None = None) -> dict[str, Any]:
+    """State of the last policy write: loaded, refused, waiting, unconfirmed or unknown. A write counts as
+    loaded once every running agent has loaded it, and as refused as soon as one refuses it."""
+    agents = agent_states(store, settings)
+    several = len(agents) > 1
     written = store.get_state("policy_written_at") or ""
-    if written and (not loaded or loaded < written):
+    # an agent that is known not to run cannot confirm anything, unless none runs
+    counted = [agent for agent in agents if agent.counts()] if several else []
+    loaded, refused, missing = "", [], []
+    for agent in counted or agents:
+        loaded_at, refused_at = agent.get("policy_loaded_at") or "", agent.get("policy_refused_at") or ""
+        loaded = max(loaded, loaded_at)
+        if refused_at and refused_at >= max(written, loaded_at):
+            refused.append(_refusal(agent))
+        elif not loaded_at or loaded_at < written:
+            missing.append(agent.name)
+    if refused:
+        phase = "refused"
+    elif missing and written:
         written_dt = parse_agent_time(written)
         age = ((now or datetime.now(UTC)) - written_dt).total_seconds() if written_dt else 0
         phase = "waiting" if age <= CONFIRM_TIMEOUT_SECONDS else "unconfirmed"
     else:
-        phase = "loaded" if loaded else "unknown"
-    return {"state": phase, "loaded_at": loaded, "written_at": written}
+        phase = "unknown" if missing else "loaded"
+    return {
+        "state": phase,
+        "loaded_at": loaded,
+        "written_at": written,
+        "several": several,
+        "refused": refused,
+        "missing": missing,
+        "not_running": [
+            (a.name, NOT_RUNNING[a.get("agent_running") or ""]) for a in agents if several and not a.counts()
+        ],
+    }
+
+
+def _ingest_context(agents: list[AgentState]) -> dict[str, Any]:
+    """What the header says about reading the logs."""
+    status = {agent.name: agent.get("ingest_status") or "not started" for agent in agents}
+    broken = [name for name, value in status.items() if value != "connected"]
+    if len(agents) == 1:
+        label = "Event collection disconnected" if broken else "Agent connected"
+        return {"ingest_ok": not broken, "ingest_status": next(iter(status.values())), "ingest_label": label}
+    return {
+        "ingest_ok": not broken,
+        "ingest_status": "; ".join(f"{name}: {value}" for name, value in status.items()),
+        "ingest_label": f"Event collection disconnected: {', '.join(broken)}" if broken else "Agents connected",
+    }
 
 
 def make_templates(tz: str) -> Jinja2Templates:
@@ -101,20 +155,17 @@ def make_templates(tz: str) -> Jinja2Templates:
 
 
 def header_context(request: Request) -> dict[str, Any]:
-    store = state(request).store
-    status = store.get_state("ingest_status") or "not started"
+    store, settings = state(request).store, state(request).settings
     path = "/dashboard" if request.url.path == "/" else request.url.path
     current = next((item for item in NAV if item.covers(path)), None)
     return {
         "nav": NAV,
         "bar": NAV[:BAR_ITEMS],
         "current": current,
-        "policy": policy_status(store),
-        "ingest_ok": status == "connected",
-        "ingest_status": status,
+        "policy": policy_status(store, settings),
+        **_ingest_context(agent_states(store, settings)),
         "client_ip": str(getattr(request.state, "client_ip", "")),
         "user": getattr(request.state, "user", ""),
-        "agent_container": state(request).settings.agent_container,
         "ui": state(request).ui_updates.status(store),
     }
 

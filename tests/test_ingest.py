@@ -2,13 +2,15 @@ import asyncio
 import hashlib
 import json
 import struct
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 
+from openappsec_ui.agents import agent_states, register
 from openappsec_ui.config import Settings
 from openappsec_ui.db import EventFilter, Store
-from openappsec_ui.ingest import LogFollower, StreamDecoder, split_ts
+from openappsec_ui.ingest import LogFollower, StreamDecoder, since_param, split_ts
 from support import insert_event
 
 WEB = json.dumps(
@@ -593,3 +595,115 @@ def test_a_read_position_in_the_future_does_not_hide_new_lines(store):
     asyncio.run(follower.run_once())
     assert store.get_state("last_docker_ts") == "2026-12-13T23:59:59.000000000Z"
     assert store.query_agent_log()[1] == 2 and store.query_events(EventFilter(None, None))[1] == 1
+
+
+BOTH = ("openappsec-agent", "oas-agent")
+
+
+def both(*names):
+    names = names or BOTH
+    return Settings(base_url="https://appsec.example.com", agent_containers=names)
+
+
+class TwoDockers:
+    """A Docker with several containers: name -> (id, log lines or None if the log cannot be read)."""
+
+    def __init__(self, **logs):
+        self.logs = {name.replace("_", "-"): lines for name, lines in logs.items()}
+        self.since: list[tuple[str, str]] = []
+
+    def __call__(self, request):
+        _, _, name, what = request.url.path.split("/")
+        name = name.removeprefix("id-")
+        if what == "json":
+            return httpx.Response(200, json={"Id": f"id-{name}", "Created": "2026-12-13T21:40:00Z", "Config": {}})
+        self.since.append((name, request.url.params["since"]))
+        lines = self.logs[name]
+        return httpx.Response(500) if lines is None else httpx.Response(200, content=log_body(*lines))
+
+    def read(self, store, names):
+        """What the UI does after a start with these names in AGENT_CONTAINER."""
+        self.since = []
+        register(store, both(*names))
+        for name in names:
+            follower = LogFollower(both(*names), store, httpx.MockTransport(self), container=name)
+            asyncio.run(follower.run_once())
+        return dict(self.since)
+
+
+def test_two_containers_have_their_own_position(store):
+    first, second = f"2026-12-13T21:44:34.800000000Z {WEB}", f"2026-12-13T21:45:00.100000000Z {WEB2}"
+    docker = TwoDockers(openappsec_agent=[first, second], oas_agent=[first])
+    cpp, oas = BOTH
+
+    def total():
+        return store.query_events(EventFilter(None, None))[1], store.query_agent_log()[1]
+
+    docker.read(store, BOTH)
+    assert total() == (3, 3)  # the equal lines of both are kept
+    states = {state.name: state for state in agent_states(store, both())}
+    assert states[cpp].get("last_docker_ts") == second.split()[0] == store.get_state("last_docker_ts")
+    assert states[oas].get("last_docker_ts") == first.split()[0]
+
+    docker.logs[oas] = None  # one breaks off
+    docker.read(store, BOTH)
+    assert states[cpp].get("ingest_status") == "disconnected: log stream ended"
+    assert states[oas].get("ingest_status") == "disconnected: logs returned HTTP 500"
+    docker.logs[oas] = [first, second]  # and goes on where it was
+    docker.read(store, BOTH)
+    assert total() == (4, 4)
+
+    # after a start with other names each one still has its own position, and no line comes twice
+    positions = {cpp: since_param(second.split()[0]), oas: since_param(second.split()[0])}
+    docker.logs["third"] = [first]
+    for names in ((oas, cpp), (oas,), (cpp, oas), (cpp,)):
+        assert docker.read(store, names) == {name: positions[name] for name in names}
+    assert total() == (4, 4)
+    assert docker.read(store, (oas, "third"))["third"] == "0"
+    assert total() == (5, 5)
+
+
+def test_an_agent_that_is_added_after_a_change_keeps_its_lines(store):
+    """The C++ agent, then only the new one, then both: the lines of the first are not stored again."""
+    line = f"2026-12-13T21:44:34.800000000Z {WEB}"
+    docker = TwoDockers(openappsec_agent=[line], oas_agent=["2026-12-13T21:50:00.000000000Z other"])
+    for names in (("openappsec-agent",), ("oas-agent",), ("oas-agent", "openappsec-agent")):
+        docker.read(store, names)
+    assert store.query_agent_log()[1] == 2 and store.query_events(EventFilter(None, None))[1] == 1
+
+
+def test_one_name_is_as_before(store):
+    """A database of the version before: its keys and its position are used, and new keys hold nothing it had."""
+    before = {
+        "last_docker_ts": "2026-12-13T21:44:34.800000000Z",
+        "agent_log_backfilled": "1",
+        "agent_container_id": "old",
+        "last_seen_at": "2026-12-13T21:30:00.000",
+        "policy_loaded_at": "2026-12-13T21:00:00.000",
+    }
+    for key, value in before.items():
+        store.set_state(key, value)
+    line = f"2026-12-13T21:44:34.800000000Z {WEB}"
+    store.ingest(
+        [("x", hashlib.sha256(line.encode()).hexdigest(), "2026-12-13T21:44:34.800", "text", "", "", "")], [], {}
+    )
+    docker = TwoDockers(openappsec_agent=[line, f"2026-12-13T21:45:00.000000000Z {LOADED}"], renamed=[])
+    since = docker.read(store, ("openappsec-agent",))
+    assert since == {"openappsec-agent": since_param(before["last_docker_ts"])}
+    assert store.query_agent_log()[1] == 2  # the line that was there is known by its hash
+    assert store.get_state("policy_loaded_at") == "2026-12-13T21:43:40.075"
+    assert store.get_state("last_docker_ts") == "2026-12-13T21:45:00.000000000Z"
+    assert store.get_state("agent_container_id") == "id-openappsec-agent"
+    assert store.gaps(datetime(2026, 12, 1, tzinfo=UTC)) == [("2026-12-13T21:30:00.000", "2026-12-13T21:40:00.000")]
+    # a container with another name goes on there, as before
+    assert docker.read(store, ("renamed",)) == {"renamed": since_param("2026-12-13T21:45:00.000000000Z")}
+
+
+def test_numbers_are_not_kept(store):
+    lines = [f'2026-12-13T21:{n // 60:02}:{n % 60:02}.000000000Z {{"kind":"stats","n":{n}}}' for n in range(100)]
+    docker = TwoDockers(openappsec_agent=[], oas_agent=lines)
+    docker.read(store, BOTH)
+    assert store.query_agent_log()[1] == 0
+    cpp, oas = agent_states(store, both())
+    assert cpp.stats() is None
+    assert oas.stats() == ("2026-12-13T21:01:39.000", '{"kind":"stats","n":99}')
