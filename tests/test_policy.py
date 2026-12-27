@@ -582,7 +582,8 @@ access-control-practices:
           comment: 'a "quoted" text'
     geo-filter:
       override-mode: as-top-level
-      allow: [CH, "NO", de]
+      allow: [CH, "NO",
+              de]
       deny: []
       unknown-country: ~
       private-address: pass

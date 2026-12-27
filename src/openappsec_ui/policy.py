@@ -12,6 +12,7 @@ import os
 import re
 import tempfile
 import threading
+from collections import deque
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -378,6 +379,10 @@ def _guess_indent(text: str) -> tuple[int, int, int]:
     return mapping or 2, max(sequence, offset + 2), offset
 
 
+def _line_opcodes(a: list[str], b: list[str]) -> Sequence[tuple[str, int, int, int, int]]:
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+
+
 class PolicyFile:
     def __init__(self, path: str, backup_dir: str) -> None:
         self.path = path
@@ -432,11 +437,26 @@ class PolicyFile:
         if plain == old_text:
             return new_text
         old, before, after = (text.split("\n") for text in (old_text, plain, new_text))
-        if len(old) != len(before):
-            return new_text
+        # Which old lines each line of `before` stands for. Lines that differ only in their spaces belong
+        # together; any others do so as a block, such as a list over several lines that became one.
+        blocks: deque[tuple[int, int, int, int]] = deque()
+        for tag, i1, i2, j1, j2 in _line_opcodes(*([" ".join(line.split()) for line in x] for x in (old, before))):
+            if tag == "equal":
+                blocks += [(i1 + n, i1 + n + 1, j1 + n, j1 + n + 1) for n in range(i2 - i1)]
+            else:
+                blocks.append((i1, i2, j1, j2))
         lines: list[str] = []
-        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=before, b=after).get_opcodes():
-            lines += old[i1:i2] if tag == "equal" else after[j1:j2]
+        for tag, i1, i2, j1, j2 in _line_opcodes(before, after):
+            if tag != "equal":
+                lines += after[j1:j2]
+                continue
+            at = i1  # up to here the lines of `before` are done
+            while blocks and blocks[0][3] <= i2:
+                old1, old2, start, end = blocks.popleft()  # each of them once
+                if start >= i1:
+                    lines += before[at:start] + old[old1:old2]
+                    at = end
+            lines += before[at:i2]
         kept = "\n".join(lines)
         try:  # a new line may not fit between the old ones
             return kept if self.load_document(kept) == self.load_document(new_text) else new_text
