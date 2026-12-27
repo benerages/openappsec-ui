@@ -563,6 +563,12 @@ def test_a_refusal_shows_at_once(two):
     assert two.status()["state"] == "waiting" and two.status()["refused"] == []
 
 
+@pytest.mark.parametrize("repository", ["oas-waf/openappsec-rust", "oas-waf/oas-waf"])
+def test_the_agent_is_known_under_both_names(repository):
+    labels = {"org.opencontainers.image.source": f"https://github.com/{repository}"}
+    assert parse_container_inspect({"Config": {"Labels": labels}}).is_oas
+
+
 def test_the_status_has_both_agents(two, settings, tmp_path):
     source = "https://github.com/oas-waf/openappsec-rust"
     found = {

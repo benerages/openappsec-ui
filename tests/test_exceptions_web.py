@@ -73,6 +73,12 @@ def test_form_prefilled(client, policy):
     assert f'name="sha256" value="{sha(policy)}"' in html
 
 
+def test_the_forms_offer_a_pattern_for_a_masked_path(client, policy):
+    eid = add_event(client, path="/x;token=***/list")
+    for page in (f"/exceptions/new?event={eid}", f"/events/{eid}"):
+        assert "^/x;token=[^/]*/list$" in client.get(page).text
+
+
 def test_form_disables_empty_fields(client, policy):
     eid = add_event(client, matched_parameter="", matched_sample="")
     html = client.get(f"/exceptions/new?event={eid}").text

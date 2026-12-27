@@ -432,6 +432,27 @@ def test_regex_literal_escapes_line_breaks(ev):
     assert sugs[0].value.split("\n") == [r"^a\nb$", "^other$"]
 
 
+def test_a_masked_path_gives_a_pattern(ev):
+    """The agent writes *** where a path has a credential, and compares the exception with the path as it came."""
+    from openappsec_ui.exception_builder import default_condition_text, suggest_url_patterns
+
+    masked = replace(ev, path="/a.b/x;token=***/list")
+    text = default_condition_text(masked, "url")
+    assert text == r"^/a\.b/x;token=[^/]*/list$"
+    exc = build_exception(masked, {"url"}, "accept", "", NOW)
+    assert exc.conditions == {"url": [text]}
+    assert matches(masked, exc) and matches(replace(ev, path="/a.b/x;token=1234/list"), exc)
+    assert not matches(replace(ev, path="/a.b/x;token=1234/more/list"), exc)
+    # only the path is masked this way: in a value the stars can be what the client sent
+    assert default_condition_text(replace(ev, matched_sample="a***"), "paramValue") == r"^a\*\*\*$"
+
+    paths = [(masked.path, 1), ("/a.b/x;token=***/other", 1), ("/a.b/x;token=***/deep/er", 1)]
+    assert [s.value for s in suggest_url_patterns(masked, paths)] == [
+        r"^/a\.b/x;token=[^/]*/[^/]+$",
+        r"^/a\.b/x;token=[^/]*/.*$",
+    ]
+
+
 def test_suggest_url_patterns_variable_depth_prefixes(ev):
     from openappsec_ui.exception_builder import suggest_url_patterns
 

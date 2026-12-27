@@ -41,7 +41,8 @@ LIVE_TIMEOUT = 4.5
 CACHE_SECONDS = 8.0
 CPU_SAMPLE_DELAY = 0.25
 FORK = "https://github.com/benerages/openappsec-agent"
-OAS = "https://github.com/oas-waf/openappsec-rust"  # oas-agent, the one in Rust
+# oas-agent, the one in Rust: the old and the new name of its repository
+OAS = ("https://github.com/oas-waf/openappsec-rust", "https://github.com/oas-waf/oas-waf")
 _FORK_VERSION = re.compile(r"v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})-(\d{1,4})", re.ASCII)
 RECENT_WINDOW = timedelta(hours=24)
 
@@ -288,7 +289,7 @@ def parse_container_inspect(data: dict[str, Any]) -> ContainerInfo:
         compose_project=str(labels.get("com.docker.compose.project") or ""),
         compose_service=str(labels.get("com.docker.compose.service") or ""),
         fork_version=_fork_version(labels),
-        is_oas=labels.get("org.opencontainers.image.source") == OAS,
+        is_oas=labels.get("org.opencontainers.image.source") in OAS,
         version=str(labels.get("org.opencontainers.image.version") or ""),
     )
 
