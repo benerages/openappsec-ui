@@ -19,6 +19,7 @@ from datetime import datetime
 import regex
 
 from .events import Event
+from .log_secrets import MASKED
 from .policy import DEFAULT_HOST, PolicyException, rules_for_host, rules_with_own_exceptions
 
 # skip: only the matched parameters are not inspected (the whole request without a parameter
@@ -87,6 +88,12 @@ def regex_literal(value: str) -> str:
     return "".join(out)
 
 
+def _path_pattern(path: str) -> str:
+    """Like regex_literal, for a path of an event. Where it has ***, a credential was left out: the
+    agent compares the path as it came, so anything up to the next slash matches there."""
+    return "[^/]*".join(map(regex_literal, path.split(MASKED)))
+
+
 def _slug(text: str, limit: int) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     slug = slug[:limit].rstrip("-")
@@ -102,7 +109,9 @@ def default_condition_text(e: Event, key: str) -> str:
     value = getter(e)
     if not value:
         return ""
-    return "^" + regex_literal(value) + "$" if key in REGEX_KEYS else value
+    if key not in REGEX_KEYS:
+        return value
+    return "^" + (_path_pattern(value) if key == "url" else regex_literal(value)) + "$"
 
 
 # nginx and the agent's rules take App.Example.com, app.example.com:443, app.example.com: and
@@ -277,7 +286,7 @@ def build_exception(
         raise ValueError("select at least one field")
 
     raw_conditions: dict[str, list[str]] = {}
-    for key, _label, getter in FIELDS:
+    for key, _label, _getter in FIELDS:
         if key not in selected:
             continue
         if overrides is not None and key in overrides:
@@ -286,12 +295,9 @@ def build_exception(
                 raise ValueError(f"{labels[key]} is checked but has no value.")
             raw_conditions[key] = overrides[key]
             continue
-        value = getter(e)
-        if not value:
-            continue
-        if key in REGEX_KEYS:
-            value = "^" + regex_literal(value) + "$"
-        raw_conditions[key] = [value]
+        text = default_condition_text(e, key)
+        if text:
+            raw_conditions[key] = [text]
 
     conditions = for_action(action, validate_conditions(raw_conditions, action)) if raw_conditions else {}
 
@@ -618,7 +624,7 @@ def _build_segment_suggestion(
     for idx, seg in enumerate(target_segs):
         vals = {segs[idx] for _p, _c, segs in cohort}
         if len(vals) == 1:
-            parts.append(regex_literal(seg))
+            parts.append(_path_pattern(seg))
             human_parts.append(seg)
             if seg:
                 fixed_non_empty += 1
@@ -739,7 +745,7 @@ def suggest_url_patterns(
         ]
         if len(matched) < 2 or e.path not in dict(matched):
             continue
-        pattern = "^/" + "/".join(regex_literal(s) for s in prefix_segs) + "/.*$"
+        pattern = "^/" + "/".join(_path_pattern(s) for s in prefix_segs) + "/.*$"
         matched_paths = [p for p, _c in matched]
         prefix_display = "/" + "/".join(prefix_segs) + "/"
         n_paths = len(matched)
