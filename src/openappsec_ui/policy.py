@@ -477,7 +477,8 @@ class PolicyFile:
         default = policies.get("default")
         if isinstance(default, CommentedMap):
             rules.append((DEFAULT_HOST, default))
-        for rule in policies.get("specific-rules") or []:
+        # the second name is that of the schema v1beta2
+        for rule in policies.get("specific-rules") or policies.get("specificRules") or []:
             if isinstance(rule, CommentedMap) and rule.get("host"):
                 rules.append((str(rule["host"]), rule))
         return rules

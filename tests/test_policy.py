@@ -459,6 +459,28 @@ def test_an_error_names_the_line_in_the_file(pf):
     assert "line 6" in str(error.value) or "line 5" in str(error.value)
 
 
+def test_the_rules_of_v1beta2_have_their_mode(pf):
+    text = """apiVersion: v1beta2
+policies:
+  default: {mode: detect-learn}
+  specificRules:
+    - host: shop.example.com
+      mode: detect-learn  # later
+      exceptions: [health]
+exceptions:
+  - name: health
+    action: accept
+    condition: [{key: url, value: /health}]
+"""
+    Path(pf.path).write_text(text)
+    assert [(r.host, r.mode) for r in pf.read().rules] == [
+        ("Any", "detect-learn"),
+        ("shop.example.com", "detect-learn"),
+    ]
+    pf.set_mode("shop.example.com", "prevent-learn", pf.sha256())
+    assert Path(pf.path).read_text() == text.replace("detect-learn  # later", "prevent-learn # later")
+
+
 @pytest.mark.parametrize("version, fine", [("v1beta1", True), ("v1beta2", False)])
 def test_exceptions_are_written_only_in_the_schema_the_ui_knows(pf, version, fine):
     Path(pf.path).write_text(f"apiVersion: {version}\n" + FIXTURE.read_text())
