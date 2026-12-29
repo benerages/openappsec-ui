@@ -106,7 +106,7 @@
 {% elif view == 'list' %}
 <p class="muted">{{ total }} event{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. {{ period() }}</p>
 {% else %}
-<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.{% if segment == 'hidden' and hidden_unchecked %} {{ hidden_unchecked }} older hidden group{{ ' was' if hidden_unchecked == 1 else 's were' }} not checked; {{ 'it is' if hidden_unchecked == 1 else 'they are' }} listed under Other hidden groups.{% endif %} {{ period() }} <a class="nowrap" href="{{ list_url }}">Single events</a></p>
+<p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.{% if segment == 'hidden' and hidden_unchecked %} {{ hidden_unchecked }} older hidden group{{ ' was' if hidden_unchecked == 1 else 's were' }} not checked; {{ 'it is' if hidden_unchecked == 1 else 'they are' }} listed under Other hidden groups.{% endif %} {{ period() }} <span class="nowrap"><a href="{{ list_url }}">Single events</a></span></p>
 {% endif %}
 
 {% if harmless %}<p class="muted">{{ harmless }} more request{{ '' if harmless == 1 else 's' }} matched an exception and {{ 'needs' if harmless == 1 else 'need' }} nothing from you. <a href="{{ harmless_url }}">Show them too</a></p>
