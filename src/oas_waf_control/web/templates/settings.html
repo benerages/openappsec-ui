@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_message.html" import again, closable %}
 {% block title %}Settings{% endblock %}
 {% block content %}
 <h1>Settings</h1>
@@ -10,8 +11,8 @@
 <p>Only these addresses and networks can open this interface. Your address is
 <code>{{ client_ip }}</code>; a change that would remove it is refused.</p>
 {% if followers %}<p class="muted">These nginx access lists follow this list and change with it: {% for f in followers %}<a href="/nginx/access"><code>{{ f }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
-{% if behind %}<div class="note warn" role="status">Not up to date yet: {% for f in behind %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. nginx still uses the addresses from before.
-  The UI updates the lists after a change here and tries again every minute; the <a href="/nginx/access">Access lists page</a> says why if it fails.</div>{% endif %}
+{% call closable(messages, 'lists-behind', behind) %}Not up to date yet: {% for f in behind %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. nginx still uses the addresses from before.
+  The UI updates the lists after a change here and tries again every minute; the <a href="/nginx/access">Access lists page</a> says why if it fails.{% endcall %}
 
 {% if override %}
 <div class="note warn">OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active. These addresses apply to this interface until the variable is
@@ -66,17 +67,15 @@ stored list, never these addresses.</div>
 {% if not geoip.enabled %}
 <p class="muted">Off. Set <code>OAS_CONTROL_GEOIP_DB</code> to a MaxMind DB file to show the country of each source address.</p>
 {% else %}
-{% if geoip.error %}<div class="note warn">{{ geoip.error }}{% if geoip.loaded %} The file read before stays in use.{% endif %}</div>{% endif %}
+{% call closable(messages, 'geoip-failed', geoip.error) %}{{ geoip.error }}{% if geoip.loaded %} The file read before stays in use.{% endif %}{% endcall %}
 {% if geoip.loaded %}
 <p>Source addresses show their country from <code>{{ geoip.path }}</code> ({{ geoip.type }}{% if geoip.built %}, built {{ geoip.built }}{% endif %}). Lookups stay on this host.</p>
 {% if geoip.credit %}{% set before, label, link, after = geoip.credit %}<p class="muted small-text">{{ before }}<a href="{{ link }}" rel="noopener noreferrer">{{ label }}</a>{{ after }}</p>{% endif %}
 {% endif %}
 {% endif %}
 
-{% if backup_error %}
-<h2>Database backups</h2>
-<div class="note error" role="alert">The last daily copy of the database failed: {{ backup_error }}. The UI tries again every hour.</div>
-{% endif %}
+{% if backup_error %}<h2>Database backups</h2>{% endif %}
+{% call closable(messages, 'backup-failed', backup_error) %}The last daily copy of the database failed: {{ backup_error }}. The UI tries again every hour.{% endcall %}
 
 <h2>Policy backups</h2>
 <p>A copy of the policy file is saved before every change. <a href="/settings/backups">Show backups</a></p>
@@ -98,4 +97,15 @@ stored list, never these addresses.</div>
 {% endif %}
 <h2>Account</h2>
 <p>Password, user name and other users are on the <a href="/account">account page</a>.</p>
+{% set listed = messages.listed() %}
+{% if listed %}
+<section id="closed" aria-labelledby="closed-title">
+<h2 id="closed-title">Closed messages</h2>
+<p>You closed these messages. Each comes back at the time beside it, or earlier if it has a new reason. They are closed for you only.</p>
+<div class="list">
+  {% for m in listed %}<div class="entry"><span><strong>{{ m.title }}</strong> <span class="muted">{{ 'small' if m.small else 'closed' }} until {{ m.until.timestamp()|epochtime }}</span></span> {{ again(messages, m, 'Show again') }}</div>
+  {% endfor %}
+</div>
+</section>
+{% endif %}
 {% endblock %}

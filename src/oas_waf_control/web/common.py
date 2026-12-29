@@ -23,12 +23,13 @@ from ..access import admits_everybody, effective_allow
 from ..agents import AgentState
 from ..app_state import AppState, state
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
+from ..closed_messages import ALARM, MESSAGES, OPEN, Closed, mark
 from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
 from ..field_names import visible
 from ..policy import DEFAULT_HOST, PolicyFile
-from ..protection_state import NOT_EXAMINED, answered_with_503, inspection
+from ..protection_state import NOT_EXAMINED, Alarm, Inspection, answered_with_503, inspection
 from ..service_profile import ProfileError, read_site
 from ..textfiles import read_regular
 from ..threads import in_thread
@@ -120,12 +121,43 @@ def nginx_texts(app: AppState) -> list[str]:
     return texts
 
 
-def _inspection_context(app: AppState) -> dict[str, Any]:
-    """What every page says about whether requests are examined, see protection_state.py."""
+def _causes(found: Inspection, closed: list[str]) -> dict[str, tuple[Alarm, Any]]:
+    """The alarms by their keys, each with what makes it another one if it changes."""
+    return {a.key: (a, (a.title, a.text, a.at, a.since, closed if i == 0 else [])) for i, a in enumerate(found.alarms)}
+
+
+def _inspected(app: AppState) -> tuple[Inspection, list[str]]:
     found = inspection(app.store)
-    closed = answered_with_503(nginx_texts(app)) if found.state == NOT_EXAMINED else []
-    key = hashlib.sha256(repr((found.state, found.alarms, closed)).encode()).hexdigest()[:16]
-    return {"inspection": found, "answered_with_503": closed, "inspection_key": key}
+    return found, answered_with_503(nginx_texts(app)) if found.state == NOT_EXAMINED else []
+
+
+def _open_to_everybody(app: AppState) -> bool:
+    return admits_everybody(effective_allow(app.settings, app.store)[0])
+
+
+def standing_marks(app: AppState) -> dict[str, str]:
+    """The messages on every page that have a reason now, for forget_gone()."""
+    causes = {key: cause for key, (_alarm, cause) in _causes(*_inspected(app)).items()}
+    return {key: mark(cause) for key, cause in causes.items()} | ({OPEN: mark(True)} if _open_to_everybody(app) else {})
+
+
+def _inspection_context(app: AppState, messages: Closed) -> dict[str, Any]:
+    """What every page says about whether requests are examined, see protection_state.py. `alarms`: each with what the
+    user did with it."""
+    found, closed = _inspected(app)
+    causes = _causes(found, closed)
+    alarms = [(alarm, messages.standing(key, cause)) for key, (alarm, cause) in causes.items()]
+    for key in MESSAGES:
+        if key.startswith(ALARM) and key not in causes:
+            messages.standing(key, None)
+    key = hashlib.sha256(repr((found.state, alarms, closed)).encode()).hexdigest()[:16]
+    return {"inspection": found, "alarms": alarms, "answered_with_503": closed, "inspection_key": key}
+
+
+def _way_back(request: Request) -> str:
+    """The path of this page, to come back to it after a message was closed."""
+    path = request.url.path
+    return path if request.method == "GET" and not path.startswith("/_") else "/dashboard"
 
 
 def make_templates(tz: str) -> Jinja2Templates:
@@ -160,16 +192,19 @@ def header_context(request: Request) -> dict[str, Any]:
     store = state(request).store
     path = "/dashboard" if request.url.path == "/" else request.url.path
     current = next((item for item in NAV if item.covers(path)), None)
+    user = getattr(request.state, "user", "")
+    messages = Closed(store, user, csrf=csrf_token(request), back=_way_back(request))
     return {
         "nav": NAV,
         "bar": NAV[:BAR_ITEMS],
         "current": current,
         "site_tabs": site_tabs(state(request)),
         "policy": policy_status(store),
-        **_inspection_context(state(request)),
-        "open_to_everybody": admits_everybody(effective_allow(state(request).settings, store)[0]),
+        "messages": messages,
+        **_inspection_context(state(request), messages),
+        "open_to_everybody": _open_to_everybody(state(request)),
         "client_ip": str(getattr(request.state, "client_ip", "")),
-        "user": getattr(request.state, "user", ""),
+        "user": user,
         "ui": state(request).ui_updates.status(store),
     }
 
@@ -181,6 +216,7 @@ def render(request: Request, name: str, context: dict[str, Any] | None = None, s
     ctx["csrf"] = csrf_token(request)
     ctx.update(context or {})
     response = state(request).templates.TemplateResponse(request, name, ctx, status_code=status_code)
+    ctx["messages"].settle()  # after the template has asked for each message
     set_csrf_cookie(request, response)
     return response
 

@@ -21,6 +21,7 @@ from ..agent_status import AgentMonitor
 from ..agents import keep_one_agent
 from ..app_state import app_state, state
 from ..auth import Authenticator
+from ..closed_messages import forget_gone
 from ..config import Settings
 from ..crowdsec import CrowdSecClient
 from ..db import Store
@@ -44,6 +45,7 @@ from . import (
     routes_events,
     routes_exceptions,
     routes_hides,
+    routes_messages,
     routes_plain_exception,
     routes_protection,
     routes_proxy,
@@ -55,7 +57,7 @@ from . import (
     routes_switch,
     routes_tuning,
 )
-from .common import STATIC_DIR, asset, make_templates
+from .common import STATIC_DIR, asset, make_templates, standing_marks
 from .errors import install_error_pages
 from .own_rule import keep_own_site
 from .security import SecurityHeadersMiddleware
@@ -67,6 +69,7 @@ BACKUP_CHECK_SECONDS = 3600
 SETTLE_INTERVAL_SECONDS = 60
 UPDATE_INTERVAL_SECONDS = 60
 OWN_SITE_SECONDS = 60
+MESSAGES_SECONDS = 60
 
 
 def configure_logging() -> None:
@@ -179,6 +182,16 @@ async def _own_site_loop(app: FastAPI) -> None:
         await asyncio.sleep(OWN_SITE_SECONDS)
 
 
+async def _messages_loop(app: FastAPI) -> None:
+    """A message that somebody closed comes back once its reason was gone, also if nobody looked."""
+    while True:
+        try:
+            await in_thread(lambda: forget_gone(app_state(app).store, standing_marks(app_state(app))))
+        except Exception:  # keep the loop alive
+            log.exception("looking after the closed messages failed")
+        await asyncio.sleep(MESSAGES_SECONDS)
+
+
 async def _update_loop(check: ReleaseCheck, store: Store) -> None:
     """Ask for new releases when it is time, see ReleaseCheck.due."""
     while True:
@@ -210,6 +223,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
             tasks.append(asyncio.create_task(_own_site_loop(app)))
+            tasks.append(asyncio.create_task(_messages_loop(app)))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
             if settings.backup_keep_days:
                 tasks.append(asyncio.create_task(_backup_loop(app)))
@@ -276,6 +290,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_status.router)
+    app.include_router(routes_messages.router)
     app.include_router(routes_switch.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_protection.router)

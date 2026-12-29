@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_message.html" import closable %}
 {% block title %}Access lists{% endblock %}
 {% block content %}
 <div class="head">
@@ -11,14 +12,14 @@
 <p>An access list says which addresses may open a site. Sites use it by its name, so a change counts for all of them at once.</p>
 <p class="panel">Not set up. The README says how to turn them on (“nginx”).</p>
 {% else %}
-{% if override %}<div class="note warn" role="status">OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active. Lists that follow the admin list
-  keep following the stored list on the Settings page, not the addresses of the override.</div>{% endif %}
+{% call closable(messages, 'lists-override', override) %}OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active. Lists that follow the admin list
+  keep following the stored list on the Settings page, not the addresses of the override.{% endcall %}
 {% if done %}<div class="note ok" role="status">{% if done_name %}<code>{{ done_name }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
-{% for name, output in failed.items() %}
-<div class="note warn" role="status"><code>{{ name }}</code> follows the admin list but could not be updated. The UI tries again every minute.
+{% call closable(messages, 'lists-failed', failed|list) %}{% for name, output in failed.items() %}
+<div><code>{{ name }}</code> follows the admin list but could not be updated. The UI tries again every minute.
   <details><summary>Why</summary><pre class="raw">{{ output }}</pre></details></div>
-{% endfor %}
+{% endfor %}{% endcall %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
 {% if items %}
 <div class="list scroll">

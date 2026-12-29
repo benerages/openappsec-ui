@@ -273,6 +273,10 @@ The list of sites and the single events sort by a click on the title of a column
 
 "Set the chosen sites to" changes only sites that are listed and ticked, and the question names them. "Switch all to Detect" means every site, whatever the list shows.
 
+### Closing a message
+
+A yellow message at the top of a page has a cross. Closed means gone for you, on every device, until its reason changes, until it goes away and comes back, or until its time is over: 7 days for a warning, 30 days for a hint. A red message, such as "The policy was refused", cannot be closed. It can be made a narrow line for an hour, and the menu keeps saying the same. Settings lists what you closed, with "Show again".
+
 ### Whether a site runs
 
 The overview and the list of sites say for each site whether it runs, and since when. This comes from the same access logs as the [requests](#traffic-on-the-overview), so OAS WAF Control asks no site by itself and needs no way into your networks. Three things are told apart: whether nginx serves the site, whether the service behind it answers, and whether its requests are examined.

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_message.html" import closable %}
 {% from "_macros.html" import chart, country_code, does, dot, learn, lying %}
 {% block title %}Overview{% endblock %}
 {% block content %}
@@ -10,8 +11,8 @@
 </div>
 
 {% include "_open_to_everybody.html" %}
-{% if policy_error %}<div class="note warn">The policy could not be read, so what happens at each site and what to look at are not shown: {{ policy_error }}</div>{% endif %}
-{% if traffic_error %}<div class="note warn">{{ traffic_error }}</div>{% endif %}
+{% call closable(messages, 'policy-unread', policy_error and True) %}The policy could not be read, so what happens at each site and what to look at are not shown: {{ policy_error }}{% endcall %}
+{% call closable(messages, 'traffic-unread', traffic_error) %}{{ traffic_error }}{% endcall %}
 
 {% if steps %}
 <section class="steps" aria-labelledby="steps">

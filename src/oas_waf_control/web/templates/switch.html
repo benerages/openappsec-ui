@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_message.html" import closable %}
 {% from "_macros.html" import does %}
 {% macro named(hosts) %}{% for host in hosts %}{% if host == default %}all sites without settings of their own{% if sites[host] %} ({{ sites[host]|join(', ') }}){% endif %}{% elif sites[host] and sites[host] != [host] %}{{ host }} ({{ sites[host]|join(', ') }}){% else %}{{ host }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endmacro %}
 {% block title %}{{ q.title }}{% endblock %}
@@ -25,9 +26,8 @@
 {% if plan.stop %}<p>These do not block attacks any more: {{ named(plan.stop) }}.</p>{% endif %}
 {% if plan.block_attacks or plan.block_known %}
 {% if plan.only_report %}<p class="muted">Still only reporting attacks: {{ named(plan.only_report) }}.</p>{% endif %}
-{% if not trusted %}
-<div class="note warn" role="status">No trusted address is entered. If OAS WAF blocks something that you do yourself at a site, there is no way around it. <a href="/exceptions?trust={{ client_ip|urlencode }}">Trust your address {{ client_ip }} first</a></div>
-{% elif client_ip and not own_trusted %}
+{% call closable(messages, 'no-trusted', not trusted) %}No trusted address is entered. If OAS WAF blocks something that you do yourself at a site, there is no way around it. <a href="/exceptions?trust={{ client_ip|urlencode }}">Trust your address {{ client_ip }} first</a>{% endcall %}
+{% if trusted and client_ip and not own_trusted %}
 <p class="muted">Your own address {{ client_ip }} is not among the trusted ones, so what you do yourself at {{ 'this site' if starts|length == 1 else 'these sites' }} from here can be blocked too. <a href="/exceptions?trust={{ client_ip|urlencode }}">Trust it first</a></p>
 {% endif %}
 <section aria-labelledby="would">

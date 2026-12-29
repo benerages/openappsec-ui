@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_message.html" import closable %}
 {% block title %}Agent{% endblock %}
 {% block content %}
 <div class="head">
@@ -246,9 +247,7 @@
   </div>
 </div>
 
-{% for start, end in gaps %}
-<div class="note warn">Gap in reading the agent's log {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>
-{% endfor %}
+{% call closable(messages, 'agent-gap', (gaps|first)[1] if gaps) %}{% for start, end in gaps %}<div>Gap in reading the agent's log {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>{% endfor %}{% endcall %}
 
 <details class="agent-log" id="log"{% if log_open %} open{% endif %}>
 <summary><h2 class="flush">Log</h2> <span class="muted">every line that the agent wrote</span></summary>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_message.html" import closable %}
 {% from "_macros.html" import country_code, group_meta %}
 {% from "_listing.html" import chips as chip_row %}
 {% macro sort_head(key) %}{% set t = titles[key] %}<th aria-sort="{{ t.aria }}"><a class="sort" href="{{ t.href }}">{{ t.label }}<span class="arrow" aria-hidden="true">{{ {'ascending': '↑', 'descending': '↓'}.get(t.aria, '↕') }}</span></a></th>{% endmacro %}
@@ -86,18 +87,16 @@
   </details>
   </div>
 </form>
-{% if variants_capped %}<div class="note warn">Groups whose events come from more than {{ variant_limit }} different sites, source addresses or values count as open.</div>{% endif %}
+{% call closable(messages, 'events-capped', variants_capped) %}Groups whose events come from more than {{ variant_limit }} different sites, source addresses or values count as open.{% endcall %}
 {% if only_open and not open_not_applied %}{% include "_open_policy_note.html" %}{% endif %}
-{% if scan_capped %}<div class="note warn">Only the newest {{ open_scan_limit }} groups were checked for exceptions; older groups are {{ 'shown after them without that check' if segment == 'open' else 'not listed here' }}{{ '; those with a group hide are under Other hidden groups' if segment == 'hidden' }}. Narrow the dates or filters to check the rest.</div>{% endif %}
+{% call closable(messages, 'events-scan', scan_capped) %}Only the newest {{ open_scan_limit }} groups were checked for exceptions; older groups are {{ 'shown after them without that check' if segment == 'open' else 'not listed here' }}{{ '; those with a group hide are under Other hidden groups' if segment == 'hidden' }}. Narrow the dates or filters to check the rest.{% endcall %}
 
-{% if policy_unread %}<div class="note warn">The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and all groups are shown{% endif %}: {{ policy_unread }}</div>{% endif %}
-{% if match_incomplete %}<div class="note warn">Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.</div>{% endif %}
+{% call closable(messages, 'policy-unread', policy_unread and True) %}The policy could not be read, so the events were not checked against its exceptions{% if open_not_applied %}, and all groups are shown{% endif %}: {{ policy_unread }}{% endcall %}
+{% call closable(messages, 'events-match', match_incomplete) %}Not every event on this page was checked against the exceptions: a pattern in the policy takes too long to match. Events without a marker may still be covered.{% endcall %}
 
-{% if show_bans and crowdsec_error %}<div class="note warn">CrowdSec could not say whether some addresses are banned: {{ crowdsec_error }}</div>{% endif %}
+{% call closable(messages, 'crowdsec-failed', show_bans and crowdsec_error) %}CrowdSec could not say whether some addresses are banned: {{ crowdsec_error }}{% endcall %}
 
-{% for start, end in gaps %}
-<div class="note warn">Gap in event collection {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>
-{% endfor %}
+{% call closable(messages, 'events-gap', (gaps|first)[1] if gaps) %}{% for start, end in gaps %}<div>Gap in event collection {{ start|agenttime }} – {{ end|agenttime }}. Events in this period were not recorded.</div>{% endfor %}{% endcall %}
 
 {{ chip_row(chips, clear_url) }}
 

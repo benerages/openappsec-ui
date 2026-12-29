@@ -279,6 +279,15 @@ function requestKey(target) {
   return target.id || target.tagName;
 }
 
+// The button that closed a message is gone with it: go on from the top of the page, not from nowhere.
+document.addEventListener("htmx:afterSwap", function (event) {
+  var path = event.detail.pathInfo && event.detail.pathInfo.requestPath;
+  var main = document.getElementById("main");
+  if (main && path && path.indexOf("/settings/messages/") === 0) {
+    main.focus({ preventScroll: true });
+  }
+});
+
 // A preview shows one set of inputs: clear it as soon as the exception form changes.
 // Editing an unchecked condition checks its field automatically.
 document.addEventListener("input", function (event) {

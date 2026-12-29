@@ -51,6 +51,8 @@ class Alarm:
     link: tuple[str, str] = ("/agent", "Agent")
     way_out: tuple[str, str] | None = None
     at: str = ""  # until when, for something that is over
+    key: str = ""  # its name in closed_messages.py
+    since: str = ""  # tells one time from the next, if the words are the same
 
 
 @dataclass(frozen=True)
@@ -116,38 +118,64 @@ def _is_within(at: str, length: timedelta, now: datetime) -> bool:
 
 
 def _whole(agent: AgentState, numbers: Numbers | None, now: datetime) -> tuple[str, str, Alarm | None]:
+    started = agent.get("agent_started_at") or ""
     running, ingest = agent.get("agent_running"), agent.get("ingest_status") or "not started"
     if running == STOPPED:
-        return NOT_EXAMINED, "OAS WAF is stopped", Alarm("bad", "OAS WAF is stopped", "No request is examined.")
+        return (
+            NOT_EXAMINED,
+            "OAS WAF is stopped",
+            Alarm("bad", "OAS WAF is stopped", "No request is examined.", key="alarm-stopped", since=started),
+        )
     if running == MISSING:
         text = "Its container is not there, so no request is examined."
-        return NOT_EXAMINED, "OAS WAF is not there", Alarm("bad", "OAS WAF is not there", text)
+        return (
+            NOT_EXAMINED,
+            "OAS WAF is not there",
+            Alarm("bad", "OAS WAF is not there", text, key="alarm-missing", since=started),
+        )
     if ingest != "connected":
         title = "It is not known whether requests are examined"
         if ingest == "not started":
-            alarm = Alarm("info", title, "The log of OAS WAF is not read yet.")
+            alarm = Alarm("info", title, "The log of OAS WAF is not read yet.", key="alarm-log-not-yet")
         else:
-            alarm = Alarm("bad", title, f"The log of OAS WAF cannot be read: {ingest}. New events are missing too.")
+            alarm = Alarm(
+                "bad",
+                title,
+                f"The log of OAS WAF cannot be read: {ingest}. New events are missing too.",
+                key="alarm-log",
+            )
         return UNKNOWN, "the log of OAS WAF cannot be read", alarm
     if agent.get("agent_health") == "unhealthy":
         text = "It runs, but does not answer its health check, so no request is examined."
-        return NOT_EXAMINED, "OAS WAF does not answer", Alarm("bad", "OAS WAF does not answer", text)
+        return (
+            NOT_EXAMINED,
+            "OAS WAF does not answer",
+            Alarm("bad", "OAS WAF does not answer", text, key="alarm-unhealthy", since=started),
+        )
     if numbers is None:
         text = "OAS WAF writes its numbers once a minute, and has not done so yet."
-        return UNKNOWN, "no numbers yet", Alarm("info", "Not known yet whether requests are examined", text)
+        return (
+            UNKNOWN,
+            "no numbers yet",
+            Alarm("info", "Not known yet whether requests are examined", text, key="alarm-no-numbers"),
+        )
     if not _is_within(numbers.at, STALE, now):
         text = "OAS WAF writes its numbers once a minute, and the last ones are older."
-        return UNKNOWN, "no new numbers", Alarm("bad", "It is not known whether requests are examined", text)
+        return (
+            UNKNOWN,
+            "no new numbers",
+            Alarm("bad", "It is not known whether requests are examined", text, key="alarm-old-numbers"),
+        )
     if numbers.state == "not_ready":
         text = "OAS WAF runs without a policy, so no request is examined."
-        return NOT_EXAMINED, "no policy is in force", Alarm("bad", "No policy is in force", text)
+        return NOT_EXAMINED, "no policy is in force", Alarm("bad", "No policy is in force", text, key="alarm-no-policy")
     if numbers.connections == 0:
         text = (
             "OAS WAF runs, but no request reaches it. Check that nginx runs, and in nginx.conf the module, "
             "waf_agent_socket and the volume with the socket."
         )
         title = "nginx has no connection to OAS WAF"
-        return NOT_EXAMINED, "nginx has no connection to OAS WAF", Alarm("bad", title, text)
+        return NOT_EXAMINED, "nginx has no connection to OAS WAF", Alarm("bad", title, text, key="alarm-no-connection")
     return EXAMINED, "", None
 
 
@@ -163,23 +191,33 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
     if agent.refused_at:
         text = "The one before it stays in force, so what the pages show here does not count yet."
         back = ("/settings/backups", "Restore an earlier version")
-        alarms.append(Alarm("bad", "The policy was refused", text, ("/agent#policy-problems", "Why"), back))
+        alarms.append(
+            Alarm(
+                "bad",
+                "The policy was refused",
+                text,
+                ("/agent#policy-problems", "Why"),
+                back,
+                key="alarm-refused",
+                since=agent.refused_at,
+            )
+        )
     if state == EXAMINED and numbers is not None:
         if NGINX_ALONE & set(numbers.why):
             text = "In the last minute nginx decided about requests without OAS WAF."
-            alarms.append(Alarm("warn", "Some requests were not examined", text))
+            alarms.append(Alarm("warn", "Some requests were not examined", text, key="alarm-alone"))
         elif _is_within(agent.get("unexamined_at") or "", RECENTLY, now):
             text = (
                 "OAS WAF was not there for nginx, for example because it was started again. Now requests are examined."
             )
             until = agent.get("unexamined_at") or ""
-            alarms.append(Alarm("warn", "Requests were not examined", text, at=until))
+            alarms.append(Alarm("warn", "Requests were not examined", text, at=until, key="alarm-gap"))
         if "geo" in numbers.why:
             text = (
                 "The policy names countries, and the agent's database of countries is missing, refused or older than "
                 "45 days. Without a database, requests from every country pass."
             )
-            alarms.append(Alarm("warn", "Countries may not be in force", text))
+            alarms.append(Alarm("warn", "Countries may not be in force", text, key="alarm-countries"))
     return Inspection(state, why, numbers, tuple(alarms))
 
 

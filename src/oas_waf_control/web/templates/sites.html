@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_message.html" import closable %}
 {% from "_macros.html" import does, learn, state_marks, state_word %}
 {% from "_listing.html" import list_bar, list_head, list_chips, none_left %}
 {# further parts of a list with more site names than fit in one address #}
@@ -23,48 +24,43 @@
 {% if done %}<div class="note ok" role="status">{% if done_host %}<code>{{ done_host }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% if policy_error %}<div class="note error" role="alert">{{ policy_error }}</div>{% endif %}
-{% if events_error %}<div class="note warn">The events could not be read, so they are not counted here: {{ events_error }}</div>{% endif %}
-{% if unsettled %}<div class="note warn">A change of <code>{{ unsettled }}</code> was not finished and is being undone, but nginx
+{% call closable(messages, 'site-events-unread', events_error) %}The events could not be read, so they are not counted here: {{ events_error }}{% endcall %}
+{% call closable(messages, 'nginx-unsettled', unsettled) %}A change of <code>{{ unsettled }}</code> was not finished and is being undone, but nginx
   has not confirmed yet that it loaded the previous configuration, so it may run something else than the list below
   says. The UI keeps trying and makes no other change until then. Check that the reload watcher runs in the nginx
-  container and that <code>nginx -t</code> passes there.</div>{% endif %}
-{% if invalid_pending %}<div class="note warn">The rollback record of an unfinished change could not be used (it was cut short, or it pointed to a directory that is no longer configured) and was moved to <code>proxy-pending.invalid*.json</code> in <code>OAS_CONTROL_DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
+  container and that <code>nginx -t</code> passes there.{% endcall %}
+{% call closable(messages, 'nginx-record', invalid_pending) %}The rollback record of an unfinished change could not be used (it was cut short, or it pointed to a directory that is no longer configured) and was moved to <code>proxy-pending.invalid*.json</code> in <code>OAS_CONTROL_DATA_DIR</code>. Check your nginx files and remove those files once verified.{% endcall %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
-{% if old_files or old_refused %}
-<div class="note warn" role="status">
+{% call closable(messages, 'nginx-old-files', (old_files, old_refused) if old_files or old_refused) %}
   {% if old_files %}<p><strong>{{ 'One nginx file is' if old_files|length == 1 else old_files|length ~ ' nginx files are' }} from an earlier version</strong>: {% for f in old_files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. {% if old_words %}{{ 'It has' if old_files|length == 1 else 'They have' }} {% for w in old_words %}<code>{{ w }}</code>{% if not loop.last %}, {% endif %}{% endfor %}, which the nginx module of OAS WAF does not know. {% endif %}The change writes <code>waf on;</code> or <code>waf off;</code> in {{ 'its' if old_files|length == 1 else 'their' }} place and keeps everything else. It changes all files at once, and copies stay in <code>nginx-files</code> in <code>OAS_CONTROL_DATA_DIR</code>.</p>
   <form class="inline" method="post" action="/nginx/update" data-confirm="Bring {{ 'this file' if old_files|length == 1 else 'these ' ~ old_files|length ~ ' files' }} up to date?">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="old">
     <button type="submit">Bring up to date</button>
   </form>{% endif %}
   {% for f, why in old_refused %}<p><code>{{ f }}</code> is from an earlier version too, and cannot be changed here: {{ why }}.</p>{% endfor %}
-</div>
-{% endif %}
-{% if silent_files and not old_files %}
-<div class="note warn" role="status">
+{% endcall %}
+{% call closable(messages, 'nginx-silent-files', silent_files if not old_files) %}
   <p>{% for f in silent_files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %} {{ 'does' if silent_files|length == 1 else 'do' }} not say whether the agent examines the requests (<code>waf on;</code>). What <code>nginx.conf</code> says counts there, and without a word the agent does not get them.</p>
   <form class="inline" method="post" action="/nginx/update" data-confirm="Write “waf on;” into {{ silent_files|join(', ') }}?">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="silent">
     <button type="submit">Write waf on; there</button>
   </form>
-</div>
-{% endif %}
-{% for u in (nginx_release.updates if nginx_release else []) %}
-<div class="note warn" role="status" data-update="{{ u.version }}">{% if u.branch %}<strong>The {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch has moved on: nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}. Fixes normally go to the new branch only, so plan the change.{% else %}<strong>nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}.{% endif %}
+{% endcall %}
+{% for branch in (false, true) %}
+{% set u = (nginx_release.updates if nginx_release else [])|selectattr('branch', 'eq', branch)|first %}
+{% call closable(messages, 'nginx-branch' if branch else 'nginx-update', u and u.version) %}<span data-update="{{ u.version }}"></span>{% if u.branch %}<strong>The {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch has moved on: nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}. Fixes normally go to the new branch only, so plan the change.{% else %}<strong>nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}.{% endif %}
   <a href="{{ u.changes }}" rel="noreferrer" target="_blank">What changed</a>
   <details><summary>Before you update</summary>The nginx module of OAS WAF works only with the nginx version it was built for; with another one nginx does not start.
-  Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has the steps and an image that follows the newest stable version ("The nginx image").</details></div>
+  Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has the steps and an image that follows the newest stable version ("The nginx image").</details>{% endcall %}
 {% endfor %}
 
 {% include "_open_to_everybody.html" %}
-{% if own_shared %}<div class="note warn" role="status">Another program has paths of this host too (<code>{{ ui_name }}</code>). The agent leaves out only the paths of this interface, such as <code>/events</code> and <code>/settings</code>, and examines the others. A path of the other program that begins like one of these is not examined either. Better give this interface a host name of its own.</div>{% endif %}
-{% if own_site_error %}<div class="note warn" role="status">OAS WAF Control could not write the rule that keeps the agent away from this interface: {{ own_site_error }}. It tries again every minute.</div>{% endif %}
-{% if own_blocked %}
-<div class="note warn" role="status">
+{% call closable(messages, 'own-shared', own_shared) %}Another program has paths of this host too (<code>{{ ui_name }}</code>). The agent leaves out only the paths of this interface, such as <code>/events</code> and <code>/settings</code>, and examines the others. A path of the other program that begins like one of these is not examined either. Better give this interface a host name of its own.{% endcall %}
+{% call closable(messages, 'own-site-failed', own_site_error) %}OAS WAF Control could not write the rule that keeps the agent away from this interface: {{ own_site_error }}. It tries again every minute.{% endcall %}
+{% call closable(messages, 'own-blocked', own_blocked) %}
   <p>The agent may block this interface (<code>{{ ui_name }}</code>), because of the {% if own_blocked == [default] %}default{% else %}rule for {{ own_blocked|join(', ') }}{% endif %}. Its own forms hold patterns that look like attacks, such as an exception that you save.</p>
   <form class="inline" method="post" action="/rules/own"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Never examine this interface</button></form>
-</div>
-{% endif %}
+{% endcall %}
 {% if listed.total > 1 %}{{ list_bar(listed, 'Name, upstream or certificate', '#site-table') }}{% endif %}
 {{ list_chips(listed) }}
 {% if rows and sha256 %}

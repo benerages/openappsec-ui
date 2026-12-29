@@ -1,12 +1,18 @@
+{% from "_message.html" import again, cross %}
 <div id="protection-bar" hx-get="/_status/protection?known={{ inspection_key }}" hx-trigger="every 30s" hx-swap="outerHTML">
-{%- for a in inspection.alarms %}
+{%- for a, m in alarms if not m.closed %}
+{%- if m.small %}
+<div class="alarm {{ a.level }} small"><span class="dot {{ a.level }}" aria-hidden="true"></span><strong>{{ a.title }}</strong> {{ again(messages, m) }}</div>
+{%- else %}
 <div class="alarm {{ a.level }}" role="{{ 'alert' if a.level == 'bad' else 'status' }}">
   <span class="dot {{ a.level }}" aria-hidden="true"></span>
   <div><strong>{{ a.title }}{% if a.at %} until {{ a.at|agenttime }}{% endif %}.</strong> {{ a.text }}
-  {%- if loop.first and inspection.state == 'not examined' %}
+  {%- if a == inspection.alarms[0] and inspection.state == 'not examined' %}
   {% if answered_with_503 %}Visitors of {{ answered_with_503|join(', ') }} get an error page (503). Every other site stays reachable, and attacks get through.{% else %}Your sites stay reachable, and attacks get through. Only a site with <code>waf_agent_down block;</code> in nginx answers with 503 instead.{% endif %}
   {%- endif %} <a href="{{ a.link[0] }}">{{ a.link[1] }}</a>{% if a.way_out %} <a href="{{ a.way_out[0] }}">{{ a.way_out[1] }}</a>{% endif %}</div>
+  {{ cross(messages, m) }}
 </div>
+{%- endif %}
 {%- endfor %}
 </div>
 {% if alone %}{% include "_inspection.html" %}{% endif %}
