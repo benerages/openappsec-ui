@@ -23,7 +23,6 @@ from ..exception_builder import (
     ConditionSuggestion,
     MatchBudget,
     allows_whole_request,
-    blocks_ui,
     build_exception,
     default_action,
     default_condition_text,
@@ -48,15 +47,18 @@ from ..policy import (
 from ..policy_changes import exception_title
 from ..timefmt import fmt_agent_time
 from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_networks
-from .common import known_sites, policy_file, render, ui_host
+from .common import policy_file, render
 from .display import readable
 from .exception_views import (
+    ACTION_CHOICES,
     AUTO,
     back_param,
+    check_ui_reachable,
     covering_details,
     describe,
     preselected,
     safe_back,
+    site_choices,
     stored_event,
 )
 from .policy_writes import CONFLICT, mark_written, write_error
@@ -64,14 +66,6 @@ from .policy_writes import CONFLICT, mark_written, write_error
 router = APIRouter()
 
 # radio buttons on the create and edit forms
-ACTION_CHOICES = {
-    "skip": "Skip inspection: what is found in the named parameter, or by the named rule, is ignored; the rest of "
-    "the request still counts. Without either of them, everything that is found is ignored, but not rules, countries "
-    "and limits. Still logged.",
-    "accept": "Allow: the whole request passes, even an attack in another parameter. Still logged.",
-    "suppressLog": "Stop logging only: the request is no longer logged; whether it is blocked does not change",
-    "drop": "Drop: matching requests are always blocked, also harmless ones",
-}
 NEED_FIELD = "Select at least one field."
 EDIT_KEYS = [key for key, _label, _getter in FIELDS]
 EDIT_LABELS = {key: label for key, label, _getter in FIELDS}
@@ -123,16 +117,6 @@ def sentence(exc: PolicyException) -> dict:
 
 
 EDIT_CONFLICT = "The policy was changed in the meantime. This is the exception as it is now; make your changes again."
-
-
-def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[str] | None = None) -> None:
-    """Refuse a Drop that could also block this UI, and with it the way to undo it. `rule_names`: the
-    rules of the policy, read here if not given."""
-    host = ui_host(request)
-    if rule_names is None and exc.action == "drop" and host:
-        rule_names = [rule.host for rule in policy_file(request).read().rules]
-    if blocks_ui(exc, host, rule_names):
-        raise ValueError(f"a Drop exception here would also block this UI ({host}). Give it a site that is not {host}.")
 
 
 EVERY_HOST = (
@@ -379,14 +363,6 @@ def _event_page(event: int, back: str, n: int = 0, **done: str) -> str:
     return f"/events/{event}?" + urlencode({**({"n": n} if n else {}), "back": safe_back(back), **done})
 
 
-def _site_choices(request: Request, rule_names: list[str]) -> list[str]:
-    """What an address can be trusted for: the rules, and the sites that have none of their own. This interface is
-    not one of them, as the agent never blocks it."""
-    rules = [name for name in rule_names if name != DEFAULT_HOST]
-    have = {name.strip().lower().rstrip(".") for name in rules} | {ui_host(request)}
-    return rules + [site for site in known_sites(request) if site not in have]
-
-
 def _list(
     request: Request,
     host: str = "",
@@ -432,7 +408,7 @@ def _list(
             "exceptions": [(e, sentence(e)) for e in items if not is_trusted(e)],
             "trusted": [(e, sentence(e)) for e in items if is_trusted(e)],
             "added": [e.conditions["sourceIp"][0] for e in items if e.name in trusted and is_trusted(e)],
-            "sites": _site_choices(request, hosts),
+            "sites": site_choices(request, hosts),
             "form": form,
             "sha256": snapshot.sha256,
             "host": host,
@@ -526,7 +502,7 @@ def trust(
         if snapshot.sha256 != sha256:
             raise PolicyConflict("the policy changed since the form was loaded")
         rules = [rule.host for rule in snapshot.rules if not rule.own]
-        if site != ALL_SITES and site not in _site_choices(request, rules):
+        if site != ALL_SITES and site not in site_choices(request, rules):
             raise ValueError(f"unknown site: {site}")
         now = datetime.now(ZoneInfo(state(request).settings.tz))
         taken = {e.name for e in snapshot.exceptions}

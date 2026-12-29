@@ -18,6 +18,7 @@ from pathlib import Path
 from oas_waf_control.events import Event
 from oas_waf_control.exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, validate_conditions
 from oas_waf_control.own_site import PATHS, ensure
+from oas_waf_control.plain_exception import build_plain
 from oas_waf_control.policy import OFFERED_MODES, PolicyException, PolicyFile
 from oas_waf_control.protection import BLOCK_MODES, CONFIDENCES, COUNTS, RULE_MODES, UNITS, Limit, ProtectionFile
 from oas_waf_control.service_exception import conditions, url_pattern
@@ -71,6 +72,20 @@ def samples(new: Callable[[str], PolicyFile]) -> None:
             file = new(f"trusted-{site or 'all'}-{address.replace('/', '_').replace(':', '-')}")
             entry = build_trusted(read_network(address), site, "", ["Any", HOST], NOW)
             file.add_exception(entry.hosts[0], entry, sha(file))
+    for action in OFFERED_ACTIONS:
+        for site in ("", HOST, "new.example.com"):
+            file = new(f"plain-{action}-{site or 'all'}")
+            plain = build_plain(
+                action=action,
+                site=site,
+                path="/a b/*/{id}+(x).php".replace(" ", "_"),
+                parameter="user[*]",
+                address="192.0.2.7 2001:db8::/48",
+                comment="? why: #",
+                rules=["Any", HOST],
+                now=NOW,
+            )
+            file.add_exception(plain.hosts[0], plain, sha(file))
     file = new("service-profile")
     route = conditions(HOST, "content", [url_pattern("/{owner}/{repo}/_edit/{path*}", case) for case in (True, False)])
     file.add_exception(HOST, PolicyException("field", "skip", "", route), sha(file))

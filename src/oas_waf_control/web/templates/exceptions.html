@@ -13,6 +13,7 @@
     </select>
     <button type="submit" class="quiet">Show</button>
   </form>
+  <a class="button" href="/exceptions/plain">New exception</a>
 </div>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
@@ -121,6 +122,6 @@
 {% endfor %}
 </div>
 {% else %}
-<p class="panel">No {{ 'other ' if trusted }}exceptions yet{% if host %} for this site{% endif %}. Choose an event and then “Create exception” to add one. <a href="/events?open=1">Open events</a></p>
+<p class="panel">No {{ 'other ' if trusted }}exceptions yet{% if host %} for this site{% endif %}. Make one from an event, which fills everything in, or with “New exception”. <a href="/events?open=1">Open events</a></p>
 {% endif %}
 {% endblock %}
