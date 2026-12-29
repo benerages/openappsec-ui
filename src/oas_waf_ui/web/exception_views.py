@@ -134,6 +134,8 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         # only whether to hint at the full form, which works the patterns out
         "patterns": state(request).store.has_similar(event),
         "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
+        "protection_url": "/sites/protection?"
+        + urlencode({"host": event.host if event.host in hosts else DEFAULT_HOST}, safe="*"),
         "wildcard_rule": event.host if event.host in hosts and "*" in event.host else "",
         "full_url": "/exceptions/new?" + urlencode(params),
         "page_url": f"/events/{event.id}?" + urlencode(params[1:]),

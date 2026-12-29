@@ -563,6 +563,13 @@ def test_no_exception_is_suggested_for_a_country_or_a_limit(client, policy):
     pages = [client.get(f"/events/{i}").text for i in ids]
     assert sum("False alarm?" in page for page in pages) == 1
     assert sum("not because of an attack" in page for page in pages) == 3
+    # where the UI has the setting itself, the page leads there
+    by_type = {t: page for t in types for page in pages if t in page}
+    assert '<a href="/sites/protection?host=app.example.com#countries">countries</a>' in by_type["Geo Filter"]
+    assert '<a href="/sites/protection?host=app.example.com#limits">limits</a>' in by_type["Request Rate Limit"]
+    assert "limit in the policy file" in by_type["Inspection limit"]
+    other = add(client, ev(host="gone.example.com", incident_type="Geo Filter", matched_parameter=""))[0]
+    assert "/sites/protection?host=Any#countries" in client.get(f"/events/{other}").text
     form = client.get(
         f"/exceptions/new?event={next(i for i, p in zip(ids, pages, strict=True) if 'Geo Filter' in p)}"
     ).text

@@ -10,7 +10,7 @@
 {% endif %}
 {% if pane.incomplete %}<div class="note warn">Not every exception was checked against this event: a pattern takes too long to match.</div>{% endif %}
 {% if e.harmless %}<p class="muted">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well. The agent logs such a request when an exception applies to it.</p>{% endif %}
-{% if e.by_country_or_limit %}<p class="muted">The agent wrote this event because of {{ 'the country of the sender' if e.incident_type == 'Geo Filter' else 'a limit' }}, not because of an attack. An exception for the path would let everybody through there without any inspection. Change the {{ 'countries' if e.incident_type == 'Geo Filter' else 'limit' }} in the policy file, or <a href="{{ pane.full_url }}">let this one address through</a>.</p>
+{% if e.by_country_or_limit %}<p class="muted">The agent wrote this event because of {{ 'the country of the sender' if e.incident_type == 'Geo Filter' else 'a limit' }}, not because of an attack. An exception for the path would let everybody through there without any inspection. Change the {% if e.incident_type == 'Geo Filter' %}<a href="{{ pane.protection_url }}#countries">countries</a>{% elif e.incident_type == 'Request Rate Limit' %}<a href="{{ pane.protection_url }}#limits">limits</a>{% else %}limit in the policy file{% endif %}, or <a href="{{ pane.full_url }}">let this one address through</a>.</p>
 {% else %}
 {% set folded = pane.existing or e.harmless %}
 {% if folded %}<details class="quick"><summary>{{ 'Add another exception' if pane.existing else 'Create an exception anyway' }}</summary>{% endif %}
