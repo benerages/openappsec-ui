@@ -275,7 +275,7 @@ pre.diff .del { color: var(--danger-text); }
 .two { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 2.1rem; margin-bottom: 1.9rem; }
 .two.charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0.6rem; }
 .two section section, .two > div > section + section { margin-top: 1.4rem; }
-.signin-hint { margin: 1rem 0 0; }
+.signin-hint { margin: 1rem 0 0; } .signin-hint code { display: block; white-space: nowrap; }
 svg.chart { display: block; width: 100%; height: auto; }
 svg.chart .grid { stroke: var(--line); } svg.chart .axis { stroke: var(--control); }
 svg.chart .tick { font: 12px var(--sans); fill: var(--muted); }
@@ -489,9 +489,12 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .check-state { text-align: left; padding-left: 1.05rem; white-space: normal; }
   .grp:has(.hide-one) .state { padding-right: 3.2rem; } .grp .hide-one { position: absolute; right: 0.9rem; bottom: 0.4rem; }
   .grp .source { min-width: 0; } .grp .source code { word-break: break-all; }
-  .grp .when { grid-column: 1 / -1; text-align: left; } .grp.pickable .when { grid-column: 2 / -1; }
+  .grp .when { grid-column: 1 / -1; text-align: left; }
+  /* each row has its own Hide; choosing several is for larger screens */
+  .hide-bar, .grp .pick { display: none; } .grp.pickable { grid-template-columns: minmax(0, 1fr) auto; } .grp.pickable .state { grid-column: 1 / -1; }
   details.clip .short { display: block; overflow: hidden; text-overflow: ellipsis; }
   .scroll table:not(.tb) td { min-width: 8.5rem; }
+  .steps li a.button { margin-left: 2.8rem; }
   .cond label { min-height: 2.2rem; justify-content: center; } .quick { gap: 0.4rem; }
   .cond { grid-template-columns: 1.4rem 7rem minmax(0, 1fr); } .cond input:not([type="checkbox"]) { grid-column: 1 / -1; min-height: 2.75rem; }
   .cond-row { grid-template-columns: minmax(0, 1fr); } dl.fields { grid-template-columns: minmax(5rem, 32%) minmax(0, 1fr); gap: 0.5rem 0.9rem; }
