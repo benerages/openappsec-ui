@@ -24,6 +24,8 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import CommentMark
 from ruamel.yaml.tokens import CommentToken
 
+from .policy_form import V2, Form, form_of, version_of
+
 log = logging.getLogger(__name__)
 
 # The agent takes the words with and without "-learn" for the same: it always learns.
@@ -50,7 +52,6 @@ HOST_TIMEOUT_SECONDS = 0.05  # for one pattern of a host condition
 _BACKUP_PREFIX = "local_policy.yaml."
 _BACKUP_RE = re.compile(r"^local_policy\.yaml\.\d{8}-\d{6}(-\d+)?$")
 _EXCEPTION_FIELDS = ("name", "action", "comment")
-SCHEMA = "v1beta1"
 # what ruamel.yaml drops: comments above a "---", and that line itself
 _HEAD_RE = re.compile(r"\ufeff?(?:[ \t]*(?:#[^\n]*)?\r?\n)*---[ \t]*(?:#[^\n]*)?\r?\n")
 UNREADABLE = "Policy file could not be read"
@@ -168,7 +169,7 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _as_list(value: Any) -> list[str]:
+def as_list(value: Any) -> list[str]:
     if value is None:
         return []
     if isinstance(value, list):
@@ -241,7 +242,7 @@ def _put_rest(slot: Slot | None, rest: str, template: Any) -> None:
         entry[idx].value = entry[idx].value + rest
 
 
-def _append_key(mapping: CommentedMap, key: str, value: Any) -> None:
+def append_key(mapping: CommentedMap, key: str, value: Any) -> None:
     rest, token = _take_rest(_tail_slot(mapping))
     mapping[key] = value
     _put_rest(_tail_slot(mapping), rest, token)
@@ -278,7 +279,7 @@ def _take_end(node: Any) -> str:
     return text
 
 
-def _delete_key(mapping: CommentedMap, key: str, extra: tuple[str, Any] = ("", None)) -> None:
+def delete_key(mapping: CommentedMap, key: str, extra: tuple[str, Any] = ("", None)) -> None:
     """Delete `key`; comment lines that followed it (and `extra`) move to the previous key, or
     before the next key when it was the first one."""
     keys = list(mapping.keys())
@@ -293,7 +294,7 @@ def _delete_key(mapping: CommentedMap, key: str, extra: tuple[str, Any] = ("", N
         _put_before_first(mapping, rest, strip_blank=True)
 
 
-def _seq_append(seq: CommentedSeq, item: Any) -> None:
+def seq_append(seq: CommentedSeq, item: Any) -> None:
     rest, token = _take_rest(_tail_slot(seq))
     seq.append(item)
     _put_rest(_tail_slot(seq), rest, token)
@@ -339,7 +340,7 @@ def _edit_seq(seq: CommentedSeq, values: list[str]) -> None:
                 seq.insert(index, value)
 
 
-def _flow_seq(values: list[str]) -> CommentedSeq:
+def flow_seq(values: list[str]) -> CommentedSeq:
     seq = CommentedSeq(values)
     seq.fa.set_flow_style()
     return seq
@@ -479,7 +480,7 @@ class PolicyFile:
         return policies
 
     @classmethod
-    def _rule_maps(cls, doc: CommentedMap) -> list[tuple[str, CommentedMap]]:
+    def rule_maps(cls, doc: CommentedMap) -> list[tuple[str, CommentedMap]]:
         policies = cls._policies(doc)
         rules: list[tuple[str, CommentedMap]] = []
         default = policies.get("default")
@@ -491,17 +492,27 @@ class PolicyFile:
                 rules.append((str(rule["host"]), rule))
         return rules
 
+    @staticmethod
+    def _conditions(item: dict) -> dict[str, list[str]]:
+        """Key -> values. In the form v1beta2 they are a list, where a key can come several times."""
+        listed = item.get("condition")
+        if not isinstance(listed, list):
+            return {str(k): as_list(v) for k, v in item.items() if k not in _EXCEPTION_FIELDS}
+        found: dict[str, list[str]] = {}
+        for one in listed:
+            if isinstance(one, dict):
+                found.setdefault(str(one.get("key")), []).extend(as_list(one.get("value")))
+        return found
+
     @classmethod
     def _snapshot(cls, doc: CommentedMap, sha: str) -> PolicySnapshot:
-        rules = [
-            HostRule(host, str(m.get("mode", "")), _as_list(m.get("exceptions"))) for host, m in cls._rule_maps(doc)
-        ]
+        rules = [HostRule(host, str(m.get("mode", "")), as_list(m.get("exceptions"))) for host, m in cls.rule_maps(doc)]
         exceptions = []
         for item in doc.get("exceptions") or []:
             if not isinstance(item, dict) or not item.get("name"):
                 continue
             name = str(item["name"])
-            conditions = {str(k): _as_list(v) for k, v in item.items() if k not in _EXCEPTION_FIELDS}
+            conditions = cls._conditions(item)
             hosts = [r.host for r in rules if name in r.exceptions]
             exceptions.append(
                 PolicyException(
@@ -588,7 +599,7 @@ class PolicyFile:
         self._prune_backups()
         return _sha256(new_text)
 
-    def _change(self, expected_sha256: str, mutate: Callable[[CommentedMap], object]) -> str:
+    def change(self, expected_sha256: str, mutate: Callable[[CommentedMap], object]) -> str:
         with self._lock:
             try:
                 old_text = self._text()
@@ -603,8 +614,8 @@ class PolicyFile:
                 return expected_sha256  # nothing to change: no write, no backup
             return self._write(new_text, old_text.encode())
 
-    def _rule(self, doc: CommentedMap, host: str) -> CommentedMap:
-        for rule_host, mapping in self._rule_maps(doc):
+    def rule(self, doc: CommentedMap, host: str) -> CommentedMap:
+        for rule_host, mapping in self.rule_maps(doc):
             if rule_host == host:
                 return mapping
         raise PolicyInvalid(f"unknown host '{host}'")
@@ -614,23 +625,35 @@ class PolicyFile:
             raise PolicyInvalid(f"unknown mode '{mode}'")
 
         def mutate(doc: CommentedMap) -> None:
-            rule = self._rule(doc, host)
+            rule = self.rule(doc, host)
             if "mode" in rule:
                 rule["mode"] = mode
             else:
-                _append_key(rule, "mode", mode)
+                append_key(rule, "mode", mode)
 
-        return self._change(expected_sha256, mutate)
+        return self.change(expected_sha256, mutate)
 
     @staticmethod
-    def _check_schema(doc: CommentedMap) -> None:
-        """Later schemas write the conditions of an exception in another way."""
-        version = str(doc.get("apiVersion") or SCHEMA)
-        if version.rpartition("/")[2] != SCHEMA:
+    def form(doc: CommentedMap) -> Form:
+        form = form_of(doc)
+        if form is None:
             raise PolicyInvalid(
-                f"the policy has the schema {version}, and the UI writes exceptions only for {SCHEMA}; "
-                "change them in the policy file"
+                f"the policy has the version {version_of(doc)}, which the agent does not read; it reads v1beta1 and v1beta2"
             )
+        return form
+
+    @staticmethod
+    def _condition_list(conditions: dict[str, list[str]], like: Any = None) -> CommentedSeq:
+        """The conditions in the form v1beta2, written in one line each unless the ones before are not."""
+        flow = not (isinstance(like, CommentedSeq) and len(like) and _is_block(like[0]))
+        seq = CommentedSeq()
+        for key, values in conditions.items():
+            for value in values:
+                one = CommentedMap({"key": key, "value": value})
+                if flow:
+                    one.fa.set_flow_style()
+                seq.append(one)
+        return seq
 
     @classmethod
     def _shared(cls, doc: CommentedMap, rule: CommentedMap, refs: list) -> bool:
@@ -638,36 +661,36 @@ class PolicyFile:
         anchor = getattr(refs, "anchor", None)
         if anchor is not None and anchor.value:
             return True
-        return any(other is not rule and other.get("exceptions") is refs for _, other in cls._rule_maps(doc))
+        return any(other is not rule and other.get("exceptions") is refs for _, other in cls.rule_maps(doc))
 
     @classmethod
     def _attach(cls, doc: CommentedMap, rule: CommentedMap, names: Iterable[str]) -> None:
         refs = rule.get("exceptions")
-        names = [name for name in names if name not in _as_list(refs)]
+        names = [name for name in names if name not in as_list(refs)]
         if not names:
             return
         if isinstance(refs, list) and cls._shared(doc, rule, refs):
             # a YAML alias shares this list with another rule: give this rule its own copy
-            rule["exceptions"] = _flow_seq([*refs, *names])
+            rule["exceptions"] = flow_seq([*refs, *names])
         elif isinstance(refs, list):
             refs.extend(names)
         elif refs is not None and "exceptions" in rule:  # a single name: it stays in force
-            _replace_value(rule, "exceptions", _flow_seq([str(refs), *names]))
+            _replace_value(rule, "exceptions", flow_seq([str(refs), *names]))
         else:
-            _append_key(rule, "exceptions", _flow_seq(names))
+            append_key(rule, "exceptions", flow_seq(names))
 
     def _attach_new(self, doc: CommentedMap, host: str, exc: PolicyException) -> None:
         """Attach a new exception so that it and the others stay in force, see rules_left_out: a rule
         that gets its first one also gets the default rule's, which it used until now; one for the
         default rule also goes to the rules that have their own."""
-        rules = self._rule_maps(doc)
+        rules = self.rule_maps(doc)
         if host == DEFAULT_HOST:
             for name, rule in rules:
-                if name != DEFAULT_HOST and _as_list(rule.get("exceptions")) and _may_concern(exc, name):
+                if name != DEFAULT_HOST and as_list(rule.get("exceptions")) and _may_concern(exc, name):
                     self._attach(doc, rule, [exc.name])
         names = [exc.name]
-        rule = self._rule(doc, host)
-        if host != DEFAULT_HOST and not _as_list(rule.get("exceptions")):
+        rule = self.rule(doc, host)
+        if host != DEFAULT_HOST and not as_list(rule.get("exceptions")):
             present = self._snapshot(doc, "").exceptions
             names = [e.name for e in present if DEFAULT_HOST in e.hosts and _may_concern(e, host)] + names
         self._attach(doc, rule, names)
@@ -682,8 +705,8 @@ class PolicyFile:
             raise PolicyInvalid("an exception needs a name")
 
         def mutate(doc: CommentedMap) -> None:
-            self._check_schema(doc)
-            self._rule(doc, host)  # refuses an unknown host
+            form = self.form(doc)
+            self.rule(doc, host)  # refuses an unknown host
             existing = doc.get("exceptions")
             if any(isinstance(i, dict) and str(i.get("name")) == exc.name for i in existing or []):
                 raise PolicyInvalid(f"an exception named '{exc.name}' already exists")
@@ -692,14 +715,16 @@ class PolicyFile:
             item["action"] = exc.action
             if exc.comment:
                 item["comment"] = exc.comment
-            for key, values in conditions.items():
-                item[key] = CommentedSeq(values)
+            if form is V2:
+                item["condition"] = self._condition_list(conditions)
+            else:
+                item.update({key: CommentedSeq(values) for key, values in conditions.items()})
             if isinstance(existing, CommentedSeq):
-                _seq_append(existing, item)
+                seq_append(existing, item)
             elif isinstance(existing, list):
                 existing.append(item)
             else:
-                _append_key(doc, "exceptions", CommentedSeq([item]))
+                append_key(doc, "exceptions", CommentedSeq([item]))
             self._attach_new(doc, host, exc)
 
         return mutate
@@ -715,18 +740,18 @@ class PolicyFile:
             for mutation in mutations:
                 mutation(doc)
 
-        return self._change(expected_sha256, mutate)
+        return self.change(expected_sha256, mutate)
 
     def apply_default_exceptions(self, expected_sha256: str) -> str:
         """Attach the default rule's exceptions to the rules they do not reach, see rules_left_out."""
 
         def mutate(doc: CommentedMap) -> None:
-            self._check_schema(doc)
+            self.form(doc)
             left_out = rules_left_out(self._snapshot(doc, "").exceptions)
-            for host, rule in self._rule_maps(doc):
+            for host, rule in self.rule_maps(doc):
                 self._attach(doc, rule, [name for name, rules in left_out.items() if host in rules])
 
-        return self._change(expected_sha256, mutate)
+        return self.change(expected_sha256, mutate)
 
     def preview_exception(self, host: str, exc: PolicyException) -> str:
         """Unified diff of what add_exception would change; writes nothing."""
@@ -767,7 +792,7 @@ class PolicyFile:
             raise PolicyInvalid("an exception needs at least one condition")
 
         def mutate(doc: CommentedMap) -> None:
-            self._check_schema(doc)
+            form = self.form(doc)
             item = self._find_exception(doc, name)
             if "action" not in item:
                 item.insert(list(item.keys()).index("name") + 1, "action", action)
@@ -779,10 +804,19 @@ class PolicyFile:
                 elif str(item["comment"]) != comment:
                     item["comment"] = comment
             elif "comment" in item:
-                _delete_key(item, "comment")
+                delete_key(item, "comment")
+            if form is V2:
+                if self._conditions(item) != conditions:
+                    old = item.get("condition")
+                    new = self._condition_list(conditions, old)
+                    if old is None:
+                        append_key(item, "condition", new)
+                    else:
+                        _replace_value(item, "condition", new)
+                return
             dropped = [k for k in item if k not in _EXCEPTION_FIELDS and k not in conditions]
             for key in dropped:
-                _delete_key(item, key)
+                delete_key(item, key)
             if not comment and item.get("comment"):
                 dropped.append("comment")
             if kept := [k for k in dropped if item.get(k) is not None]:
@@ -792,8 +826,8 @@ class PolicyFile:
                 )
             for key, values in conditions.items():
                 if key not in item:
-                    _append_key(item, key, CommentedSeq(values))
-                elif _as_list(item[key]) != values:
+                    append_key(item, key, CommentedSeq(values))
+                elif as_list(item[key]) != values:
                     if self._merged(item, key):  # others may use it too: this exception gets its own
                         item[key] = CommentedSeq(values)
                     elif isinstance(item[key], CommentedSeq):
@@ -814,7 +848,7 @@ class PolicyFile:
         self, name: str, action: str, comment: str, conditions: dict[str, list[str]], expected_sha256: str
     ) -> str:
         """Change an exception in place: same position, name and host references."""
-        return self._change(expected_sha256, self._update_mutation(name, action, comment, conditions))
+        return self.change(expected_sha256, self._update_mutation(name, action, comment, conditions))
 
     def preview_update(self, name: str, action: str, comment: str, conditions: dict[str, list[str]]) -> str:
         """Unified diff of what update_exception would change; writes nothing."""
@@ -822,7 +856,7 @@ class PolicyFile:
 
     def remove_exception(self, name: str, expected_sha256: str) -> str:
         def mutate(doc: CommentedMap) -> None:
-            self._check_schema(doc)
+            self.form(doc)
             items = doc.get("exceptions")
             index = next(
                 (i for i, item in enumerate(items or []) if isinstance(item, dict) and str(item.get("name")) == name),
@@ -834,8 +868,8 @@ class PolicyFile:
             if not isinstance(items, CommentedSeq):
                 del items[index]
             if not items:
-                _delete_key(doc, "exceptions", leftover)
-            for _, rule in self._rule_maps(doc):
+                delete_key(doc, "exceptions", leftover)
+            for _, rule in self.rule_maps(doc):
                 refs = rule.get("exceptions")
                 if isinstance(refs, list) and name in [str(r) for r in refs]:
                     rest: tuple[str, Any] = ("", None)
@@ -845,11 +879,11 @@ class PolicyFile:
                         else:
                             del refs[names.index(name)]
                     if not refs:
-                        _delete_key(rule, "exceptions", rest)
+                        delete_key(rule, "exceptions", rest)
                 elif refs is not None and not isinstance(refs, list) and str(refs) == name:
-                    _delete_key(rule, "exceptions")
+                    delete_key(rule, "exceptions")
 
-        return self._change(expected_sha256, mutate)
+        return self.change(expected_sha256, mutate)
 
     # --- backups -------------------------------------------------------------------------
     def backups(self) -> list[str]:

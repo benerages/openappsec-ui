@@ -481,23 +481,69 @@ exceptions:
     assert Path(pf.path).read_text() == text.replace("detect-learn  # later", "prevent-learn # later")
 
 
-@pytest.mark.parametrize("version, fine", [("v1beta1", True), ("v1beta2", False)])
-def test_exceptions_are_written_only_in_the_schema_the_ui_knows(pf, version, fine):
-    Path(pf.path).write_text(f"apiVersion: {version}\n" + FIXTURE.read_text())
-    pf.set_mode("shop.example.com", "prevent-learn", pf.read().sha256)  # is the same in both
-    before = Path(pf.path).read_text()
-    if fine:
-        pf.add_exception("app.example.com", exc(), pf.read().sha256)
-        return
-    for write in (
-        lambda: pf.add_exception("app.example.com", exc(), pf.read().sha256),
-        lambda: pf.preview_exception("app.example.com", exc()),
-        lambda: pf.update_exception("x", "accept", "", {"url": ["^/a$"]}, pf.read().sha256),
-        lambda: pf.remove_exception("x", pf.read().sha256),
-    ):
-        with pytest.raises(PolicyInvalid, match="v1beta2.*v1beta1"):
-            write()
-    assert Path(pf.path).read_text() == before
+V2_POLICY = """\
+apiVersion: openappsec.io/v1beta2
+policies:
+  default:
+    mode: detect-learn
+    threatPreventionPractices: [web]
+    accessControlPractices: []
+  specificRules:
+    - host: app.example.com
+      mode: detect-learn
+      threatPreventionPractices: []
+      accessControlPractices: []
+exceptions:
+  - name: health   # the monitoring
+    action: accept
+    condition:
+      - key: url
+        value: /api/health
+      - key: url
+        value: /api/ready
+      - key: sourceIp
+        value: 192.0.2.0/24
+threatPreventionPractices:
+  - name: web
+    webAttacks: {overrideMode: inherited}
+"""
+
+
+def test_exceptions_in_the_form_v1beta2(pf):
+    path = Path(pf.path)
+    path.write_text(V2_POLICY)
+    (health,) = pf.read().exceptions
+    assert health.conditions == {"url": ["/api/health", "/api/ready"], "sourceIp": ["192.0.2.0/24"]}
+
+    new = PolicyException("new", "skip", "", {"paramName": ["^q$"], "url": ["^/a$", "^/b$"]})
+    pf.add_exception("app.example.com", new, pf.sha256())
+    text = path.read_text()
+    assert (
+        "  - name: new\n    action: skip\n    condition:\n      - {key: paramName, value: ^q$}\n"
+        "      - {key: url, value: ^/a$}\n      - {key: url, value: ^/b$}\nthreatPreventionPractices:\n"
+    ) in text
+    assert "      exceptions: [new]\n" in text
+    assert pf.read().exceptions[1].conditions == new.conditions
+
+    pf.update_exception("health", "accept", "", {"url": ["/api/health"], "countryCode": ["CH"]}, pf.sha256())
+    text = path.read_text()
+    assert (
+        "  - name: health   # the monitoring\n    action: accept\n    condition:\n      - key: url\n"
+        "        value: /api/health\n      - key: countryCode\n        value: CH\n"
+    ) in text
+    pf.remove_exception("health", pf.sha256())
+    pf.remove_exception("new", pf.sha256())
+    before = (
+        V2_POLICY[: V2_POLICY.index("exceptions:")] + V2_POLICY[V2_POLICY.index("threatPreventionPractices:\n  -") :]
+    )
+    assert path.read_text() == before
+
+
+def test_a_version_the_agent_does_not_read(pf):
+    path = Path(pf.path)
+    path.write_text("apiVersion: v1\n" + path.read_text())
+    with pytest.raises(PolicyInvalid, match="version v1, which the agent does not read"):
+        pf.add_exception("app.example.com", exc(), pf.sha256())
 
 
 def test_the_only_exception_can_be_deleted(pf):

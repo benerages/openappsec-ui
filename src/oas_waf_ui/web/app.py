@@ -44,6 +44,7 @@ from . import (
     routes_events,
     routes_exceptions,
     routes_hides,
+    routes_protection,
     routes_proxy,
     routes_service_fields,
     routes_services,
@@ -264,6 +265,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_dashboard.router)
     app.include_router(routes_status.router)
     app.include_router(routes_sites.router)
+    app.include_router(routes_protection.router)
     app.include_router(routes_access.router)
     app.include_router(routes_services.router)
     app.include_router(routes_service_fields.router)

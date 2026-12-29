@@ -1,0 +1,206 @@
+"""Sites: base rules, confidence, limits, countries and the sources that teach, for one rule of the policy."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import replace
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse, Response
+
+from ..csrf import verify_csrf
+from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError
+from ..protection import (
+    BLOCK_MODES,
+    CONFIDENCES,
+    COUNTS,
+    RULE_MODES,
+    UNITS,
+    Limit,
+    Protection,
+    ProtectionFile,
+)
+from .common import policy_file, render
+from .policy_writes import CONFLICT, mark_written, write_error
+
+router = APIRouter()
+
+PAGE = "/sites/protection"
+BLANK_ROWS = 3  # for new limits
+SAVED = {
+    "rules": "Base rules and confidence saved.",
+    "limits": "Limits saved.",
+    "countries": "Countries saved.",
+    "sources": "Sources saved.",
+    "added": "The site has a rule of its own now.",
+}
+
+
+def _page(
+    request: Request,
+    host: str,
+    *,
+    shown: Protection | None = None,
+    sha256: str = "",
+    message: str = "",
+    done: str = "",
+    status_code: int = 200,
+) -> Response:
+    """`shown`: what was entered and not saved, with the version of the file that it was for."""
+    file = policy_file(request)
+    try:
+        snapshot, found = file.read(), ProtectionFile(file).read()
+    except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file, the page says so
+        return render(request, "protection.html", {"host": host, "p": None, "message": str(exc)}, status_code=500)
+    if host not in found:
+        raise HTTPException(404, "The policy has no such rule.")
+    p = shown or found[host]
+    return render(
+        request,
+        "protection.html",
+        {
+            "host": host,
+            "label": "All other sites" if host == DEFAULT_HOST else host,
+            "is_default": host == DEFAULT_HOST,
+            "mode": next((MODES.get(rule.mode, rule.mode) for rule in snapshot.rules if rule.host == host), ""),
+            "p": p,
+            "sha256": sha256 or snapshot.sha256,
+            # they go with a change of the default rule
+            "with_it": [name for name, one in found.items() if "rules" in one.inherited]
+            if host == DEFAULT_HOST
+            else [],
+            "rows": [*p.limits, *(Limit("", 0) for _ in range(BLANK_ROWS))],
+            "rule_modes": RULE_MODES,
+            "block_modes": BLOCK_MODES,
+            "confidences": CONFIDENCES,
+            "units": UNITS,
+            "counts": COUNTS,
+            "message": message,
+            "done": done,
+        },
+        status_code=status_code,
+    )
+
+
+@router.get(PAGE)
+def protection_page(request: Request, host: str = DEFAULT_HOST, saved: str = "") -> Response:
+    return _page(request, host, done=SAVED.get(saved, ""))
+
+
+def _save(
+    request: Request, host: str, section: str, sha256: str, csrf: str | None, enter: Callable[[Protection], Protection]
+) -> Response:
+    verify_csrf(request, csrf)
+    file = ProtectionFile(policy_file(request))
+    shown = None
+    try:
+        found = file.read().get(host)
+        if found is None:
+            raise PolicyInvalid("the policy has no such rule any more")
+        shown = enter(found)
+        new_sha = file.change(shown, [section], sha256)
+    except PolicyConflict:
+        return _page(request, host, message=CONFLICT, status_code=409)
+    except (ValueError, PolicyInvalid) as exc:
+        return _page(request, host, shown=shown, sha256=sha256, message=f"Not saved: {exc}", status_code=400)
+    except PolicyWriteError as exc:
+        return _page(request, host, shown=shown, sha256=sha256, message=write_error(exc), status_code=500)
+    if new_sha != sha256:
+        mark_written(request)
+    return RedirectResponse(f"{PAGE}?{urlencode({'host': host, 'saved': section})}#{section}", status_code=303)
+
+
+def _words(text: str) -> list[str]:
+    return [word for word in re.split(r"[\s,;]+", text) if word]
+
+
+@router.post(PAGE + "/rules")
+def save_rules(
+    request: Request,
+    host: str = Form(""),
+    base: str = Form(""),
+    confidence: str = Form(""),
+    sha256: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    return _save(request, host, "rules", sha256, csrf, lambda p: replace(p, base=base, confidence=confidence))
+
+
+@router.post(PAGE + "/limits")
+def save_limits(
+    request: Request,
+    host: str = Form(""),
+    mode: str = Form(""),
+    uri: list[str] = Form([]),
+    limit: list[str] = Form([]),
+    unit: list[str] = Form([]),
+    count: list[str] = Form([]),
+    comment: list[str] = Form([]),
+    sha256: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    def enter(p: Protection) -> Protection:
+        if not len(uri) == len(limit) == len(unit) == len(count) == len(comment):
+            raise ValueError("the form is not complete")
+        rows = [row for row in zip(uri, limit, unit, count, comment, strict=True) if row[0].strip()]
+        for path, number, *_rest in rows:
+            if not number.strip().isdigit():
+                raise ValueError(f"enter how many requests are allowed for {path}")
+        limits = [Limit(path, int(number), a, b, c) for path, number, a, b, c in rows]
+        return replace(p, limits_mode=mode, limits=limits)
+
+    return _save(request, host, "limits", sha256, csrf, enter)
+
+
+@router.post(PAGE + "/countries")
+def save_countries(
+    request: Request,
+    host: str = Form(""),
+    mode: str = Form(""),
+    allow: str = Form(""),
+    deny: str = Form(""),
+    sha256: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    def enter(p: Protection) -> Protection:
+        return replace(p, countries_mode=mode, allow=_words(allow), deny=_words(deny))
+
+    return _save(request, host, "countries", sha256, csrf, enter)
+
+
+@router.post(PAGE + "/sources")
+def save_sources(
+    request: Request,
+    host: str = Form(""),
+    sources: str = Form(""),
+    min_sources: str = Form(""),
+    sha256: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    def enter(p: Protection) -> Protection:
+        if not min_sources.strip().isdigit():
+            raise ValueError("enter how many different sources are needed")
+        return replace(p, sources=_words(sources), min_sources=int(min_sources))
+
+    return _save(request, host, "sources", sha256, csrf, enter)
+
+
+@router.post("/rules/new")
+def add_rule(request: Request, host: str = Form(""), sha256: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    """A rule of its own for a site that nginx has and the default rule decides for."""
+    verify_csrf(request, csrf)
+    host = host.strip().lower()
+    if not re.fullmatch(r"(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*", host) or host == DEFAULT_HOST.lower():
+        raise HTTPException(400, "Not a host name.")
+    try:
+        ProtectionFile(policy_file(request)).add_rule(host, sha256)
+    except PolicyConflict:
+        return _page(request, DEFAULT_HOST, message=CONFLICT, status_code=409)
+    except PolicyInvalid as exc:
+        return _page(request, DEFAULT_HOST, message=f"Not saved: {exc}", status_code=400)
+    except PolicyWriteError as exc:
+        return _page(request, DEFAULT_HOST, message=write_error(exc), status_code=500)
+    mark_written(request)
+    return RedirectResponse(f"{PAGE}?{urlencode({'host': host, 'saved': 'added'})}", status_code=303)

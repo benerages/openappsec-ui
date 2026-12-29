@@ -20,6 +20,7 @@ from ..app_state import state
 from ..config import Settings
 from ..nginx_update import OLD, SILENT, plan
 from ..policy import DEFAULT_HOST, MODES, mode_choices, rule_for_host
+from ..protection import ProtectionFile
 from ..proxy_hosts import (
     ManualConfig,
     ProxyHost,
@@ -75,6 +76,7 @@ class Site:
     blocked: int = 0
     learning: dict | None = None
     learning_error: bool = False
+    protection: list[str] = field(default_factory=list)  # what the rule says besides its mode, in words
 
     @property
     def open_groups(self) -> int:
@@ -138,6 +140,28 @@ def _rows(nginx: list[Site], rules) -> list[Site]:
         if r is default or r.host not in used
     ]
     return sorted([*blocks, *others], key=lambda s: (s.name == DEFAULT_HOST, s.name == "_", s.name.lower()))
+
+
+def _protections(request: Request) -> dict[str, list[str]]:
+    """Rule -> what the list says about its base rules, limits and countries."""
+    try:
+        found = ProtectionFile(policy_file(request)).read()
+    except Exception:  # the list is of use without it
+        log.exception("could not read what the rules of the policy say besides their mode")
+        return {}
+    said = {"prevent": "base rules block", "detect": "base rules only report", "inactive": "base rules off"}
+    return {
+        host: [
+            text
+            for text in (
+                said.get(p.base, ""),
+                f"{len(p.limits)} limit{'' if len(p.limits) == 1 else 's'}" if p.limits else "",
+                "countries" if p.has_countries else "",
+            )
+            if text
+        ]
+        for host, p in found.items()
+    }
 
 
 def _row_for(rows: list[Site], name: str, rule: str) -> Site | None:
@@ -238,6 +262,9 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
         policy_error = f"Policy file could not be read: {exc}"
     rows = _rows(nginx, rules)
+    protections = await in_thread(_protections, request) if rules else {}
+    for row in rows:
+        row.protection = protections.get(row.rule, [])
 
     store = state(request).store
     asked = list(dict.fromkeys(row.rule for row in rows if row.rule))

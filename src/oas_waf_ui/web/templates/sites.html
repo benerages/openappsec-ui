@@ -91,8 +91,9 @@
         <noscript><button type="submit" class="quiet">Apply</button></noscript>
       </form>
       {% if s.kind and s.rule not in s.names %}<div class="under">rule {{ s.rule }}</div>{% endif %}
+      <div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">{{ s.protection|join(', ')|capitalize if s.protection else 'Rules, limits, countries' }}</a></div>
       {% if s.exceptions %}<div class="under"><a href="/exceptions?host={{ s.rule|urlencode }}">{{ s.exceptions }} exception{{ '' if s.exceptions == 1 else 's' }}</a></div>{% endif %}
-      {% elif s.rule %}{{ modes.get(s.mode, s.mode or 'not set') }}<div class="under">default rule</div>
+      {% elif s.rule %}{{ modes.get(s.mode, s.mode or 'not set') }}<div class="under">default rule{% if s.name != '_' and '~' not in s.name %} <form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ s.name }}"><button type="submit" class="link" title="So that it can have a mode, limits and exceptions of its own">Own rule</button></form>{% endif %}</div>
       {% else %}<span class="muted">–</span>{% endif %}
       {% if s.waf == 'off' %}<div class="under warn-text">Off, requests are not examined</div>{% elif s.waf == 'some' %}<div class="under">off for a part of the site</div>{% endif %}
     </td>
