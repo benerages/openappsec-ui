@@ -2,8 +2,7 @@
 {%- if policy.state == 'loaded' -%}
 <span class="dot ok"></span>Policy loaded {{ policy.loaded_at|agenttime }}
 {%- elif policy.state == 'refused' -%}
-{%- set r = policy.refused -%}
-<span class="dot bad"></span><strong>The agent refused the policy.</strong>{% if r.at or r.text %} {% if r.at %}<code>{{ r.at|truncate(100) }}</code>: {% endif %}{{ r.text|truncate(200) }}{% endif %} The policy before it stays in force.{% if r.more %} <a href="/agent#policy-problems">{{ r.more }} more</a>{% endif %}
+<span class="dot bad"></span><strong>The policy was refused.</strong> <a href="/agent#policy-problems">Why</a>
 {%- elif policy.state == 'waiting' -%}
 <span class="dot"></span>Waiting for the agent …
 {%- elif policy.state == 'unconfirmed' -%}

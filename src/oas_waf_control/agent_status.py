@@ -10,6 +10,7 @@ All live checks degrade cleanly when Docker or the learning service cannot be re
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -861,6 +862,8 @@ def assess_health(
         first = policy_state["refused"]
         detail = f"{first['at']}: {first['text']}" if first["at"] else first["text"]
         checks.append(HealthCheck("Policy", "bad", "Refused by the agent", detail))
+        with contextlib.suppress(ValueError):  # the agent says the same in its health check
+            issues.remove(("warn", _WHY["policy"]))
         issues.append(("bad", "The agent refused the policy file, so the policy before it stays in force."))
     elif pstate == "unconfirmed":
         checks.append(
