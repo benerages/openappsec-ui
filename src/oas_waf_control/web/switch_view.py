@@ -15,7 +15,7 @@ from ..policy import DEFAULT_HOST, PolicyFile, RulePlace, rule_for_host
 from ..policy_changes import exception_title
 from ..protection import ProtectionFile
 from ..switching import Plan
-from ..trusted import is_trusted
+from ..trusted import is_trusted, trusts
 from .common import policy_file, render
 
 DAYS = 7  # of events that a question looks back
@@ -106,6 +106,7 @@ def ask(request: Request, question: Question, status_code: int = 200) -> Respons
             "more_blocked": len(blocked) - SHOWN,
             "days": DAYS,
             "trusted": any(is_trusted(exc) for exc in snapshot.exceptions),
+            "own_trusted": trusts(snapshot.exceptions, str(getattr(request.state, "client_ip", ""))),
             "drops": [exception_title(exc) for exc in snapshot.exceptions if exc.action == "drop" and exc.hosts],
         },
         status_code=status_code,

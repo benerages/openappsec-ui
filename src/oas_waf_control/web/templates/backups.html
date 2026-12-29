@@ -28,9 +28,9 @@ before that change, and before every later one. The last {{ keep }} copies are k
         <input type="hidden" name="name" value="{{ name }}">
         <button type="submit" class="link">Restore</button>
       </form></div>
-      {% if name == shown %}{% if diff %}<pre class="raw">{{ diff }}</pre>{% else %}<p class="muted">Nothing: the policy is the same.</p>{% endif %}{% endif %}
     </td>
   </tr>
+  {% if name == shown %}<tr class="diff"><td class="wide" colspan="3">{% if diff %}<pre class="raw">{{ diff }}</pre>{% else %}<p class="muted">Nothing: the policy is the same.</p>{% endif %}</td></tr>{% endif %}
   {% endfor %}
   </tbody>
 </table>

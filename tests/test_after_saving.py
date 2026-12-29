@@ -68,7 +68,7 @@ def test_it_says_when_it_is_in_force_and_that_it_works(client, saved, policy):
     name = parse_qs(urlsplit(where).query)["saved"][0]
     passed = dict(incident_type="", matched_parameter="", matched_sample="", matched_location="", override="Ignore")
     add(client, ev(action="Detect", exceptions=exception_id(name), ref_id="p", **passed))
-    said = status(client, where)
+    said = client.get(f"/_status/exception?name={name}").text  # what the open page asks for
     assert "1 request has met it" in words(said) and "hx-trigger" not in said
 
 
@@ -109,3 +109,13 @@ def test_the_short_form_shows_plain_values(client, policy):
     )
     assert r'value="^/a\.php$"' in html  # the pattern goes along, and can be edited
     assert "Edit as patterns" in html
+
+
+def test_the_page_itself_says_that_it_works_when_it_is_opened_again(client, saved, policy):
+    _eid, where = saved
+    client.app.state.store.set_state("policy_loaded_at", to_agent_ts(datetime.now(UTC) + timedelta(seconds=1)))
+    name = parse_qs(urlsplit(where).query)["saved"][0]
+    passed = dict(incident_type="", matched_parameter="", matched_sample="", matched_location="", override="Ignore")
+    add(client, ev(action="Detect", exceptions=exception_id(name), ref_id="p", **passed))
+    said = words(client.get(where).text)
+    assert "1 request has met it" in said and "No request has met it yet" not in said

@@ -174,6 +174,12 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
             )
             until = agent.get("unexamined_at") or ""
             alarms.append(Alarm("warn", "Requests were not examined", text, at=until))
+        if "geo" in numbers.why:
+            text = (
+                "The policy names countries, and the agent's database of countries is missing, refused or older than "
+                "45 days. Without a database, requests from every country pass."
+            )
+            alarms.append(Alarm("warn", "Countries may not be in force", text))
     return Inspection(state, why, numbers, tuple(alarms))
 
 

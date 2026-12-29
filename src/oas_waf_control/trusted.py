@@ -85,6 +85,22 @@ def written(network: Network) -> str:
     return str(network.network_address if network.prefixlen == network.max_prefixlen else network)
 
 
+def trusts(exceptions: Iterable[PolicyException], address: str) -> bool:
+    """Whether an entry of the list has this address, for whichever site."""
+    try:
+        one = ipaddress.ip_network(address)
+    except ValueError:
+        return False
+    for exc in exceptions:
+        for value in exc.conditions.get("sourceIp", []) if is_trusted(exc) else []:
+            try:
+                if _within(one, ipaddress.ip_network(value.strip(), strict=False)):
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
 def is_trusted(exc: PolicyException) -> bool:
     """Whether the exception is an entry of the list: in force, and nothing but addresses and hosts."""
     values = [value for found in exc.conditions.values() for value in found]

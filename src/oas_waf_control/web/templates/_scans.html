@@ -20,6 +20,7 @@
   {% set query = '?n=' ~ g.count ~ '&back=' ~ back_q %}
   <div class="grp short">
     <a class="path" href="/events/{{ g.latest_id }}{{ query }}" data-pane="/events/{{ g.latest_id }}/pane{{ query }}" title="{{ g.path }}"><code>{{ g.path|short_path }}</code></a>
+    <span class="muted site">{{ g.site }}</span>
     <a class="count" href="{{ group_url(g) }}">{{ g.count }}×</a>
   </div>
   {% endfor %}

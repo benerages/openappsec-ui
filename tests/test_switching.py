@@ -195,6 +195,7 @@ def test_all_sites_to_detect_with_one_question(client, policy):
     assert 'action="/rules/modes"' in client.get("/sites").text
     r = csrf_post(client, "/rules/modes", {"all": "1", "mode": "detect-learn", "sha256": sha(client)})
     assert r.status_code == 200 and "app.example.com" in words(r.text)
+    assert ". All sites without settings of their own, shop.example.com, app.example.com block known" in words(r.text)
     assert confirm(client, r).status_code == 303
     now = does(PolicyFile(str(policy), ""))
     assert all("prevent" not in (d.attacks, d.known, d.limits) for d in now.values())
@@ -310,3 +311,13 @@ def test_nothing_is_switched_without_the_token_of_the_page(client, make_client, 
     signed_out = make_client(signed_in=False)
     assert signed_out.post(url, data=data, follow_redirects=False).status_code in (303, 401, 403)
     assert policy.read_text() == POLICY
+
+
+def test_trusted_addresses_without_the_own_one_get_a_hint(client, policy):
+    policy.write_text(POLICY)
+    csrf_post(client, "/exceptions/trusted", {"address": "198.51.100.7", "sha256": sha(client)})
+    said = words(csrf_post(client, "/rules/mode", {"host": SHOP, "mode": "prevent-learn", "sha256": sha(client)}).text)
+    assert "No trusted address" not in said and "Your own address 192.0.2.10 is not among the trusted" in said
+    csrf_post(client, "/exceptions/trusted", {"address": "192.0.2.0/24", "sha256": sha(client)})
+    said = words(csrf_post(client, "/rules/mode", {"host": SHOP, "mode": "prevent-learn", "sha256": sha(client)}).text)
+    assert "is not among the trusted" not in said

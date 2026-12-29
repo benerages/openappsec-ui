@@ -24,6 +24,8 @@
 {% if plan.only_report %}<p class="muted">Still only reporting attacks: {{ named(plan.only_report) }}.</p>{% endif %}
 {% if not trusted %}
 <div class="note warn" role="status">No trusted address is entered. If OAS WAF blocks something that you do yourself at a site, there is no way around it. <a href="/exceptions?trust={{ client_ip|urlencode }}">Trust your address {{ client_ip }} first</a></div>
+{% elif client_ip and not own_trusted %}
+<p class="muted">Your own address {{ client_ip }} is not among the trusted ones, so what you do yourself at {{ 'this site' if starts|length == 1 else 'these sites' }} from here can be blocked too. <a href="/exceptions?trust={{ client_ip|urlencode }}">Trust it first</a></p>
 {% endif %}
 <section aria-labelledby="would">
 <h2 id="would">Would have been blocked in the last {{ days }} days</h2>
@@ -41,7 +43,7 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% for name, value in q.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   {% if q.nothing_blocks %}
-  <p>{{ named(plan.still_block) }} {{ 'blocks' if plan.still_block|length == 1 and plan.still_block[0] != default else 'block' }} known bad paths, limits or countries by a setting of {{ 'its' if plan.still_block|length == 1 and plan.still_block[0] != default else 'their' }} own.</p>
+  <p>{% set who = named(plan.still_block)|trim %}{{ who[:1]|upper }}{{ who[1:] }} {{ 'blocks' if plan.still_block|length == 1 and plan.still_block[0] != default else 'block' }} known bad paths, limits or countries by a setting of {{ 'its' if plan.still_block|length == 1 and plan.still_block[0] != default else 'their' }} own.</p>
   <label class="check"><input type="checkbox" name="nothing_blocks" value="1" checked> These only report too, so that nothing is blocked any more</label>
   {% if drops %}<p class="muted">Exceptions that always block stay: {% for x in drops %}“{{ x }}”{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
   <p class="muted">The policy from before stays in <a href="/settings/backups">Settings, Backups</a>. Restore it to have everything back.</p>

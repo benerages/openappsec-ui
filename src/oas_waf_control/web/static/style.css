@@ -145,6 +145,7 @@ main { width: 100%; max-width: 82rem; padding: 1.7rem 1.9rem 3rem; min-width: 0;
 .scans > :not(summary) { border-top: 1px solid var(--line); }
 .scans > p { margin: 0; padding: 0.75rem 1rem 0.5rem; }
 .scans .grp.short { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 1rem; border-top: 0; }
+.scans .grp.short .site { margin-right: auto; font-size: 0.9rem; white-space: nowrap; }
 .mode-now { margin: 0.6rem 0 0.2rem; }
 .several { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.6rem 1rem; margin-bottom: 0.9rem; } .several form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
 .several label { flex-direction: row; align-items: center; gap: 0.6rem; }
@@ -247,6 +248,7 @@ dl.fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); ga
 dl.fields dt { color: var(--muted); }
 dl.fields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 pre.raw { margin: 0 0 1.2rem; padding: 0.9rem 1.1rem; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--radius); font: 0.9rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+tr.diff pre.raw { margin: 0; }
 pre.diff .add { color: var(--ok-text); font-weight: 600; }
 pre.diff .del { color: var(--danger-text); }
 

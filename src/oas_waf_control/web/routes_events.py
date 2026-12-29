@@ -15,6 +15,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from .. import open_groups
 from ..db import REFERENCE_LEAST, EventFilter, EventGroup, Hide, Store, StoredEvent
+from ..events import exception_id
 from ..open_groups import (
     cached_scan,
     count_unchecked,
@@ -491,6 +492,7 @@ def event_detail(
             "reason_choices": REASON_CHOICES,
             "back": safe_back(back),
             "saved": next((x for x in pane["existing"] if saved and x["name"] == saved), None),
+            "met": request.app.state.store.count_by_exception(exception_id(saved)) if saved else 0,
             "deleted": deleted == "1",
         },
     )

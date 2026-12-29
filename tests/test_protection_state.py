@@ -339,3 +339,10 @@ def test_a_refused_policy_leads_to_the_reason_and_to_an_earlier_version(client, 
     html = client.get("/dashboard").text
     bar = html.split('class="alarm bad"')[1].split("\n</div>\n</div>")[0]
     assert 'href="/agent#policy-problems"' in bar and 'href="/settings/backups"' in bar
+
+
+def test_countries_without_a_database_are_an_alarm(store):
+    store.set_state("agent_stats", numbers(state="degraded", why=["geo"]))
+    found = inspection(store, NOW)
+    assert found.state == EXAMINED and [a.level for a in found.alarms] == ["warn"]
+    assert "Countries" in found.alarms[0].title and "pass" in found.alarms[0].text

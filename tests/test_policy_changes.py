@@ -79,6 +79,7 @@ def test_the_backups_say_what_came_after_them(client, policy, file):
     oldest = file.backups()[-1]
     diff = unescape(client.get(f"/settings/backups?show={oldest}").text)
     assert "-    mode: prevent" in diff and "+    mode: detect-learn" in diff
+    assert '<tr class="diff"><td class="wide" colspan="3"><pre' in diff  # in a row of its own, as wide as the list
     assert client.get("/settings/backups?show=../../etc/passwd").status_code == 200
     r = csrf_post(client, "/settings/backups/restore", {"name": oldest, "sha256": file.sha256()})
     page = client.get(r.headers["location"]).text
