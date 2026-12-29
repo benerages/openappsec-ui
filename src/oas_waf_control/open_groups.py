@@ -9,10 +9,12 @@ their result; a removal of events, another policy or other limits check every gr
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from time import monotonic
 
 from .db import EventFilter, EventGroup, Hide
+from .events import NOT_AN_ATTACK
 from .exception_builder import MatchBudget, Matcher
 from .policy import PolicyException, rules_left_out
 from .threads import in_thread
@@ -26,6 +28,7 @@ OPEN_BUDGET_SECONDS = 2.0
 # more variants stay open, unless an exception on what all of its events share covers it
 VARIANT_LIMIT = 50
 GROUP_CONDITIONS = {"url", "paramName"}  # part of the group's key, so the same for all of its events
+SCANNER_FILES = 3  # that no site offers: whoever asks for so many is a scanner
 CACHED = 8  # periods kept: the overview's three, the menu's and those of the event list
 INCOMPLETE_SECONDS = 60  # an incomplete check is done again after this time, not on every page
 
@@ -312,8 +315,31 @@ def split_hidden(scan: Scan, index: HideIndex) -> Split:
                 ended = index.expired_sources[min(a for a in c.sources if a in index.expired_sources)]
         if ended is not None:
             came_back[g.latest_id] = ended
-    scans = [g for g in open_groups if g.is_scan]
-    return Split([g for g in open_groups if not g.is_scan], hidden, came_back, list(index.groups), scans)
+    noise = _scans(scan, open_groups)
+    return Split(
+        [g for g in open_groups if g.latest_id not in noise],
+        hidden,
+        came_back,
+        list(index.groups),
+        [g for g in open_groups if g.latest_id in noise],
+    )
+
+
+def _scans(scan: Scan, groups: list[EventGroup]) -> set[int]:
+    """The newest events of the groups that are noise of scanners: requests for what no site offers, and what the
+    engine finds in other paths that only addresses ask for which have asked for several such files."""
+    found = {g.latest_id for g in groups if g.is_scan}
+    asked = Counter(
+        source
+        for source, _path in {(a, g.path) for g in groups if g.is_scan for a in scan.checks[group_key(g)].sources}
+    )
+    scanners = {source for source, files in asked.items() if source and files >= SCANNER_FILES}
+    for g in groups:
+        sources = scan.checks[group_key(g)].sources
+        if not g.matched_parameter and g.incident_type and g.incident_type not in NOT_AN_ATTACK:
+            if sources and sources <= scanners:
+                found.add(g.latest_id)
+    return found
 
 
 def current_hides(store) -> HideIndex:
