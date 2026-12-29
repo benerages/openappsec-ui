@@ -314,6 +314,18 @@ class ScanSource:
     last_seen: str
 
 
+@dataclass
+class Reported:
+    """Requests that were reported and not blocked."""
+
+    site: str
+    path: str
+    incident_type: str
+    signature: str
+    count: int
+    latest_id: int
+
+
 REASONS = ("bad_actor", "noise")
 HIDE_KINDS = ("group", "source")
 
@@ -905,6 +917,23 @@ class Store:
     def get_event(self, event_id: int) -> StoredEvent | None:
         rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
         return self._row(rows[0]) if rows else None
+
+    def only_reported(
+        self, since: datetime, rule: str, site: str = "", severities: tuple[str, ...] | None = None
+    ) -> list[Reported]:
+        """What was reported and not blocked since then at the sites of a rule, or at one of them. `severities`: of
+        what the engine finds. None: what base rules find, whatever the severity."""
+        found = "signature LIKE 'base-%'"
+        if severities is not None:
+            found = f"signature = '' AND severity IN ({', '.join('?' * len(severities))})"
+        rows = self._q(
+            f"""SELECT site, path, incident_type, signature, count(*) AS n, max(id) FROM events
+                WHERE host = ? AND event_time >= ? AND action = 'Detect' AND NOT {_SETTLED} AND NOT {_HARMLESS}
+                AND {found} {"AND site = ?" if site else ""}
+                GROUP BY site, path, incident_type, signature ORDER BY n DESC LIMIT 200""",
+            [rule, to_agent_ts(since), *(severities or ()), *([site] if site else [])],
+        )
+        return [Reported(*row) for row in rows]
 
     def events_by_reference(self, reference: str, limit: int) -> list[int]:
         """The ids of the events with this number, as the agent shows it to a client that it blocks, newest first.

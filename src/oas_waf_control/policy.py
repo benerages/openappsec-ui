@@ -857,6 +857,15 @@ class PolicyFile:
             )
         )
 
+    def text_after(self, old_text: str, mutate: Callable[[CommentedMap], object]) -> str:
+        """The content of the file after a change of `old_text`. Nothing is written."""
+        doc = self.load_document(old_text)
+        before = self._own_site(doc)
+        mutate(doc)
+        if self._own_site(doc) != before:
+            raise PolicyInvalid(OWN_REFUSED)
+        return self.render(doc)
+
     @staticmethod
     def _find_exception(doc: CommentedMap, name: str) -> CommentedMap:
         for item in doc.get("exceptions") or []:

@@ -217,6 +217,9 @@ class ProtectionFile:
     def change(self, new: Protection, sections: Sequence[str], sha256: str) -> str:
         """Write these sections of `new` for its rule: "rules", "limits", "countries", "sources". Raises
         ValueError for a value that the agent would refuse."""
+        return self.policy.change(sha256, self.changed(new, sections))
+
+    def changed(self, new: Protection, sections: Sequence[str]) -> Callable[[CommentedMap], None]:
         known = self.read().get(new.host)
         new = checked(new, known.sources if known else ())
         steps: dict[str, Callable[[CommentedMap, Form, Protection], None]] = {
@@ -232,7 +235,7 @@ class ProtectionFile:
             for section in sections:
                 steps[section](doc, form, new)
 
-        return self.policy.change(sha256, mutate)
+        return mutate
 
     def _own(
         self, doc: CommentedMap, form: Form, host: str, names: tuple[str, str], empty: Mapping[str, Any]
@@ -375,6 +378,9 @@ class ProtectionFile:
     def add_rule(self, host: str, sha256: str, mode: str = "") -> str:
         """A rule of its own for a site that the default rule decides for, with the same mode unless another one is
         given. Everything else stays the one of the default rule."""
+        return self.policy.change(sha256, self.rule_added(host, mode))
+
+    def rule_added(self, host: str, mode: str = "") -> Callable[[CommentedMap], None]:
         if mode and mode not in MODES:
             raise PolicyInvalid(f"unknown mode '{mode}'")
 
@@ -397,7 +403,7 @@ class ProtectionFile:
                     delete_key(policies, form.specific_rules)
                 append_key(policies, form.specific_rules, CommentedSeq([new]))
 
-        return self.policy.change(sha256, mutate)
+        return mutate
 
 
 def _no_limits(form: Form) -> dict[str, Any]:

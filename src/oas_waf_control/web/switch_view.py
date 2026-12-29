@@ -1,0 +1,102 @@
+"""The question before a change that switches sites: what blocks then, and what does not."""
+
+from __future__ import annotations
+
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from fastapi import Request
+from fastapi.responses import Response
+
+from ..app_state import state
+from ..db import Reported
+from ..policy import DEFAULT_HOST, PolicyFile, RulePlace, rule_for_host
+from ..policy_changes import exception_title
+from ..protection import ProtectionFile
+from ..switching import Plan
+from ..trusted import is_trusted
+from .common import policy_file, render
+
+DAYS = 7  # of events that a question looks back
+SHOWN = 10  # of the requests that would have been blocked
+SEVERITIES = {
+    "critical": ("Critical",),
+    "high": ("Critical", "High"),
+    "medium": ("Critical", "High", "Medium"),
+}
+
+
+@dataclass
+class Question:
+    """What the page shows before a change is made."""
+
+    title: str
+    button: str
+    action: str
+    fields: list[tuple[str, str]]  # the form as it was sent
+    plan: Plan
+    back: str = "/sites"
+    nothing_blocks: bool | None = None  # whether everything only reports then; None: that is no choice here
+    gone: tuple[str, ...] = ()  # exceptions that go with a rule
+
+
+def _nginx_sites(request: Request) -> list[str]:
+    files = state(request).proxy_files
+    if files is None:
+        return []
+    try:
+        names = [host.host for host, _version in files.entries()]
+        return names + [name for one in files.manual_entries() for name in one.server_names if name != "_"]
+    except OSError:
+        return []
+
+
+def _sites(request: Request, rules: Collection[str]) -> dict[str, list[str]]:
+    """Rule -> the sites of nginx that it decides for. Without any, the rule stands for one."""
+    found: dict[str, list[str]] = {rule: [] for rule in rules}
+    for name in _nginx_sites(request):
+        found.get(rule_for_host(rules, name), []).append(name)
+    return found
+
+
+def _would_have_been_blocked(request: Request, plan: Plan, file: PolicyFile) -> list[Reported]:
+    """What was only reported in the last days, and the change would have blocked."""
+    since = datetime.now(UTC) - timedelta(days=DAYS)
+    protection = ProtectionFile(file).read()
+    store = state(request).store
+    found: list[Reported] = []
+    for what, hosts in (("attacks", plan.block_attacks), ("known", plan.block_known)):
+        for host in hosts:
+            known = host in protection  # else the site has had the rule of the default until now
+            place = RulePlace.of(host)
+            rule = place.name + place.path if known and host != DEFAULT_HOST else DEFAULT_HOST
+            confidence = protection[host if known else DEFAULT_HOST].confidence
+            severities = SEVERITIES.get(confidence, SEVERITIES["critical"]) if what == "attacks" else None
+            found += store.only_reported(since, rule, "" if known else host, severities)
+    return sorted(found, key=lambda one: -one.count)
+
+
+def ask(request: Request, question: Question, status_code: int = 200) -> Response:
+    file = policy_file(request)
+    plan, snapshot = question.plan, file.read()
+    sites = _sites(request, plan.after)
+    blocked = _would_have_been_blocked(request, plan, file)
+    names = [name for host in plan.block_attacks for name in (sites[host] or [host])]
+    return render(
+        request,
+        "switch.html",
+        {
+            "q": question,
+            "plan": plan,
+            "sites": sites,
+            "default": DEFAULT_HOST,
+            "starts": names,
+            "blocked": blocked[:SHOWN],
+            "more_blocked": len(blocked) - SHOWN,
+            "days": DAYS,
+            "trusted": any(is_trusted(exc) for exc in snapshot.exceptions),
+            "drops": [exception_title(exc) for exc in snapshot.exceptions if exc.action == "drop" and exc.hosts],
+        },
+        status_code=status_code,
+    )

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import does %}
+{% macro named(hosts) %}{% for host in hosts %}{% if host == default %}all sites without settings of their own{% if sites[host] %} ({{ sites[host]|join(', ') }}){% endif %}{% elif sites[host] and sites[host] != [host] %}{{ host }} ({{ sites[host]|join(', ') }}){% else %}{{ host }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endmacro %}
+{% block title %}{{ q.title }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ q.back }}">{{ icon('back') }}Back, change nothing</a>
+<h1>{{ q.title }}</h1>
+{% set host = q.fields[0][1] %}
+{% if q.action == '/rules/remove' %}
+<div class="two">
+  <section class="panel"><h2 class="flush">Now</h2>{{ does(plan.before[host]) }}</section>
+  <section class="panel"><h2 class="flush">Then, as for all other sites</h2>{{ does(plan.after[default]) }}</section>
+</div>
+<p>The settings that only {{ host }} has go: its mode, limits, countries and rules.{% if q.gone %} Its own exceptions go too: {% for x in q.gone %}“{{ x }}”{{ ', ' if not loop.last }}{% endfor %}.{% endif %} A copy of the policy stays in <a href="/settings/backups">Settings, Backups</a>.</p>
+{% endif %}
+{% if plan.block_attacks %}
+<div class="note warn"><strong>{{ starts|length }} site{{ '' if starts|length == 1 else 's' }} will block attacks</strong> that {{ 'it only reports' if starts|length == 1 else 'they only report' }} now: {{ named(plan.block_attacks) }}.</div>
+{% endif %}
+{% if plan.block_known %}
+<p>Known bad paths, such as <code>/.env</code>, are blocked then at {{ named(plan.block_known) }}.{% if plan.known_in_detect %} <strong>This is so although {{ named(plan.known_in_detect) }} {{ 'is' if plan.known_in_detect|length == 1 and plan.known_in_detect[0] != default else 'are' }} in Detect</strong> and only {{ 'reports' if plan.known_in_detect|length == 1 and plan.known_in_detect[0] != default else 'report' }} everything else.{% endif %}</p>
+{% endif %}
+{% if plan.stop %}<p>These do not block attacks any more: {{ named(plan.stop) }}.</p>{% endif %}
+{% if plan.block_attacks or plan.block_known %}
+{% if plan.only_report %}<p class="muted">Still only reporting attacks: {{ named(plan.only_report) }}.</p>{% endif %}
+{% if not trusted %}
+<div class="note warn" role="status">No trusted address is entered. If OAS WAF blocks something that you do yourself at a site, there is no way around it. <a href="/exceptions?trust={{ client_ip|urlencode }}">Trust your address {{ client_ip }} first</a></div>
+{% endif %}
+<section aria-labelledby="would">
+<h2 id="would">Would have been blocked in the last {{ days }} days</h2>
+{% if blocked %}
+<p class="muted">These requests were only reported. If one of them is ordinary, make an exception for it first.</p>
+<div class="list scroll"><table class="tb">
+  <thead><tr><th>Site</th><th>Path</th><th>Found</th><th class="num">Requests</th></tr></thead>
+  <tbody>{% for b in blocked %}<tr><td data-l="Site">{{ b.site }}</td><td class="wide" data-l="Path"><a href="/events/{{ b.latest_id }}"><code>{{ b.path|short_path }}</code></a></td><td data-l="Found">{{ b.signature or b.incident_type }}</td><td class="num" data-l="Requests">{{ b.count }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if more_blocked > 0 %}<p class="muted">And {{ more_blocked }} more in <a href="/events">Events</a>.</p>{% endif %}
+{% else %}<p>Nothing that was reported there.</p>{% endif %}
+</section>
+{% endif %}
+<form id="confirm" method="post" action="{{ q.action }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for name, value in q.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  {% if q.nothing_blocks %}
+  <p>{{ named(plan.still_block) }} {{ 'blocks' if plan.still_block|length == 1 and plan.still_block[0] != default else 'block' }} known bad paths, limits or countries by a setting of {{ 'its' if plan.still_block|length == 1 and plan.still_block[0] != default else 'their' }} own.</p>
+  <label class="check"><input type="checkbox" name="nothing_blocks" value="1" checked> These only report too, so that nothing is blocked any more</label>
+  {% if drops %}<p class="muted">Exceptions that always block stay: {% for x in drops %}“{{ x }}”{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  <p class="muted">The policy from before stays in <a href="/settings/backups">Settings, Backups</a>. Restore it to have everything back.</p>
+  {% endif %}
+  <div class="actions"><button type="submit">{{ q.button }}</button> <a class="button quiet" href="{{ q.back }}">Change nothing</a></div>
+</form>
+{% endblock %}
