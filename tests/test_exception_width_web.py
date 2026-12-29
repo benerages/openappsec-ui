@@ -244,3 +244,11 @@ def test_paths_are_only_put_together_if_the_rest_fits_them(client, policy, event
     newest = add(client, *(ev(**{**NOTE, **event, "path": path, "ref_id": path}) for path in paths))[0]
     assert ("Similar events found" in client.get(f"/exceptions/new?event={newest}").text) is suggested
     assert ("Cover them together" in client.get(f"/events/{newest}/pane").text) is suggested
+
+
+def test_a_path_with_two_patterns_keeps_both_in_the_short_form(client, policy):
+    """A field of one line would lose the line break in the browser, and then neither pattern matches."""
+    event = one(client, path="/a%3Bb/c")
+    pane = client.get(f"/events/{event}/pane").text
+    assert re.search(r'<textarea name="cond_url"[^>]*>\^/a%3Bb/c\$\n\^/a\$</textarea>', pane)
+    assert '<code class="plain">/a%3Bb/c or /a</code>' in pane

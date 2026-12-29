@@ -38,7 +38,8 @@
     <input type="checkbox" name="fields" value="{{ r.key }}" id="f-{{ r.key }}"{% if r.checked %} checked{% endif %}>
     <label for="f-{{ r.key }}">{{ r.label }}</label>
     <code class="plain">{{ r.plain }}</code>
-    <input name="cond_{{ r.key }}" value="{{ r.text }}" class="mono" spellcheck="false" autocomplete="off" aria-label="{{ r.label }} pattern">
+    {% if '\n' in r.text %}<textarea name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono" spellcheck="false" aria-label="{{ r.label }} patterns">{{ r.text }}</textarea>
+    {% else %}<input name="cond_{{ r.key }}" value="{{ r.text }}" class="mono" spellcheck="false" autocomplete="off" aria-label="{{ r.label }} pattern">{% endif %}
   </div>
   {% endfor %}
   <label class="check small-text as-patterns"><input type="checkbox"> Edit as patterns</label>

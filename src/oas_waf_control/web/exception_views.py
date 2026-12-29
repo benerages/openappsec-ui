@@ -185,7 +185,9 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
             "key": key,
             "label": label,
             "text": text,
-            "plain": NAMELESS if key == "paramName" and not event.matched_parameter else readable(text),
+            "plain": NAMELESS
+            if key == "paramName" and not event.matched_parameter
+            else " or ".join(map(readable, text.split("\n"))),
             "checked": key in checked,
         }
         for key, label in QUICK_FIELDS
