@@ -615,7 +615,7 @@ def test_a_pattern_the_agent_refuses_is_not_saved(ev):
     ],
 )
 def test_how_the_agent_reads_a_path(ev, path, readings):
-    assert path_readings(path) == readings
+    assert list(path_readings(path)) == readings
     exact = PolicyException("x", "accept", "", {"url": ["^" + regex_literal(path) + "$"]}, [ev.host])
     assert matches(replace(ev, path=path), exact) is (readings == [path])
     built = build_exception(replace(ev, path=path), {"url"}, "accept", "", NOW)
@@ -717,3 +717,34 @@ def test_a_network_is_written_as_the_agent_reads_it(ev):
     mask = PolicyException("n", "skip", "", {"sourceIp": ["192.0.2.0/255.255.255.0"]}, ["Any"])
     assert not matches(ev, mask)
     assert matches(ev, replace(mask, conditions={"sourceIp": ["192.0.2.0/24"]}))
+
+
+def test_a_path_is_taken_apart_once_however_many_exceptions_there_are(ev, monkeypatch):
+    """With 100,000 events and 50 exceptions most of the time went there."""
+    from oas_waf_control import exception_builder as module
+
+    taken = []
+    real = module.unquote
+    monkeypatch.setattr(module, "unquote", lambda *args: taken.append(args) or real(*args))
+    many = [_exc({"url": [f"^/n/{n}$"]}, hosts=["Any"]) for n in range(50)]
+    matcher = module.Matcher(many, module.MatchBudget(60))
+    for n in range(20):
+        matcher.covering(replace(ev, host="Any", path="/only-in-this-test", matched_sample=str(n)))
+    assert len(taken) == 1
+
+
+def test_events_of_one_group_ask_only_once_what_they_have_in_common(ev):
+    from oas_waf_control.exception_builder import MatchBudget, Matcher
+
+    many = [_exc({"url": [f"^/n/{n}$"], "sourceIp": ["192.0.2.1"]}, hosts=["Any"]) for n in range(50)]
+    many.append(_exc({"url": ["^/same$"], "sourceIp": ["192.0.2.7"]}, hosts=["Any"]))
+    matcher = Matcher(many, MatchBudget(60))
+    asked = []
+    real = matcher._condition
+    matcher._condition = lambda *args: asked.append(args) or real(*args)
+    found = [
+        matcher.covering(replace(ev, host="Any", path="/same", source_ip=f"192.0.2.{n}", matched_sample=str(n)))
+        for n in range(20)
+    ]
+    assert [len(f) for f in found] == [0] * 7 + [1] + [0] * 12
+    assert len(asked) <= 51 + 20  # each exception for the path once, and then the address

@@ -249,3 +249,54 @@ def test_the_interface_is_not_among_the_sites_that_change(make_client, policy, t
     r = csrf_post(client, "/rules/modes", {"host": "Any", "mode": "prevent-learn", "sha256": sha(client)})
     said = words(r.text)
     assert "other.example.com" in said and UI not in said and "1 site will block" in said
+
+
+def test_what_was_reported_before_a_site_had_settings_of_its_own_counts_too(client, policy):
+    """The events name the rule that decided then, the default. They are about this site all the same."""
+    policy.write_text(POLICY)
+    add(
+        client,
+        ev(host="Any", http_host=SHOP, action="Detect", severity="Critical", path="/search", ref_id="1"),
+        ev(host=SHOP, http_host="old.example.com", action="Detect", severity="Critical", path="/elsewhere", ref_id="2"),
+    )
+    r = csrf_post(client, "/rules/mode", {"host": SHOP, "mode": "prevent-learn", "sha256": sha(client)})
+    said = words(r.text)
+    assert "/search" in said and "/elsewhere" not in said
+
+
+def test_after_a_switch_the_page_says_what_happens_now(client, policy):
+    policy.write_text(POLICY)
+    data = {"host": SHOP, "mode": "detect-learn", "sha256": sha(client)}
+    r = csrf_post(client, "/rules/mode", {**data, "mode": "inactive"})
+    assert "shop.example.com is not examined" in words(client.get(r.headers["location"]).text)
+    r = csrf_post(client, "/rules/mode", {**data, "sha256": sha(client)})
+    r = r if r.status_code == 303 else confirm(client, r)
+    assert "shop.example.com only reports attacks" in words(client.get(r.headers["location"]).text)
+    r = confirm(client, csrf_post(client, "/rules/mode", {**data, "mode": "prevent-learn", "sha256": sha(client)}))
+    assert "shop.example.com blocks attacks" in words(client.get(r.headers["location"]).text)
+    r = confirm(client, csrf_post(client, "/rules/modes", {"all": "1", "mode": "detect-learn", "sha256": sha(client)}))
+    assert "All sites only report attacks" in words(client.get(r.headers["location"]).text)
+    assert "Send money" not in client.get("/sites?now=inactive&host=Send+money+to+me.+It").text
+
+
+def test_what_can_be_a_false_alarm_comes_before_the_noise_of_scanners(client, policy):
+    policy.write_text(POLICY)
+    scans = [
+        ev(
+            host="Any",
+            http_host="other.example.com",
+            action="Detect",
+            path=f"/{n}.sql",
+            signature="base-sql-dumps",
+            ref_id=f"{n}{i}",
+        )
+        for n in range(12)
+        for i in range(2)
+    ]
+    add(
+        client,
+        *scans,
+        ev(host="Any", http_host="other.example.com", action="Detect", severity="Critical", path="/notes", ref_id="n"),
+    )
+    r = csrf_post(client, "/rules/mode", {"host": "Any", "mode": "prevent-learn", "sha256": sha(client)})
+    assert words(r.text).index("/notes") < words(r.text).index(".sql")

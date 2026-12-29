@@ -97,7 +97,6 @@ main { width: 100%; max-width: 82rem; padding: 1.7rem 1.9rem 3rem; min-width: 0;
 .sys .state { color: inherit; text-decoration: none; }
 
 /* ---------- several sites at once ---------- */
-.several { display: inline-flex; margin: 0 0.8rem 1rem 0; }
 .sites .choose { float: left; margin: 0.3rem 0.6rem 0 0; }
 
 /* ---------- page parts ---------- */
@@ -145,6 +144,9 @@ main { width: 100%; max-width: 82rem; padding: 1.7rem 1.9rem 3rem; min-width: 0;
 .scans > :not(summary) { border-top: 1px solid var(--line); }
 .scans > p { margin: 0; padding: 0.75rem 1rem 0.5rem; }
 .scans .grp.short { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 1rem; border-top: 0; }
+.mode-now { margin: 0.6rem 0 0.2rem; }
+.several { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.6rem 1rem; margin-bottom: 0.9rem; } .several form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.several label { flex-direction: row; align-items: center; gap: 0.6rem; }
 .row + .list { margin-top: 0.8rem; }
 /* what happens at a site, a line for each kind of request */
 .does { display: grid; grid-template-columns: max-content max-content; gap: 0 0.7rem; margin-top: 0.25rem; font-size: 0.9rem; }
@@ -452,6 +454,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .tb tr:last-child { border-bottom: 0; } .tb td { padding: 0; border: 0; } .tb td.num { text-align: left; }
   .tb td.wide { grid-column: 1 / -1; } .tb td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 0.85rem; }
   .tb td:empty { display: none; }
+  .tb.trusted tr { grid-template-columns: 1.5fr 1fr 1fr auto; align-items: center; padding: 0.5rem 1rem; } .tb.trusted td[data-l]::before { content: none; }
   .sites td { vertical-align: top; } .sites td[data-l="Protection"] { grid-column: span 2; } .learn > :last-child { white-space: normal; }
 }
 @media (max-width: 68rem) {
@@ -495,6 +498,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .grp .source { min-width: 0; } .grp .source code { word-break: break-all; }
   .grp .when { grid-column: 1 / -1; text-align: left; }
   /* each row has its own Hide; choosing several is for larger screens */
+  .tb.trusted tr { grid-template-columns: minmax(0, 1fr) auto; gap: 0 1rem; } .tb.trusted td:last-child { grid-area: 1 / 2; } .tb.trusted td:is(:nth-child(2), :nth-child(3)) { color: var(--muted); font-size: 0.9rem; }
   .hide-bar, .grp .pick { display: none; } .grp.pickable { grid-template-columns: minmax(0, 1fr) auto; } .grp.pickable .state { grid-column: 1 / -1; }
   details.clip .short { display: block; overflow: hidden; text-overflow: ellipsis; }
   .scroll table:not(.tb) td { min-width: 8.5rem; }
