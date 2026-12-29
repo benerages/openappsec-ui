@@ -50,6 +50,7 @@ class Alarm:
     text: str
     link: tuple[str, str] = ("/agent", "Agent")
     way_out: tuple[str, str] | None = None
+    at: str = ""  # until when, for something that is over
 
 
 @dataclass(frozen=True)
@@ -168,8 +169,11 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
             text = "In the last minute nginx decided about requests without OAS WAF."
             alarms.append(Alarm("warn", "Some requests were not examined", text))
         elif _is_within(agent.get("unexamined_at") or "", RECENTLY, now):
-            text = "For a time in the last minutes, OAS WAF was not there for nginx. Now requests are examined."
-            alarms.append(Alarm("warn", "Requests were not examined", text))
+            text = (
+                "OAS WAF was not there for nginx, for example because it was started again. Now requests are examined."
+            )
+            until = agent.get("unexamined_at") or ""
+            alarms.append(Alarm("warn", "Requests were not examined", text, at=until))
     return Inspection(state, why, numbers, tuple(alarms))
 
 

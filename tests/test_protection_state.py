@@ -124,7 +124,8 @@ def test_requests_that_nginx_decided_alone_are_an_alarm(store, why):
 
 def test_a_gap_that_has_just_ended_stays_visible_for_a_while(store):
     store.set_state("unexamined_at", to_agent_ts(NOW - timedelta(minutes=3)))
-    assert [a.level for a in inspection(store, NOW).alarms] == ["warn"]
+    (alarm,) = inspection(store, NOW).alarms
+    assert alarm.level == "warn" and alarm.at == to_agent_ts(NOW - timedelta(minutes=3))
     store.set_state("unexamined_at", to_agent_ts(NOW - timedelta(minutes=30)))
     assert inspection(store, NOW).alarms == ()
 

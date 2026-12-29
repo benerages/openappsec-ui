@@ -110,7 +110,7 @@ def default_condition_text(e: Event, key: str) -> str:
     if key not in REGEX_KEYS:
         return value
     if key == "url":  # some paths have two readings, and one of the patterns has to match each of them
-        return "\n".join("^" + _path_pattern(path) + "$" for path in path_readings(value) or [value])
+        return "\n".join("^" + _path_pattern(path) + "$" for path in path_readings(value) or (value,))
     return "^" + regex_literal(value) + "$"
 
 
@@ -315,15 +315,16 @@ def _compiled(pattern: str) -> regex.Pattern | None:
         return None
 
 
-def path_readings(path: str) -> list[str]:
+@functools.lru_cache(maxsize=8192)
+def path_readings(path: str) -> tuple[str, ...]:
     """What the agent compares a condition on the path with, unless the exception is a block; all of it has to
     match. Nothing if the path has a segment "." or "..": it stands for another place than the text says."""
     if any(part.partition(";")[0] in (".", "..") for part in re.split(r"[/\\\\]", unquote(path, "latin-1"))):
-        return []
+        return ()
     first, semicolon, rest = path.partition(";")
     if semicolon and re.search(r"[/\\\\%]", rest):
-        return [path, first]
-    return [first] if re.match(r"[A-Za-z0-9_*-]*=", rest) else [path]
+        return path, first
+    return (first,) if re.match(r"[A-Za-z0-9_*-]*=", rest) else (path,)
 
 
 def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> bool:
@@ -354,6 +355,9 @@ def path_matches(pattern: str, path: str, budget: MatchBudget) -> bool:
     return _value_matches("url", pattern, path, budget)
 
 
+_OF_A_GROUP = frozenset({"hostName", "url", "paramName"})
+
+
 class Matcher:
     """All exceptions of the policy as they are compared with many events. An event is compared only
     with those the agent uses for its rule: the rule's own, or the default rule's if it has none. A
@@ -368,6 +372,7 @@ class Matcher:
         self._default: list = []  # (exception, conditions)
         self._by_host: dict[str, list] = {}
         self._known: dict[tuple[str, tuple[str, ...], str], bool] = {}
+        self._left: dict[tuple[str, ...], list] = {}  # what the events of a group have in common -> see _candidates
         for exc in exceptions:
             conditions = self._conditions(exc)
             if conditions is None:
@@ -407,11 +412,27 @@ class Matcher:
             self._known[asked] = known
         return known
 
+    def _candidates(self, e: Event) -> list:
+        """The exceptions that match in what all events of a group have in common, with their other conditions."""
+        group = (e.host, e.http_host, e.path, e.matched_parameter)
+        if (left := self._left.get(group)) is not None:
+            return left
+        left = []
+        for exc, conditions in self._for(e.host):
+            if self.budget.exhausted:
+                return left  # not all of them: the next event asks again
+            if all(self._condition(exc, k, patterns, get(e)) for k, get, patterns in conditions if k in _OF_A_GROUP):
+                left.append((exc, [one for one in conditions if one[0] not in _OF_A_GROUP]))
+        if len(self._left) >= self.KNOWN // 10:
+            self._left.clear()
+        self._left[group] = left
+        return left
+
     def covering(self, e: Event) -> list[PolicyException]:
         """The exceptions that match the event. Once the budget is spent, nothing more is checked:
         the event then shows as open rather than covered."""
         found = []
-        for exc, conditions in self._for(e.host):
+        for exc, conditions in self._candidates(e):
             if self.budget.exhausted:
                 break
             if all(self._condition(exc, key, patterns, getter(e)) for key, getter, patterns in conditions):
