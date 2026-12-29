@@ -463,8 +463,7 @@ def test_hidden_requests_are_not_called_covered(client, policy):
         + "\nexceptions:\n  - name: b\n    action: skip\n    url: [^/b$]\n"
     )
     t = words(client.get("/dashboard").text)
-    assert "All of them are hidden or covered by exceptions in the policy." in t
-    assert "Every flagged request of this period is hidden or covered by an exception." in t
+    assert "1 is hidden." in t and "Nothing needs you" in t  # an exception covers the other one
 
 
 def test_the_event_that_ended_a_hide_is_linked_only_while_it_exists(client, policy):
