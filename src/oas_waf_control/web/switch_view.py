@@ -67,14 +67,23 @@ def _would_have_been_blocked(request: Request, plan: Plan, file: PolicyFile) -> 
     store = state(request).store
     found: list[Reported] = []
     for what, hosts in (("attacks", plan.block_attacks), ("known", plan.block_known)):
+        reported: dict[tuple[str, ...] | None, list[Reported]] = {}  # by severities
         for host in hosts:
-            known = host in protection  # else the site has had the rule of the default until now
-            place = RulePlace.of(host)
-            rule = place.name + place.path if known and host != DEFAULT_HOST else DEFAULT_HOST
-            confidence = protection[host if known else DEFAULT_HOST].confidence
+            # a site that gets settings of its own has had those of the default until now
+            confidence = protection[host if host in protection else DEFAULT_HOST].confidence
             severities = SEVERITIES.get(confidence, SEVERITIES["critical"]) if what == "attacks" else None
-            found += store.only_reported(since, rule, "" if known else host, severities)
+            if severities not in reported:
+                reported[severities] = store.only_reported(since, severities)
+            found += [one for one in reported[severities] if _decides(plan.after, host, one)]
     return sorted(found, key=lambda one: -one.count)
+
+
+def _decides(rules: Collection[str], host: str, one: Reported) -> bool:
+    """Whether this rule decides about such a request then. Its events may still name another one."""
+    place = RulePlace.of(host)
+    if place.path:
+        return one.site == place.name and one.path.startswith(place.path)
+    return rule_for_host(rules, one.site) == host
 
 
 def ask(request: Request, question: Question, status_code: int = 200) -> Response:

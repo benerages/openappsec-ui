@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
@@ -23,9 +24,13 @@ router = APIRouter()
 
 
 async def _change(
-    request: Request, sha256: str, mutate: Callable[[PolicyFile], Mutation], question: Callable[[Plan], Question | None]
+    request: Request,
+    sha256: str,
+    mutate: Callable[[PolicyFile], Mutation],
+    question: Callable[[Plan], Question | None],
+    done: dict[str, str],
 ) -> Response:
-    """Ask, or write. `question`: None if there is nothing to ask."""
+    """Ask, or write. `question`: None if there is nothing to ask. `done`: for the note afterwards, see now_so."""
     file = policy_file(request)
 
     def look() -> tuple[Mutation, Question | None]:
@@ -48,7 +53,7 @@ async def _change(
         return await sites_page(request, 500, message=write_error(exc))
     if new_sha256 != sha256:
         await in_thread(mark_written, request)
-    return RedirectResponse("/sites", status_code=303)
+    return RedirectResponse(f"/sites?{urlencode(done)}", status_code=303)
 
 
 def _label(host: str) -> str:
@@ -82,7 +87,7 @@ async def set_mode(
 
         return of_a_rule
 
-    return await _change(request, sha256, mutate, question)
+    return await _change(request, sha256, mutate, question, {"now": mode, "host": host})
 
 
 @router.post("/rules/modes")
@@ -118,7 +123,7 @@ async def set_modes(
 
     chosen = None if everywhere else host
     mutate = partial(modes_set, hosts=chosen, mode=mode, nothing_blocks=bool(everywhere and nothing_blocks))
-    return await _change(request, sha256, mutate, question)
+    return await _change(request, sha256, mutate, question, {"now": mode, "host": "" if everywhere else ",".join(host)})
 
 
 @router.post("/rules/remove")
@@ -141,4 +146,4 @@ async def remove_rule(
         title = f"Use the default for {host}?"
         return Question(title, "Use the default", "/rules/remove", fields, plan, gone=gone)
 
-    return await _change(request, sha256, partial(rule_removed, host=host), question)
+    return await _change(request, sha256, partial(rule_removed, host=host), question, {"now": "default", "host": host})

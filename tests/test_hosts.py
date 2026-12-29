@@ -103,7 +103,7 @@ def test_switch_mode_writes_policy(client, policy):
         "/rules/mode",
         {"host": "shop.example.com", "mode": "prevent-learn", "confirmed": "1", "sha256": sha(policy)},
     )
-    assert r.status_code == 303 and r.headers["location"] == "/sites"
+    assert r.status_code == 303 and r.headers["location"].startswith("/sites?now=prevent")
     text = policy.read_text()
     assert '- host: "shop.example.com"\n      mode: prevent-learn' in text
     assert '- host: "app.example.com"\n      mode: detect-learn' in text
@@ -359,5 +359,5 @@ def test_switch_mode_old_address_still_works(client, policy):
         "/hosts/mode",
         {"host": "shop.example.com", "mode": "prevent-learn", "confirmed": "1", "sha256": sha(policy)},
     )
-    assert r.status_code == 303 and r.headers["location"] == "/sites"
+    assert r.status_code == 303 and r.headers["location"].startswith("/sites?now=prevent")
     assert '- host: "shop.example.com"\n      mode: prevent-learn' in policy.read_text()
