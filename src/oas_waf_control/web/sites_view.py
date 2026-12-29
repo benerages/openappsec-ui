@@ -8,8 +8,9 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from fastapi import Request
@@ -22,7 +23,7 @@ from ..nginx_update import OLD, SILENT, plan
 from ..own_site import Place, may_block
 from ..policy import DEFAULT_HOST, MODES, HostRule, mode_choices
 from ..protection import Effective, ProtectionFile, effective
-from ..protection_state import inspection, site_state
+from ..protection_state import NOT_EXAMINED, inspection, site_state
 from ..proxy_hosts import (
     ManualConfig,
     access_choices,
@@ -31,11 +32,13 @@ from ..proxy_hosts import (
     nginx_name_matches,
     sign_ins,
 )
+from ..site_health import STATES
 from ..textfiles import read_regular
 from ..threads import in_thread
 from ..tuning import stats_by_rule
 from .common import LOAD_HINT, policy_file, render_async, ui_host
 from .display import learning
+from .listing import Column, Facet, Listing, before, remember
 from .nginx_changes import proxy_files, required_files
 from .open_events import default_since, open_summary
 from .own_rule import own_hosts
@@ -153,6 +156,74 @@ def _adoptable(files, settings: Settings, manual: list[ManualConfig]) -> set[str
     return found
 
 
+def access_of(row: Site, labels: Mapping[str, str]) -> tuple[str, ...]:
+    """Who may reach the site, in words."""
+    if row.kind == "form":
+        return tuple(labels.get(key, key) for key in getattr(row.entry, "accesses", ()))
+    return (getattr(row.entry, "access", ""),) if row.kind and getattr(row.entry, "access", "") else ()
+
+
+MODE_WORDS = {"prevent": "blocked", "detect": "reported only", "inactive": "off"}
+MODE_RANK = {"prevent": 3, "detect": 2, "inactive": 1}
+
+
+def columns_of(labels: Mapping[str, str]) -> tuple[Column[Site], ...]:
+    def protection(s: Site) -> tuple[int, int]:
+        return (0, 0) if s.does is None else (MODE_RANK.get(s.does.attacks, 0), MODE_RANK.get(s.does.known, 0))
+
+    return (
+        Column("name", "Site", lambda s: s.name.lower()),
+        Column("state", "State", lambda s: s.health.rank if s.health else 9),
+        Column("protection", "Protection", protection, falling=True),
+        Column("access", "Access", lambda s: ", ".join(access_of(s, labels)).lower()),
+        Column("open", "Open events", lambda s: s.open_groups, falling=True),
+        Column("events", "Events in 24 h", lambda s: s.events, falling=True),
+    )
+
+
+def facets_of(rows: list[Site], labels: Mapping[str, str]) -> tuple[Facet[Site], ...]:
+    def mode(kind: str) -> Callable[[Site], tuple[str, ...]]:
+        return lambda s: (getattr(s.does, kind),) if s.does and getattr(s.does, kind) and not s.own else ()
+
+    def states(s: Site) -> set[str]:
+        found = {s.health.key} if s.health else set()
+        # it can be unreachable and not examined at once
+        return found | ({"not-examined"} if s.examined and s.examined.state == NOT_EXAMINED and not s.own else set())
+
+    reached = sorted({word for row in rows for word in access_of(row, labels)})
+    return (
+        Facet("state", "State", STATES, states),
+        Facet("open", "Events", {"1": "with open ones"}, lambda s: ("1",) if s.open_groups else ()),
+        Facet("attacks", "Attacks", MODE_WORDS, mode("attacks")),
+        Facet("known", "Known bad paths", MODE_WORDS, mode("known")),
+        Facet("limits", "Limits", MODE_WORDS, mode("limits")),
+        Facet("countries", "Countries", MODE_WORDS, mode("countries")),
+        Facet("access", "Access", {word: word for word in reached}, lambda s: access_of(s, labels)),
+        Facet(
+            "settings",
+            "Settings",
+            {"own": "of its own", "default": "the default"},
+            lambda s: () if s.own or not s.rule else ("own" if s.own_rule else "default",),
+        ),
+    )
+
+
+def _text(row: Site) -> str:
+    """What the search looks at."""
+    r = row.entry
+    parts = [*row.names, row.rule, *(getattr(r, "upstreams", None) or [getattr(r, "upstream", "")])]
+    return " ".join([*parts, getattr(r, "cert", ""), getattr(r, "filename", "")])
+
+
+def _needs_somebody(row: Site) -> int:
+    return row.health.rank if row.health and row.health.level in ("bad", "warn") else 9
+
+
+def _pinned(row: Site) -> int:
+    """This interface stays on top, the block for any other name and the default at the end."""
+    return -1 if row.own else 2 if row.name == DEFAULT_HOST else 1 if row.name == "_" else 0
+
+
 async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     """nginx's part of the sites page: the server blocks and what the page says about nginx."""
     files, settings = required_files(request), state(request).settings
@@ -177,6 +248,13 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
         "labels": {a.key: a.label for a in await in_thread(access_choices, settings)},
         "sign_in_labels": {s.key: s.label for s in sign_ins(settings)},
     }
+
+
+def filters_again(request: Request) -> str:
+    """After a change of a row: the address with the filters of before, so that they are in it. "" for as it is."""
+    if not {"done", "now"} & set(request.query_params):
+        return ""
+    return before(request, "/sites")
 
 
 async def sites_page(request: Request, status_code: int = 200, *, message: str = "", **extra) -> Response:
@@ -228,11 +306,27 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         answer = stats.get(row.rule)
         row.learning_error = isinstance(answer, BaseException)
         row.learning = None if row.learning_error else learning(answer)
+    labels = context.get("labels", {})
+    columns, facets = columns_of(labels), facets_of(rows, labels)
+    changed = request.method != "GET" or bool({"done", "now"} & set(request.query_params))
+    query = await in_thread(partial(remember, request, "/sites", columns, facets, changed=changed))
+    listed = Listing(
+        "/sites",
+        rows,
+        columns,
+        facets,
+        query,
+        tie=lambda s: s.name.lower(),
+        text=_text,
+        first=_needs_somebody,
+        pin=_pinned,
+    )
     return await render_async(
         request,
         "sites.html",
         {
-            "rows": rows,
+            "rows": listed.rows,
+            "listed": listed,
             "last_day": {"from": (today - timedelta(days=1)).isoformat(), "to": today.isoformat()},
             "sha256": sha256,
             "modes": MODES,

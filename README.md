@@ -267,6 +267,12 @@ Mount a directory, not the file itself: a file mounted on its own stays the vers
 
 To block or allow countries, the agent needs such a file too, in its own variable `GEOIP_DB`. Its [operate.md](https://github.com/oas-waf/oas-waf/blob/main/docs/operate.md#5-countries) says how.
 
+### Sorting and filtering
+
+The list of sites and the single events sort by a click on the title of a column, a second click turns the order round. On a phone there is "Sort by" instead. Filters can be combined, and a value in a row, such as a state or an attack type, is a filter too. What is set stands above the list with a cross, and the list of sites says how many are left. The choice is in the address, so it can be kept as a bookmark, comes back after a site was switched, and works without JavaScript. The last order is kept for each user.
+
+"Set the chosen sites to" changes only sites that are listed and ticked, and the question names them. "Switch all to Detect" means every site, whatever the list shows.
+
 ### Whether a site runs
 
 The overview and the list of sites say for each site whether it runs, and since when. This comes from the same access logs as the [requests](#traffic-on-the-overview), so OAS WAF Control asks no site by itself and needs no way into your networks. Three things are told apart: whether nginx serves the site, whether the service behind it answers, and whether its requests are examined.

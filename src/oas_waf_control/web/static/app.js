@@ -413,7 +413,28 @@ document.addEventListener("input", function (event) {
   document.querySelectorAll(selector + " tbody tr").forEach(function (row) {
     var text = row.textContent.toLowerCase();
     row.hidden = !words.every(function (word) { return text.indexOf(word) >= 0; });
+    var box = row.querySelector("input.choose");
+    if (row.hidden && box) {
+      box.checked = false; // nothing that cannot be seen is chosen
+    }
   });
+});
+
+// Sorting and filtering: a choice applies at once, and empty fields stay out of the address.
+document.addEventListener("change", function (event) {
+  var form = event.target.closest && event.target.closest("form[data-list]");
+  if (form && event.target.tagName === "SELECT") {
+    form.requestSubmit();
+  }
+});
+document.addEventListener("formdata", function (event) {
+  if (event.target.matches("form[data-list]")) {
+    Array.from(event.formData.entries()).forEach(function (entry) {
+      if (!entry[1] && !/sort$/.test(entry[0])) {
+        event.formData.delete(entry[0]);
+      }
+    });
+  }
 });
 
 // Access list form: add, remove and move rows. Without scripts the empty rows do.

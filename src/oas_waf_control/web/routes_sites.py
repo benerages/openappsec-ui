@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse, Response
 from ..threads import in_thread
 from .common import render
 from .open_events import default_since, open_summary
-from .sites_view import DONE, now_so, sites_page
+from .sites_view import DONE, filters_again, now_so, sites_page
 
 router = APIRouter()
 
@@ -16,6 +16,8 @@ router = APIRouter()
 @router.get("/sites")
 async def sites(request: Request) -> Response:
     q = request.query_params
+    if back := await in_thread(filters_again, request):
+        return RedirectResponse(back, status_code=303)
     if "now" in q:
         return await sites_page(request, done=now_so(q["now"], q.get("host", "")))
     return await sites_page(request, done=DONE.get(q.get("done", ""), ""), done_host=q.get("host", ""))

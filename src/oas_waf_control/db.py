@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
-from .events import Event, country_of, exception_ids, rule_id
+from .events import GEO_FILTER, NOT_AN_ATTACK, Event, country_of, exception_ids, rule_id
 from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
@@ -268,6 +268,7 @@ class EventFilter:
     host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
     flagged_only: bool = False  # without the requests in which the agent found nothing (Event.harmless)
     sites: tuple[str, ...] | None = None  # any of these request host names, exact; for events without one, their rule
+    found: str = ""  # what found it: a key of FOUND_BY
     upto_id: int | None = None  # only events stored up to this id: what was there at one moment
 
 
@@ -437,6 +438,26 @@ def _keep(exclude) -> str:
     return f"AND NOT EXISTS (SELECT 1 FROM temp.excluded_groups x WHERE {x_cols})"
 
 
+_LIMITS = ", ".join(f"'{name}'" for name in sorted(NOT_AN_ATTACK - {GEO_FILTER}))
+# what found something: the condition for each
+FOUND_BY = {
+    "limit": f"incident_type IN ({_LIMITS})",
+    "country": f"incident_type = '{GEO_FILTER}'",
+    "rule": f"signature != '' AND incident_type NOT IN ({_LIMITS}, '{GEO_FILTER}')",
+    "model": f"signature = '' AND incident_type NOT IN ({_LIMITS}, '{GEO_FILTER}', '')",
+}
+# the orders of single events; the newest first among equal ones
+EVENT_ORDERS = {
+    "time": "event_time",
+    "site": "site",
+    "source": "source_ip",
+    "type": "incident_type",
+    "severity": "CASE severity WHEN 'Critical' THEN 5 WHEN 'High' THEN 4 WHEN 'Medium' THEN 3 WHEN 'Low' THEN 2 "
+    "WHEN 'Info' THEN 1 ELSE 0 END",
+    "result": "action",
+}
+
+
 def _where(f: EventFilter) -> tuple[str, list]:
     where: list[str] = []
     params: list[str | int] = []
@@ -467,6 +488,8 @@ def _where(f: EventFilter) -> tuple[str, list]:
     if f.incident:
         where.append("instr(lower(incident_type), lower(?)) > 0")
         params.append(f.incident)
+    if f.found:
+        where.append(f"({FOUND_BY[f.found]})")
     if f.upto_id is not None:
         where.append("+id <= ?")  # "+": a filter on the rows read, never the way to find them
         params.append(f.upto_id)
@@ -710,15 +733,22 @@ class Store:
     def _row(row: sqlite3.Row) -> StoredEvent:
         return StoredEvent(**{c: row[c] for c in _EVENT_COLUMNS}, id=row["id"], docker_ts=row["docker_ts"])
 
-    def query_events(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[StoredEvent], int]:
+    def query_events(
+        self, f: EventFilter, page: int = 1, per_page: int = 50, order: str = "time", falling: bool = True
+    ) -> tuple[list[StoredEvent], int]:
+        """One page of the matching events and how many there are. `order`: a key of EVENT_ORDERS."""
         clause, params = _where(f)
         total = self._q(f"SELECT count(*) FROM events {clause}", params)[0][0]
-        page = max(page, 1)
-        rows = self._q(
-            f"SELECT * FROM events {clause} ORDER BY event_time DESC, id DESC LIMIT ? OFFSET ?",
-            [*params, per_page, (page - 1) * per_page],
+        way = "DESC" if falling else "ASC"
+        first = "" if order == "time" else f"{EVENT_ORDERS[order]} {way}, "
+        by = f"{first}event_time {way if order == 'time' else 'DESC'}, id {way if order == 'time' else 'DESC'}"
+        # the ids are sorted by themselves: the stored lines are long, and only those of the page are read
+        ids = self._q(
+            f"SELECT id FROM events {clause} ORDER BY {by} LIMIT ? OFFSET ?",
+            [*params, per_page, (max(page, 1) - 1) * per_page],
         )
-        return [self._row(r) for r in rows], total
+        found = self.get_events([r[0] for r in ids])
+        return [found[r[0]] for r in ids if r[0] in found], total
 
     def count_by_source(self, f: EventFilter, ips: list[str]) -> dict[str, int]:
         """Events per source address within the filter; addresses without events are missing."""
