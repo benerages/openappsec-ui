@@ -291,9 +291,10 @@ def test_the_pages_show_what_the_agent_says(client, policy):
     follower = LogFollower(client.app.state.settings, store)
     follower._handle_lines([f"{now:%Y-%m-%dT%H:%M:%S.%fZ} {json.dumps(line)}" for line in lines])
     header = client.get("/_status").text
-    assert "The agent refused the policy" in header and "policies.default" in header and "5 more" in header
-    assert "&lt;b&gt;unknown&lt;/b&gt; mode" in header
+    assert "The policy was refused" in header and 'href="/agent#policy-problems"' in header
     page = client.get("/agent").text
+    assert "policies.default" in page and "&lt;b&gt;unknown&lt;/b&gt; mode" in page
+    assert page.count("stays in force") == 3  # the bar, the verdict and the list of problems, once each
     assert "not used" in page and "4 more" in page and "&#34;seen&#34;: 7" in page
 
 
