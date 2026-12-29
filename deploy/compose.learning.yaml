@@ -19,6 +19,8 @@ services:
     environment:
       QUERY_DB_HOST: oas-db
       QUERY_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # what is ordinary comes from several networks, on several days, as when the agent learns alone
+      OAS_LEARND_SWITCHES: step=limited, sources=network, per-source=values:200/keys:100, share=above:5, evidence=days:3, forget=below:1
     volumes: [learnd-files:/db]
     networks: [oas-backend]
     read_only: true
