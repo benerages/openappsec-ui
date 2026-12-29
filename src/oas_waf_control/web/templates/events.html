@@ -109,8 +109,8 @@
 <p class="muted">{{ total }} group{{ '' if total == 1 else 's' }} of events with the same site, path, attack type and parameter{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.{% if segment == 'hidden' and hidden_unchecked %} {{ hidden_unchecked }} older hidden group{{ ' was' if hidden_unchecked == 1 else 's were' }} not checked; {{ 'it is' if hidden_unchecked == 1 else 'they are' }} listed under Other hidden groups.{% endif %} {{ period() }} <a href="{{ list_url }}">Single events</a></p>
 {% endif %}
 
-{% if harmless %}<p class="muted">{{ harmless }} more request{{ '' if harmless == 1 else 's' }} matched an exception, but the agent found nothing in {{ 'it' if harmless == 1 else 'them' }}. <a href="{{ harmless_url }}">Show them too</a></p>
-{% elif filters.harmless %}<p class="muted">With the requests in which the agent found nothing. <a href="{{ harmless_url }}">Leave them out</a></p>{% endif %}
+{% if harmless %}<p class="muted">{{ harmless }} more request{{ '' if harmless == 1 else 's' }} matched an exception and {{ 'needs' if harmless == 1 else 'need' }} nothing from you. <a href="{{ harmless_url }}">Show them too</a></p>
+{% elif filters.harmless %}<p class="muted">With the requests that need nothing from you. <a href="{{ harmless_url }}">Leave them out</a></p>{% endif %}
 
 {% set can_hide = segment == 'open' and split %}
 {% if can_hide and hidden_count %}<p class="muted">{{ hidden_count }} group{{ '' if hidden_count == 1 else 's' }} hidden. <a href="{{ hidden_url }}">Show the hidden groups</a></p>{% endif %}
