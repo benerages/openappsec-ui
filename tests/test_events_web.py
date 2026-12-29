@@ -32,7 +32,7 @@ def test_list_filters_and_labels(client):
     )
     html = client.get("/events?view=list").text
     assert rows(html) == 2
-    assert ">blocked<" in html and ">detected<" in html
+    assert ">blocked<" in html and ">reported<" in html
     assert rows(client.get("/events?view=list&action=blocked").text) == 1
     assert "/detected" in client.get("/events?view=list&action=detected").text
     assert rows(client.get("/events?view=list&host=shop.example.com").text) == 1
@@ -324,7 +324,7 @@ def test_group_link_for_events_without_host(client):
     hostless = next(link for link in links if "site=&" in link or link.endswith("site="))
     listed = client.get(hostless).text
     assert rows(listed) == 1
-    assert '<input type="hidden" name="site" value="">' in listed
+    assert '<option value="" selected>(no name)</option>' in listed
 
 
 # --- grouped layout (v0.5) -------------------------------------------------------------------
@@ -396,7 +396,8 @@ def test_site_filter(client):
         html = client.get(f"/events?view={view}&site=www.example.org").text
         assert "/a" in html and "/b</" not in html and "/c</" not in html, view
         assert "site <code>www.example.org</code>" in html
-        assert 'name="site" value="www.example.org"' in html
+        assert '<option value="www.example.org" selected>' in html
+    assert "/b</" in client.get("/events?view=list&site=*").text  # "All" in the form
     html = client.get("/events?view=list&site=old.example.org").text  # no host name: the rule counts
     assert "/c" in html and "/a</" not in html
 
@@ -485,12 +486,12 @@ def test_older_requests_without_a_finding_do_not_count_as_older_events(client):
 def test_event_pane_hints_at_patterns_without_working_them_out(client, policy, monkeypatch):
     ids = add(client, ev(path="/api/one"))
     pane = client.get(f"/events/{ids[0]}/pane").text
-    assert "A pattern may cover them together" not in pane
+    assert "Cover them together" not in pane
     ids = add(client, ev(path="/api/two", ref_id="r-2"))
     store = client.app.state.store
     monkeypatch.setattr(store, "similar_paths", lambda *a, **k: pytest.fail("the pane works out no patterns"))
     pane = client.get(f"/events/{ids[0]}/pane").text
-    assert "A pattern may cover them together" in pane
+    assert "Cover them together" in pane
 
 
 def test_extreme_dates_and_pages_do_not_fail(client):

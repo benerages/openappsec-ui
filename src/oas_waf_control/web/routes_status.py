@@ -5,6 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from ..app_state import state
+from ..events import exception_id
 from .common import header_context, render
 
 router = APIRouter()
@@ -27,3 +29,10 @@ def protection_fragment(request: Request, known: str = "") -> Response:
 def open_note_fragment(request: Request) -> Response:
     """The events page's note while the agent has not loaded the policy; polled like the header."""
     return render(request, "_open_policy_note.html")
+
+
+@router.get("/_status/exception")
+def exception_fragment(request: Request, name: str = "") -> Response:
+    """On the page of an event, after an exception was made from it: whether it is in force, and whether it works."""
+    met = state(request).store.count_by_exception(exception_id(name))
+    return render(request, "_exception_status.html", {"exception": name, "met": met})

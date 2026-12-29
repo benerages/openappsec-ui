@@ -30,10 +30,10 @@ from ..open_groups import (
 from ..policy import DEFAULT_HOST
 from ..threads import in_thread
 from ..timefmt import parse_agent_time
-from .common import policy_file, policy_hosts, render, render_async
+from .common import known_sites, policy_file, render, render_async
 from .display import pretty_json
 from .exception_views import back_param, quick_form, safe_back, stored_event
-from .hide_views import REASON_LABELS, hide_view, source_hide
+from .hide_views import REASON_CHOICES, REASON_LABELS, hide_view, source_hide
 
 router = APIRouter()
 
@@ -41,6 +41,7 @@ PER_PAGE = 50
 SCAN_SOURCES = 20  # addresses in the row that puts the scanners together
 SCANS_SHOWN = 100  # and paths
 DEFAULT_DAYS = 7
+ANY_SITE = "*"  # in the filter form; an empty name is that of events without one
 SITES_MAX = 200  # site names in one address
 SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("hidden", "Hidden", "h"), ("all", "All", ""))
 SEGMENT_OF = {value: key for key, _label, value in SEGMENTS if value}
@@ -49,21 +50,20 @@ ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
 
 DETAIL_FIELDS = [
     ("event_time", "Time"),
-    ("host", "Rule"),
-    ("http_host", "Host header"),
+    ("http_host", "Site"),
+    ("host", "Settings of"),
     ("method", "Method"),
     ("path", "Path"),
     ("query", "Query"),
-    ("source_ip", "Source IP"),
+    ("source_ip", "Source address"),
     ("incident_type", "Attack type"),
     ("details", "Details"),
     ("severity", "Severity"),
-    ("action", "Action"),
     ("confidence", "Confidence"),
     ("matched_location", "Matched in"),
     ("matched_parameter", "Parameter"),
     ("matched_sample", "Matched value"),
-    ("ref_id", "Reference ID"),
+    ("ref_id", "Reference number"),
 ]
 
 
@@ -101,8 +101,8 @@ def verdict(e: StoredEvent | EventGroup) -> Verdict:
             "exception", "let through by an exception", "not blocked: an exception leaves out what was found"
         )
     if harmless:
-        return Verdict("detected", "detected", "nothing found, not blocked")
-    return Verdict("detected", "detected", "detected, not blocked")
+        return Verdict("detected", "reported", "nothing found, not blocked")
+    return Verdict("detected", "reported", "reported, not blocked")
 
 
 @router.get("/events")
@@ -145,7 +145,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
     only_open = segment == "open"
     # None: no filter. "asset" is the exact rule; only group links use it, for events without one
     path, param, itype, asset = q.get("path"), q.get("param"), q.get("itype"), q.get("asset")
-    sites = q.getlist("site")[:SITES_MAX] or None  # several for a server block with several names
+    sites = [
+        s for s in q.getlist("site")[:SITES_MAX] if s != ANY_SITE
+    ] or None  # several for a server block with several names
     if filters["host"]:
         asset = None  # a host picked in the filter form wins over "events without a rule"
     exact: dict[str, str | list[str] | None] = {
@@ -327,7 +329,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
                 )
             sections[-1]["groups"].append(g)
 
-    hosts, _err = await in_thread(policy_hosts, request)
+    choices = set(await in_thread(known_sites, request)) | set(sites if sites and len(sites) == 1 else ())
     if open_scan is not None:
         covered_all, match_incomplete = open_scan
         covered = {g.latest_id: covered_all.get(g.latest_id, []) for g in groups}
@@ -427,7 +429,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "reference": reference,  # of no event or several, else the page would be the one of the event
             "matching": len(matching),
             "reference_least": REFERENCE_LEAST,
-            "hosts": hosts,
+            "site_choices": sorted(choices),
             "severities": SEVERITIES,
             "gaps": gaps,
             "show_bans": crowdsec.configured and view == "list",
@@ -456,14 +458,24 @@ def event_pane(request: Request, event_id: int, back: str = "", n: int = 0) -> R
     event = stored_event(request, event_id)
     pane = quick_form(request, event, n, safe_back(back))
     pane["source_hide"] = source_hide(current_hides(request.app.state.store), event.source_ip)
-    return render(request, "_event_pane.html", {"pane": pane, "verdict": verdict, "reason_labels": REASON_LABELS})
+    return render(
+        request,
+        "_event_pane.html",
+        {"pane": pane, "verdict": verdict, "reason_labels": REASON_LABELS, "reason_choices": REASON_CHOICES},
+    )
 
 
 @router.get("/events/{event_id}")
-def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) -> Response:
+def event_detail(
+    request: Request, event_id: int, back: str = "", n: int = 0, saved: str = "", deleted: str = ""
+) -> Response:
+    """`saved`: the exception that was just made from this event; `deleted`: "1" if it was just taken back."""
     event = stored_event(request, event_id)
     raw = pretty_json(event.raw)
-    fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
+    fields = [(label, value) for key, label in DETAIL_FIELDS if (value := getattr(event, key))]
+    fields = [
+        (label, "the default" if (label, value) == ("Settings of", DEFAULT_HOST) else value) for label, value in fields
+    ]
     pane = quick_form(request, event, n, safe_back(back))
     pane["source_hide"] = source_hide(current_hides(request.app.state.store), event.source_ip)
     return render(
@@ -476,6 +488,9 @@ def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) ->
             "verdict": verdict,
             "pane": pane,
             "reason_labels": REASON_LABELS,
+            "reason_choices": REASON_CHOICES,
             "back": safe_back(back),
+            "saved": next((x for x in pane["existing"] if saved and x["name"] == saved), None),
+            "deleted": deleted == "1",
         },
     )

@@ -207,7 +207,7 @@ def test_the_open_tab_offers_the_hide_controls(client, policy):
     html = client.get("/events?open=1").text
     assert '<form id="hide-form"' in html and 'action="/events/hides"' in html
     assert 'name="keys"' in html and 'name="only"' in html and 'form="hide-form"' in html
-    assert '<option value="bad_actor" selected>Bad actor</option>' in html
+    assert '<option value="noise" selected>Noise: for good</option>' in html
     # one form for the bar, none inside it: the checkboxes reach it by its id
     bar = html[html.index('<form id="hide-form"') :]
     assert "<form" not in bar[5 : bar.index("</form>")]
