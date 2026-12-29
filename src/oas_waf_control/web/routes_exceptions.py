@@ -41,7 +41,9 @@ from ..policy import (
     PolicyInvalid,
     PolicySnapshot,
     PolicyWriteError,
+    comes_back,
     rules_left_out,
+    rules_with_own_exceptions,
 )
 from ..policy_changes import exception_title
 from ..timefmt import fmt_agent_time
@@ -395,8 +397,9 @@ def _list(
     form: dict[str, str] | None = None,
     applied: bool = False,
     deleted: bool = False,
+    back: Collection[str] = (),
 ) -> Response:
-    """The page. `trusted`: the names of entries just added; `form`: input for a trusted address that was
+    """The page. `back`: rules that have just lost their last own exception, see comes_back. `trusted`: the names of entries just added; `form`: input for a trusted address that was
     not saved, `message` says why; `applied`: the default rule's exceptions were just attached to every rule."""
     try:
         snapshot = _read(request)
@@ -421,6 +424,7 @@ def _list(
     host = host if host in hosts else ""
     items = [e for e in snapshot.exceptions if not host or host in e.hosts]
     left_out = rules_left_out(snapshot.exceptions)
+    titles = {e.name: exception_title(e) for e in snapshot.exceptions}
     return render(
         request,
         "exceptions.html",
@@ -443,6 +447,15 @@ def _list(
             "left_out_rules": sorted({rule for rules in left_out.values() for rule in rules}),
             "applied": applied,
             "deleted": deleted,
+            "comes_back": {
+                e.name: {rule: [titles[name] for name in names] for rule, names in found.items()}
+                for e in items
+                if (found := comes_back(snapshot.exceptions, e.name))
+            },
+            "came_back": [
+                rule for rule in back if rule in hosts and rule not in rules_with_own_exceptions(snapshot.exceptions)
+            ],
+            "of_default": [titles[e.name] for e in snapshot.exceptions if DEFAULT_HOST in e.hosts],
         },
         status_code=status_code,
     )
@@ -457,11 +470,19 @@ def list_exceptions(
     trusted: list[str] = Query([]),
     trust: str = "",
     deleted: str = "",
+    back: list[str] = Query([]),
 ) -> Response:
     """`trust`: an address to fill into the open form."""
     form = {"address": trust, "site": ALL_SITES, "comment": ""} if trust else None
     return _list(
-        request, host, updated=updated, trusted=trusted, applied=applied == "1", form=form, deleted=deleted == "1"
+        request,
+        host,
+        updated=updated,
+        trusted=trusted,
+        applied=applied == "1",
+        form=form,
+        deleted=deleted == "1",
+        back=back,
     )
 
 
@@ -543,6 +564,7 @@ def delete(
     verify_csrf(request, csrf)
     host = host.strip()
     try:
+        again = comes_back(_read(request).exceptions, name)
         policy_file(request).remove_exception(name, sha256)
     except PolicyConflict:
         return _list(request, host, message=CONFLICT, status_code=409)
@@ -551,11 +573,10 @@ def delete(
     except PolicyWriteError as err:
         return _list(request, host, message=write_error(err), status_code=500)
     mark_written(request)
-    if event:
+    if event and not again:
         return RedirectResponse(_event_page(event, back, deleted="1"), status_code=303)
-    return RedirectResponse(
-        f"/exceptions?{urlencode({**({'host': host} if host else {}), 'deleted': '1'})}", status_code=303
-    )
+    query = urlencode([*([("host", host)] if host else []), ("deleted", "1"), *(("back", rule) for rule in again)])
+    return RedirectResponse(f"/exceptions?{query}", status_code=303)
 
 
 # --- edit -----------------------------------------------------------------------------------

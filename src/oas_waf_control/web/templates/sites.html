@@ -55,6 +55,8 @@
   Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has the steps and an image that follows the newest stable version ("The nginx image").</details></div>
 {% endfor %}
 
+{% include "_open_to_everybody.html" %}
+{% if own_shared %}<div class="note warn" role="status">Another program has paths of this host too (<code>{{ ui_name }}</code>). The agent leaves out only the paths of this interface, such as <code>/events</code> and <code>/settings</code>, and examines the others. A path of the other program that begins like one of these is not examined either. Better give this interface a host name of its own.</div>{% endif %}
 {% if own_site_error %}<div class="note warn" role="status">OAS WAF Control could not write the rule that keeps the agent away from this interface: {{ own_site_error }}. It tries again every minute.</div>{% endif %}
 {% if own_blocked %}
 <div class="note warn" role="status">

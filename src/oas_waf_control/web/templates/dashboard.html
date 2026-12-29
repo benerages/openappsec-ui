@@ -9,6 +9,7 @@
   </nav>
 </div>
 
+{% include "_open_to_everybody.html" %}
 {% if policy_error %}<div class="note warn">The policy could not be read, so what happens at each site and what to look at are not shown: {{ policy_error }}</div>{% endif %}
 {% if traffic_error %}<div class="note warn">{{ traffic_error }}</div>{% endif %}
 

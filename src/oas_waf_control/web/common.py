@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from .. import features
+from ..access import admits_everybody, effective_allow
 from ..agents import AgentState
 from ..app_state import AppState, state
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
@@ -164,6 +165,7 @@ def header_context(request: Request) -> dict[str, Any]:
         "site_tabs": site_tabs(state(request)),
         "policy": policy_status(store),
         **_inspection_context(state(request)),
+        "open_to_everybody": admits_everybody(effective_allow(state(request).settings, store)[0]),
         "client_ip": str(getattr(request.state, "client_ip", "")),
         "user": getattr(request.state, "user", ""),
         "ui": state(request).ui_updates.status(store),
