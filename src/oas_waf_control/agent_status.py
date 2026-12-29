@@ -150,6 +150,8 @@ def short_image(image: str) -> str:
     """Shorten 'ghcr.io/oas-waf/oas-agent:1.0.0' to 'oas-agent:1.0.0' while keeping digest tags clean."""
     if not image:
         return ""
+    if image.startswith("sha256:"):  # its name went to a newer one
+        return image[7:19]
     name = image.split("@", 1)[0]
     return name.rsplit("/", 1)[-1] or image
 
@@ -400,6 +402,8 @@ def read_policy_summary(policy_path: str) -> PolicySummary:
     default_mode = ""
     prevent = detect = inactive = 0
     for rule in snap.rules:
+        if rule.own:
+            continue
         if rule.host == DEFAULT_HOST:
             default_mode = rule.mode
         else:
