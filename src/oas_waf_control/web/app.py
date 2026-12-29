@@ -51,6 +51,7 @@ from . import (
     routes_settings,
     routes_sites,
     routes_status,
+    routes_switch,
     routes_tuning,
 )
 from .common import STATIC_DIR, asset, make_templates
@@ -274,6 +275,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_status.router)
+    app.include_router(routes_switch.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_protection.router)
     app.include_router(routes_access.router)

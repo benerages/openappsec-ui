@@ -154,6 +154,8 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
     agent = AgentState(store)
     found = agent.stats()
     numbers = read_numbers(*found) if found else None
+    if numbers is not None and numbers.at < (agent.get("agent_started_at") or ""):
+        numbers = None  # they are from before it was started again
     state, why, alarm = _whole(agent, numbers, now)
     alarms = [alarm] if alarm else []
     if agent.refused_at:

@@ -21,6 +21,7 @@ from oas_waf_control.own_site import PATHS, ensure
 from oas_waf_control.policy import OFFERED_MODES, PolicyException, PolicyFile
 from oas_waf_control.protection import BLOCK_MODES, CONFIDENCES, COUNTS, RULE_MODES, UNITS, Limit, ProtectionFile
 from oas_waf_control.service_exception import conditions, url_pattern
+from oas_waf_control.switching import modes_set, rule_removed
 from oas_waf_control.trusted import build_trusted, read_network
 
 NOW = datetime(2026, 12, 29, 12, 0)
@@ -114,6 +115,19 @@ def samples(new: Callable[[str], PolicyFile]) -> None:
         file.add_exception(host, PolicyException(name, "skip", "", {"url": ["^/a$"]}), sha(file))
     for name in ("a", "b"):
         file.remove_exception(name, sha(file))
+    everything_blocks = {"base": "prevent", "limits_mode": "prevent", "limits": [Limit("/*", 300)], "deny": ["AQ"]}
+    protect_two = ["rules", "limits", "countries"]
+    for name, change in (
+        ("switched-several", lambda f: modes_set(f, ["Any", HOST, "new.example.com"], "prevent-learn")),
+        ("switched-all", lambda f: modes_set(f, None, "detect-learn", nothing_blocks=True)),
+        ("rule-removed", lambda f: rule_removed(f, HOST)),
+    ):
+        file = new(name)
+        for host in ("Any", HOST):
+            protection = ProtectionFile(file)
+            protection.change(replace(protection.read()[host], **everything_blocks), protect_two, sha(file))  # type: ignore[arg-type]
+        file.add_exception(HOST, PolicyException("own", "skip", "", {"url": ["^/a$"]}), sha(file))
+        file.change(sha(file), change(file))
     file = new("everything")
     protection = ProtectionFile(file)
     protection.add_rule("new.example.com", sha(file))

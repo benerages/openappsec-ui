@@ -121,7 +121,8 @@ document.addEventListener("change", function (event) {
     return;
   }
   var label = select.options[select.selectedIndex].text;
-  if (window.confirm("Set the mode for " + form.dataset.label + " to " + label + "?")) {
+  // before anything is blocked, the server shows a page with what happens
+  if (select.value.indexOf("prevent") === 0 || window.confirm("Set the mode for " + form.dataset.label + " to " + label + "?")) {
     form.submit();
   } else {
     select.value = select.dataset.current;
