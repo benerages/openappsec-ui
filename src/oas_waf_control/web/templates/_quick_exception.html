@@ -1,11 +1,11 @@
-{% from "_macros.html" import said %}
+{% from "_macros.html" import said, who_said %}
 {% set e = pane.event %}
 {% if pane.policy_error %}<div class="note warn">The policy could not be read, so no exception can be added now: {{ pane.policy_error }}</div>
 {% else %}
 {% if pane.existing %}
 <div class="quick">
   <h2>{{ 'Decided by' if e.settled else 'Covered by' }} {{ 'an exception' if pane.existing|length == 1 else pane.existing|length ~ ' exceptions' }}</h2>
-  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.title }}</a>: {{ said(x.meaning.passes) }} {{ said(x.meaning.who) }}{% else %}{{ x.label }}: {{ x.effect }}{% endif %}</p>{% endfor %}
+  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.title }}</a>: {{ said(x.meaning.passes) }} {{ who_said(x.meaning.who) }}{% else %}{{ x.label }}: {{ x.effect }}{% endif %}</p>{% endfor %}
   {% if not e.settled %}<p class="muted small-text">If it was saved a moment ago, the agent may not have loaded it yet.</p>{% endif %}
 </div>
 {% endif %}
@@ -38,8 +38,8 @@
     <input type="checkbox" name="fields" value="{{ r.key }}" id="f-{{ r.key }}"{% if r.checked %} checked{% endif %}>
     <label for="f-{{ r.key }}">{{ r.label }}</label>
     <code class="plain">{{ r.plain|visible }}</code>
-    {% if '\n' in r.text %}<textarea name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono" spellcheck="false" aria-label="{{ r.label }} patterns">{{ r.text }}</textarea>
-    {% else %}<input name="cond_{{ r.key }}" value="{{ r.text }}" class="mono" spellcheck="false" autocomplete="off" aria-label="{{ r.label }} pattern">{% endif %}
+    {% if '\n' in r.text %}<textarea name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono" spellcheck="false"{% if r.key == 'countryCode' %} data-countries{% endif %} aria-label="{{ r.label }} patterns">{{ r.text }}</textarea>
+    {% else %}<input name="cond_{{ r.key }}" value="{{ r.text }}" class="mono" spellcheck="false" autocomplete="off"{% if r.key == 'countryCode' %} data-countries{% endif %} aria-label="{{ r.label }} pattern">{% endif %}
   </div>
   {% endfor %}
   <label class="check small-text as-patterns"><input type="checkbox"> Edit as patterns</label>

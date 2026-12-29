@@ -40,12 +40,17 @@
 </span>
 {% endmacro %}
 
-{# the country of a source address (OAS_CONTROL_GEOIP_DB); nothing without one #}
+{# for whom an exception counts: addresses, and countries by their codes #}
+{% macro who_said(words) %}{% for w in words %}{% if w is string %}{{ w }}{% elif place(w.text).flag %}{{ named(place(w.text)) }}{% else %}<code>{{ w.text }}</code>{% endif %}{% endfor %}{% endmacro %}
+{# a country, see countries.py: the flag, and the flag with the name; without a flag a neutral sign #}
+{% macro flag(c) %}{% if c.flag %}<img class="flag" src="{{ asset(c.flag) }}" alt="" width="20" height="15" loading="lazy" decoding="async">{% else %}<span class="flag none" aria-hidden="true">?</span>{% endif %}{% endmacro %}
+{% macro named(c) %}<span class="cc" tabindex="0" title="{{ c.tip }}">{{ flag(c) }}<span>{{ c.name }}</span></span>{% endmacro %}
+{# the country of a source address (OAS_CONTROL_GEOIP_DB); nothing without one. The first is for narrow places #}
 {% macro country_code(ip) -%}
-{% set c = country(ip) %}{% if c %} <abbr class="cc" title="{{ c.name }}">{{ c.code }}</abbr>{% endif %}
+{% set c = country(ip) %}{% if c and c.flag %} <span class="cc" role="img" tabindex="0" title="{{ c.tip }}" aria-label="{{ c.tip }}">{{ flag(c) }}</span>{% elif c %} {{ named(c) }}{% endif %}
 {%- endmacro %}
 {% macro country_name(ip) -%}
-{% set c = country(ip) %}{% if c %} <span class="cc">{{ c.name }}</span>{% endif %}
+{% set c = country(ip) %}{% if c %} {{ named(c) }}{% endif %}
 {%- endmacro %}
 
 {# whether a site runs, see site_health.py: a shape and a word, then nginx, the service and the examination by themselves #}
@@ -54,7 +59,7 @@
 {% macro state_marks(h) %}<ul class="marks">{% for m in h.marks %}<li title="{{ m.text }}">{{ dot(m.state) }}{{ m.name }}<span class="sr-only">: {{ m.text }}</span></li>{% endfor %}</ul>{% endmacro %}
 
 {# bars that lie: a label, the bar and its number, which is there without the color #}
-{% macro lying(bars, more, others) %}<div class="hbars kinds">
-{% for b in bars %}<span>{% if b.href %}<a href="{{ b.href }}">{{ b.label }}</a>{% else %}{{ b.label }}{% endif %}</span>
+{% macro lying(bars, more, others, countries=false) %}<div class="hbars kinds">
+{% for b in bars %}<span>{% if countries %}{% set c = place(b.code, b.label) %}<span class="cc" title="{{ c.tip }}"{% if b.code %} tabindex="0"{% endif %}>{{ flag(c) }}<span>{{ b.label }}</span></span>{% elif b.href %}<a href="{{ b.href }}">{{ b.label }}</a>{% else %}{{ b.label }}{% endif %}</span>
 <svg class="track" aria-hidden="true" focusable="false"><rect class="fill" width="{{ [b.pct, 0.5]|max }}%" height="100%"></rect></svg><span class="n">{{ b.count }}</span>
 {% endfor %}</div>{% if more %}<p class="muted small-text">{{ more }} more {{ others }}.</p>{% endif %}{% endmacro %}

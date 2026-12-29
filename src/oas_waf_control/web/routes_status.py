@@ -7,7 +7,8 @@ from fastapi.responses import Response
 
 from ..app_state import state
 from ..events import exception_id
-from .common import header_context, render
+from .common import asset, header_context, render
+from .countries import NAMES, place
 
 router = APIRouter()
 
@@ -29,6 +30,13 @@ def protection_fragment(request: Request, known: str = "") -> Response:
 def open_note_fragment(request: Request) -> Response:
     """The events page's note while the agent has not loaded the policy; polled like the header."""
     return render(request, "_open_policy_note.html")
+
+
+@router.get("/_status/countries")
+def countries() -> list[dict[str, str]]:
+    """For the fields that take countries: what app.js offers there."""
+    known = sorted(map(place, NAMES), key=lambda c: c.name.casefold())
+    return [{"code": c.code, "name": c.name, "flag": asset(c.flag)} for c in known]
 
 
 @router.get("/_status/exception")

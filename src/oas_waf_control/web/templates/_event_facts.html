@@ -1,4 +1,4 @@
-{% from "_macros.html" import country_name %}
+{% from "_macros.html" import country_name, named %}
 {% set e = pane.event %}
 <div class="request">{{ e.method }} {{ e.path|visible or '(no path)' }}{% if e.matched_parameter or e.matched_sample %}<br>{{ e.matched_parameter|visible or e.matched_location or 'matched' }} = {% if e.matched_sample %}<mark>{{ e.matched_sample|visible('\n\r\t') }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}{% endif %}</div>
 <dl class="facts">
@@ -16,6 +16,6 @@
   {% if e.severity %}<dt>Severity</dt><dd>{{ e.severity }}</dd>{% endif %}
   {% if e.signature %}<dt>Found by</dt><dd>the rule <code>{{ e.signature }}</code></dd>{% endif %}
   {% if e.details and not e.country %}<dt>Reason</dt><dd>{{ e.details }}</dd>{% endif %}
-  {% if e.country %}<dt>Country</dt><dd>{{ e.country }}</dd>{% endif %}
+  {% if e.country %}<dt>Country</dt><dd>{{ named(place(e.country)) }}</dd>{% endif %}
   <dt>Settings of</dt><dd>{{ 'the default' if e.host == 'Any' else e.host or '–' }}</dd>
 </dl>

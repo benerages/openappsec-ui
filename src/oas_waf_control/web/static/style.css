@@ -381,7 +381,18 @@ h2.host-head a { margin-left: auto; }
 .grp.pickable .state { grid-column: 2 / -1; }
 .grp .hide-one, .hide-note, .hide-mark, .grp .source a, .grp .cc { position: relative; z-index: 1; }
 .cc { margin-left: 0.35rem; color: var(--muted); font-size: 0.85em; font-weight: 500; text-decoration: none; white-space: nowrap; }
-abbr.cc { cursor: help; }
+.cc[title] { cursor: help; } .cc > .flag + span { margin-left: 0.3rem; }
+/* a fine edge, so that a white flag has a shape on white, and a dark one on dark */
+.flag { display: inline-block; width: 1.25rem; height: 0.94rem; vertical-align: -0.12em; border-radius: 2px; object-fit: cover; outline: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); outline-offset: -1px; }
+.flag.none { background: var(--line); color: var(--ink); font-size: 0.7rem; font-weight: 700; line-height: 0.94rem; text-align: center; overflow: hidden; }
+.exc h2 .cc, .meaning .cc { font-size: 1em; margin-left: 0; color: inherit; }
+/* a field for countries: what is in it, and a search by name or code */
+.picked { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0; } .picked .cc { margin: 0; font-size: 0.95em; color: var(--ink); }
+.hbars .cc { margin-left: 0; color: inherit; font-size: 1em; }
+.picker { position: relative; display: grid; gap: 0.45rem; margin-top: 0.4rem; max-width: 26rem; }
+.picker [role="listbox"] { position: absolute; z-index: 12; top: 100%; left: 0; right: 0; max-height: 17rem; overflow: auto; margin: 0.2rem 0 0; padding: 0.2rem; list-style: none; background: var(--surface); border: 1px solid var(--control); border-radius: var(--radius); box-shadow: 0 6px 20px color-mix(in srgb, #000 22%, transparent); }
+.picker [role="option"] { display: flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; border-radius: 4px; cursor: pointer; }
+.picker [role="option"][aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); } .picker [role="option"] code { margin-left: auto; }
 .grp .hide-one { margin-left: auto; }
 .hide-note, .hide-mark { color: var(--muted); }
 .pane { padding: 1.1rem 1.15rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }

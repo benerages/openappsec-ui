@@ -34,7 +34,7 @@ version = { attr = "oas_waf_control.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-oas_waf_control = ["web/templates/*.html", "web/static/*", "web/static/fonts/*"]
+oas_waf_control = ["web/templates/*.html", "web/static/*", "web/static/fonts/*", "web/static/flags/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

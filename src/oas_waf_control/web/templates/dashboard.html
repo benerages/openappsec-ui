@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_message.html" import closable %}
-{% from "_macros.html" import chart, country_code, does, dot, learn, lying %}
+{% from "_macros.html" import chart, country_name, does, dot, learn, lying %}
 {% from "_listing.html" import list_bar, list_chips, none_left %}
 {% block title %}Overview{% endblock %}
 {% block content %}
@@ -93,7 +93,7 @@
       <div class="panel">
         <div class="hbars">
         {% for r in top_ips %}
-          <span><a href="{{ r.url }}"><code>{{ r.ip }}</code></a>{{ country_code(r.ip) }}</span>{% if r.banned %}<span class="ban">banned</span>{% elif r.trusted %}<span class="tag">trusted</span>{% else %}<span></span>{% endif %}
+          <span><a href="{{ r.url }}"><code>{{ r.ip }}</code></a>{{ country_name(r.ip) }}</span>{% if r.banned %}<span class="ban">banned</span>{% elif r.trusted %}<span class="tag">trusted</span>{% else %}<span></span>{% endif %}
           <svg class="track" aria-hidden="true" focusable="false"><rect class="fill" width="{{ [r.pct, 0.5]|max }}%" height="100%"></rect></svg><span class="n">{{ r.count }}</span>
         {% endfor %}
         </div>
@@ -167,7 +167,7 @@
   {% if kinds %}<section aria-labelledby="kinds"><h2 id="kinds" class="flush">What was found?</h2>
     <div class="panel">{{ lying(kinds, more_kinds, 'of other kinds') }}</div></section>{% endif %}
   {% if countries %}<section aria-labelledby="countries"><h2 id="countries" class="flush">Which countries did it come from?</h2>
-    <div class="panel">{{ lying(countries, more_countries, 'from other countries') }}
+    <div class="panel">{{ lying(countries, more_countries, 'from other countries', countries=true) }}
     {% if asked_addresses %}<p class="muted small-text">Counted for the {{ asked_addresses }} busiest addresses.</p>{% endif %}</div></section>{% endif %}
 </div>
 {% endif %}

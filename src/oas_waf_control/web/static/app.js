@@ -123,7 +123,7 @@ document.addEventListener("keydown", function (event) {
     }
   }
   function show(event) {
-    var bar = event.target.closest && event.target.closest("svg.chart .col");
+    var bar = event.target.closest && event.target.closest("svg.chart .col, .cc");
     if (!bar) {
       hide();
       return;
@@ -133,10 +133,18 @@ document.addEventListener("keydown", function (event) {
     if (title) {
       title.remove(); // or the browser shows it a second time
     }
+    if (bar.title) {
+      bar.dataset.tip = bar.title;
+      bar.removeAttribute("title");
+    }
+    var words = bar.dataset.tip || bar.getAttribute("aria-label");
+    if (!words) {
+      return;
+    }
     tip = document.createElement("div");
     tip.className = "tip";
     tip.setAttribute("aria-hidden", "true"); // the bar has the same words as its name
-    tip.textContent = bar.getAttribute("aria-label");
+    tip.textContent = words;
     document.body.appendChild(tip);
     var box = bar.getBoundingClientRect();
     var left = Math.min(Math.max(8, box.left + box.width / 2 - tip.offsetWidth / 2), window.innerWidth - tip.offsetWidth - 8);
@@ -509,3 +517,155 @@ document.addEventListener("click", function (event) {
   }
   box.focus();
 });
+
+// A field for countries keeps the codes, as the policy has them. Beside it: a search by name or code, and what is
+// chosen, with its flag. Without scripts the codes are typed.
+(function () {
+  var known = null;
+  var number = 0;
+  function make(name, attributes, words) {
+    var element = document.createElement(name);
+    Object.keys(attributes).forEach(function (key) {
+      element.setAttribute(key, attributes[key]);
+    });
+    element.textContent = words || "";
+    return element;
+  }
+  function flag(country) {
+    return country
+      ? make("img", { class: "flag", src: country.flag, alt: "", width: "20", height: "15" })
+      : make("span", { class: "flag none", "aria-hidden": "true" }, "?");
+  }
+  function plain(text) {
+    return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+  function build(field, countries) {
+    var lines = field.tagName === "TEXTAREA";
+    var id = "countries-" + (number += 1);
+    var box = make("div", { class: "picker" });
+    var chosen = make("div", { class: "picked" });
+    var search = make("input", {
+      type: "text", role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list", "aria-controls": id,
+      "aria-label": "Add a country by name or code", placeholder: "Add a country by name or code", autocomplete: "off"
+    });
+    var list = make("ul", { role: "listbox", id: id, "aria-label": "Countries" });
+    var at = 0;
+    list.hidden = true;
+    function codes() {
+      return field.value.split(/[\s,;]+/).filter(Boolean);
+    }
+    function put(all) {
+      field.value = all.join(lines ? "\n" : " ");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    function show() {
+      chosen.textContent = "";
+      codes().forEach(function (code) {
+        var country = countries.find(function (one) { return one.code === code.toUpperCase(); });
+        var name = country ? country.name : "Unknown country " + code;
+        var chip = make("button", { type: "button", class: "chip", "aria-label": "Remove " + name });
+        chip.append(flag(country), make("span", {}, country ? name + " (" + country.code + ")" : name), make("span", { "aria-hidden": "true" }, "×"));
+        chip.addEventListener("click", function () {
+          put(codes().filter(function (other) { return other !== code; }));
+          search.focus();
+        });
+        chosen.append(chip);
+      });
+    }
+    function close() {
+      list.hidden = true;
+      search.setAttribute("aria-expanded", "false");
+      search.removeAttribute("aria-activedescendant");
+    }
+    function mark(to) {
+      var options = list.children;
+      at = (to + options.length) % options.length;
+      Array.prototype.forEach.call(options, function (option, index) {
+        option.setAttribute("aria-selected", String(index === at));
+      });
+      search.setAttribute("aria-activedescendant", options[at].id);
+      options[at].scrollIntoView({ block: "nearest" });
+    }
+    function take(country) {
+      put(codes().concat(country.code));
+      search.value = "";
+      close();
+      search.focus();
+    }
+    function look() {
+      var text = plain(search.value.trim());
+      var has = codes().map(function (code) { return code.toUpperCase(); });
+      var found = text ? countries.filter(function (one) {
+        return !has.includes(one.code) && (one.code.toLowerCase() === text || plain(one.name).includes(text));
+      }) : [];
+      function rank(one) {
+        return one.code.toLowerCase() === text ? 0 : plain(one.name).startsWith(text) ? 1 : 2;
+      }
+      found.sort(function (a, b) { return rank(a) - rank(b); }); // the order of the names stays within a rank
+      list.textContent = "";
+      found.slice(0, 8).forEach(function (one, index) {
+        var option = make("li", { role: "option", id: id + "-" + index });
+        option.append(flag(one), make("span", {}, one.name), make("code", {}, one.code));
+        option.addEventListener("pointerdown", function (event) {
+          event.preventDefault(); // the field keeps the focus
+          take(one);
+        });
+        option.country = one;
+        list.append(option);
+      });
+      if (list.children.length) {
+        list.hidden = false;
+        search.setAttribute("aria-expanded", "true");
+        mark(0);
+      } else {
+        close();
+      }
+    }
+    search.addEventListener("input", function (event) {
+      event.stopPropagation(); // the search is no part of the form
+      look();
+    });
+    search.addEventListener("change", function (event) { event.stopPropagation(); });
+    search.addEventListener("blur", close);
+    search.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault(); // it must not send the form
+        if (!list.hidden) {
+          take(list.children[at].country);
+        }
+      } else if (event.key === "Escape") {
+        close();
+      } else if (!list.hidden && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        mark(at + (event.key === "ArrowDown" ? 1 : -1));
+      }
+    });
+    field.addEventListener("input", show);
+    box.append(chosen, search, list);
+    var place = field.closest("label") || field;
+    var before = place.nextElementSibling;
+    if (before && before.classList.contains("picked")) {
+      before.remove(); // the same without scripts
+    }
+    place.after(box);
+    show();
+  }
+  function start() {
+    var fields = document.querySelectorAll("[data-countries]:not([data-countries='on'])");
+    if (!fields.length) {
+      return;
+    }
+    fields.forEach(function (field) { field.dataset.countries = "on"; });
+    known = known || fetch("/_status/countries").then(function (answer) {
+      return answer.ok ? answer.json() : Promise.reject(new Error(String(answer.status)));
+    });
+    known.then(function (countries) {
+      fields.forEach(function (field) { build(field, countries); });
+    }).catch(function () {
+      known = null; // the codes can still be typed
+    });
+  }
+  document.addEventListener("DOMContentLoaded", start);
+  document.addEventListener("htmx:afterSwap", start);
+})();

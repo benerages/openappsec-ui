@@ -134,6 +134,15 @@ class GeoIP:
             self._cache[ip] = found
             return found
 
+    @property
+    def loaded(self) -> bool:
+        """Whether there is a database to ask."""
+        if not self.path:
+            return False
+        with self._lock:
+            self._refresh()
+            return self._reader is not None
+
     def status(self) -> dict:
         """What the settings page says: the file, its type and build day, the credit it asks for,
         and why it cannot be read."""

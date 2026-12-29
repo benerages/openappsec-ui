@@ -732,3 +732,8 @@ OAS WAF began as a fork of [open-appsec](https://www.openappsec.io/) by Check Po
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Parts by others that come with the interface:
+
+- The flags of the countries are from [flag-icons](https://github.com/lipis/flag-icons) 7.10.0 by Panayiotis Lipiridis, MIT, see [flags/LICENSE.txt](src/oas_waf_control/web/static/flags/LICENSE.txt).
+- The fonts are Atkinson Hyperlegible Next and Mono by the Braille Institute, SIL Open Font License 1.1, see [fonts/OFL.txt](src/oas_waf_control/web/static/fonts/OFL.txt).

@@ -58,6 +58,7 @@ from . import (
     routes_tuning,
 )
 from .common import STATIC_DIR, asset, make_templates, standing_marks
+from .countries import place_of
 from .errors import install_error_pages
 from .own_rule import keep_own_site
 from .security import SecurityHeadersMiddleware
@@ -275,7 +276,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.agent_monitor = AgentMonitor(settings)
     app.state.geoip = GeoIP(settings.geoip_db)
     # read from app.state on every call, so that a test can put another lookup in its place
-    app.state.templates.env.globals["country"] = lambda ip: app_state(app).geoip.country(ip)
+    app.state.templates.env.globals["country"] = lambda ip: place_of(ip, app_state(app).geoip)
     app.state.proxy_files = ProxyHostFiles(settings) if settings.proxy_conf_dir else None
     app.state.reloader = Reloader(settings.proxy_conf_dir) if settings.proxy_conf_dir else None
     app.state.nginx_updates = UpdateCheck(settings)

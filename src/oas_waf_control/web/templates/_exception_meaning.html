@@ -1,8 +1,8 @@
 {# What an exception lets through, and what has to be confirmed. The words come from exception_width.py. #}
-{% from "_macros.html" import said %}
+{% from "_macros.html" import said, who_said %}
 {% if error %}<p class="muted">{{ error[0]|upper }}{{ error[1:] }}{{ '' if error.endswith('.') else '.' }}</p>{% endif %}
 {% if meaning %}
-<p class="passes">{{ said(meaning.passes) }} {{ said(meaning.who) }}</p>
+<p class="passes">{{ said(meaning.passes) }} {{ who_said(meaning.who) }}</p>
 <details class="exact small-text"><summary>Exact conditions</summary>
   <dl>{% for label, values in meaning.exact %}<dt>{{ label }}</dt><dd>{% for v in values %}{% if label == 'Place' %}{{ v }}{% else %}<code>{{ v|visible }}</code>{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endfor %}</dl>
 </details>

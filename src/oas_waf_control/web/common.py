@@ -35,6 +35,7 @@ from ..textfiles import read_regular
 from ..threads import in_thread
 from ..timefmt import fmt_agent_time, parse_agent_time
 from ..traffic import site_of
+from .countries import place
 from .display import attack_types, short_path
 
 HERE = Path(__file__).resolve().parent
@@ -64,7 +65,7 @@ NAV = (
 BAR_ITEMS = 4  # so many items are in the bar at the bottom of a phone, the rest is under More
 
 
-@functools.lru_cache
+@functools.lru_cache(maxsize=1000)  # more than there are static files
 def asset(name: str) -> str:
     """The URL of a static file. It changes with the content, so that a browser does not use the
     style sheet of the previous version after an update."""
@@ -172,6 +173,7 @@ def make_templates(tz: str) -> Jinja2Templates:
     templates.env.filters["attack_types"] = attack_types
     templates.env.globals["asset"] = asset
     templates.env.globals["load_hint"] = LOAD_HINT
+    templates.env.globals["place"] = place
     templates.env.globals["country"] = lambda ip: None  # create_app puts the OAS_CONTROL_GEOIP_DB lookup here
     return templates
 

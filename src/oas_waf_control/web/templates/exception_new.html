@@ -57,7 +57,7 @@ Edit that exception instead of adding another, unless you need a different one. 
         <label class="check"><input type="checkbox" name="fields" value="{{ r.key }}"{% if r.checked %} checked{% endif %}{% if r.disabled %} disabled{% endif %}> {{ r.label }}</label>
         <div>
           {% if not r.disabled %}
-          <textarea name="cond_{{ r.key }}" rows="{{ [r.text.count('\n') + 1, 1]|max }}" class="mono cond-input" spellcheck="false" aria-label="{{ r.label }} pattern">{{ r.text }}</textarea>
+          <textarea name="cond_{{ r.key }}" rows="{{ [r.text.count('\n') + 1, 1]|max }}" class="mono cond-input" spellcheck="false"{% if r.key == 'countryCode' %} data-countries{% endif %} aria-label="{{ r.label }} pattern">{{ r.text }}</textarea>
           {% if r.why %}{% include "_without_name.html" %}{% elif r.value %}<div class="event-val muted">Event: <code>{{ r.value|visible('\n\r\t') }}</code></div>{% endif %}
           {% else %}
           <span class="muted">not in this event</span>

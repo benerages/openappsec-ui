@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% from "_macros.html" import does %}
+{% from "_macros.html" import does, named %}
+{% macro flags_of(codes) %}{% if codes %}<p class="picked">{% for code in codes %}{{ named(place(code)) }} {% endfor %}</p>{% endif %}{% endmacro %}
 {% set said = {'prevent': 'blocked', 'detect': 'reported only', 'inactive': 'off'} %}
 {% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="host" value="{{ host }}"><input type="hidden" name="sha256" value="{{ sha256 }}">{% endmacro %}
 {# `mode`: what the empty choice comes to #}
@@ -70,13 +71,15 @@
 <section id="countries">
 <h2>Countries</h2>
 {{ saved('countries') }}
-<p class="muted">Codes of two letters, such as <code>CH DE AT</code>. The agent needs a database of countries for this (<code>GEOIP_DB</code> of the agent). Without one, and for private addresses, requests pass.{% if 'access' in p.inherited %} This comes from the default.{% endif %}</p>
+<p class="muted">Codes of two letters, such as <code>CH DE AT</code>; with JavaScript you can search by name. The agent needs a database of countries for this (<code>GEOIP_DB</code> of the agent). Without one, and for private addresses, requests pass.{% if 'access' in p.inherited %} This comes from the default.{% endif %}</p>
 <form method="post" action="/sites/protection/countries">
   {{ hidden() }}
   <div class="form-stack">
   {{ choice('mode', 'If a country is not allowed', block_modes, p.countries_mode, site_mode) }}
-  <label>Only from these countries (empty: from everywhere) <input name="allow" value="{{ p.allow|join(' ') }}" class="mono" size="40" autocomplete="off" ></label>
-  <label>Never from these <input name="deny" value="{{ p.deny|join(' ') }}" class="mono" size="40" autocomplete="off"></label>
+  <label>Only from these countries (empty: from everywhere) <input name="allow" value="{{ p.allow|join(' ') }}" class="mono" size="40" autocomplete="off" data-countries></label>
+  {{ flags_of(p.allow) }}
+  <label>Never from these <input name="deny" value="{{ p.deny|join(' ') }}" class="mono" size="40" autocomplete="off" data-countries></label>
+  {{ flags_of(p.deny) }}
   </div>
   <div class="actions"><button type="submit">Save</button></div>
 </form>
