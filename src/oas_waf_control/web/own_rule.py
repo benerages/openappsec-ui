@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 
 from fastapi import FastAPI
+from ruamel.yaml import YAMLError
 
 from ..app_state import AppState, app_state
 from ..own_site import ensure, hosts_for, shares_its_host
-from ..policy import PolicyConflict, PolicyInvalid, PolicyWriteError
+from ..policy import UNREADABLE, PolicyConflict, PolicyInvalid, PolicyWriteError
 from ..threads import in_thread
 from .common import nginx_texts, policy_of
 from .policy_writes import note_written, write_error
@@ -38,6 +39,8 @@ def write_own_site(app: AppState, *, take_over: bool = False) -> None:
         app.own_site_error = ""  # other pages say that there is no policy
     except PolicyWriteError as exc:
         app.own_site_error = write_error(exc)
+    except (YAMLError, UnicodeDecodeError) as exc:  # other pages say it too
+        app.own_site_error = f"{UNREADABLE}: {exc}"
     except PolicyInvalid as exc:
         app.own_site_error = str(exc)
     except Exception as exc:

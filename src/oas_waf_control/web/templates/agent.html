@@ -116,15 +116,15 @@
   <section class="metric-card">
     <h2 class="metric-label">Activity (last 24 hours)</h2>
     <div class="metric-value">
-      {% if events_24h.events %}{{ compact(events_24h.events) }} flagged{% else %}Quiet{% endif %}
+      {% if events_24h.events %}{{ compact(events_24h.events) }} events{% else %}Quiet{% endif %}
     </div>
     <div class="metric-sub">
       {% if events_24h.events %}
       <span class="v blocked">{{ compact(events_24h.blocked) }} blocked</span>
-      <span class="v detected">{{ compact(events_24h.detected) }} detected</span>
+      <span class="v detected">{{ compact(events_24h.detected) }} reported only</span>
       {% if events_24h.by_exception %}<span class="v exception">{{ compact(events_24h.by_exception) }} by exception</span>{% endif %}
       {% else %}
-      No flagged requests in 24h
+      Nothing blocked or reported in 24h
       {% endif %}
     </div>
     <div class="metric-meta">
@@ -239,7 +239,7 @@
       {% else %}
       <div class="panel">
         <p class="flush-p"><span class="dot ok" aria-hidden="true"></span><strong>No errors or warnings in the last 24 hours</strong></p>
-        <p class="muted small-text">System events and stdout output look clean. Blocked or detected web requests are listed separately under <a href="/events">Events</a>.</p>
+        <p class="muted small-text">System events and stdout output look clean. Blocked and reported requests are listed separately under <a href="/events">Events</a>.</p>
       </div>
       {% endif %}
     </section>
@@ -277,7 +277,7 @@ Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} day
       </details>
       {% if about.site or about.type %}<div class="muted small-text">{{ [about.site, about.type]|select|join(', ') }}</div>{% endif %}
     </td>
-    <td data-l="Severity">{{ l.severity or '–' }}{% if about.action %}<div><span class="v {{ 'blocked' if about.action == 'Prevent' else 'detected' }}">{{ 'blocked' if about.action == 'Prevent' else 'detected' }}</span></div>{% endif %}</td>
+    <td data-l="Severity">{{ l.severity or '–' }}{% if about.action %}<div><span class="v {{ 'blocked' if about.action == 'Prevent' else 'detected' }}">{{ 'blocked' if about.action == 'Prevent' else 'reported' }}</span></div>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

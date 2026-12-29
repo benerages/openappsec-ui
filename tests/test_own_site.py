@@ -261,3 +261,10 @@ def test_an_interface_that_everybody_reaches_is_a_warning(make_client, policy, a
     client = make_client(admin_allow=tuple(allowed))
     for page in ("/settings", "/sites", "/dashboard"):
         assert ("can be reached from everywhere" in client.get(page).text) is warned, page
+
+
+def test_a_file_that_cannot_be_read_is_said_in_one_line(client, policy, caplog):
+    policy.write_text("policies: [\n")
+    client.portal.call(keep_own_site, client.app)
+    assert "could not be read" in client.app.state.own_site_error
+    assert "Traceback" not in caplog.text
