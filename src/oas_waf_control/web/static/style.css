@@ -252,6 +252,7 @@ pre.diff .del { color: var(--danger-text); }
 .ladder i.on { background: var(--accent); }
 
 /* ---------- overview ---------- */
+.examined { margin: 0 0 1.4rem; max-width: none; }
 .hero { margin-bottom: 1.9rem; }
 .hero h2 { margin: 0 0 0.3rem; font-size: 1.35rem; font-weight: 660; }
 .hero p { margin-bottom: 1rem; }

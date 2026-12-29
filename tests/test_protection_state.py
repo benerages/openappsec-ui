@@ -11,6 +11,7 @@ from oas_waf_control.db import Store
 from oas_waf_control.protection import Effective
 from oas_waf_control.protection_state import EXAMINED, NOT_EXAMINED, UNKNOWN, inspection, site_state
 from oas_waf_control.timefmt import to_agent_ts
+from support import add, ev
 
 NOW = datetime(2026, 12, 29, 19, 0, tzinfo=UTC)
 PAGES = ("/dashboard", "/events", "/sites", "/exceptions", "/agent", "/settings", "/account")
@@ -300,3 +301,16 @@ def test_the_bar_names_the_sites_that_nobody_reaches(make_client, tmp_path):
     client = make_client(proxy_conf_dir=str(tmp_path), proxy_extra_conf_dir=str(conf))
     client.app.state.store.set_state("agent_running", "stopped")
     assert "Visitors of a.example.com get an error page (503)" in client.get("/settings").text
+
+
+def test_the_overview_says_in_one_line_that_requests_are_examined(client, policy):
+    store = client.app.state.store
+    working(store, now=datetime.now(UTC))
+    add(client, ev())
+    html = client.get("/dashboard").text
+    line = re.search(r'<p class="examined">.*?</p>', html, re.S)
+    assert line and "Requests are examined." in line[0] and "1.2K requests" in line[0]
+    assert "not in force now" not in html
+    store.set_state("agent_running", "stopped")
+    html = client.get("/dashboard").text
+    assert 'class="examined"' not in html and "not in force now: OAS WAF is stopped" in html
