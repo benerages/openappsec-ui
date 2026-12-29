@@ -307,12 +307,12 @@ _OLD_GROUPS = """
         SELECT *, row_number() OVER (PARTITION BY {key} ORDER BY event_time DESC, id DESC) AS rn,
                count(*) OVER (PARTITION BY {key}) AS n,
                min(event_time) OVER (PARTITION BY {key}) AS first_seen,
-               max(event_time) OVER (PARTITION BY host) AS host_last
+               max(event_time) OVER (PARTITION BY site) AS host_last
         FROM matching
     ),
     ips AS (SELECT {key}, count(DISTINCT source_ip) AS source_ips FROM matching GROUP BY {key})
     SELECT ranked.host, http_host, ranked.path, ranked.incident_type, ranked.matched_parameter, n, first_seen,
-           event_time AS last_seen, source_ips, action, id, ranked.source_ip
+           event_time AS last_seen, source_ips, action, id, ranked.source_ip, signature, override, 0
     FROM ranked JOIN ips USING ({key})
     WHERE rn = 1
     ORDER BY {order}"""
@@ -340,7 +340,7 @@ def test_groups_are_the_same_as_with_the_query_before(store, seed):
 
     rng = random.Random(seed)
     fill(store, *_random_events(rng, 300))
-    key = "host, path, incident_type, matched_parameter"
+    key = "site, path, incident_type, matched_parameter"
     for f in (
         EventFilter(since=None, until=None),
         EventFilter(since=None, until=None, action="Prevent"),
@@ -348,7 +348,7 @@ def test_groups_are_the_same_as_with_the_query_before(store, seed):
     ):
         clause, params = _where(f)
         for order, sql_order in (
-            ("host", "host_last DESC, ranked.host, last_seen DESC, id DESC"),
+            ("host", "host_last DESC, ranked.site, last_seen DESC, id DESC"),
             ("recent", "last_seen DESC, id DESC"),
         ):
             old = [
@@ -393,7 +393,7 @@ def test_group_variants_looks_groups_up_by_their_key(store, monkeypatch):
     plans = _plans(
         store, monkeypatch, lambda: store.group_variants(EventFilter(since=None, until=None), limit=5, keys=[key])
     )
-    assert any("events_group" in p for p in plans), plans
+    assert any("events_site" in p for p in plans), plans
 
 
 def test_groups_exclude(store):
@@ -786,7 +786,7 @@ def test_a_database_of_an_older_version_is_migrated_without_losing_data(tmp_path
     assert events[3].event_time == "2026-12-13T12:00:00.000"
     assert store.admin_list() == [("192.0.2.0/24", "office"), ("198.51.100.7/32", "home")]
     indexes = {r[1] for r in store._db.execute("SELECT * FROM sqlite_master WHERE type = 'index'")}
-    assert {"events_source", "agent_log_kind", "admin_allow_network", "events_group"} <= indexes
+    assert {"events_source", "agent_log_kind", "admin_allow_network", "events_site"} <= indexes
     store.close()
     store = Store(path)  # a second start changes nothing
     assert store.get_events([2])[2].event_time == "2026-12-13T11:00:00.500"

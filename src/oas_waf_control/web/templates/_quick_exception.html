@@ -3,14 +3,15 @@
 {% else %}
 {% if pane.existing %}
 <div class="quick">
-  <h2>Covered by {{ 'an exception' if pane.existing|length == 1 else pane.existing|length ~ ' exceptions' }}</h2>
-  {% for x in pane.existing %}<p><a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.label }}</a>: {{ x.effect }}. Attached to {{ x.scope }}.</p>{% endfor %}
-  <p class="muted small-text">If it was saved a moment ago, the agent may not have loaded it yet.</p>
+  <h2>{{ 'Decided by' if e.settled else 'Covered by' }} {{ 'an exception' if pane.existing|length == 1 else pane.existing|length ~ ' exceptions' }}</h2>
+  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.label }}</a> (<code>{{ x.name }}</code>): {{ x.effect }}. Attached to {{ x.scope }}.{% else %}{{ x.label }}: {{ x.effect }}.{% endif %}</p>{% endfor %}
+  {% if not e.settled %}<p class="muted small-text">If it was saved a moment ago, the agent may not have loaded it yet.</p>{% endif %}
 </div>
 {% endif %}
 {% if pane.incomplete %}<div class="note warn">Not every exception was checked against this event: a pattern takes too long to match.</div>{% endif %}
-{% if e.harmless %}<p class="muted">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well. The agent logs such a request when an exception applies to it.</p>{% endif %}
-{% if e.by_country_or_limit %}<p class="muted">The agent wrote this event because of {{ 'the country of the sender' if e.incident_type == 'Geo Filter' else 'a limit' }}, not because of an attack. An exception for the path would let everybody through there without any inspection. Change the {% if e.incident_type == 'Geo Filter' %}<a href="{{ pane.protection_url }}#countries">countries</a>{% elif e.incident_type == 'Request Rate Limit' %}<a href="{{ pane.protection_url }}#limits">limits</a>{% else %}limit in the policy file{% endif %}, or <a href="{{ pane.full_url }}">let this one address through</a>.</p>
+{% if e.harmless and not e.settled %}<p class="muted">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well. The agent logs such a request when an exception applies to it.</p>{% endif %}
+{% if e.settled %}{# nothing to decide #}
+{% elif e.by_country_or_limit %}<p class="muted">The agent wrote this event because of {{ {'Geo Filter': 'the country of the sender', 'Illegal http method violation': 'its method', 'Schema Validation': 'the API document of the site'}.get(e.incident_type, 'a limit') }}, not because of an attack. An exception for the path would let everybody through there without any inspection. Change the {% if e.incident_type == 'Geo Filter' %}<a href="{{ pane.protection_url }}#countries">countries</a>{% elif e.incident_type == 'Request Rate Limit' %}<a href="{{ pane.protection_url }}#limits">limits</a>{% else %}{{ 'limit' if 'limit' in e.incident_type else 'setting' }} in the policy file{% endif %}, or <a href="{{ pane.full_url }}">let this one address through</a>.</p>
 {% else %}
 {% set folded = pane.existing or e.harmless %}
 {% if folded %}<details class="quick"><summary>{{ 'Add another exception' if pane.existing else 'Create an exception anyway' }}</summary>{% endif %}

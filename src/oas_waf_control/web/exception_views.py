@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request
 
 from ..app_state import state
 from ..db import StoredEvent
-from ..events import Event
+from ..events import Event, exception_id
 from ..exception_builder import (
     ACTION_LABELS,
     PARAM_KEYS,
@@ -56,12 +56,23 @@ def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, st
     return {"name": exc.name, "action": exc.action, "label": label, "effect": effect, "scope": scope}
 
 
+def applied(event: Event, exceptions: Sequence[PolicyException]) -> list[dict[str, str]]:
+    """The exceptions that the agent names in the event. They decided then, also if they are not there any more or say
+    something else now."""
+    ids = set(event.exceptions.split())
+    left_out = rules_left_out(exceptions)
+    found = [describe(exc, left_out.get(exc.name, ())) for exc in exceptions if exception_id(exc.name) in ids]
+    gone = {"name": "", "action": "", "label": "Exception", "effect": "it is not in the policy any more", "scope": ""}
+    return found or [gone]
+
+
 def covering_details(
     event: Event, exceptions: list[PolicyException], budget: MatchBudget | None = None
 ) -> list[dict[str, str]]:
     left_out = rules_left_out(exceptions)
     found = Matcher(exceptions, budget or MatchBudget()).covering(event)
-    return [describe(exc, left_out.get(exc.name, ())) for exc in found]
+    details = [describe(exc, left_out.get(exc.name, ())) for exc in found]
+    return details or applied(event, exceptions) if event.settled else details
 
 
 EVENTS = "/events"

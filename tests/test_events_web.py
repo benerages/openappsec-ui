@@ -321,11 +321,10 @@ def test_group_link_for_events_without_host(client):
     html = client.get("/events").text
     links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*path=[^"]*)"', html)]
     assert len(links) == 2
-    hostless = next(link for link in links if "asset=" in link)
-    assert "host=" not in hostless
+    hostless = next(link for link in links if "site=&" in link or link.endswith("site="))
     listed = client.get(hostless).text
     assert rows(listed) == 1
-    assert '<input type="hidden" name="asset" value="">' in listed
+    assert '<input type="hidden" name="site" value="">' in listed
 
 
 # --- grouped layout (v0.5) -------------------------------------------------------------------
@@ -347,9 +346,9 @@ def test_grouped_view_has_host_sections_with_totals(client):
 def test_host_section_links_single_events(client):
     add(client, ev(minutes_ago=2), ev(minutes_ago=1, host="shop.example.com", http_host="shop.example.com"))
     html = client.get("/events?type=sql").text
-    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this rule</a>', html)]
+    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this site</a>', html)]
     assert len(links) == 2
-    shop = next(link for link in links if "host=shop.example.com" in link)
+    shop = next(link for link in links if "site=shop.example.com" in link)
     assert "view=list" in shop and "type=sql" in shop and "path=" not in shop
     assert rows(client.get(shop).text) == 1
 
@@ -454,7 +453,7 @@ def test_requests_without_a_finding_do_not_count_as_open(client, policy):
 
 
 def test_the_pane_says_when_nothing_was_found(client, policy):
-    ids = add(client, ev(path="/fine", **HARMLESS), ev(path="/attack"))
+    ids = add(client, ev(path="/fine", **{**HARMLESS, "override": "None"}), ev(path="/attack"))
     by_path = {client.app.state.store.get_event(i).path: i for i in ids}
     for address in (f"/events/{by_path['/fine']}/pane", f"/events/{by_path['/fine']}"):
         html = client.get(address).text

@@ -16,24 +16,24 @@ from .db import EventFilter, EventGroup, Hide
 from .exception_builder import MatchBudget, Matcher
 from .policy import PolicyException, rules_left_out
 from .threads import in_thread
-from .web.exception_views import describe
+from .web.exception_views import applied, describe
 
 # every group is checked on the server: at most this many groups, the newest first, and for at
 # most this long in total
 OPEN_SCAN_LIMIT = 2000
 OPEN_BUDGET_SECONDS = 2.0
-# a group counts as covered only if every variant (site, source address, value) is; groups with
+# a group counts as covered only if every variant (source address, value) is; groups with
 # more variants stay open, unless an exception on what all of its events share covers it
 VARIANT_LIMIT = 50
 GROUP_CONDITIONS = {"url", "paramName"}  # part of the group's key, so the same for all of its events
 CACHED = 8  # periods kept: the overview's three, the menu's and those of the event list
 INCOMPLETE_SECONDS = 60  # an incomplete check is done again after this time, not on every page
 
-Key = tuple[str, str, str, str]  # host, path, attack type, parameter
+Key = tuple[str, str, str, str]  # site, path, attack type, parameter
 
 
 def group_key(g: EventGroup) -> Key:
-    return (g.host, g.path, g.incident_type, g.matched_parameter)
+    return (g.site, g.path, g.incident_type, g.matched_parameter)
 
 
 @dataclass
@@ -84,7 +84,8 @@ def covered_by(
     for e in events:
         if budget.exhausted:
             break
-        covered[e.id] = [described[id(exc)] for exc in matcher.covering(e)]
+        found = [described[id(exc)] for exc in matcher.covering(e)]
+        covered[e.id] = found or applied(e, exceptions) if e.settled else found
     return covered, budget.incomplete
 
 
@@ -113,7 +114,7 @@ async def _check(
         ids, count = members[key]
         uncovered = [i for i in ids if not covered.get(i)]
         is_open = bool(uncovered or count > len(ids))
-        if is_open and any(exc["name"] in whole for i in ids for exc in covered.get(i, ())):
+        if g.settled or is_open and any(exc["name"] in whole for i in ids for exc in covered.get(i, ())):
             is_open = False
         sites: set[tuple[str, str]] = set()
         if count > len(ids):
@@ -121,9 +122,7 @@ async def _check(
         else:
             sources = frozenset(loaded[i].source_ip if i in loaded else "" for i in uncovered)
         if is_open:
-            sites = {(e.http_host or e.host, e.host) for i in uncovered if (e := loaded.get(i))} or {
-                (g.http_host or g.host, g.host)
-            }
+            sites = {(e.site, e.host) for i in uncovered if (e := loaded.get(i))} or {(g.site, g.host)}
         checks[key] = GroupCheck(g, ids, count, {i: covered[i] for i in ids if i in covered}, is_open, sites, sources)
     return checks, incomplete
 
@@ -242,7 +241,7 @@ class OpenSummary:
     @property
     def partial(self) -> bool:
         """Whether a site that is not in `sites` may still have open groups."""
-        return bool(self.error or self.unchecked or self.variants_capped)
+        return bool(self.error or self.unchecked)  # a group is of one site, also one with too many events
 
 
 @dataclass
@@ -275,7 +274,7 @@ class HideIndex:
 
     def for_event(self, e) -> Hide | None:
         """The active hide of the event's group, else of its source address."""
-        return self.groups.get((e.host, e.path, e.incident_type, e.matched_parameter)) or self.sources.get(e.source_ip)
+        return self.groups.get((e.site, e.path, e.incident_type, e.matched_parameter)) or self.sources.get(e.source_ip)
 
 
 @dataclass
@@ -416,11 +415,11 @@ def hidden_groups_page(split: Split, page: int, per_page: int):
 
 
 def host_totals(groups: list[EventGroup]) -> dict[str, tuple[int, int]]:
-    """Host -> number of groups and of events."""
+    """Site -> number of groups and of events."""
     totals: dict[str, tuple[int, int]] = {}
     for g in groups:
-        n_groups, n_events = totals.get(g.host, (0, 0))
-        totals[g.host] = (n_groups + 1, n_events + g.count)
+        n_groups, n_events = totals.get(g.site, (0, 0))
+        totals[g.site] = (n_groups + 1, n_events + g.count)
     return totals
 
 
@@ -429,6 +428,6 @@ def by_host(groups: list) -> list:
     a host together, the most recently seen first. Expects groups newest first."""
     host_last: dict[str, str] = {}
     for g in groups:
-        host_last.setdefault(g.host, g.last_seen)
+        host_last.setdefault(g.site, g.last_seen)
     rank = {host: i for i, host in enumerate(host_last)}
-    return sorted(groups, key=lambda g: rank[g.host])  # stable: keeps newest first per host
+    return sorted(groups, key=lambda g: rank[g.site])  # stable: keeps newest first per host

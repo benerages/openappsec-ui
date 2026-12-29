@@ -337,17 +337,17 @@ def test_the_page_works_without_the_events(sclient, monkeypatch):
     assert 'data-manual="git.conf"' in r.text and "none open" not in r.text and "0 in 24 h" not in r.text
 
 
-def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatch):
+def test_too_many_variants_of_one_site_say_nothing_about_another(sclient, monkeypatch):
     from oas_waf_control import open_groups
 
     monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
     add(
         sclient,
         ev(path="/a", host="Any", http_host="git.example.org"),
-        ev(path="/a", host="Any", http_host="x.example.net", minutes_ago=9),
+        ev(path="/a", host="Any", http_host="git.example.org", minutes_ago=9, source_ip="192.0.2.99"),
     )
     html = sclient.get("/sites").text
-    assert "1 open" in row(html, 'data-manual="git.conf"') and "none open" not in html
+    assert "1 open" in row(html, 'data-manual="git.conf"') and "none open" in row(html, 'data-manual="app.conf"')
 
 
 def test_learning_statistics_are_asked_a_few_at_a_time(client):
@@ -428,11 +428,11 @@ def test_events_of_the_rarer_rule_are_in_the_list_too(client, policy):
     assert everything(client, html, "3 in 24 h") == 3
 
 
-def test_a_group_counts_once_for_several_names_of_a_rule(client, policy):
+def test_each_name_of_a_rule_has_a_group_of_its_own(client, policy):
     policy.write_text(policy.read_text().replace('"app.example.com"', '"*.example.com"'))
     add(client, *(ev(host="*.example.com", http_host=f"{n}.example.com", ref_id=n) for n in "abc"))
     html = row(client.get("/sites").text, 'data-host="*.example.com"')
-    assert listed(client, link(html, "1 open")) == 1 and count(client) == "1"
+    assert listed(client, link(html, "3 open")) == 3 and count(client) == "3"
 
 
 def test_the_link_of_the_last_day_shows_yesterday_and_today(client, policy):

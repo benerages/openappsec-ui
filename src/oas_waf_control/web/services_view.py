@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 
 from ..app_state import state
 from ..db import EventFilter, EventGroup, ServiceProfile
+from ..open_groups import group_key
 from ..service_profile import Source
 from ..service_report import GroupKey
 
@@ -39,5 +40,5 @@ def site_events(request: Request, site: str, param: str | None = None) -> list[E
 
 
 def event_sources(request: Request, site: str, groups: Iterable[EventGroup]) -> dict[GroupKey, set[str]]:
-    keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in groups]
+    keys = [group_key(g) for g in groups]
     return state(request).store.group_sources(_event_filter(request, site), keys)

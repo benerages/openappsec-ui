@@ -190,7 +190,7 @@ def test_the_end_of_hides_is_looked_up_by_address_and_by_group(store):
     [select] = [s for s in statements if s.lstrip().upper().startswith(("WITH", "SELECT"))]
     plan = " ".join(r[3] for r in store._db.execute("EXPLAIN QUERY PLAN " + select))
     assert "USING INDEX events_source (source_ip=?)" in plan, plan
-    assert "USING INDEX events_group (host=? AND path=? AND incident_type=? AND matched_parameter=?)" in plan, plan
+    assert "USING INDEX events_site (site=? AND path=? AND incident_type=? AND matched_parameter=?)" in plan, plan
 
 
 def test_count_by_source_counts_events_in_the_period(store):
