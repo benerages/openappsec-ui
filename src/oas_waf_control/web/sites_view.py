@@ -274,6 +274,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         row.does = done.get(row.rule)
         row.examined = site_state(whole, row.waf, row.does, own=row.own, in_nginx=bool(row.kind))
     own_blocked = await in_thread(_own_blocked, request) if rules else []
+    own = await in_thread(own_hosts, state(request))
 
     store = state(request).store
     asked = list(dict.fromkeys(row.rule for row in rows if row.rule))
@@ -314,6 +315,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
             "policy_error": policy_error,
             "has_learning": state(request).tuning.configured,
             "own_blocked": own_blocked,
+            "own_shared": any(Place.of(host).path for host in own),
             "own_site_error": state(request).own_site_error,
             "ui_name": ui_host(request),
             **context,

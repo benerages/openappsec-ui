@@ -211,3 +211,53 @@ def test_a_policy_that_cannot_be_written_is_said(kept, settings, policy, monkeyp
     monkeypatch.undo()
     kept.portal.call(keep_own_site, kept.app)
     assert "the disk is full" not in kept.get("/sites").text
+
+
+def test_a_file_that_cannot_be_written_is_a_warning_and_no_crash(client, settings, policy):
+    policy.write_text(V2)
+    policy.parent.chmod(0o555)
+    try:
+        client.portal.call(keep_own_site, client.app)
+        for page in ("/dashboard", "/sites", "/settings"):
+            assert client.get(page).status_code == 200
+        assert "could not write the rule" in client.get("/sites").text
+    finally:
+        policy.parent.chmod(0o755)
+    client.portal.call(keep_own_site, client.app)
+    assert "could not write the rule" not in client.get("/sites").text
+
+
+def test_a_host_that_another_program_has_too_is_a_warning(make_client, policy, tmp_path):
+    policy.write_text(V2)
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    ui = "location / { proxy_pass http://oas-waf-control:8090; }"
+    (conf / "ui.conf").write_text(f"server {{ server_name {UI}; {ui} }}")
+    client = make_client(proxy_conf_dir=str(tmp_path), proxy_extra_conf_dir=str(conf))
+    client.portal.call(keep_own_site, client.app)
+    assert "Another program" not in client.get("/sites").text
+    (conf / "ui.conf").write_text(
+        f"server {{ server_name {UI}; location /git/ {{ proxy_pass http://git:3000; }} {ui} }}"
+    )
+    client.portal.call(keep_own_site, client.app)
+    page = client.get("/sites").text
+    assert "Another program has paths of this host too" in page
+    file = PolicyFile(str(policy), "")
+    assert rule_of(file) is None and rule_of(file, f"{UI}/exceptions").own
+
+
+@pytest.mark.parametrize(
+    ("allowed", "warned"),
+    [
+        (["192.0.2.0/24"], False),
+        (["10.0.0.0/8", "fd00::/8"], False),
+        (["192.0.2.0/24", "0.0.0.0/0"], True),
+        (["192.0.2.0/24", "::/0"], True),
+        (["192.0.2.0/24", "0.0.0.0/1", "128.0.0.0/1"], True),
+    ],
+)
+def test_an_interface_that_everybody_reaches_is_a_warning(make_client, policy, allowed, warned):
+    """The agent does not examine it, so its sign-in is the only thing in the way."""
+    client = make_client(admin_allow=tuple(allowed))
+    for page in ("/settings", "/sites", "/dashboard"):
+        assert ("can be reached from everywhere" in client.get(page).text) is warned, page

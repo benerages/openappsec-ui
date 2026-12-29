@@ -6,6 +6,7 @@
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
 <h2>Admin access</h2>
+{% include "_open_to_everybody.html" %}
 <p>Only these addresses and networks can open this interface. Your address is
 <code>{{ client_ip }}</code>; a change that would remove it is refused.</p>
 {% if followers %}<p class="muted">These nginx access lists follow this list and change with it: {% for f in followers %}<a href="/nginx/access"><code>{{ f }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}

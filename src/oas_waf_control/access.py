@@ -99,6 +99,14 @@ def normalize_network(text: str) -> str:
     return str(net)
 
 
+def admits_everybody(networks: Sequence[str]) -> bool:
+    """Whether every address of IPv4 or of IPv6 is in the list."""
+    found = _networks(networks)
+    four = ipaddress.collapse_addresses(n for n in found if isinstance(n, ipaddress.IPv4Network))
+    six = ipaddress.collapse_addresses(n for n in found if isinstance(n, ipaddress.IPv6Network))
+    return 0 in [n.prefixlen for n in four] + [n.prefixlen for n in six]
+
+
 def effective_allow(settings: Settings, store: Store) -> tuple[list[str], bool]:
     """The allow list in force and whether OAS_CONTROL_ADMIN_ALLOW_OVERRIDE replaces it.
 
