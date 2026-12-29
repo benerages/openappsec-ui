@@ -18,6 +18,7 @@ class Form:
     source_identifiers: tuple[str, str] = ("source-identifiers", "source-identifiers")
     web_attacks: str = "web-attacks"
     override_mode: str = "override-mode"
+    practice_mode: str = ""  # of an entry, for its blocks without a mode of their own
     as_the_site: str = "as-top-level"
     minimum_confidence: str = "minimum-confidence"
     rule_modes: str = "rule-modes"
@@ -40,6 +41,7 @@ V2 = Form(
     source_identifiers=("sourcesIdentifiers", "sourceIdentifiers"),
     web_attacks="webAttacks",
     override_mode="overrideMode",
+    practice_mode="practiceMode",
     as_the_site="inherited",
     minimum_confidence="minimumConfidence",
     rule_modes="ruleModes",
