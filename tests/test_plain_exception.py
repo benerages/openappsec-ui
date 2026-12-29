@@ -14,7 +14,7 @@ RULES = ["Any", "app.example.com", "*.example.org"]
 
 
 def build(**kw):
-    base = {"action": "skip", "site": "", "path": "", "parameter": "", "address": "", "comment": ""}
+    base = {"action": "skip", "site": "", "path": "", "parameter": "", "rule": "", "address": "", "comment": ""}
     return build_plain(**{**base, **kw}, rules=RULES, now=NOW)
 
 
@@ -106,3 +106,9 @@ def test_nobody_locks_out_the_interface_this_way(client, policy):
 def test_the_address_of_a_form_needs_a_token(client, policy):
     data = {"action": "skip", "path": "/a", "sha256": "x"}
     assert client.post("/exceptions/plain", data=data).status_code == 403
+
+
+def test_a_rule_can_be_named():
+    exc = build(path="/.env", rule="base-env")
+    assert matches(exc.conditions["protectionName"][0], "base-env") and not exc.conditions["url"][0] == "/.env"
+    assert build(rule="base-env").conditions.keys() == {"protectionName"}

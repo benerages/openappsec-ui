@@ -435,6 +435,12 @@ class Matcher:
         for exc, conditions in self._candidates(e):
             if self.budget.exhausted:
                 break
+            if (
+                exc.action == "skip"
+                and "protectionName" not in exc.conditions
+                and (e.signature or e.by_country_or_limit)
+            ):
+                continue  # it leaves out what the engine finds; rules, countries and limits still count
             if all(self._condition(exc, key, patterns, getter(e)) for key, getter, patterns in conditions):
                 found.append(exc)
         return found
