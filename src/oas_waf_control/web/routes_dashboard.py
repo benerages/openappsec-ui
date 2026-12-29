@@ -303,7 +303,7 @@ async def dashboard(request: Request) -> Response:
     for name in set(ev.sites) | set(by_site):
         counts = ev.sites.get(name, {})
         # the rule the site's events matched; without events, one named like the site, else the default rule
-        rule = ev.rules.get(name) or rule_for_host(does, name)
+        rule = rule_for_host(does, name)  # the one of now; the events may name the one before
         sites.append(
             {
                 "name": name,
