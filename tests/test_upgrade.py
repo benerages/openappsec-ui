@@ -111,7 +111,7 @@ def test_a_database_of_the_version_before_opens(tmp_path):
         "d2": ("", "CH"),
         "d3": ("", ""),
     }
-    assert store.event_by_reference("ref-1") == events["d1"].id
+    assert store.events_by_reference("ref-1", 5) == [events["d1"].id]
     assert store.admin_list() == [("192.0.2.0/24", "office")] and len(store.hides()) == 1
     assert store.get_state("last_docker_ts") == "2026-12-13T20:00:00.000000000Z"
     store.close()

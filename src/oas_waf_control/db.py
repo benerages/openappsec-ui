@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -474,6 +475,7 @@ class DashboardEvents:
 
 PURGE_BATCH = 5000
 MASK_BATCH = 2000
+REFERENCE_LEAST = 6  # characters of a reference number that are enough to look for it
 SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
 
 
@@ -904,15 +906,23 @@ class Store:
         rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
         return self._row(rows[0]) if rows else None
 
-    def event_by_reference(self, reference: str) -> int | None:
-        """The id of the newest event with this number, as the agent shows it to a client that it blocks. With
-        or without its hyphens."""
-        digits = reference.strip().lower().replace("-", "")
-        forms = [reference.strip(), digits]
-        if len(digits) == 32:
-            forms.append("-".join((digits[:8], digits[8:12], digits[12:16], digits[16:20], digits[20:])))
-        rows = self._q("SELECT max(id) FROM events WHERE ref_id != '' AND ref_id IN (?, ?, ?)", [*forms, ""][:3])
-        return rows[0][0]
+    def events_by_reference(self, reference: str, limit: int) -> list[int]:
+        """The ids of the events with this number, as the agent shows it to a client that it blocks, newest first.
+        Its first REFERENCE_LEAST characters or more are enough, with or without its hyphens."""
+        digits = re.sub(r"[\s-]", "", reference).lower()
+        if not re.fullmatch(f"[0-9a-f]{{{REFERENCE_LEAST},32}}", digits):
+            rows = self._q(
+                "SELECT id FROM events WHERE ref_id != '' AND ref_id = ? LIMIT ?", [reference.strip(), limit]
+            )
+            return [r[0] for r in rows]
+        parts = (digits[:8], digits[8:12], digits[12:16], digits[16:20], digits[20:])
+        ranges = [bound for form in ("-".join(filter(None, parts)), digits) for bound in (form, form + "g")]
+        rows = self._q(
+            "SELECT id FROM events WHERE (ref_id >= ? AND ref_id < ?) OR (ref_id >= ? AND ref_id < ?) "
+            "ORDER BY id DESC LIMIT ?",
+            [*ranges, limit],
+        )
+        return [r[0] for r in rows]
 
     def get_events(self, ids: list[int]) -> dict[int, StoredEvent]:
         if not ids:

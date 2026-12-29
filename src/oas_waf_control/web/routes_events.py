@@ -14,7 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
 from .. import open_groups
-from ..db import EventFilter, EventGroup, Hide, Store, StoredEvent
+from ..db import REFERENCE_LEAST, EventFilter, EventGroup, Hide, Store, StoredEvent
 from ..open_groups import (
     cached_scan,
     count_unchecked,
@@ -109,11 +109,13 @@ def verdict(e: StoredEvent | EventGroup) -> Verdict:
 async def events_page(request: Request, page: int = 1) -> Response:
     q = request.query_params
     settings = request.app.state.settings
-    reference = q.get("ref", "").strip()
+    reference, matching = q.get("ref", "").strip(), []
     if reference:  # whatever the dates and other filters are: somebody who was blocked knows only this number
-        found = await in_thread(request.app.state.store.event_by_reference, reference)
-        if found is not None:
-            return RedirectResponse(f"/events/{found}", status_code=303)
+        matching = await in_thread(request.app.state.store.events_by_reference, reference, PER_PAGE)
+        if len(matching) == 1:
+            rest = urlencode([(k, v) for k, v in q.multi_items() if k != "ref" and v]) or "open=1"
+            back = back_param(safe_back(f"/events?{rest}"))
+            return RedirectResponse(f"/events/{matching[0]}?back={back}", status_code=303)
     tz = ZoneInfo(settings.tz)
     today = datetime.now(tz).date()
     default_from = today - timedelta(days=DEFAULT_DAYS)
@@ -135,7 +137,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     }
     if q.get("harmless") == "1":
         filters["harmless"] = "1"  # also the requests in which the agent found nothing
-    view = "list" if q.get("view") == "list" else "groups"
+    view = "list" if q.get("view") == "list" or matching else "groups"
     if q.get("open") in SEGMENT_OF:
         filters["open"] = q["open"]  # kept in every link, so the grouped view gets it back
     # which groups: "open" without an exception, "covered" with one, "hidden" by a hide, "all"
@@ -192,6 +194,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
         split = split_hidden(scan, hide_index)
     if view == "list":
         list_hides = await load_hides(store)  # for the marks on the rows
+    if matching:
+        found = await in_thread(store.get_events, matching)
+        events, total, page = [found[i] for i in matching if i in found], len(matching), 1
+    elif view == "list":
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
         if not events and total:  # past the end, for example after old events were removed
             page = -(-total // per_page)
@@ -233,12 +239,15 @@ async def events_page(request: Request, page: int = 1) -> Response:
         scan_sources = await in_thread(store.scan_sources, bounded, keys, SCAN_SOURCES + 1)
     hidden = await in_thread(_just_hidden, store, event_filter, q.get("hidden", ""))
 
-    harmless = await in_thread(store.count_harmless, event_filter) if event_filter.flagged_only else 0
+    left_out = event_filter.flagged_only and not matching
+    harmless = await in_thread(store.count_harmless, event_filter) if left_out else 0
 
     # older events are one click away: from the day of the oldest one that matches the filters
     pages = max(1, -(-total // per_page))
     older_from = None
-    if page >= pages and not (segment in ("covered", "hidden") and scan_capped):  # that check ends before them
+    if (
+        not matching and page >= pages and not (segment in ("covered", "hidden") and scan_capped)
+    ):  # that check ends before them
         oldest = parse_agent_time(await in_thread(store.oldest_event, event_filter, since) or "")
         if oldest is not None and oldest < since:
             older_from = oldest.astimezone(tz).date().isoformat()
@@ -415,7 +424,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "prev_url": page_url(page - 1) if page > 1 else "",
             "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
             "filters": filters,
-            "reference": reference,  # of no event, else the page would be the one of the event
+            "reference": reference,  # of no event or several, else the page would be the one of the event
+            "matching": len(matching),
+            "reference_least": REFERENCE_LEAST,
             "hosts": hosts,
             "severities": SEVERITIES,
             "gaps": gaps,
