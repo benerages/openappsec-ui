@@ -327,9 +327,6 @@ def path_readings(path: str) -> tuple[str, ...]:
     return (first,) if re.match(r"[A-Za-z0-9_*-]*=", rest) else (path,)
 
 
-_readings = functools.lru_cache(maxsize=65536)(path_readings)  # the same path is compared with every exception
-
-
 def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> bool:
     if budget.exhausted:
         return False  # out of time: no compiling, no matching, the event stays unmarked
@@ -400,7 +397,7 @@ class Matcher:
         if key in ("hostName", "protectionName", "countryCode") and not value:
             return False  # the event has none
         if key == "url" and exc.action != "drop":
-            readings = _readings(value)
+            readings = path_readings(value)
             return bool(readings) and all(self._matches(key, patterns, reading) for reading in readings)
         return self._matches(key, patterns, value)
 

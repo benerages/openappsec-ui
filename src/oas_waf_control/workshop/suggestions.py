@@ -83,7 +83,7 @@ class _Place:
 @functools.lru_cache(maxsize=65536)
 def _parts(path: str) -> Parts | None:
     """None for a path that is no safe condition: it can mean another place than it says."""
-    if not path.startswith("/") or len(path) > LONGEST or MASKED in path or path_readings(path) != [path]:
+    if not path.startswith("/") or len(path) > LONGEST or MASKED in path or path_readings(path) != (path,):
         return None
     if re.search(r"(?i)[\\;\x00-\x1f]|%(?:2[ef5]|5c|[01])", path):  # signs that a server may read as others
         return None
