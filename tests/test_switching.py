@@ -237,3 +237,15 @@ def test_somebody_else_changed_the_policy_meanwhile(client, policy):
     ):
         assert csrf_post(client, url, {**data, "sha256": old}).status_code == 409, url
     assert policy.read_text() == POLICY + "# more\n"
+
+
+def test_the_interface_is_not_among_the_sites_that_change(make_client, policy, tmp_path):
+    policy.write_text(POLICY)
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    for name in (UI, "other.example.com"):
+        (conf / f"{name}.conf").write_text(f"server {{ server_name {name}; location / {{ proxy_pass http://a; }} }}")
+    client = make_client(proxy_conf_dir=str(tmp_path), proxy_extra_conf_dir=str(conf))
+    r = csrf_post(client, "/rules/modes", {"host": "Any", "mode": "prevent-learn", "sha256": sha(client)})
+    said = words(r.text)
+    assert "other.example.com" in said and UI not in said and "1 site will block" in said

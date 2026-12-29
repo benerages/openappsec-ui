@@ -314,3 +314,19 @@ def test_the_overview_says_in_one_line_that_requests_are_examined(client, policy
     store.set_state("agent_running", "stopped")
     html = client.get("/dashboard").text
     assert 'class="examined"' not in html and "not in force now: OAS WAF is stopped" in html
+
+
+def test_numbers_from_before_a_start_say_nothing_about_now(store, settings):
+    import httpx
+
+    from oas_waf_control.ingest import LogFollower
+
+    store.set_state("agent_stats", numbers(connections=0, age=50))
+    started = (NOW - timedelta(seconds=20)).strftime("%Y-%m-%dT%H:%M:%S.%f000Z")
+    LogFollower(settings, store)._note_running(
+        httpx.Response(200, json={"State": {"Running": True, "StartedAt": started}})
+    )
+    found = inspection(store, NOW)
+    assert found.state == UNKNOWN and [a.level for a in found.alarms] == ["info"]
+    store.set_state("agent_stats", numbers(age=5))
+    assert inspection(store, NOW).state == EXAMINED

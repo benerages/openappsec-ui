@@ -271,6 +271,9 @@ class LogFollower:
                     self.state.set("unexamined_at", self._now())
                 self.state.set("agent_running", running)
             if running == RUNNING:
+                started = normalize_ts(str(state.get("StartedAt") or "")) if isinstance(state, dict) else ""
+                if started and started != self.state.get("agent_started_at"):
+                    self.state.set("agent_started_at", started)
                 health = state.get("Health") if isinstance(state, dict) else None
                 said = str(health.get("Status") or "") if isinstance(health, dict) else ""
                 if said != (self.state.get("agent_health") or ""):

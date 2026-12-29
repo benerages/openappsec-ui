@@ -53,7 +53,7 @@ def _nginx_sites(request: Request) -> list[str]:
 
 
 def _sites(request: Request, rules: Collection[str]) -> dict[str, list[str]]:
-    """Rule -> the sites of nginx that it decides for. Without any, the rule stands for one."""
+    """Rule -> the sites of nginx that it decides for. Without any, the rule stands for one. `rules`: all of them."""
     found: dict[str, list[str]] = {rule: [] for rule in rules}
     for name in _nginx_sites(request):
         found.get(rule_for_host(rules, name), []).append(name)
@@ -80,7 +80,7 @@ def _would_have_been_blocked(request: Request, plan: Plan, file: PolicyFile) -> 
 def ask(request: Request, question: Question, status_code: int = 200) -> Response:
     file = policy_file(request)
     plan, snapshot = question.plan, file.read()
-    sites = _sites(request, plan.after)
+    sites = _sites(request, [*plan.after, *(rule.host for rule in snapshot.rules)])
     blocked = _would_have_been_blocked(request, plan, file)
     names = [name for host in plan.block_attacks for name in (sites[host] or [host])]
     return render(
