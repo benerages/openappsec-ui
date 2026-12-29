@@ -44,6 +44,7 @@ from . import (
     routes_events,
     routes_exceptions,
     routes_hides,
+    routes_plain_exception,
     routes_protection,
     routes_proxy,
     routes_service_fields,
@@ -51,6 +52,7 @@ from . import (
     routes_settings,
     routes_sites,
     routes_status,
+    routes_switch,
     routes_tuning,
     routes_workshop,
 )
@@ -277,6 +279,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_status.router)
+    app.include_router(routes_switch.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_protection.router)
     app.include_router(routes_access.router)
@@ -287,6 +290,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_events.router)
     app.include_router(routes_hides.router)
     app.include_router(routes_exceptions.router)
+    app.include_router(routes_plain_exception.router)
     if features.WORKSHOP:
         app.include_router(routes_workshop.router)
     app.include_router(routes_settings.router)

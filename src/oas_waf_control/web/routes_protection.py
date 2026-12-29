@@ -24,9 +24,11 @@ from ..protection import (
     ProtectionFile,
     effective,
 )
+from ..switching import what_happens
 from .common import policy_file, render
 from .own_rule import own_hosts, write_own_site
 from .policy_writes import CONFLICT, mark_written, write_error
+from .switch_view import Question, ask
 
 router = APIRouter()
 
@@ -135,10 +137,35 @@ def save_rules(
     host: str = Form(""),
     base: str = Form(""),
     confidence: str = Form(""),
+    confirmed: str = Form(""),
     sha256: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
-    return _save(request, host, "rules", sha256, csrf, lambda p: replace(p, base=base, confidence=confidence))
+    def enter(p: Protection) -> Protection:
+        return replace(p, base=base, confidence=confidence)
+
+    if not confirmed:  # what then blocks for the first time is a question
+        verify_csrf(request, csrf)
+        file = policy_file(request)
+        protection = ProtectionFile(file)
+        try:
+            plan = what_happens(file, protection.changed(enter(protection.read()[host]), ["rules"]))
+            asks = bool(plan.block_known) and file.sha256() == sha256
+        except (ValueError, KeyError, PolicyInvalid, OSError):
+            asks = False  # _save says what is wrong
+        if asks:
+            fields = [
+                ("host", host),
+                ("base", base),
+                ("confidence", confidence),
+                ("sha256", sha256),
+                ("confirmed", "1"),
+            ]
+            place = "all other sites" if host == DEFAULT_HOST else host
+            back = f"{PAGE}?{urlencode({'host': host})}#rules"
+            title = f"Block known bad paths at {place}?"
+            return ask(request, Question(title, "Block them", f"{PAGE}/rules", fields, plan, back))
+    return _save(request, host, "rules", sha256, csrf, enter)
 
 
 @router.post(PAGE + "/limits")

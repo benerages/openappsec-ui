@@ -15,7 +15,7 @@ POLICY_REFUSED = "Web AppSec Policy Not Loaded"
 MAX_PROBLEMS = 100  # of a policy that are kept
 # Types of events that are not about what is in the request
 GEO_FILTER = "Geo Filter"
-_NOT_AN_ATTACK = frozenset(
+NOT_AN_ATTACK = frozenset(
     {
         GEO_FILTER,
         "Request Rate Limit",
@@ -30,7 +30,7 @@ _NOT_AN_ATTACK = frozenset(
 def is_no_attack(incident_type: str) -> bool:
     """Whether the types of an event name countries and limits only."""
     types = {part.strip() for part in incident_type.split(",") if part.strip()}
-    return bool(types) and types <= _NOT_AN_ATTACK
+    return bool(types) and types <= NOT_AN_ATTACK
 
 
 @dataclass

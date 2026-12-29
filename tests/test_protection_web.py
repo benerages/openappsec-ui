@@ -26,7 +26,7 @@ ROW = {"uri": ["/login", "/*", ""], "limit": ["10", "300", ""], "unit": ["minute
 
 def test_base_rules_and_confidence(client, policy):
     assert ">Rules, limits, countries</a>" in client.get("/sites").text
-    r = save(client, policy, "rules", base="prevent", confidence="medium")
+    r = save(client, policy, "rules", confirmed="1", base="prevent", confidence="medium")
     assert r.status_code == 303, r.text
     done = client.get(r.headers["location"]).text
     assert "Known bad paths and confidence saved." in done and '<option value="prevent" selected>Block</option>' in done
@@ -121,7 +121,7 @@ def test_saving_what_is_shown_writes_nothing(client, policy, section):
 
 
 def test_sites_on_the_default_say_what_it_does(client, policy):
-    save(client, policy, "rules", "Any", base="prevent", confidence="high")
+    save(client, policy, "rules", "Any", confirmed="1", base="prevent", confidence="high")
     page = client.get("/sites").text
     row = (
         page.split("the default, for every site")[0].rsplit("<tr", 1)[1] + page.split("the default, for every site")[1]
@@ -135,7 +135,7 @@ def test_a_rule_with_an_unknown_mode(client, policy):
 
 
 def test_the_page_starts_with_what_happens_at_the_site(client, policy):
-    save(client, policy, "rules", base="prevent", confidence="high")
+    save(client, policy, "rules", confirmed="1", base="prevent", confidence="high")
     top = page(client).split('id="rules"')[0]
     assert re.search("Attacks.*reported only.*Known bad paths.*blocked", top, re.S)
 

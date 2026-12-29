@@ -96,3 +96,24 @@ def test_the_overview_counts_them_apart(client, policy):
     said = words(client.get("/dashboard").text)
     assert "1 thing to look at" in said
     assert "2 of them asked for files that no site offers" in said and "need nothing" in said
+
+
+def test_what_the_engine_finds_in_the_path_of_a_scanner_is_noise_too(client, policy):
+    """The engine finds /.ssh/id_rsa before the rule does. Whoever asks for several such files is a scanner."""
+    path = dict(signature="", incident_type="Path Traversal")
+    add(
+        client,
+        *[scan(f"/{name}") for name in (".env", ".git/config", "dump.sql")],
+        scan("/.ssh/id_rsa", **path),
+        scan("/files/../a", ip="192.0.2.99", **path),  # from somebody else
+        scan("/search", signature="", incident_type="SQL Injection", matched_parameter="q"),  # in what was sent
+        scan("/login", signature="", incident_type="Request Rate Limit"),
+    )
+    html = client.get("/events?open=1").text
+    assert "4 files that no site offers" in words(section(html)[0])
+    assert 'data-count="3"' in client.get("/_status/open-count").text
+
+
+def test_two_files_do_not_make_a_scanner_of_an_address(client, policy):
+    add(client, scan("/.env"), scan("/dump.sql"), scan("/a/../b", signature="", incident_type="Path Traversal"))
+    assert 'data-count="1"' in client.get("/_status/open-count").text
