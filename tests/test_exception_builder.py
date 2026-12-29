@@ -170,6 +170,11 @@ def test_validate_bad_ip():
         validate_conditions({"sourceIp": ["192.0.2.300"]})
 
 
+def test_validate_an_address_with_a_zone():
+    with pytest.raises(ValueError, match="not an IP address"):  # it means something on one machine only
+        validate_conditions({"sourceIp": ["fe80::1%eth0"]})
+
+
 def test_validate_bad_regex():
     with pytest.raises(ValueError, match=r"\^\(/x\$"):
         validate_conditions({"url": ["^(/x$"]})

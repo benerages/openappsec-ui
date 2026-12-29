@@ -20,6 +20,12 @@ GOOD = [
     r"[[:alpha:]]+",
     r"a\-b\/c\"d",
     r"^[-\d]+$",
+    r"\p{Greek}+\p{Script=Latin}\P{gc=Lu}[\p{N}\pZ]\p{Lowercase_Letter}\p{white space}",
+    r"^[\p{L} .-]{1,15}$",
+    r"^\w{1,100}[^/]{0,1000}$",
+    r"^ä.{1,500}$",
+    "a" * 4000,
+    "ä " * 2000,  # a long value of an event as it is
     url_pattern("/{owner}/{repo}/_edit/{path*}", False),
 ]
 BAD = [
@@ -36,6 +42,20 @@ BAD = [
     (r"(?#note)a", "(?#"),
     (r"[^/]{5000}", "1000"),
     ("a" * 5000, "long"),
+    (r"\p{^L}", "property"),
+    (r"\p{IsGreek}", "property"),
+    (r"\p1", "property"),
+    (r"a\p", "property"),
+    (r"[\b]", r"\b"),
+    (r"[a\<]", r"\<"),
+    (r"\é", r"\é"),
+    (r"(?P<n>a)(?<n>a)", "same name"),
+    (r"(?i)^\p{L}{500}$", "too large"),
+    (r"^[\p{L} .-]{1,100}$", "too large"),
+    (r"(?u)\w{100}", "too large"),
+    ("(?x) a b #c", "mode x"),
+    ("(?i-x:a)", "mode x"),
+    (r"((a{1000}){1000}){1000}", "too large"),
     # the text of the UI for a plain path counts only in its place
     (url_pattern("/a/{x}", True) + "|b", "looks ahead"),
     ("/x" + url_pattern("/a/{x}", True), "looks ahead"),

@@ -253,6 +253,8 @@ def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]
         for number, value in enumerate(values):
             if key == "sourceIp":
                 try:
+                    if "%" in value:  # fe80::1%eth0: the zone means something on one machine only
+                        raise ValueError(value)
                     network = ipaddress.ip_network(value, strict=False)
                 except ValueError:
                     raise ValueError(f"not an IP address or network: {value}") from None
