@@ -32,6 +32,7 @@ def build_plain(
     site: str,
     path: str,
     parameter: str,
+    rule: str,
     address: str,
     comment: str,
     rules: Collection[str],
@@ -48,17 +49,19 @@ def build_plain(
         conditions["url"] = [_path(path)]
     if parameter:
         conditions["paramName"] = [_text(parameter)]
+    if rule := rule.strip():
+        conditions["protectionName"] = [_text(rule)]
     if addresses := [one for one in re.split(r"[\s,;]+", address) if one]:
         conditions["sourceIp"] = addresses
     if not conditions:
-        raise ValueError("enter a path, a parameter or an address")
+        raise ValueError("enter a path, a parameter or an address, or a rule")
     conditions = validate_conditions(conditions)
     host = next((rule for rule in rules if rule != DEFAULT_HOST and rule.strip().lower().rstrip(".") == site), "")
     if site and not host:
         if not HOST_NAME.fullmatch(site) or "*" in site:
             raise ValueError(f"not the name of a site: {site}")
         conditions = {"hostName": [every_spelling(site)], **conditions}
-    words = " ".join(filter(None, (path, parameter))) or addresses[0]
+    words = " ".join(filter(None, (path, parameter, rule))) or addresses[0]
     return PolicyException(
         exception_name(words, now, taken), action, " ".join(comment.split()), conditions, [host or DEFAULT_HOST]
     )
