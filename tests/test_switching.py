@@ -282,10 +282,21 @@ def test_after_a_switch_the_page_says_what_happens_now(client, policy):
 def test_what_can_be_a_false_alarm_comes_before_the_noise_of_scanners(client, policy):
     policy.write_text(POLICY)
     scans = [
-        ev(host=SHOP, http_host=SHOP, action="Detect", path=f"/{n}.sql", signature="base-sql-dumps", ref_id=f"{n}{i}")
+        ev(
+            host="Any",
+            http_host="other.example.com",
+            action="Detect",
+            path=f"/{n}.sql",
+            signature="base-sql-dumps",
+            ref_id=f"{n}{i}",
+        )
         for n in range(12)
         for i in range(2)
     ]
-    add(client, *scans, ev(host=SHOP, http_host=SHOP, action="Detect", severity="Critical", path="/notes", ref_id="n"))
-    r = csrf_post(client, "/rules/mode", {"host": SHOP, "mode": "prevent-learn", "sha256": sha(client)})
+    add(
+        client,
+        *scans,
+        ev(host="Any", http_host="other.example.com", action="Detect", severity="Critical", path="/notes", ref_id="n"),
+    )
+    r = csrf_post(client, "/rules/mode", {"host": "Any", "mode": "prevent-learn", "sha256": sha(client)})
     assert words(r.text).index("/notes") < words(r.text).index(".sql")
