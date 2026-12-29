@@ -279,7 +279,7 @@ def test_confirm_text_is_not_inline_script(client, policy):
     handwritten(policy)
     html = client.get("/exceptions").text
     assert "onsubmit" not in html
-    assert 'data-confirm="Delete the exception allow-office?' in html
+    assert 'data-confirm="Delete the exception “' in html
 
 
 def test_create_write_error_shows_reason(client, policy):
@@ -404,7 +404,7 @@ def test_edit_saves_regex(client, policy):
     assert "      - ^/api/containers/[0-9a-f]+/logs/stream$\n" in text
     assert "paramName" not in text.split(f"name: {name}")[1]
     html = client.get(r.headers["location"]).text
-    assert f"Exception {name} updated. The agent usually loads it within 10 seconds" in html
+    assert "Exception saved: " in html and "The agent usually loads it within 10 seconds" in html
 
 
 def test_edit_bad_regex_400_keeps_input(client, policy):
@@ -910,12 +910,12 @@ def test_open_filter_keeps_group_with_an_uncovered_older_event(client, policy):
 def test_default_rule_scope_is_described_correctly(client, policy):
     eid = add_event(client, host="blog.example.org", http_host="blog.example.org")
     html = client.get(f"/exceptions/new?event={eid}").text
-    assert "applies to every host, also to hosts with their own rule" in html
+    assert "Without a site in it, it counts for every site" in html
     assert "all hosts without their own rule" not in html
     r = csrf_post(client, "/exceptions/preview", {"event": eid, "fields": ["url"], "action": "accept"})
-    assert "This exception applies to every host" in r.text
+    assert "This exception counts for every site" in r.text
     r = csrf_post(client, "/exceptions/preview", {"event": eid, "fields": ["hostName", "url"], "action": "accept"})
-    assert "This exception applies to every host" not in r.text
+    assert "This exception counts for every site" not in r.text
 
 
 def test_drop_that_would_block_the_ui_is_refused(client, policy):
@@ -1176,7 +1176,7 @@ def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, 
         },
     )
     assert r2.status_code == 400
-    assert "URL is checked but has no value" in r2.text
+    assert "Path is checked but has no value" in r2.text
     assert policy.read_text() == before
 
     # Explicitly cleared textarea sends "" (empty string, not whitespace); must not restore default
@@ -1192,7 +1192,7 @@ def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, 
         },
     )
     assert r3.status_code == 400
-    assert "URL is checked but has no value" in r3.text
+    assert "Path is checked but has no value" in r3.text
     assert policy.read_text() == before
 
     p3 = csrf_post(
@@ -1206,7 +1206,7 @@ def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, 
         },
     )
     assert p3.status_code == 200
-    assert "URL is checked but has no value" in p3.text
+    assert "Path is checked but has no value" in p3.text
 
 
 def test_preview_uses_edited_regex_and_warns_when_event_not_matched(client, policy):
@@ -1264,7 +1264,7 @@ def test_new_form_suggests_broader_url_and_param_patterns(client, policy):
     assert "^/acme/infra/_edit/main/proxy/.*$" in html
     assert "^/acme/infra/.*$" in html
     assert "Matches any URL under /acme/infra/" in html
-    assert "Use in URL" in html
+    assert "Use in Path" in html
 
     # Parameter suggestion when multiple parameters hit the exact same path
     p_eid = add_event(
@@ -1354,7 +1354,7 @@ def test_preview_warns_when_default_rule_host_condition_is_broadened(client, pol
         },
     )
     assert r.status_code == 200
-    assert "can match more than this host alone" in r.text
+    assert "can match more than this site alone" in r.text
 
 
 def test_delete_keeps_host_filter(client, policy):
@@ -1516,7 +1516,7 @@ def test_list_says_which_rule_limits_an_exception(client, policy):
         item.format("broad", r"^.*\.example\.com$"),
     )
     scopes = _scopes(client.get("/exceptions").text)
-    assert "not attached to a rule" in scopes["orphan"]
+    assert "not attached to a site" in scopes["orphan"]
     assert scopes["same"] == "app.example.com"
     assert "only in the rule app.example.com" in scopes["broad"] and r"^.*\.example\.com$" in scopes["broad"]
 
@@ -1568,7 +1568,7 @@ def test_an_exception_for_a_rule(client, policy):
 def test_a_path_with_dots_gets_no_exception(client, policy):
     eid = add_event(client, path="/open/../other")
     data = {"event": eid, "fields": ["url"], "action": "accept"}
-    assert "never applies an exception with a URL to it" in csrf_post(client, "/exceptions/preview", data).text
+    assert "never applies an exception with a path to it" in csrf_post(client, "/exceptions/preview", data).text
 
 
 def test_drop_on_a_wildcard_rule_that_covers_the_ui_is_refused(client, policy):
@@ -1680,13 +1680,13 @@ exceptions:
 """
     )
     html = client.get("/exceptions").text
-    asks = next(m for m in re.findall(r'data-confirm="([^"]*)"', html) if "exception own?" in m)
-    assert "app.example.com" in asks and "for-all" in asks
+    asks = next(m for m in re.findall(r'data-confirm="([^"]*)"', html) if "/a" in m)
+    assert "app.example.com" in asks and "192.0.2.0/24" in asks
     sha = re.search(r'name="sha256" value="([^"]+)"', html).group(1)
     r = csrf_post(client, "/exceptions/delete", {"name": "own", "sha256": sha})
     assert r.status_code == 303
     done = client.get(r.headers["location"]).text
-    assert "app.example.com" in done and "for-all" in done and "count there now" in done
+    assert "app.example.com" in done and "192.0.2.0/24" in done and "count there now" in done
     # nothing of the kind where nothing changes
     r = csrf_post(client, "/exceptions/delete", {"name": "for-all", "sha256": hashlib_sha(policy)})
     assert "count there now" not in client.get(r.headers["location"]).text

@@ -3,8 +3,8 @@
 {% block content %}
 <a class="back" href="/events/{{ event.id }}?{% if n %}n={{ n }}&amp;{% endif %}back={{ back_q }}">{{ icon('back') }}Event</a>
 <h1>Exception for {{ event.incident_type or ('a request without a finding' if event.harmless else 'an event') }}</h1>
-<p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}. Attached to
-{{ 'the default rule, so it applies to every host, also to hosts with their own rule; keep a single-host Host condition to limit it' if target == 'Any' else 'the rule for ' ~ target }}.</p>
+<p class="muted">{{ event.event_time|agenttime }} on {{ event.http_host or event.host }}.
+{{ 'Without a site in it, it counts for every site' if target == 'Any' else 'It counts only for ' ~ target }}.</p>
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
 {% if event.settled %}<div class="note warn" role="status">An exception decided about this request already, so it needs no other one.</div>{% elif event.harmless %}<div class="note warn" role="status">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well.</div>{% endif %}
@@ -12,7 +12,7 @@
 <ul>
 {% for x in existing %}<li><a href="/exceptions/edit?name={{ x.name|urlencode }}"><code>{{ x.name }}</code></a>: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.</li>{% endfor %}
 </ul>
-Edit that exception instead of adding another, unless you need a different one. An exception on the default rule applies to every host, so a change there affects them all. If the policy was saved a moment ago, the agent may not have loaded it yet (see the status in the menu).</div>{% endif %}
+Edit that exception instead of adding another, unless you need a different one. One of the default counts for every site, so a change there affects them all. If the policy was saved a moment ago, the agent may not have loaded it yet (see the status in the menu).</div>{% endif %}
 {% if match_incomplete %}<div class="note warn" role="status">Not every exception in the policy was checked against this event: a pattern takes too long to match. The event may already be covered by one that is not listed here.</div>{% endif %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
@@ -26,7 +26,7 @@ Edit that exception instead of adding another, unless you need a different one. 
       <div class="suggestion-head">
         <strong>{{ s.summary }}</strong>
         {% if s.broad %}<span class="warn-text">broad pattern</span>{% endif %}
-        <button type="button" class="quiet small" data-apply-field="{{ s.field }}" data-apply-value="{{ s.value }}">Use in {{ 'URL' if s.field == 'url' else 'Parameter' }}</button>
+        <button type="button" class="quiet small" data-apply-field="{{ s.field }}" data-apply-value="{{ s.value }}">Use in {{ 'Path' if s.field == 'url' else 'Parameter' }}</button>
       </div>
       <pre class="mono suggestion-pattern">{{ s.value }}</pre>
       <p class="suggestion-explain">{{ s.explanation }}</p>
@@ -46,10 +46,10 @@ Edit that exception instead of adding another, unless you need a different one. 
 
   <fieldset>
     <legend>All checked fields must match</legend>
-    <p class="muted">Host, URL, parameter, value and rule are regular expressions matched against the whole value;
-    the UI fills them in escaped and anchored, for example <code>^/search\.php$</code>. Edit a field directly
-    to match a pattern (for example <code>^/org/repo/_edit/.*$</code>). Source IP takes an address or a network, and
-    Country a code of two letters. One value per line; any line may match.</p>
+    <p class="muted">Site, path, parameter, value and rule are patterns (regular expressions) for the whole value, and are
+    filled in for exactly this event. <code>^/search\.php$</code> is one path, <code>^/org/repo/_edit/.*$</code> is everything
+    below a folder. Source address takes an address or a network, and country a code of two letters. One value per line; any
+    line may match.</p>
       {% for r in rows %}
       <div class="cond-row">
         <label class="check"><input type="checkbox" name="fields" value="{{ r.key }}"{% if r.checked %} checked{% endif %}{% if r.disabled %} disabled{% endif %}> {{ r.label }}</label>

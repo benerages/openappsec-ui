@@ -54,12 +54,12 @@ def _value(ev, key):
 
 def test_fields_order_and_labels():
     assert [(k, label) for k, label, _ in FIELDS] == [
-        ("hostName", "Host"),
-        ("url", "URL"),
+        ("hostName", "Site"),
+        ("url", "Path"),
         ("paramName", "Parameter"),
         ("paramValue", "Value"),
         ("protectionName", "Rule"),
-        ("sourceIp", "Source IP"),
+        ("sourceIp", "Source address"),
         ("countryCode", "Country"),
     ]
 
@@ -376,7 +376,7 @@ def test_build_exception_with_overrides(ev):
 
 
 def test_build_exception_rejects_empty_or_invalid_override(ev):
-    with pytest.raises(ValueError, match="URL is checked but has no value"):
+    with pytest.raises(ValueError, match="Path is checked but has no value"):
         build_exception(ev, {"url"}, "accept", "", NOW, overrides={"url": ["", "  "]})
     with pytest.raises(ValueError, match="not a valid regular expression"):
         build_exception(ev, {"url"}, "accept", "", NOW, overrides={"url": ["^(/bad$"]})

@@ -173,7 +173,7 @@
   <div class="advanced-body">
   <p>Prevent blocks, Detect only writes events, and the agent learns in both. Changes are written to the policy file. {{ load_hint }}</p>
   {% if enabled %}
-  <p>New sites log to <code>&lt;host&gt;.access.log</code>, so the overview counts their requests. Requests to them are inspected by the default rule until the policy file has a rule for them.</p>
+  <p>New sites log to <code>&lt;host&gt;.access.log</code>, so the overview counts their requests. Requests to them are inspected by the default until the policy file has a rule for them.</p>
   {% if not extra_dir %}<p>To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>OAS_CONTROL_PROXY_EXTRA_CONF_DIR</code>.</p>{% endif %}
   {% else %}
   <p>The UI can also add and edit nginx sites (host name, upstream, certificate, access) without writing the

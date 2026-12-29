@@ -158,9 +158,9 @@ def test_event_is_covered_only_where_the_agent_applies_it():
 def test_scope_names_the_sites_left_out():
     items = [exc("d", ["Any"]), exc("own", [APP])]
     (found,) = covering_details(ev(host=SHOP), items)
-    assert found["scope"] == f"the default rule, so every host except {APP}"
+    assert found["scope"] == f"the default, so every site except {APP}"
     (found,) = covering_details(ev(host=SHOP), items[:1])
-    assert found["scope"] == "the default rule, so every host"
+    assert found["scope"] == "the default, so every site"
 
 
 def test_trusted_everywhere_counts_only_where_it_applies():
@@ -181,7 +181,7 @@ def test_trusted_everywhere_counts_only_where_it_applies():
 def test_page_names_what_is_left_out_and_applies_it(client, pf):
     by_hand(pf, "[a, b]", app="[c]", shop="[a, b, c]")
     html = client.get("/exceptions").text
-    assert "2 exceptions of the default rule are not in force on" in html
+    assert "2 exceptions of the default are not in force on" in html
     assert html.count(f"Not in force on {APP}") == 2
     response = csrf_post(client, "/exceptions/apply", {"sha256": sha(pf)})
     assert response.status_code == 303

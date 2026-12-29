@@ -270,7 +270,7 @@ pre.diff .del { color: var(--danger-text); }
 .steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; padding: 0.75rem 0; border-top: 1px solid var(--line); counter-increment: step; }
 .steps li::before { content: counter(step); width: 1.8rem; height: 1.8rem; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--soft); color: var(--accent); font-weight: 650; }
 .steps li > div { flex: 1 1 16rem; } .steps li p { margin: 0.1rem 0 0; color: var(--muted); }
-.steps li[data-done] { color: var(--muted); } .steps li[data-done]::before { background: none; border: 1px solid var(--line); color: var(--muted); } .steps li .v { margin-left: 0.4rem; }
+.steps li[data-done] { padding: 0.3rem 0; color: var(--muted); font-size: 0.94rem; } .steps li[data-done] + li[data-done] { border-top: 0; } .steps li[data-done] strong { font-weight: 500; } .steps li[data-done]::before { background: none; border: 1px solid var(--line); color: var(--muted); } .steps li .v { margin-left: 0.4rem; }
 .lookup label { display: block; margin-bottom: 0.35rem; color: var(--muted); } .lookup div { display: flex; gap: 0.5rem; } .lookup input { flex: 1; min-width: 0; }
 .two { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 2.1rem; margin-bottom: 1.9rem; }
 .two.charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0.6rem; }
