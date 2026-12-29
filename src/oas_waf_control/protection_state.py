@@ -49,6 +49,7 @@ class Alarm:
     title: str
     text: str
     link: tuple[str, str] = ("/agent", "Agent")
+    way_out: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -160,7 +161,8 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
     alarms = [alarm] if alarm else []
     if agent.refused_at:
         text = "The one before it stays in force, so what the pages show here does not count yet."
-        alarms.append(Alarm("bad", "The policy was refused", text, ("/agent#policy-problems", "Why")))
+        back = ("/settings/backups", "Restore an earlier version")
+        alarms.append(Alarm("bad", "The policy was refused", text, ("/agent#policy-problems", "Why"), back))
     if state == EXAMINED and numbers is not None:
         if NGINX_ALONE & set(numbers.why):
             text = "In the last minute nginx decided about requests without OAS WAF."

@@ -330,3 +330,11 @@ def test_numbers_from_before_a_start_say_nothing_about_now(store, settings):
     assert found.state == UNKNOWN and [a.level for a in found.alarms] == ["info"]
     store.set_state("agent_stats", numbers(age=5))
     assert inspection(store, NOW).state == EXAMINED
+
+
+def test_a_refused_policy_leads_to_the_reason_and_to_an_earlier_version(client, policy):
+    working(client.app.state.store, now=datetime.now(UTC))
+    client.app.state.store.set_state("policy_refused_at", to_agent_ts(datetime.now(UTC)))
+    html = client.get("/dashboard").text
+    bar = html.split('class="alarm bad"')[1].split("\n</div>\n</div>")[0]
+    assert 'href="/agent#policy-problems"' in bar and 'href="/settings/backups"' in bar
