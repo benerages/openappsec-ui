@@ -483,6 +483,8 @@ class DashboardEvents:
     sites: dict[str, dict[str, int]]
     rules: dict[str, str]  # site -> the rule most of its events matched
     by_rule: dict[tuple[str, str], dict[str, int]]  # (site, rule) -> the same numbers as in sites
+    kinds: dict[str, int] = field(default_factory=dict, compare=False)  # attack type as the event has it
+    addresses: list[tuple[str, int]] = field(default_factory=list, compare=False)  # as many as were asked for
 
 
 PURGE_BATCH = 5000
@@ -1382,16 +1384,17 @@ class Store:
         rows = self._q("SELECT key, value FROM state WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
         return {row[0]: row[1] for row in rows}
 
-    def dashboard_events(self, since: datetime) -> DashboardEvents:
+    def dashboard_events(self, since: datetime, addresses: int = 5) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
         Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
 
         Every number comes out of SQL in one statement, which reads the events once: per hour and
-        kind, per site, rule and kind, the five busiest addresses and the number of addresses. Nothing grows with the number of addresses on the way to Python."""
+        kind, per site, rule and kind, per attack type, the busiest addresses and the number of addresses.
+        Nothing grows with the number of addresses on the way to Python."""
         rows = self._q(
             f"""
             WITH m AS MATERIALIZED (
-                SELECT site, host, source_ip,
+                SELECT site, host, source_ip, incident_type,
                        substr(event_time, 1, 13) AS hour,
                        CASE WHEN action = 'Prevent' THEN 'blocked'
                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
@@ -1402,14 +1405,17 @@ class Store:
             SELECT 'site', site, host, kind, count(*) FROM m GROUP BY site, host, kind
             UNION ALL
             SELECT * FROM (SELECT 'ip', source_ip, '', '', count(*) AS n FROM m GROUP BY source_ip
-                           ORDER BY n DESC, source_ip LIMIT 5)
+                           ORDER BY n DESC, source_ip LIMIT ?)
+            UNION ALL
+            SELECT 'type', incident_type, '', '', count(*) FROM m GROUP BY incident_type
             UNION ALL
             SELECT 'ips', '', '', '', count(DISTINCT source_ip) FROM m""",
-            (to_agent_ts(since),),
+            (to_agent_ts(since), max(5, addresses)),
         )
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}
         top_ips: list[tuple[str, int]] = []
+        kinds: dict[str, int] = {}
         sites: dict[str, dict[str, int]] = {}
         by_rule: dict[tuple[str, str], dict[str, int]] = {}
         for tag, a, rule, kind, n in rows:
@@ -1424,6 +1430,8 @@ class Store:
                     row[kind] += n
             elif tag == "ip":
                 top_ips.append((a, n))
+            elif tag == "type":
+                kinds[a] = n
             else:
                 totals["ips"] = n
         totals["sites"] = len(sites)
@@ -1431,7 +1439,7 @@ class Store:
         rules: dict[str, str] = {}
         for site, rule in sorted(by_rule, key=lambda key: (-by_rule[key]["events"], key[1])):
             rules.setdefault(site, rule)
-        return DashboardEvents(totals, by_hour, top_ips, sites, rules, by_rule)
+        return DashboardEvents(totals, by_hour, top_ips[:5], sites, rules, by_rule, kinds, top_ips)
 
     # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
     def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
@@ -1493,6 +1501,27 @@ class Store:
             by_hour = self._db.execute(self._TRAFFIC_BY_HOUR, params).fetchall()
             by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
         return ((requests, addresses), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
+
+    def period_before(self, since: datetime, until: datetime) -> tuple[dict[str, int] | None, int | None]:
+        """Flagged events per kind (blocked, detected, by_exception) and requests from `since` until `until`; None if
+        the numbers do not go back that far."""
+        first, end = to_agent_ts(since), to_agent_ts(until)
+        events: dict[str, int] | None = None
+        if self._q("SELECT 1 FROM events WHERE event_time <= ? LIMIT 1", (first,)):
+            events = {"blocked": 0, "detected": 0, "by_exception": 0}
+            rows = self._q(
+                f"""SELECT CASE WHEN action = 'Prevent' THEN 'blocked'
+                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception' ELSE 'detected' END, count(*)
+                        FROM events WHERE event_time >= ? AND event_time < ? AND NOT {_HARMLESS} GROUP BY 1""",
+                (first, end),
+            )
+            events |= {kind: n for kind, n in rows}
+        hours = (self._hour(since), self._hour(until))
+        requests = None
+        if self._q("SELECT 1 FROM traffic_site_hour WHERE hour <= ? LIMIT 1", hours[:1]):
+            total = "SELECT coalesce(sum(requests), 0) FROM traffic_site_hour WHERE hour >= ? AND hour < ?"
+            requests = self._q(total, hours)[0][0]
+        return events, requests
 
     def traffic_by_site(self, since: datetime) -> dict[str, int]:
         """Requests per site from the hour of `since` on."""

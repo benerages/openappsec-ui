@@ -30,6 +30,8 @@ from .common import policy_file, render_async
 from .display import compact, learning
 from .first_steps import close, first_steps
 from .open_events import OpenSummary, open_summary
+from .overview_charts import ADDRESSES, Slow, compared, countries_chart, kinds_chart, sparkline
+from .overview_charts import Tile as Number
 from .site_rows import SITES_MAX
 from .site_states import Tile, tiles, traffic_status
 from .sites_view import effects
@@ -133,8 +135,16 @@ class Chart:
     baseline: int = HEIGHT - BOTTOM
 
 
-def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str], unit: str) -> Chart:
-    """Stacked columns, bottom series first. values[i] holds one number per series for bucket i."""
+def _day_url(start: datetime) -> str:
+    """The events of the day of a column; the list knows no hours."""
+    day = start.date().isoformat()
+    return "/events?" + urlencode([("view", "list"), ("from", day), ("to", day)])
+
+
+def bar_chart(
+    values: list[list[int]], series: tuple[str, ...], labels: list[str], unit: str, hrefs: list[str] | None = None
+) -> Chart:
+    """Stacked columns, bottom series first. values[i] holds one number per series for bucket i, hrefs[i] its link."""
     n = len(values)
     chart = Chart()
     if not n:
@@ -170,7 +180,8 @@ def bar_chart(values: list[list[int]], series: tuple[str, ...], labels: list[str
         total = sum(row)
         parts = ", ".join(f"{compact(v)} {series[k]}" for k, v in enumerate(row) if v) if len(series) > 1 else ""
         title = f"{labels[i]}: {compact(total)} {unit}" + (f" ({parts})" if parts else "")
-        chart.bars.append({"x": round(LEFT + band * i, 1), "w": round(band, 1), "segments": segments, "title": title})
+        column = {"x": round(LEFT + band * i, 1), "w": round(band, 1), "segments": segments, "title": title}
+        chart.bars.append({**column, "href": hrefs[i] if hrefs and total else ""})
     return chart
 
 
@@ -231,14 +242,26 @@ def close_steps(request: Request, csrf: str | None = Form(None)) -> Response:
     return RedirectResponse("/dashboard", status_code=303)
 
 
-def _events_url(bs: Buckets, now: datetime, tz: str) -> Callable[..., str]:
-    """Links to the events of the period; they are listed for whole days."""
+def _period(bs: Buckets, now: datetime, tz: str) -> list[tuple[str, str]]:
+    """What the lists of events ask for; they show whole days."""
     zone = ZoneInfo(tz)
-    period = [
+    return [
         ("from", bs.since.astimezone(zone).date().isoformat()),
         ("to", now.astimezone(zone).date().isoformat()),
     ]
+
+
+def _events_url(bs: Buckets, now: datetime, tz: str) -> Callable[..., str]:
+    period = _period(bs, now, tz)
     return lambda *params: "/events?" + urlencode([*params, *period])
+
+
+def _kept(request: Request) -> Slow:
+    """One for the program, so that reading 30 days again and again does not keep the database busy."""
+    app = request.app.state
+    if getattr(app, "overview_kept", None) is None:
+        app.overview_kept = Slow()
+    return app.overview_kept
 
 
 def _open_groups(waiting: OpenSummary) -> dict[str, int]:
@@ -274,7 +297,12 @@ async def site_tiles(request: Request) -> Response:
         range_key = DEFAULT_RANGE
     now = datetime.now(UTC)
     bs = buckets(now, range_key, settings.tz)
-    ev = await in_thread(store.dashboard_events, bs.since)
+    kept, geoip = _kept(request), state(request).geoip
+    ev = await in_thread(
+        kept.get,
+        ("events", bs.since),
+        lambda: store.dashboard_events(bs.since, ADDRESSES if geoip.enabled else 5),
+    )
     by_site: dict[str, int] = {}
     traffic_counts = bool(settings.nginx_log_dir)
     if traffic_counts:
@@ -291,7 +319,7 @@ async def site_tiles(request: Request) -> Response:
         log.debug("the policy could not be read: %s", exc)
     found = await in_thread(tiles, request, rules, does, by_site, ev.sites)
     context = _tile_context(found, range_key, traffic_counts, _events_url(bs, now, settings.tz))
-    return await render_async(request, "_site_tiles.html", context)
+    return await render_async(request, "_site_tiles.html", {**context, "again": True})
 
 
 @router.get("/")
@@ -304,14 +332,21 @@ async def dashboard(request: Request) -> Response:
         range_key = DEFAULT_RANGE
     now = datetime.now(UTC)
     bs = buckets(now, range_key, settings.tz)
-    ev = await in_thread(store.dashboard_events, bs.since)
+    kept, geoip = _kept(request), state(request).geoip
+    ev = await in_thread(
+        kept.get,
+        ("events", bs.since),
+        lambda: store.dashboard_events(bs.since, ADDRESSES if geoip.enabled else 5),
+    )
     traffic_on = bool(settings.nginx_log_dir)
     follower_says = await in_thread(traffic_status, request) if traffic_on else ""
     requests, addresses, by_hour, by_site = 0, 0, {}, {}
     traffic_read = True
     if traffic_on:
         try:
-            (requests, addresses), by_hour, by_site = await in_thread(store.traffic_summary, bs.since)
+            (requests, addresses), by_hour, by_site = await in_thread(
+                kept.get, ("traffic", bs.since), lambda: store.traffic_summary(bs.since)
+            )
         except sqlite3.Error as exc:  # the events do not depend on the traffic counts
             log.warning("cannot read the traffic counts: %s", exc)
             requests, addresses, by_hour, by_site = 0, 0, {}, {}
@@ -393,6 +428,31 @@ async def dashboard(request: Request) -> Response:
         back = events_url(("open", "1"))
         return f"/events/{g.latest_id}?" + urlencode({"n": g.count, "back": back})
 
+    period = RANGES[range_key][0]
+    earlier, requests_before = None, None
+    try:
+        first = bs.since - RANGES[range_key][1]
+        earlier, requests_before = await in_thread(
+            kept.get, ("before", bs.since), lambda: store.period_before(first, bs.since)
+        )
+    except sqlite3.Error as exc:  # only the comparison is missing then
+        log.warning("cannot read the period before: %s", exc)
+    numbers = []
+    if traffic_on and traffic_read:
+        said = compared(requests, requests_before, period)
+        line = sparkline([v[0] for v in request_values]) if requests else ""
+        numbers.append(Number("requests", "Requests", compact(requests), said, line, "#requests"))
+    for key, label, action in (("blocked", "Blocked", "blocked"), ("detected", "Reported only", "detected")):
+        count, i = ev.totals[key], kinds.index(key)
+        said = compared(count, earlier[key] if earlier is not None else None, period)
+        line = sparkline([v[i] for v in flagged_values]) if count else ""
+        url = events_url(("view", "list"), ("action", action))
+        numbers.append(Number(key, label, compact(count), said, line, url))
+    found_kinds, more_kinds = kinds_chart(ev.kinds, _period(bs, now, settings.tz))
+    countries: tuple[list, int] = ([], 0)
+    if geoip.enabled:
+        countries = await in_thread(countries_chart, ev.addresses, geoip)
+
     top_ip_max = max((c for _ip, c in ev.top_ips), default=1)
     table = [{"label": bs.labels[i], "requests": request_values[i][0], "flagged": flagged_values[i]} for i in range(n)]
     return await render_async(
@@ -437,7 +497,19 @@ async def dashboard(request: Request) -> Response:
             ],
             "sites": sites,
             "requests_chart": bar_chart(request_values, ("requests",), bs.labels, "requests"),
-            "flagged_chart": bar_chart(flagged_values, tuple(label for _k, label, _c in VERDICTS), bs.labels, "in all"),
+            "flagged_chart": bar_chart(
+                flagged_values,
+                tuple(label for _k, label, _c in VERDICTS),
+                bs.labels,
+                "in all",
+                [_day_url(start) for start in bs.starts],
+            ),
+            "numbers": numbers,
+            "kinds": found_kinds,
+            "more_kinds": more_kinds,
+            "countries": countries[0],
+            "more_countries": countries[1],
+            "asked_addresses": len(ev.addresses) if ev.totals["ips"] > len(ev.addresses) else 0,
             "table": table,
             "policy_error": policy_error,
             # unavailable counts are left out, not shown as 0

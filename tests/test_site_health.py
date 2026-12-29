@@ -216,3 +216,9 @@ def test_an_outage_that_is_over_leaves_no_warning():
     a.add(NOW - timedelta(seconds=5), 200)
     found = health(a, SiteState(EXAMINED), NOW)
     assert found.label == "Running" and found.since == NOW - timedelta(seconds=5)
+
+
+def test_a_closed_site_is_named_with_the_first_refusal():
+    away = SiteState(NOT_EXAMINED, "OAS WAF is stopped")
+    assert judged((60, 200), (5, 503), examined=away, closed=True).label == "Visitors get an error page"
+    assert judged((60, 200), (5, 502), examined=away, closed=True).label != "Visitors get an error page"

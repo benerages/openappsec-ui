@@ -17,10 +17,11 @@
   <text class="tick" x="{{ c.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>
   {% endfor %}
   {% for b in c.bars %}
-  <g class="col" tabindex="{{ 0 if loop.first else -1 }}" role="img" aria-label="{{ b.title }}"><title>{{ b.title }}</title>
+  {% set tag = 'a' if b.href else 'g' %}
+  <{{ tag }} class="col"{% if b.href %} href="{{ b.href }}"{% else %} role="img"{% endif %} tabindex="{{ 0 if loop.first else -1 }}" aria-label="{{ b.title }}"><title>{{ b.title }}</title>
     <rect class="hit" x="{{ b.x }}" y="0" width="{{ b.w }}" height="{{ c.baseline }}"></rect>
     {% for s in b.segments %}<path class="{{ classes[s.series] }}" d="{{ s.d }}"></path>{% endfor %}
-  </g>
+  </{{ tag }}>
   {% endfor %}
   <line class="axis" x1="{{ c.left }}" x2="{{ c.right_edge }}" y1="{{ c.baseline }}" y2="{{ c.baseline }}"></line>
   {% for x in c.xlabels %}
@@ -50,3 +51,9 @@
 {% macro dot(level) %}<span class="dot{{ {'ok': ' ok', 'warn': ' warn', 'bad': ' bad', 'off': ' off'}.get(level, '') }}" aria-hidden="true"></span>{% endmacro %}
 {% macro state_word(h) %}<span class="runs">{{ dot(h.level) }}<strong>{{ h.label }}</strong></span>{% if h.since %} <div class="under">since {{ (h.since|localtime)[:16] }}</div>{% endif %}{% endmacro %}
 {% macro state_marks(h) %}<ul class="marks">{% for m in h.marks %}<li title="{{ m.text }}">{{ dot(m.state) }}{{ m.name }}<span class="sr-only">: {{ m.text }}</span></li>{% endfor %}</ul>{% endmacro %}
+
+{# bars that lie: a label, the bar and its number, which is there without the color #}
+{% macro lying(bars, more, others) %}<div class="hbars kinds">
+{% for b in bars %}<span>{% if b.href %}<a href="{{ b.href }}">{{ b.label }}</a>{% else %}{{ b.label }}{% endif %}</span>
+<svg class="track" aria-hidden="true" focusable="false"><rect class="fill" width="{{ [b.pct, 0.5]|max }}%" height="100%"></rect></svg><span class="n">{{ b.count }}</span>
+{% endfor %}</div>{% if more %}<p class="muted small-text">{{ more }} more {{ others }}.</p>{% endif %}{% endmacro %}

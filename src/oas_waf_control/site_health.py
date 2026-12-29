@@ -191,7 +191,7 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
         since = _at(a.failed_first or 60 * min((m for m, n in a.minutes.items() if n[1]), default=0))
         long_enough = mostly or (a.failed > 1 and seconds - a.failed_first >= SETTLE)
         status = a.status or 502
-        if a.failed and long_enough and is_fresh and status == 503 and closed:
+        if a.failed and is_fresh and status == 503 and closed:  # no need to wait: both sides say so
             why = "OAS WAF is away, and this site is set to answer with 503 then (waf_agent_down block;)."
             todo = "Start OAS WAF again. Visitors get in without it if the site says waf_agent_down pass;."
             return _Service("closed", "error-page", STATES["error-page"], why, since, todo)

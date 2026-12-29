@@ -113,6 +113,45 @@ document.addEventListener("keydown", function (event) {
   }
 });
 
+// ... and what a bar stands for is shown beside it, for the pointer and for the keyboard.
+(function () {
+  var tip = null;
+  function hide() {
+    if (tip) {
+      tip.remove();
+      tip = null;
+    }
+  }
+  function show(event) {
+    var bar = event.target.closest && event.target.closest("svg.chart .col");
+    if (!bar) {
+      hide();
+      return;
+    }
+    hide();
+    var title = bar.querySelector("title");
+    if (title) {
+      title.remove(); // or the browser shows it a second time
+    }
+    tip = document.createElement("div");
+    tip.className = "tip";
+    tip.setAttribute("aria-hidden", "true"); // the bar has the same words as its name
+    tip.textContent = bar.getAttribute("aria-label");
+    document.body.appendChild(tip);
+    var box = bar.getBoundingClientRect();
+    var left = Math.min(Math.max(8, box.left + box.width / 2 - tip.offsetWidth / 2), window.innerWidth - tip.offsetWidth - 8);
+    tip.style.left = left + window.scrollX + "px";
+    tip.style.top = box.top + window.scrollY - tip.offsetHeight - 6 + "px";
+  }
+  document.addEventListener("pointerover", show);
+  document.addEventListener("focusin", show);
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      hide();
+    }
+  });
+})();
+
 // Changing a host's mode asks for confirmation, then submits the form.
 document.addEventListener("change", function (event) {
   var select = event.target;

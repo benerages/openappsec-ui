@@ -28,6 +28,7 @@
   --danger-text: light-dark(#b02232, #ff97a3);
   --warn-text: light-dark(#8a5300, #f0b74e);
   --ok-text: light-dark(#00695c, #5fd0c8);
+  --chart: light-dark(#2a48c4, #7d95f0); /* the accent is too light for an area in the dark */
   --radius: 7px;
   --sans: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
@@ -286,10 +287,7 @@ pre.diff .del { color: var(--danger-text); }
 .hero { margin-bottom: 1.9rem; }
 .hero h2 { margin: 0 0 0.3rem; font-size: 1.35rem; font-weight: 660; }
 .hero p { margin-bottom: 1rem; }
-.strip { display: block; width: 100%; height: 1.9rem; }
-.strip rect { stroke: var(--surface); stroke-width: 2px; rx: 3px; }
 .sw.exception { background: var(--except); } .sw.detected { background: var(--detect); } .sw.blocked { background: var(--block); }
-.strip .exception { fill: var(--except); } .strip .detected { fill: var(--detect); } .strip .blocked { fill: var(--block); }
 .verdicts { display: flex; flex-wrap: wrap; gap: 0.6rem 2.1rem; margin: 0.8rem 0 0; padding: 0; list-style: none; }
 .verdicts li { display: flex; align-items: baseline; gap: 0.55rem; }
 .verdicts strong { font-size: 1.35rem; line-height: 1.2; font-weight: 680; }
@@ -306,6 +304,19 @@ pre.diff .del { color: var(--danger-text); }
 .two.charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0.6rem; }
 .two section section, .two > div > section + section { margin-top: 1.4rem; }
 .signin-hint { margin: 1rem 0 0; } .signin-hint code { display: block; white-space: nowrap; }
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.9rem; margin: 0 0 1.9rem; padding: 0; list-style: none; }
+.tile a { display: flex; flex-direction: column; height: 100%; padding: 0.8rem 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
+.tile a:hover { background: var(--hover); }
+.tile strong { font-size: 1.7rem; line-height: 1.25; font-weight: 680; }
+.tile .label { color: var(--muted); } .tile .said { min-height: 1.4em; font-size: 0.9rem; color: var(--muted); overflow-wrap: anywhere; }
+.spark { display: block; width: 100%; height: 2rem; margin-top: auto; } .spark polyline { fill: none; stroke: var(--chart); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.spark.blocked polyline { stroke: var(--block); } .spark.detected polyline { stroke: var(--detect); }
+@media (max-width: 48rem) { .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; } .tile a { padding: 0.6rem 0.8rem; } }
+.hbars.kinds { grid-template-columns: minmax(0, max-content) minmax(3rem, 1fr) auto; }
+.two.charts:not(.found) { align-items: end; }
+.two.found { margin-top: 1.9rem; } .two.found h2 { margin-bottom: 0.6rem; }
+.charts .verdicts { gap: 0.2rem 1.2rem; margin: 0.2rem 0 0.6rem; font-size: 0.94rem; } .charts .verdicts strong { font-size: 1rem; } .charts .verdicts .v { font-size: 0.94rem; }
+.tip { position: absolute; z-index: 15; max-width: 18rem; padding: 0.3rem 0.6rem; border-radius: 5px; background: var(--ink); color: var(--bg); font-size: 0.9rem; pointer-events: none; }
 svg.chart { display: block; width: 100%; height: auto; }
 svg.chart .grid { stroke: var(--line); } svg.chart .axis { stroke: var(--control); }
 svg.chart .tick { font: 12px var(--sans); fill: var(--muted); }
@@ -313,11 +324,11 @@ svg.chart .hit { fill: transparent; }
 svg.chart .col:hover .hit, svg.chart .col:focus .hit { fill: var(--soft); }
 svg.chart .col:focus { outline: none; }
 svg.chart .col:focus-visible .hit { stroke: var(--accent); stroke-width: 2; }
-svg.chart .requests { fill: var(--accent); } svg.chart .exception { fill: var(--except); } svg.chart .detected { fill: var(--detect); } svg.chart .blocked { fill: var(--block); }
+svg.chart .requests { fill: var(--chart); } svg.chart .exception { fill: var(--except); } svg.chart .detected { fill: var(--detect); } svg.chart .blocked { fill: var(--block); }
 details.chart-table { margin: 0.6rem 0 0; font-size: 0.92rem; }
 details.chart-table > summary { color: var(--accent); font-weight: 600; }
 .hbars { display: grid; grid-template-columns: minmax(0, max-content) auto minmax(3rem, 1fr) auto; gap: 0.5rem 0.7rem; align-items: center; }
-.hbars .track { display: block; width: 100%; height: 10px; } .hbars .fill { fill: var(--accent); rx: 3px; }
+.hbars .track { display: block; width: 100%; height: 10px; } .hbars .fill { fill: var(--chart); rx: 3px; }
 .hbars .n { text-align: right; color: var(--muted); }
 .ban { font-size: 0.82rem; font-weight: 600; color: var(--danger-text); }
 
@@ -536,7 +547,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   table.rows tr { padding: 0.7rem 0; border-bottom: 1px solid var(--line); } table.rows td { padding: 0; } table.rows input, table.rows select { width: 100%; }
   .form-stack { max-width: none; }
 }
-@media (forced-colors: active) { .v::before, .ladder i.on, .strip rect, .dot { forced-color-adjust: none; } .ladder i { outline: 1px solid CanvasText; } }
+@media (forced-colors: active) { .v::before, .ladder i.on, .dot { forced-color-adjust: none; } .ladder i { outline: 1px solid CanvasText; } }
 @media print { .side, .bar, .actions { display: none; } .shell { display: block; } }
 
 /* htmx: its own indicator styles are off (no inline style under the Content-Security-Policy) */
