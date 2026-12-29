@@ -54,6 +54,7 @@ PATHS = (
     "/sites",
     "/static",
     "/tuning",
+    "/workshop",
 )
 _HOST = re.compile(r"(?:(https?)://)?(\[[^\]]*\]|[^:/]*)(?::([0-9]+))?(/.*)?")
 _PORTS = {"http": "80", "https": "443"}

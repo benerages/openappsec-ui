@@ -56,6 +56,7 @@ NAV = (
     NavItem("/events?open=1", "Events", "events", ("/events",)),
     NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/tuning", "/hosts", "/rules", "/services")),
     NavItem("/exceptions", "Exceptions", "exceptions", ("/exceptions",)),
+    NavItem("/workshop", "Workshop", "workshop", ("/workshop",)),
     NavItem("/agent", "Agent", "agent", ("/agent",)),
     NavItem("/settings", "Settings", "settings", ("/settings",)),
 )
@@ -154,13 +155,18 @@ def site_tabs(app: AppState) -> list[tuple[str, str, str]]:
     return tabs if len(tabs) > 1 else []
 
 
+def menu() -> list[NavItem]:
+    return [item for item in NAV if item.href != "/workshop" or features.WORKSHOP]
+
+
 def header_context(request: Request) -> dict[str, Any]:
     store = state(request).store
     path = "/dashboard" if request.url.path == "/" else request.url.path
-    current = next((item for item in NAV if item.covers(path)), None)
+    current = next((item for item in menu() if item.covers(path)), None)
     return {
-        "nav": NAV,
-        "bar": NAV[:BAR_ITEMS],
+        "nav": menu(),
+        "bar": menu()[:BAR_ITEMS],
+        "has_workshop": features.WORKSHOP,
         "current": current,
         "site_tabs": site_tabs(state(request)),
         "policy": policy_status(store),

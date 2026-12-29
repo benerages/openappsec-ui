@@ -4,7 +4,7 @@ It asks nothing of the agent and changes nothing by itself. What the agent has l
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -22,6 +22,7 @@ MATCHING = 2.0  # seconds for the comparison with the exceptions that are there
 
 __all__ = [
     "ATTACK",
+    "DAYS",
     "LATER",
     "Advice",
     "Affected",
@@ -45,6 +46,23 @@ class Findings:
     cut_off: bool  # there were more events than are read
 
 
+def _covered(policy: PolicySnapshot) -> Callable[[Record], bool]:
+    """Whether an exception that is there lets a finding through. Events have most of what counts in common."""
+    exceptions = [e for e in policy.exceptions if e.action in ("skip", "accept")]
+    matcher = Matcher(exceptions, MatchBudget(MATCHING))
+    by_source = any("sourceIp" in e.conditions for e in exceptions)
+    known: dict[tuple[str, ...], bool] = {}
+
+    def covered(r: Record) -> bool:
+        key = (r.host, r.http_host, r.path, r.field, r.signature, r.country, r.source if by_source else "")
+        found = known.get(key)
+        if found is None:
+            found = known[key] = bool(matcher.covering(r.event()))
+        return found
+
+    return covered
+
+
 def look(
     store: Store,
     policy: PolicySnapshot,
@@ -57,11 +75,7 @@ def look(
     decided = decisions(store, now)
     attackers = {network for made in decided.values() for network in made.networks}
     senders = Senders(records, traffic, sites, attackers)
-    matcher = Matcher([e for e in policy.exceptions if e.action in ("skip", "accept")], MatchBudget(MATCHING))
-
-    def covered(r: Record) -> bool:
-        return bool(matcher.covering(r.event()))
-
+    covered = _covered(policy)
     suggestions = suggest(records, senders, protection, sites, decided, covered)
     surveyed = survey(records, traffic, senders, policy.rules, protection, sites, covered, now)
     for suggestion in suggestions:

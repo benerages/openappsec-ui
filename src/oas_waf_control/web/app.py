@@ -52,11 +52,13 @@ from . import (
     routes_sites,
     routes_status,
     routes_tuning,
+    routes_workshop,
 )
 from .common import STATIC_DIR, asset, make_templates
 from .errors import install_error_pages
 from .own_rule import keep_own_site
 from .security import SecurityHeadersMiddleware
+from .workshop_view import Workshop
 
 log = logging.getLogger(__name__)
 
@@ -267,6 +269,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.follow_lock = asyncio.Lock()
     app.state.open_lock = asyncio.Lock()
     app.state.open_cache = {}  # see open_groups.py
+    app.state.workshop = Workshop()
     app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
     app.state.backup_error = ""
     app.state.own_site_error = ""
@@ -284,6 +287,8 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_events.router)
     app.include_router(routes_hides.router)
     app.include_router(routes_exceptions.router)
+    if features.WORKSHOP:
+        app.include_router(routes_workshop.router)
     app.include_router(routes_settings.router)
     app.include_router(routes_tuning.router)
     app.include_router(routes_agent.router)

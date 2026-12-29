@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from .tuning import TuningClient
     from .ui_version import UiUpdateCheck
     from .users import UserFile
+    from .web.workshop_view import Workshop
 
 
 @dataclass
@@ -104,6 +105,10 @@ class AppState:
     @property
     def access_log_follower(self) -> AccessLogFollower | None:
         return getattr(self._raw, "access_log_follower", None)
+
+    @property
+    def workshop(self) -> Workshop:
+        return self._raw.workshop
 
     @property
     def follow_lock(self) -> asyncio.Lock:

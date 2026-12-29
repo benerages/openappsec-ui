@@ -7,6 +7,7 @@ import asyncio
 import itertools
 import json
 import random
+import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -16,8 +17,11 @@ import pytest
 from oas_waf_control.db import EventFilter, Store
 from oas_waf_control.events import Event
 from oas_waf_control.open_groups import scan_groups
-from oas_waf_control.policy import PolicyException
+from oas_waf_control.policy import HostRule, PolicyException, PolicySnapshot
+from oas_waf_control.protection import Protection
 from oas_waf_control.timefmt import to_agent_ts
+from oas_waf_control.workshop import look
+from oas_waf_control.workshop.records import read
 
 pytestmark = pytest.mark.bench
 
@@ -126,3 +130,40 @@ def test_open_groups_after_new_events(store):
     new = itertools.islice(_events(rng), 200)
     store.ingest([], [(f"n{d}", f"nh{d}", replace(e, event_time=to_agent_ts(NOW))) for d, _h, e in new], {})
     _timed("open groups after 200 new events", 5, lambda: asyncio.run(scan_groups(store, f, EXCEPTIONS, kept)))
+
+
+def test_the_workshop(store):
+    """The first look at 200,000 events, of which hardly two are the same. The page keeps the result."""
+    hosts = [f"site{i}.example.com" for i in range(40)]
+    rules = [HostRule(host, "detect-learn") for host in ["Any", *hosts]]
+    protection = {rule.host: Protection(rule.host, confidence="high") for rule in rules}
+    exceptions = [PolicyException(f"e{n}", "skip", "", {"url": [f"^/other/{n}$"]}, ["Any"]) for n in range(30)]
+    policy = PolicySnapshot("", rules, exceptions)
+    start = time.perf_counter()
+    found = look(store, policy, protection, {host: host for host in hosts}, NOW)
+    took = time.perf_counter() - start
+    print(f"\nworkshop: {took:.2f} s, {len(found.suggestions)} suggestions")
+    assert took < 6
+
+
+def test_nobody_waits_for_the_workshop(store):
+    """It reads on a connection of its own, so an event can be stored meanwhile."""
+    waited = []
+
+    def write():
+        while not done.is_set():
+            start = time.perf_counter()
+            store.set_state("bench", "x")
+            waited.append(time.perf_counter() - start)
+            time.sleep(0.01)
+
+    done = threading.Event()
+    writer = threading.Thread(target=write)
+    writer.start()
+    try:
+        read(store, NOW, NOW - timedelta(days=30))
+    finally:
+        done.set()
+        writer.join()
+    print(f"\nlongest wait: {max(waited) * 1000:.0f} ms of {len(waited)}")
+    assert max(waited) < 0.5

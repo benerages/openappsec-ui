@@ -1459,6 +1459,11 @@ class Store:
             by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
         return ((requests, addresses), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
 
+    def traffic_sites(self, since: datetime) -> list[str]:
+        """The sites that have requests in their access logs."""
+        hour = since.strftime("%Y-%m-%dT%H")
+        return [row[0] for row in self._q("SELECT DISTINCT site FROM traffic_site_hour WHERE hour >= ?", (hour,))]
+
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
         """Rows per address removed; the sums per site and hour go with them."""
         cutoff = self._hour((now or datetime.now(UTC)) - timedelta(days=days))

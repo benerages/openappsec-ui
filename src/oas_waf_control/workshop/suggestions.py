@@ -6,6 +6,7 @@ and three days instead of a number of events, senders who scan do not count, and
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -77,6 +78,7 @@ class _Place:
         self.records += other.records
 
 
+@functools.lru_cache(maxsize=65536)
 def _parts(path: str) -> Parts | None:
     """None for a path that is no safe condition: it can mean another place than it says."""
     if not path.startswith("/") or len(path) > LONGEST or MASKED in path or path_readings(path) != [path]:
