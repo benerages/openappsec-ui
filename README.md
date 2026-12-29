@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="src/oas_waf_ui/web/static/logo.svg" width="72" height="72" alt="">
+  <img src="src/oas_waf_control/web/static/logo.svg" width="72" height="72" alt="">
 </p>
 
-<h1 align="center">OAS WAF: the user interface</h1>
+<h1 align="center">OAS WAF Control</h1>
 
 <p align="center">
-  <code>oas-waf-ui</code> shows what the web application firewall <a href="https://github.com/oas-waf/oas-waf">OAS WAF</a> finds, and changes its policy and the nginx sites.
+  The user interface of OAS WAF. It shows what the web application firewall <a href="https://github.com/oas-waf/oas-waf">OAS WAF</a> finds, and changes its policy and the nginx sites.
 </p>
 
 <p align="center">
@@ -48,12 +48,12 @@ All names and addresses in the pictures are examples.
 
 The UI is a single container (Python, FastAPI, SQLite).
 
-- **Events:** it follows the log output of the container `oas-agent` (security events are JSON lines on stdout) through a read-only Docker socket proxy and keeps them in SQLite for `OAS_UI_RETENTION_DAYS`. Every other line the agent logs (policy loads, errors) is kept for `OAS_UI_AGENT_LOG_RETENTION_DAYS`.
+- **Events:** it follows the log output of the container `oas-agent` (security events are JSON lines on stdout) through a read-only Docker socket proxy and keeps them in SQLite for `OAS_CONTROL_RETENTION_DAYS`. Every other line the agent logs (policy loads, errors) is kept for `OAS_CONTROL_AGENT_LOG_RETENTION_DAYS`.
 - **Credentials in events:** the agent writes `***` in place of passwords, tokens and sessions. The UI does the same once more with each line that it stores, by the names of headers and parameters.
 - **Policy:** it edits `local_policy.yaml` in place, in the form v1beta1 or v1beta2. Comments, order and formatting are kept; only the changed lines differ. Before each write it checks that the file has not changed since the page was loaded, saves a backup (the last 30 are kept), validates the result and replaces the file atomically. The agent loads a change within seconds and says so in its log, or refuses it and says why. The menu shows both.
-- **Learning (optional):** the agent learns by itself. With `OAS_UI_TUNING_URL` the UI also shows the suggestions of `oas-learnd`.
-- **Traffic (optional):** with `OAS_UI_NGINX_LOG_DIR` it reads the nginx access logs and keeps hourly request counts per site and source address for `OAS_UI_RETENTION_DAYS`.
-- **nginx (optional):** with `OAS_UI_PROXY_CONF_DIR` it writes nginx server blocks into a directory of its own, and with two more settings it edits existing sites and access lists; a small script in the nginx container tests and loads every change.
+- **Learning (optional):** the agent learns by itself. With `OAS_CONTROL_TUNING_URL` the UI also shows the suggestions of `oas-learnd`.
+- **Traffic (optional):** with `OAS_CONTROL_NGINX_LOG_DIR` it reads the nginx access logs and keeps hourly request counts per site and source address for `OAS_CONTROL_RETENTION_DAYS`.
+- **nginx (optional):** with `OAS_CONTROL_PROXY_CONF_DIR` it writes nginx server blocks into a directory of its own, and with two more settings it edits existing sites and access lists; a small script in the nginx container tests and loads every change.
 - **CrowdSec (optional):** with a bouncer key it shows whether an event's source address is banned.
 
 An exception has one of four effects:
@@ -71,7 +71,7 @@ All filled-in fields must match, each with one of its values. There can be as ma
 - A path with a segment `.` or `..` stands for another place than its text says. The agent applies no exception with a URL to it, except Drop, and the preview says so. For a path with `;` the form suggests two patterns, because servers read it in two ways.
 - Where the path of an event has a credential, the event shows `***` instead. The form then suggests `[^/]*` at that place, which matches anything up to the next slash.
 
-A server block should answer only to its own name. The template of the site form refuses requests with two different names; for sites you moved to the form, your own `OAS_UI_PROXY_TEMPLATE` and hand-written files, add this to each server block for HTTPS:
+A server block should answer only to its own name. The template of the site form refuses requests with two different names; for sites you moved to the form, your own `OAS_CONTROL_PROXY_TEMPLATE` and hand-written files, add this to each server block for HTTPS:
 
 ```nginx
 set $names "$host $http_host";
@@ -120,7 +120,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Trust address
 | [deploy/compose.learning.yaml](deploy/compose.learning.yaml) | `oas-learnd` and its database, for suggestions and for several agents that learn together |
 | [deploy/.env.example](deploy/.env.example) | settings to copy to `.env` |
 | [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the module, names the socket of the agent and redirects HTTP to HTTPS |
-| [deploy/nginx/conf.d/oas-waf-ui.conf](deploy/nginx/conf.d/oas-waf-ui.conf) | the UI's server block, and a commented one for an application |
+| [deploy/nginx/conf.d/oas-waf-control.conf](deploy/nginx/conf.d/oas-waf-control.conf) | the UI's server block, and a commented one for an application |
 | [deploy/local_policy.yaml.example](deploy/local_policy.yaml.example) | a policy that only detects at first |
 
 ### New installation
@@ -133,7 +133,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Trust address
    cp .env.example .env
    ```
 
-2. Edit `.env`: `OAS_VERSION` (one version for all images), `OAS_UI_BASE_URL` (the address as typed in the browser) and `OAS_UI_ADMIN_ALLOW` (your admin addresses or network).
+2. Edit `.env`: `OAS_VERSION` (one version for all images), `OAS_CONTROL_BASE_URL` (the address as typed in the browser) and `OAS_CONTROL_ADMIN_ALLOW` (your admin addresses or network).
 
 3. Let the UI (UID 10001) write the policy and the sites. It writes a temporary file next to the policy and renames it, so it needs the directory. The agent (UID 10002) only reads it:
 
@@ -141,7 +141,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Trust address
    chown -R 10001 policy nginx/sites && chmod -R a+rX policy nginx/sites
    ```
 
-4. Put the certificate into `nginx/certs/live/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` in `nginx/conf.d/oas-waf-ui.conf` with your host name.
+4. Put the certificate into `nginx/certs/live/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` in `nginx/conf.d/oas-waf-control.conf` with your host name.
 
 5. Start:
 
@@ -152,14 +152,14 @@ Work as an admin can look like an attack. On the Exceptions page, "Trust address
 6. Read the first user name and password. The UI creates a user with a random name and password on its first start and prints them once, to its log only:
 
    ```sh
-   docker compose logs oas-waf-ui | grep -A4 "first start"
+   docker compose logs oas-waf-control | grep -A4 "first start"
    ```
 
-7. Open `OAS_UI_BASE_URL` and sign in. Click your user name at the bottom of the side bar (on a phone under "More") to open the Account page, and change the password, and the user name if you like. The status there shows "Agent connected" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
+7. Open `OAS_CONTROL_BASE_URL` and sign in. Click your user name at the bottom of the side bar (on a phone under "More") to open the Account page, and change the password, and the user name if you like. The status there shows "Agent connected" once the UI reads the agent's log, and "Policy loaded" after the agent's first policy load.
 
 Then add your applications on the Sites page ("Add a site"). A new site is examined by the default rule of the policy. "Own rule" gives it a mode, limits and exceptions of its own.
 
-The UI is protected by the WAF as well. While a site is set to Prevent, the agent may block a form of the UI that contains code-like text, such as a regular expression in an exception. If that happens, give the UI's host its own rule that only detects. The UI refuses a Drop exception that could also hit its own host (attached to the default rule or the UI's rule without a Host condition that leaves the UI out). If a policy change locks you out anyway, copy the previous version back from the host: the backups are in `OAS_UI_DATA_DIR/policy-backups`, the newest last, for example `docker compose cp oas-waf-ui:/data/policy-backups/<file> ./policy/local_policy.yaml`.
+The UI is protected by the WAF as well. While a site is set to Prevent, the agent may block a form of the UI that contains code-like text, such as a regular expression in an exception. If that happens, give the UI's host its own rule that only detects. The UI refuses a Drop exception that could also hit its own host (attached to the default rule or the UI's rule without a Host condition that leaves the UI out). If a policy change locks you out anyway, copy the previous version back from the host: the backups are in `OAS_CONTROL_DATA_DIR/policy-backups`, the newest last, for example `docker compose cp oas-waf-control:/data/policy-backups/<file> ./policy/local_policy.yaml`.
 
 While the agent starts, or if it does not answer, `waf_agent_down` of nginx decides: with `pass` the requests go on without being examined, with `block` they get 503. The form of a site has a choice for it.
 
@@ -171,9 +171,9 @@ docker compose run --rm --no-deps oas-nginx nginx -t   # does the new nginx acce
 docker compose up -d --wait
 ```
 
-`OAS_VERSION` in `.env` sets the version of all images; the [releases page](https://github.com/oas-waf/oas-waf/releases) lists them. The UI keeps its database, policy backups and users in the volume `oas-waf-ui-data`.
+`OAS_VERSION` in `.env` sets the version of all images; the [releases page](https://github.com/oas-waf/oas-waf/releases) lists them. The UI keeps its database, policy backups and users in the volume `oas-waf-control-data`.
 
-**New versions:** the menu shows the running version and says when there is a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the releases of OAS WAF and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, add a network that is not `internal` to the service `oas-waf-ui` in `compose.yaml` (`networks: [ui, oas-backend, docker-api, egress]`, and `egress: {}` under `networks:` at the end). `OAS_UI_UPDATE_CHECK=0` turns it off. The UI never updates itself.
+**New versions:** the menu shows the running version and says when there is a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the releases of OAS WAF and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, add a network that is not `internal` to the service `oas-waf-control` in `compose.yaml` (`networks: [ui, oas-backend, docker-api, egress]`, and `egress: {}` under `networks:` at the end). `OAS_CONTROL_UPDATE_CHECK=0` turns it off. The UI never updates itself.
 
 The database has a schema version. On start the UI brings an older database up to date, step by step, and refuses to start with a database a newer version has written: to go back to an older version, restore a copy of the database from before the update (see [Backups](#backups)).
 
@@ -184,16 +184,16 @@ If the UI edits your nginx sites, update the script in the nginx container too: 
 The UI takes over the data of its versions 0.27 and 0.28, which had the name openappsec-ui: users, events, settings, the admin list and hidden events.
 
 1. Take a copy of the data volume.
-2. Put `OAS_UI_` in front of each variable of the UI: `BASE_URL` is now `OAS_UI_BASE_URL`. `TZ` keeps its name. The UI does not start with an old name and names the new one.
-3. `OAS_UI_AGENT_CONTAINER` is the container of `oas-agent`, by default `oas-agent`. The UI follows one agent. `OAS_UI_TUNING_URL` is empty by default; set it to `http://oas-learnd` if you run the learning service.
+2. Put `OAS_CONTROL_` in front of each variable of the UI: `BASE_URL` is now `OAS_CONTROL_BASE_URL`. `TZ` keeps its name. The UI does not start with an old name and names the new one.
+3. `OAS_CONTROL_AGENT_CONTAINER` is the container of `oas-agent`, by default `oas-agent`. The UI follows one agent. `OAS_CONTROL_TUNING_URL` is empty by default; set it to `http://oas-learnd` if you run the learning service.
 4. The policy folder is `/etc/oas` in the containers of the agent and the UI, in place of `/ext/appsec`.
-5. Mount the volume with your data at `/data`. At its first start the UI renames the database to `oas-waf-ui.db` and brings it up to date.
+5. Mount the volume with your data at `/data`. At its first start the UI renames the database to `oas-waf-control.db` and brings it up to date.
 6. nginx files: the module of OAS WAF knows other directives, and nginx does not start with one that it does not know. Change all files before you start the new nginx, with the container of the new UI, its variables and its mounts:
 
    ```sh
-   docker compose stop oas-nginx oas-waf-ui
-   docker compose run --rm --no-deps oas-waf-ui python -m oas_waf_ui.nginx_update --check   # only says what would change
-   docker compose run --rm --no-deps oas-waf-ui python -m oas_waf_ui.nginx_update
+   docker compose stop oas-nginx oas-waf-control
+   docker compose run --rm --no-deps oas-waf-control python -m oas_waf_control.nginx_update --check   # only says what would change
+   docker compose run --rm --no-deps oas-waf-control python -m oas_waf_control.nginx_update
    ```
 
    | Before | Now |
@@ -202,29 +202,29 @@ The UI takes over the data of its versions 0.27 and 0.28, which had the name ope
    | `cp-nano-nginx-attachment off;` | `waf off;` |
    | `ngx_cp_async_mode`, `cp_worker_processes`, `waf_observer`, `waf_observer_socket` | taken out |
 
-   This holds for the sites of the form, your files in `OAS_UI_PROXY_EXTRA_CONF_DIR` and those in `OAS_UI_PROXY_ACCESS_DIR`. Copies of all changed files stay in `OAS_UI_DATA_DIR/nginx-files`. `nginx.conf` itself you change by hand, as in [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf): the module is `ngx_http_oas_module.so`, and `waf_agent_socket` names the socket of the agent. The page Sites shows files that are still from an earlier version, with a button that changes them.
+   This holds for the sites of the form, your files in `OAS_CONTROL_PROXY_EXTRA_CONF_DIR` and those in `OAS_CONTROL_PROXY_ACCESS_DIR`. Copies of all changed files stay in `OAS_CONTROL_DATA_DIR/nginx-files`. `nginx.conf` itself you change by hand, as in [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf): the module is `ngx_http_oas_module.so`, and `waf_agent_socket` names the socket of the agent. The page Sites shows files that are still from an earlier version, with a button that changes them.
 7. Sites whose files do not say `waf on;` or `waf off;` go by `nginx.conf`. The page Sites names them, and a button writes `waf on;` there. In the command, this is `--waf-on`.
 
 ### Add the UI to an existing stack
 
-Copy the services `socket-proxy` and `oas-waf-ui`, the volume `oas-waf-ui-data` and the networks `ui` and `docker-api` from [deploy/compose.yaml](deploy/compose.yaml) into the compose project that runs the agent, and adjust:
+Copy the services `socket-proxy` and `oas-waf-control`, the volume `oas-waf-control-data` and the networks `ui` and `docker-api` from [deploy/compose.yaml](deploy/compose.yaml) into the compose project that runs the agent, and adjust:
 
-- `OAS_UI_AGENT_CONTAINER`: the agent's container name, as `docker ps` shows it.
+- `OAS_CONTROL_AGENT_CONTAINER`: the agent's container name, as `docker ps` shows it.
 - The policy directory: the host directory that the agent mounts at `/etc/oas`, writable for UID 10001.
 - The service lists its variables in `environment:`, so a value only in `.env` has no effect unless the service passes it.
-- `OAS_UI_ADMIN_ALLOW`: the compose file needs a value. It only seeds an empty admin list on the first start.
-- The reverse proxy in a container: attach that service to the `ui` network as well (`networks: [..., ui]`), as `oas-nginx` is in the example. Without a shared network it cannot reach `oas-waf-ui`. `OAS_UI_TRUSTED_PROXIES` stays the `ui` subnet.
-- The reverse proxy on the host: publish the port instead (`ports: ["127.0.0.1:8090:8090"]`, which needs a non-internal network) and set `OAS_UI_TRUSTED_PROXIES` to that network's gateway (`docker network inspect <project>_<network>`), not `127.0.0.1`.
+- `OAS_CONTROL_ADMIN_ALLOW`: the compose file needs a value. It only seeds an empty admin list on the first start.
+- The reverse proxy in a container: attach that service to the `ui` network as well (`networks: [..., ui]`), as `oas-nginx` is in the example. Without a shared network it cannot reach `oas-waf-control`. `OAS_CONTROL_TRUSTED_PROXIES` stays the `ui` subnet.
+- The reverse proxy on the host: publish the port instead (`ports: ["127.0.0.1:8090:8090"]`, which needs a non-internal network) and set `OAS_CONTROL_TRUSTED_PROXIES` to that network's gateway (`docker network inspect <project>_<network>`), not `127.0.0.1`.
 - Basic authentication on the reverse proxy is not needed with the login page and would ask twice; keep an address restriction there if you like.
 
-The reverse proxy must pass the client address in `X-Real-IP`; the UI trusts this header only from `OAS_UI_TRUSTED_PROXIES`. In a container, let nginx ask Docker's DNS at request time, so that it follows the UI to a new address after an update:
+The reverse proxy must pass the client address in `X-Real-IP`; the UI trusts this header only from `OAS_CONTROL_TRUSTED_PROXIES`. In a container, let nginx ask Docker's DNS at request time, so that it follows the UI to a new address after an update:
 
 ```nginx
 resolver 127.0.0.11 valid=10s ipv6=off;
-set $oas_waf_ui http://oas-waf-ui:8090;
+set $oas_waf_control http://oas-waf-control:8090;
 
 location / {
-    proxy_pass $oas_waf_ui;
+    proxy_pass $oas_waf_control;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
 }
@@ -242,20 +242,20 @@ location / {
 
 ### CrowdSec
 
-With `OAS_UI_CROWDSEC_LAPI_URL` and `OAS_UI_CROWDSEC_BOUNCER_KEY` the event list shows whether a source address is banned. The UI's networks in the example are internal, so it reaches only services in the same project. For a LAPI in another compose project, attach the UI to that project's network (declared as `external: true`); for a LAPI on another host, add a non-internal network to the UI. Keep `docker-api` and `oas-backend` internal. If the LAPI cannot be reached, the column stays empty.
+With `OAS_CONTROL_CROWDSEC_LAPI_URL` and `OAS_CONTROL_CROWDSEC_BOUNCER_KEY` the event list shows whether a source address is banned. The UI's networks in the example are internal, so it reaches only services in the same project. For a LAPI in another compose project, attach the UI to that project's network (declared as `external: true`); for a LAPI on another host, add a non-internal network to the UI. Keep `docker-api` and `oas-backend` internal. If the LAPI cannot be reached, the column stays empty.
 
 ### Countries
 
-With `OAS_UI_GEOIP_DB` the UI looks up the country of each source address in a local MaxMind DB file and shows it next to the address; no address leaves the host. Any such file with country records works:
+With `OAS_CONTROL_GEOIP_DB` the UI looks up the country of each source address in a local MaxMind DB file and shows it next to the address; no address leaves the host. Any such file with country records works:
 
-- **CrowdSec's GeoLite2 City:** CrowdSec's `geoip-enrich` parser keeps `GeoLite2-City.mmdb` in its data directory (`/var/lib/crowdsec/data` in its container). CrowdSec writes it readable for root only, and the directory also holds CrowdSec's own database, so do not mount that directory into the UI. Copy the file into a directory of its own instead, mount that one read-only at `/geoip`, set `OAS_UI_GEOIP_DB=/geoip/GeoLite2-City.mmdb`, and refresh the copy once a day, for example with `/etc/cron.daily/oas-waf-ui-geoip`. Make it executable and keep the name without a dot (Debian's `run-parts` skips names with dots, such as `.sh`), and run it once by hand so that the file is there before the UI starts:
+- **CrowdSec's GeoLite2 City:** CrowdSec's `geoip-enrich` parser keeps `GeoLite2-City.mmdb` in its data directory (`/var/lib/crowdsec/data` in its container). CrowdSec writes it readable for root only, and the directory also holds CrowdSec's own database, so do not mount that directory into the UI. Copy the file into a directory of its own instead, mount that one read-only at `/geoip`, set `OAS_CONTROL_GEOIP_DB=/geoip/GeoLite2-City.mmdb`, and refresh the copy once a day, for example with `/etc/cron.daily/oas-waf-control-geoip`. Make it executable and keep the name without a dot (Debian's `run-parts` skips names with dots, such as `.sh`), and run it once by hand so that the file is there before the UI starts:
 
   ```sh
   #!/bin/sh
   # copy CrowdSec's GeoLite2 City for the UI when it changed; the copy is renamed into place,
   # so the UI never reads a half-written file
   src=/path/to/crowdsec/data/GeoLite2-City.mmdb
-  dir=/path/to/oas-waf-ui/geoip
+  dir=/path/to/oas-waf-control/geoip
   dst=$dir/GeoLite2-City.mmdb
   cmp -s "$src" "$dst" || { install -d -m 0755 "$dir" && install -m 0644 "$src" "$dst.new" && mv -f "$dst.new" "$dst"; }
   ```
@@ -278,16 +278,16 @@ server {
 }
 ```
 
-Mount the log directory read-only into the UI and point `OAS_UI_NGINX_LOG_DIR` at it:
+Mount the log directory read-only into the UI and point `OAS_CONTROL_NGINX_LOG_DIR` at it:
 
 ```yaml
     environment:
-      OAS_UI_NGINX_LOG_DIR: /nginx-logs
+      OAS_CONTROL_NGINX_LOG_DIR: /nginx-logs
     volumes:
       - /path/to/nginx/logs:/nginx-logs:ro
 ```
 
-The UI must be able to read the files (UID 10001). Give it a group that may read the logs with `group_add` (for example the group nginx writes them with, often `adm`), rather than making the logs readable for every user on the host: they contain source addresses and request lines. It reads new lines every 15 seconds and remembers its position and the first bytes of each file, so a restart neither loses nor repeats lines as long as the files stay in place. A file that is replaced or truncated (log rotation, also `copytruncate`) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. If a file cannot be read (for example after a rotation that creates it without read access for the UI), the overview says so. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `OAS_UI_RETENTION_DAYS`.
+The UI must be able to read the files (UID 10001). Give it a group that may read the logs with `group_add` (for example the group nginx writes them with, often `adm`), rather than making the logs readable for every user on the host: they contain source addresses and request lines. It reads new lines every 15 seconds and remembers its position and the first bytes of each file, so a restart neither loses nor repeats lines as long as the files stay in place. A file that is replaced or truncated (log rotation, also `copytruncate`) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. If a file cannot be read (for example after a rotation that creates it without read access for the UI), the overview says so. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `OAS_CONTROL_RETENTION_DAYS`.
 
 The overview does not mark periods it could not read: requests in a log that was unreadable and then rotated away are missing from the counts without a note once the new file can be read.
 
@@ -297,7 +297,7 @@ The site of a request is the name of its log file; for events it is the requeste
 
 Sites, tab Services. The UI compares a site with a description of its service. That shows what is unusual, and lets you allow single free-text fields that cause false alarms. It never writes to nginx, and to the policy only when you press "Allow" for a field.
 
-1. Enter the site, the repositories on GitHub and the version you run. The site is the name of its access log (`<site>.access.log`, see [Traffic on the overview](#traffic-on-the-overview)); without `OAS_UI_NGINX_LOG_DIR` there is no comparison.
+1. Enter the site, the repositories on GitHub and the version you run. The site is the name of its access log (`<site>.access.log`, see [Traffic on the overview](#traffic-on-the-overview)); without `OAS_CONTROL_NGINX_LOG_DIR` there is no comparison.
 2. Give the prompt to an AI that can read the repository, best a coding assistant with a local copy. The prompt holds what you entered and nothing else about your installation. The UI itself contacts neither GitHub nor an AI.
 3. Upload the answer, a JSON file. For a large service it is around 400 KB, so the nginx site of this UI may need `client_max_body_size` above its default of 1 MB for larger ones.
 
@@ -321,11 +321,11 @@ Each service gets a verdict, because the share of known paths alone misleads: a 
 - Undo "Benign" on the Learning page if the field is marked so: that teaches the agent the field for the whole site. The review page warns about it.
 - The page lists the exceptions made this way, and says so when a newer profile no longer has the field.
 
-The report reads at most the newest 32 MB or 300,000 lines of the access logs, also rotated ones, and the stored events of the site. An AI can miss or invent routes, so read the report as a hint: a profile that knows few of the paths in use does not describe your service well. Reports hold addresses and paths, and are removed after `OAS_UI_RETENTION_DAYS`.
+The report reads at most the newest 32 MB or 300,000 lines of the access logs, also rotated ones, and the stored events of the site. An AI can miss or invent routes, so read the report as a hint: a profile that knows few of the paths in use does not describe your service well. Reports hold addresses and paths, and are removed after `OAS_CONTROL_RETENTION_DAYS`.
 
 ### nginx
 
-The Sites page edits two things in nginx: the sites themselves, and, on its tab "Access lists", the lists of addresses they use. A host added in the form is one file, `<host>.conf`, in a directory that belongs to the UI, beside `00-oas-waf-ui.conf` with the websocket `map`. Existing files and access lists are only touched if you mount their directories and change them in the UI.
+The Sites page edits two things in nginx: the sites themselves, and, on its tab "Access lists", the lists of addresses they use. A host added in the form is one file, `<host>.conf`, in a directory that belongs to the UI, beside `00-oas-waf-control.conf` with the websocket `map`. Existing files and access lists are only touched if you mount their directories and change them in the UI.
 
 The UI does not reload nginx itself: `contrib/nginx-reload-watcher.sh` runs in the nginx container and does two things for every change:
 
@@ -357,26 +357,26 @@ server {
 
 **HTTPS upstreams:** nginx does not verify the certificate of an `https://` upstream unless told to, so the connection is encrypted, but the other side is not authenticated. If the way to the upstream is not trusted, set `proxy_ssl_verify on;` and `proxy_ssl_trusted_certificate` (and `proxy_ssl_name` if needed) in the `http` block or in your own template.
 
-**New nginx versions:** the menu, this page and the Settings page show which nginx runs and whether it is the newest stable version. This page also says when nginx.org has a newer release of the same branch (1.30.x), or that the stable branch has moved on (1.30 to 1.32; for mainline, 1.31 to 1.33), after which the old branch normally gets no more fixes. For this the UI reads nginx.org's public download page twice a day; it sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the page says that it could not check. `OAS_UI_NGINX_UPDATE_CHECK=0` turns it off. Builds of a distribution, such as `nginx/1.24.0 (Ubuntu)`, are not compared, because they get fixes without a new number. The UI never updates nginx itself: the module of OAS WAF must be built for exactly the version you run, otherwise nginx does not start. The image `ghcr.io/oas-waf/oas-nginx` has both; [Updating](#updating) describes the update.
+**New nginx versions:** the menu, this page and the Settings page show which nginx runs and whether it is the newest stable version. This page also says when nginx.org has a newer release of the same branch (1.30.x), or that the stable branch has moved on (1.30 to 1.32; for mainline, 1.31 to 1.33), after which the old branch normally gets no more fixes. For this the UI reads nginx.org's public download page twice a day; it sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the page says that it could not check. `OAS_CONTROL_NGINX_UPDATE_CHECK=0` turns it off. Builds of a distribution, such as `nginx/1.24.0 (Ubuntu)`, are not compared, because they get fixes without a new number. The UI never updates nginx itself: the module of OAS WAF must be built for exactly the version you run, otherwise nginx does not start. The image `ghcr.io/oas-waf/oas-nginx` has both; [Updating](#updating) describes the update.
 
 **Who you trust with this:** nginx includes every `*.conf` file in the directory, so whoever can write there can configure nginx, for all sites and not only for the hosts listed in the UI, and can also answer in the watcher's place. Give only the UI write access, and turn the feature on only if you accept that a compromised UI could change nginx's configuration. The checks in the form protect against mistakes and against values that add directives, not against someone who can write files there.
 
 1. Create the directory on the host, writable for the UI (UID 10001):
 
    ```sh
-   mkdir -p /path/to/nginx/oas-waf-ui && chown 10001 /path/to/nginx/oas-waf-ui
+   mkdir -p /path/to/nginx/oas-waf-control && chown 10001 /path/to/nginx/oas-waf-control
    ```
 
-   The watcher writes its answers there too. If your nginx container runs with `cap_drop: ALL`, its root user may not write to a directory of another user, so share the directory through the group instead: `chown 10001:0 /path/to/nginx/oas-waf-ui && chmod 2775 /path/to/nginx/oas-waf-ui`.
+   The watcher writes its answers there too. If your nginx container runs with `cap_drop: ALL`, its root user may not write to a directory of another user, so share the directory through the group instead: `chown 10001:0 /path/to/nginx/oas-waf-control && chmod 2775 /path/to/nginx/oas-waf-control`.
 
 2. nginx: mount the directory and the watcher, include the directory in the `http` block, and start the watcher next to nginx:
 
    ```yaml
      nginx:
        volumes:
-         - /path/to/nginx/oas-waf-ui:/etc/nginx/oas-waf-ui
-         - /path/to/oas-waf-ui/contrib/nginx-reload-watcher.sh:/usr/local/bin/nginx-reload-watcher.sh:ro
-       command: ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/oas-waf-ui & exec nginx -g 'daemon off;'"]
+         - /path/to/nginx/oas-waf-control:/etc/nginx/oas-waf-control
+         - /path/to/oas-waf-control/contrib/nginx-reload-watcher.sh:/usr/local/bin/nginx-reload-watcher.sh:ro
+       command: ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/oas-waf-control & exec nginx -g 'daemon off;'"]
    ```
 
    If your image starts nginx through its own entrypoint script, start the watcher there instead, in the background before nginx. The watcher neither reads nor writes through links in the directory, so it cannot be used to overwrite files elsewhere in the container; apart from the directory it writes only the temporary copy for the test.
@@ -384,34 +384,34 @@ server {
    ```nginx
    http {
        ...
-       include /etc/nginx/oas-waf-ui/*.conf;
+       include /etc/nginx/oas-waf-control/*.conf;
    }
    ```
 
 3. The UI: mount the same directory read-write and the certificates read-only (the whole Let's Encrypt directory, because `live/` links into `archive/`):
 
    ```yaml
-     oas-waf-ui:
+     oas-waf-control:
        environment:
-         OAS_UI_PROXY_CONF_DIR: /proxy-hosts
-         OAS_UI_PROXY_CERT_DIR: /certs/live
-         OAS_UI_PROXY_CERT_PATH: /etc/letsencrypt/live   # the same directory as nginx sees it
+         OAS_CONTROL_PROXY_CONF_DIR: /proxy-hosts
+         OAS_CONTROL_PROXY_CERT_DIR: /certs/live
+         OAS_CONTROL_PROXY_CERT_PATH: /etc/letsencrypt/live   # the same directory as nginx sees it
        volumes:
-         - /path/to/nginx/oas-waf-ui:/proxy-hosts
+         - /path/to/nginx/oas-waf-control:/proxy-hosts
          - /path/to/letsencrypt:/certs:ro
    ```
 
 The UI reads only `fullchain.pem` (to list the names a certificate covers) and never opens a private key. The read-only mount alone does not prevent it, though; file permissions do. certbot normally keeps the key files readable for root only (0600) and, on many systems, `live/` and `archive/` closed to other users as well. If the form lists no certificates, let the UI's user enter these two directories (`chmod 0755`), and leave the key files as they are. Then check that the keys are out of its reach, including the older ones in `archive/`. This must print no `READABLE` line:
 
 ```sh
-docker compose exec oas-waf-ui sh -c 'n=0; for f in /certs/live/*/privkey*.pem /certs/archive/*/privkey*.pem; do [ -e "$f" ] || [ -L "$f" ] || continue; n=$((n+1)); cat "$f" >/dev/null 2>&1 && echo "READABLE: $f"; done; echo "$n key files checked"'
+docker compose exec oas-waf-control sh -c 'n=0; for f in /certs/live/*/privkey*.pem /certs/archive/*/privkey*.pem; do [ -e "$f" ] || [ -L "$f" ] || continue; n=$((n+1)); cat "$f" >/dev/null 2>&1 && echo "READABLE: $f"; done; echo "$n key files checked"'
 ```
 
 `0 key files checked` means it found none: the path is different, or the two directories are still closed to the UI's user.
 
-The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <OAS_UI_PROXY_LOG_DIR>/<host>.access.log combined` (so the overview counts the site), the access rule, the usual proxy headers (`X-Forwarded-For` holds the client address alone, as nginx sees it: a value the client sends is replaced, so an application that reads the first entry cannot be told another address; sites written by earlier versions get this with their next save) and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `OAS_UI_PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
+The built-in template writes a plain server block: `listen 443 ssl` with HTTP/2, the certificate, `access_log <OAS_CONTROL_PROXY_LOG_DIR>/<host>.access.log combined` (so the overview counts the site), the access rule, the usual proxy headers (`X-Forwarded-For` holds the client address alone, as nginx sees it: a value the client sends is replaced, so an application that reads the first entry cannot be told another address; sites written by earlier versions get this with their next save) and optionally a redirect from HTTP and a request body limit. Access defaults to private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback and fc00::/7). This relies on nginx seeing the real client address: if clients reach nginx through Docker's userland proxy or another proxy, they all appear as a private address (172.16.0.0/12 includes Docker's networks), so run nginx with host networking or set up `real_ip`. The built-in template uses `http2 on;`, which needs nginx 1.25.1 or later. With `OAS_CONTROL_PROXY_ACCESS` you offer your own snippets instead, for example `LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin-only.conf`; the first is the default, and "Public" is always offered.
 
-If your server blocks look different (own `listen` snippets, security headers), give the UI your own template with `OAS_UI_PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key` (the primary access key), `access_keys` (list of all chosen access keys), `redirect_http`, `websockets`, `max_body`, `custom_location`, `custom_server`, `http3` (true or false), and for the options below `server_options` (directives for the HTTPS `server` block), `location_options` (for `location /`), `host_header` (the value for `proxy_set_header Host`), and `waf` and `agent_down`, which are a part of `server_options` too. If a host uses an option and your template lacks the variable it needs, the form says so and does not save. Each site says whether nginx asks the agent, so your template needs `server_options`, or `waf {{ waf }};` of its own. Keep `proxy_set_header` lines in `location /`, and `add_header`, `proxy_hide_header`, `error_page` and `auth_request_set` in the `server` block: nginx drops those of the `server` block for a `location` that has one of its own, which could turn off an option. The standard fields are checked against strict patterns (`OAS_UI_PROXY_CERT_PATH` and `OAS_UI_PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `OAS_UI_PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are examined by the default rule of the policy until you give them a rule of their own.
+If your server blocks look different (own `listen` snippets, security headers), give the UI your own template with `OAS_CONTROL_PROXY_TEMPLATE`: a Jinja2 file (run in a sandbox) with the variables `host`, `upstream`, `cert_path`, `log_dir`, `access` (the access directives), `access_key` (the primary access key), `access_keys` (list of all chosen access keys), `redirect_http`, `websockets`, `max_body`, `custom_location`, `custom_server`, `http3` (true or false), and for the options below `server_options` (directives for the HTTPS `server` block), `location_options` (for `location /`), `host_header` (the value for `proxy_set_header Host`), and `waf` and `agent_down`, which are a part of `server_options` too. If a host uses an option and your template lacks the variable it needs, the form says so and does not save. Each site says whether nginx asks the agent, so your template needs `server_options`, or `waf {{ waf }};` of its own. Keep `proxy_set_header` lines in `location /`, and `add_header`, `proxy_hide_header`, `error_page` and `auth_request_set` in the `server` block: nginx drops those of the `server` block for a `location` that has one of its own, which could turn off an option. The standard fields are checked against strict patterns (`OAS_CONTROL_PROXY_CERT_PATH` and `OAS_CONTROL_PROXY_LOG_DIR` are taken as you set them); the optional Advanced fields (`custom_location` inside `location /` and `custom_server` inside the HTTPS `server` block) accept raw nginx directives, are checked for balanced braces and quotes, and are validated by `nginx -t` with automatic rollback on failure. Note that the selected Access rule is placed inside `location /` only, so any extra `location` block added via `custom_server` does not inherit it and must declare its own access directives. If you use a custom `OAS_CONTROL_PROXY_TEMPLATE`, include `{{ custom_location | indent(8) }}` and `{{ custom_server | indent(4) }}` (guarded with `{% if ... %}`) to enable those fields. New hosts are examined by the default rule of the policy until you give them a rule of their own.
 
 **Options for a site:** in the form, for new sites and for those [moved there from a file](#moved-sites).
 
@@ -426,9 +426,9 @@ If your server blocks look different (own `listen` snippets, security headers), 
 **Sign-in:** nginx can ask a service about every request (`auth_request`) and send people who are not signed in to its page. Tell the UI which services you run:
 
 ```yaml
-  oas-waf-ui:
+  oas-waf-control:
     environment:
-      OAS_UI_PROXY_SIGN_IN: "Authelia=authelia http://authelia:9091; Google=oauth2-proxy http://oauth2-proxy:4180"
+      OAS_CONTROL_PROXY_SIGN_IN: "Authelia=authelia http://authelia:9091; Google=oauth2-proxy http://oauth2-proxy:4180"
 ```
 
 | Kind | Headers for the application | Needed on the service's side |
@@ -448,7 +448,7 @@ If your server blocks look different (own `listen` snippets, security headers), 
 - The agent inspects requests before and after the sign-in, and those to the service's pages.
 - Authelia, tinyauth and oauth2-proxy were tested with the real services, authentik only with a stand-in.
 
-**Client certificates:** `OAS_UI_PROXY_CLIENT_CA: "Staff=/etc/nginx/ca/staff.pem"` names one or more certificate authorities (the path as nginx sees it). A site can then ask for a certificate from one of them; without one, nginx answers 400. The application gets the result in `X-SSL-Client-Verify` (`SUCCESS` or `NONE`) and `X-SSL-Client-S-DN`. The form refuses to ask for one if the same server block also listens without TLS, because nothing is checked there. With *Also let requests without a client certificate through*, it has to check the first of them itself. What is said above about the user's headers in your own `location` blocks, and about direct access to the application, goes for these two as well. Use nginx 1.26.3, 1.27.4 or later for this: older ones could accept a certificate on a second site that was checked for the first ([CVE-2025-23419](https://nginx.org/en/security_advisories.html)).
+**Client certificates:** `OAS_CONTROL_PROXY_CLIENT_CA: "Staff=/etc/nginx/ca/staff.pem"` names one or more certificate authorities (the path as nginx sees it). A site can then ask for a certificate from one of them; without one, nginx answers 400. The application gets the result in `X-SSL-Client-Verify` (`SUCCESS` or `NONE`) and `X-SSL-Client-S-DN`. The form refuses to ask for one if the same server block also listens without TLS, because nothing is checked there. With *Also let requests without a client certificate through*, it has to check the first of them itself. What is said above about the user's headers in your own `location` blocks, and about direct access to the application, goes for these two as well. Use nginx 1.26.3, 1.27.4 or later for this: older ones could accept a certificate on a second site that was checked for the first ([CVE-2025-23419](https://nginx.org/en/security_advisories.html)).
 
 <a id="http3"></a>
 **HTTP/3** uses UDP instead of TCP, which helps on poor connections. Browsers open a site over HTTP/2 first, read in the `Alt-Svc` header that it offers HTTP/3, and change over by themselves. To set it up:
@@ -468,45 +468,45 @@ If your server blocks look different (own `listen` snippets, security headers), 
    }
    ```
 
-4. Set `OAS_UI_PROXY_HTTP3: "1"` for the UI and recreate its container. The form then offers HTTP/3 for every site.
+4. Set `OAS_CONTROL_PROXY_HTTP3: "1"` for the UI and recreate its container. The form then offers HTTP/3 for every site.
 
 Notes:
 - The UI cannot check steps 1 to 3. nginx's test shows only some mistakes, such as a second `reuseport`.
 - A reload of nginx can stop uploads that run over HTTP/3, and the UI reloads nginx with every change of a site or access list. Over HTTP/2 they go on. Leave HTTP/3 off for sites with large uploads from a browser.
 - For a moved site, the UI adds a `quic` listener next to each of its `listen` directives with `ssl`. Over HTTP/3, `$http_host` can be empty. If the site answers by it (`if`), or reads it and also passes it on (`proxy_set_header Host`), the form refuses and says what to use instead ([How it works](#how-it-works) has the lines). It does not see comparisons outside of the site, such as a `map`, or in files it cannot read.
-- With your own `OAS_UI_PROXY_TEMPLATE`, `server_options` then also has `listen 443 quic;`, `listen [::]:443 quic;` and the `Alt-Svc` header for port 443. If your template listens elsewhere or has `quic` lines of its own, leave the choice off in the form.
+- With your own `OAS_CONTROL_PROXY_TEMPLATE`, `server_options` then also has `listen 443 quic;`, `listen [::]:443 quic;` and the `Alt-Svc` header for port 443. If your template listens elsewhere or has `quic` lines of its own, leave the choice off in the form.
 - Turned off again, browsers that remember the offer (one day) try HTTP/3 once more and then go on over HTTP/2.
 
 The UI serializes its changes within its process; run it with one worker (as the image does).
 
-To also see and edit existing hand-written `.conf` files (for example in nginx's `conf.d/`), mount that directory into **both** nginx (included in `http { ... }`, so `nginx -t` actually tests every edit) and the UI, and set `OAS_UI_PROXY_EXTRA_CONF_DIR` (explicit opt-in; without it, the UI continues to touch only files it created):
+To also see and edit existing hand-written `.conf` files (for example in nginx's `conf.d/`), mount that directory into **both** nginx (included in `http { ... }`, so `nginx -t` actually tests every edit) and the UI, and set `OAS_CONTROL_PROXY_EXTRA_CONF_DIR` (explicit opt-in; without it, the UI continues to touch only files it created):
 
 ```yaml
   nginx:
     volumes:
       - /path/to/nginx/conf.d:/etc/nginx/conf.d:ro   # included in nginx.conf (`include /etc/nginx/conf.d/*.conf;`)
-  oas-waf-ui:
+  oas-waf-control:
     environment:
-      OAS_UI_PROXY_EXTRA_CONF_DIR: /nginx-conf-d
+      OAS_CONTROL_PROXY_EXTRA_CONF_DIR: /nginx-conf-d
     volumes:
       - /path/to/nginx/conf.d:/nginx-conf-d    # :ro for view-only, or writable for UID 10001 to edit
 ```
 
 Existing files are edited as text, with their comments. Notes:
-- If nginx sees the directory somewhere else than `/etc/nginx/conf.d`, set `OAS_UI_PROXY_EXTRA_CONF_PATH` to that path. If it is wrong, the test says that nginx does not load the file, and nothing is written.
+- If nginx sees the directory somewhere else than `/etc/nginx/conf.d`, set `OAS_CONTROL_PROXY_EXTRA_CONF_PATH` to that path. If it is wrong, the test says that nginx does not load the file, and nothing is written.
 - Editing requires UID 10001 to have write access to both the directory and the file; saved files are replaced atomically (becoming owned by UID 10001, keeping the file mode, with Unix LF line endings).
-- Symlinks in `OAS_UI_PROXY_EXTRA_CONF_DIR` (such as a `sites-enabled` layout) are listed as read-only (`symlink`) and never read or overwritten.
+- Symlinks in `OAS_CONTROL_PROXY_EXTRA_CONF_DIR` (such as a `sites-enabled` layout) are listed as read-only (`symlink`) and never read or overwritten.
 - Files serving the UI's own host or defining `default_server` cannot be removed from the UI, and edits that remove the UI's host are refused.
-- The Access column names an access list only when the file includes exactly that one, in `location /` or for the whole server block, and has no other access rules. It says *Public* only when the file has no access rules and includes no file the UI cannot read (only files in `OAS_UI_PROXY_ACCESS_DIR` are read). Anything else is *Own rules*: check the file.
+- The Access column names an access list only when the file includes exactly that one, in `location /` or for the whole server block, and has no other access rules. It says *Public* only when the file has no access rules and includes no file the UI cannot read (only files in `OAS_CONTROL_PROXY_ACCESS_DIR` are read). Anything else is *Own rules*: check the file.
 
 <a id="moved-sites"></a>
-**Moving a site to the form:** "Move to form" shows the existing file and the new one side by side. The new file has exactly the same directives in the same blocks. The form then holds the host name, upstream, certificate, access list, body limit and buffering; everything else (listeners, headers, log files, further locations, includes the UI does not know) stays as it was written, in the fields for custom directives, and `OAS_UI_PROXY_TEMPLATE` is not used for such a host. The UI moves one site at a time, and only when you confirm it. It refuses, and says why, if the form cannot hold a file: more than one server block or host name, a default server, a certificate outside `OAS_UI_PROXY_CERT_PATH`, or access rules that are not one of the access lists. nginx answers a name it does not know with the first server block it loads, unless one is marked `default_server`; moving a file can change which one is first, so the page warns if it does not see such a mark for every address and port of the site.
+**Moving a site to the form:** "Move to form" shows the existing file and the new one side by side. The new file has exactly the same directives in the same blocks. The form then holds the host name, upstream, certificate, access list, body limit and buffering; everything else (listeners, headers, log files, further locations, includes the UI does not know) stays as it was written, in the fields for custom directives, and `OAS_CONTROL_PROXY_TEMPLATE` is not used for such a host. The UI moves one site at a time, and only when you confirm it. It refuses, and says why, if the form cannot hold a file: more than one server block or host name, a default server, a certificate outside `OAS_CONTROL_PROXY_CERT_PATH`, or access rules that are not one of the access lists. nginx answers a name it does not know with the first server block it loads, unless one is marked `default_server`; moving a file can change which one is first, so the page warns if it does not see such a mark for every address and port of the site.
 
 A moved site then has the options of the form as well. Where its file or an included one already sets something, such as HSTS, the form shows it as "As written".
 
 - What you choose takes the place of the same directive in the site's own text. nginx would otherwise refuse some of them, and send others twice.
 - If the directive stands in an included file (say `security-headers.conf`), the UI copies the other lines of that file into the site and takes out the `include`. Later changes to the file no longer reach this site. The file itself and other sites stay as they are.
-- For that, the UI must be able to read the included files: it reads single files in `OAS_UI_PROXY_ACCESS_DIR`. If a site includes others, it keeps working, but the form does not save an option for it and names the file.
+- For that, the UI must be able to read the included files: it reads single files in `OAS_CONTROL_PROXY_ACCESS_DIR`. If a site includes others, it keeps working, but the form does not save an option for it and names the file.
 - If you turn "Send the host name of the upstream" off again, the UI writes `proxy_set_header Host $host;`, whatever the file said before.
 - The redirect from HTTP and websockets stay where the file has them.
 
@@ -516,17 +516,17 @@ A moved site then has the options of the form as well. Where its file or an incl
   nginx:
     volumes:
       - /path/to/nginx/snippets:/etc/nginx/snippets:ro
-  oas-waf-ui:
+  oas-waf-control:
     environment:
-      OAS_UI_PROXY_ACCESS_DIR: /nginx-snippets
-      OAS_UI_PROXY_ACCESS_PATH: /etc/nginx/snippets   # the same directory as nginx sees it (this is the default)
+      OAS_CONTROL_PROXY_ACCESS_DIR: /nginx-snippets
+      OAS_CONTROL_PROXY_ACCESS_PATH: /etc/nginx/snippets   # the same directory as nginx sees it (this is the default)
     volumes:
       - /path/to/nginx/snippets:/nginx-snippets   # writable for UID 10001 to edit
 ```
 
 - The page shows each list with its addresses, notes and the sites that use it. A change counts for all of these sites. A list that is used cannot be removed until it is removed from those sites first. Other files in the directory are not listed and not changed.
 - Saving writes the file anew: the comments above the first rule become its description, a comment beside or above a rule becomes its note.
-- Every list can be picked under Access in the form, besides those from `OAS_UI_PROXY_ACCESS`. A site can also combine more than one access list: allowlists combine as a union, while blocklists and explicit `deny` entries take precedence and subtract from the allowed addresses (blocklists with `allow` exceptions cannot be combined). Combined rules are written directly into the site's file and refreshed atomically whenever any of those lists is edited in the UI; editing a list file directly on the host outside the UI does not update combined sites until saved in the UI.
+- Every list can be picked under Access in the form, besides those from `OAS_CONTROL_PROXY_ACCESS`. A site can also combine more than one access list: allowlists combine as a union, while blocklists and explicit `deny` entries take precedence and subtract from the allowed addresses (blocklists with `allow` exceptions cannot be combined). Combined rules are written directly into the site's file and refreshed atomically whenever any of those lists is edited in the UI; editing a list file directly on the host outside the UI does not update combined sites until saved in the UI.
 - A list that allows everyone else is written without `allow all;`: nginx allows whoever no rule names, and that line would switch off all rules after it. Lists saved before 0.19.1 have it until you save them again.
 - A change that would deny your own address is refused if the site of the UI uses the list. If the UI does not see that, because its site is configured somewhere else, it asks before it saves a list that stops allowing you. It also asks if you give the host of the UI another access list whose rules it cannot read.
 - A list can follow the admin list on the Settings page: it then allows the same addresses, denies everyone else, and changes with it. While a list does not have the newest addresses yet, this page and the Settings page say so; if nginx does not take the change over, the UI tries again every minute. An empty admin list is not taken over, it would deny everyone.
@@ -539,75 +539,75 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OAS_UI_BASE_URL` | (required) | Public address of the UI, e.g. `https://appsec.example.com`: scheme and host, a port if it is not the usual one, and no path. Forms are only accepted from this origin. Another value stops the start, also `http://` for anything but the computer itself, because browsers keep the UI's cookies only over HTTPS. |
-| `OAS_UI_ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Taken over into the settings as long as the list there is empty, so on the first start; then managed on the settings page. An entry that is not an address or network stops the start, as in `OAS_UI_ADMIN_ALLOW_OVERRIDE` and `OAS_UI_TRUSTED_PROXIES`. |
-| `OAS_UI_ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list for the UI. Use it to regain access. nginx access lists that follow the admin list keep following the stored list. |
-| `OAS_UI_TRUSTED_PROXIES` | empty | Addresses or networks of reverse proxies whose `X-Real-IP` header is trusted. |
-| `OAS_UI_POLICY_PATH` | `/etc/oas/local_policy.yaml` | Policy file. |
-| `OAS_UI_AGENT_CONTAINER` | `oas-agent` | Name of the agent container whose logs are read. |
-| `OAS_UI_DOCKER_HOST` | `tcp://socket-proxy:2375` | Docker socket proxy. |
-| `OAS_UI_TUNING_URL` | empty | Address of `oas-learnd`, such as `http://oas-learnd`, for learning levels and suggestions. Empty: the agent learns alone. |
-| `OAS_UI_TUNING_TENANT` | the one of `oas-agent` and `oas-learnd` | The tenant in the learning service. Set it only if `TUNING_TENANT` of the agent is set, to the same value. |
-| `OAS_UI_DATA_DIR` | `/data` | Database, its daily copies (`backups`), policy backups, session key and the built-in users (`htpasswd`). |
-| `OAS_UI_RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
-| `OAS_UI_AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |
-| `OAS_UI_BACKUP_KEEP_DAYS` | `3` | How many daily copies of the database and the built-in users are kept in `OAS_UI_DATA_DIR/backups`, see [Backups](#backups). `0` turns them off. |
-| `OAS_UI_AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `OAS_UI_DATA_DIR/htpasswd`. |
-| `OAS_UI_PASSWORD_LOGIN` | `1` | `0` turns the sign-in with a password of this UI off. Needs `OAS_UI_OIDC_ISSUER`. |
-| `OAS_UI_OIDC_ISSUER` | empty | Address of the OpenID Connect provider, see [Sign-in with OpenID Connect](#sign-in-with-openid-connect). Empty: no such sign-in. |
-| `OAS_UI_OIDC_CLIENT_ID` | empty | Client ID of this UI at the provider. |
-| `OAS_UI_OIDC_CLIENT_SECRET` | empty | Client secret. `OAS_UI_OIDC_CLIENT_SECRET_FILE` names a file with it instead, for example a Docker secret. |
-| `OAS_UI_OIDC_GROUPS` | empty | Comma-separated groups whose members may use the UI. This or `OAS_UI_OIDC_USERS` is required. |
-| `OAS_UI_OIDC_USERS` | empty | Comma-separated user names that may use the UI. `*` lets in everybody the provider lets through. |
-| `OAS_UI_OIDC_LABEL` | `single sign-on` | Name of the provider on the sign-in button. |
-| `OAS_UI_OIDC_USERNAME_CLAIM` | `preferred_username` | Claim with the user name. `email` counts only if the provider says that the address is verified. |
-| `OAS_UI_OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups. |
-| `OAS_UI_OIDC_SCOPES` | empty | Scopes to ask for, separated by spaces. Empty: `openid profile`, `groups` if the provider offers it, and `email` if that is the user name claim. |
-| `OAS_UI_CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
-| `OAS_UI_CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add oas-waf-ui`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
-| `OAS_UI_GEOIP_DB` | empty | MaxMind DB file for the country of source addresses, such as GeoLite2 Country or City or DB-IP's IP to Country Lite, see [Countries](#countries). Empty: no countries. |
-| `OAS_UI_NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the overview. Empty: the overview shows attacks only. |
-| `OAS_UI_PROXY_CONF_DIR` | empty | Directory the UI writes its hosts into (read-write mount, included by nginx). Empty: the Sites page shows the rules of the policy only and explains the setup. |
-| `OAS_UI_PROXY_EXTRA_CONF_DIR` | empty | Optional second directory of existing hand-written nginx `.conf` files (for example `conf.d`) to view and, when writable for UID 10001, edit and reload via the watcher. |
-| `OAS_UI_PROXY_EXTRA_CONF_PATH` | `/etc/nginx/conf.d` | The same directory as nginx sees it. |
-| `OAS_UI_PROXY_ACCESS_DIR` | empty | Optional directory with access lists (files with only `allow` and `deny` lines) to view and, when writable for UID 10001, edit. |
-| `OAS_UI_PROXY_ACCESS_PATH` | `/etc/nginx/snippets` | The same directory as nginx sees it, used in `include`. |
-| `OAS_UI_PROXY_CERT_DIR` | empty | Directory with one subdirectory per certificate holding `fullchain.pem` (certbot's `live/`), as the UI sees it. |
-| `OAS_UI_PROXY_CERT_PATH` | `OAS_UI_PROXY_CERT_DIR` | The same directory as nginx sees it, used in `ssl_certificate`. |
-| `OAS_UI_PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |
-| `OAS_UI_PROXY_ACCESS` | empty | Access choices as `Label=/path/to/snippet.conf; ...`. Empty: private networks only, or public. |
-| `OAS_UI_PROXY_SIGN_IN` | empty | Sign-in services as `Label=kind http://address:port; ...`, kind one of `authelia`, `authentik`, `oauth2-proxy`, `tinyauth`. |
-| `OAS_UI_PROXY_HTTP3` | empty | `1` offers HTTP/3 in the form, once nginx is [set up](#http3) for it. |
-| `OAS_UI_PROXY_CLIENT_CA` | empty | Authorities for client certificates as `Label=/path/to/ca.pem; ...`, as nginx sees the files. |
-| `OAS_UI_PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
-| `OAS_UI_UPDATE_CHECK` | `1` | Look for a newer version of OAS WAF on GitHub twice a day; `0` turns it off. See [Updating](#updating). |
-| `OAS_UI_NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `OAS_UI_PROXY_CONF_DIR` is set; `0` turns it off. |
+| `OAS_CONTROL_BASE_URL` | (required) | Public address of the UI, e.g. `https://appsec.example.com`: scheme and host, a port if it is not the usual one, and no path. Forms are only accepted from this origin. Another value stops the start, also `http://` for anything but the computer itself, because browsers keep the UI's cookies only over HTTPS. |
+| `OAS_CONTROL_ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Taken over into the settings as long as the list there is empty, so on the first start; then managed on the settings page. An entry that is not an address or network stops the start, as in `OAS_CONTROL_ADMIN_ALLOW_OVERRIDE` and `OAS_CONTROL_TRUSTED_PROXIES`. |
+| `OAS_CONTROL_ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list for the UI. Use it to regain access. nginx access lists that follow the admin list keep following the stored list. |
+| `OAS_CONTROL_TRUSTED_PROXIES` | empty | Addresses or networks of reverse proxies whose `X-Real-IP` header is trusted. |
+| `OAS_CONTROL_POLICY_PATH` | `/etc/oas/local_policy.yaml` | Policy file. |
+| `OAS_CONTROL_AGENT_CONTAINER` | `oas-agent` | Name of the agent container whose logs are read. |
+| `OAS_CONTROL_DOCKER_HOST` | `tcp://socket-proxy:2375` | Docker socket proxy. |
+| `OAS_CONTROL_TUNING_URL` | empty | Address of `oas-learnd`, such as `http://oas-learnd`, for learning levels and suggestions. Empty: the agent learns alone. |
+| `OAS_CONTROL_TUNING_TENANT` | the one of `oas-agent` and `oas-learnd` | The tenant in the learning service. Set it only if `TUNING_TENANT` of the agent is set, to the same value. |
+| `OAS_CONTROL_DATA_DIR` | `/data` | Database, its daily copies (`backups`), policy backups, session key and the built-in users (`htpasswd`). |
+| `OAS_CONTROL_RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
+| `OAS_CONTROL_AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |
+| `OAS_CONTROL_BACKUP_KEEP_DAYS` | `3` | How many daily copies of the database and the built-in users are kept in `OAS_CONTROL_DATA_DIR/backups`, see [Backups](#backups). `0` turns them off. |
+| `OAS_CONTROL_AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `OAS_CONTROL_DATA_DIR/htpasswd`. |
+| `OAS_CONTROL_PASSWORD_LOGIN` | `1` | `0` turns the sign-in with a password of this UI off. Needs `OAS_CONTROL_OIDC_ISSUER`. |
+| `OAS_CONTROL_OIDC_ISSUER` | empty | Address of the OpenID Connect provider, see [Sign-in with OpenID Connect](#sign-in-with-openid-connect). Empty: no such sign-in. |
+| `OAS_CONTROL_OIDC_CLIENT_ID` | empty | Client ID of this UI at the provider. |
+| `OAS_CONTROL_OIDC_CLIENT_SECRET` | empty | Client secret. `OAS_CONTROL_OIDC_CLIENT_SECRET_FILE` names a file with it instead, for example a Docker secret. |
+| `OAS_CONTROL_OIDC_GROUPS` | empty | Comma-separated groups whose members may use the UI. This or `OAS_CONTROL_OIDC_USERS` is required. |
+| `OAS_CONTROL_OIDC_USERS` | empty | Comma-separated user names that may use the UI. `*` lets in everybody the provider lets through. |
+| `OAS_CONTROL_OIDC_LABEL` | `single sign-on` | Name of the provider on the sign-in button. |
+| `OAS_CONTROL_OIDC_USERNAME_CLAIM` | `preferred_username` | Claim with the user name. `email` counts only if the provider says that the address is verified. |
+| `OAS_CONTROL_OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups. |
+| `OAS_CONTROL_OIDC_SCOPES` | empty | Scopes to ask for, separated by spaces. Empty: `openid profile`, `groups` if the provider offers it, and `email` if that is the user name claim. |
+| `OAS_CONTROL_CROWDSEC_LAPI_URL` | empty | CrowdSec local API, e.g. `http://crowdsec:8080`. |
+| `OAS_CONTROL_CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add oas-waf-control`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
+| `OAS_CONTROL_GEOIP_DB` | empty | MaxMind DB file for the country of source addresses, such as GeoLite2 Country or City or DB-IP's IP to Country Lite, see [Countries](#countries). Empty: no countries. |
+| `OAS_CONTROL_NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the overview. Empty: the overview shows attacks only. |
+| `OAS_CONTROL_PROXY_CONF_DIR` | empty | Directory the UI writes its hosts into (read-write mount, included by nginx). Empty: the Sites page shows the rules of the policy only and explains the setup. |
+| `OAS_CONTROL_PROXY_EXTRA_CONF_DIR` | empty | Optional second directory of existing hand-written nginx `.conf` files (for example `conf.d`) to view and, when writable for UID 10001, edit and reload via the watcher. |
+| `OAS_CONTROL_PROXY_EXTRA_CONF_PATH` | `/etc/nginx/conf.d` | The same directory as nginx sees it. |
+| `OAS_CONTROL_PROXY_ACCESS_DIR` | empty | Optional directory with access lists (files with only `allow` and `deny` lines) to view and, when writable for UID 10001, edit. |
+| `OAS_CONTROL_PROXY_ACCESS_PATH` | `/etc/nginx/snippets` | The same directory as nginx sees it, used in `include`. |
+| `OAS_CONTROL_PROXY_CERT_DIR` | empty | Directory with one subdirectory per certificate holding `fullchain.pem` (certbot's `live/`), as the UI sees it. |
+| `OAS_CONTROL_PROXY_CERT_PATH` | `OAS_CONTROL_PROXY_CERT_DIR` | The same directory as nginx sees it, used in `ssl_certificate`. |
+| `OAS_CONTROL_PROXY_LOG_DIR` | `/var/log/nginx` | nginx's log directory, used in `access_log`. |
+| `OAS_CONTROL_PROXY_ACCESS` | empty | Access choices as `Label=/path/to/snippet.conf; ...`. Empty: private networks only, or public. |
+| `OAS_CONTROL_PROXY_SIGN_IN` | empty | Sign-in services as `Label=kind http://address:port; ...`, kind one of `authelia`, `authentik`, `oauth2-proxy`, `tinyauth`. |
+| `OAS_CONTROL_PROXY_HTTP3` | empty | `1` offers HTTP/3 in the form, once nginx is [set up](#http3) for it. |
+| `OAS_CONTROL_PROXY_CLIENT_CA` | empty | Authorities for client certificates as `Label=/path/to/ca.pem; ...`, as nginx sees the files. |
+| `OAS_CONTROL_PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
+| `OAS_CONTROL_UPDATE_CHECK` | `1` | Look for a newer version of OAS WAF on GitHub twice a day; `0` turns it off. See [Updating](#updating). |
+| `OAS_CONTROL_NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `OAS_CONTROL_PROXY_CONF_DIR` is set; `0` turns it off. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |
 
 ### Users and passwords
 
-The UI always asks for a sign-in: with a user name and password, or through a provider you set up ([Sign-in with OpenID Connect](#sign-in-with-openid-connect)). It keeps its own users in `OAS_UI_DATA_DIR/htpasswd` (bcrypt). If that file is missing on start, the UI creates it with one user, `admin-` and six random characters, and a random password of 16 characters, and prints both once to its log. Every user can do everything.
+The UI always asks for a sign-in: with a user name and password, or through a provider you set up ([Sign-in with OpenID Connect](#sign-in-with-openid-connect)). It keeps its own users in `OAS_CONTROL_DATA_DIR/htpasswd` (bcrypt). If that file is missing on start, the UI creates it with one user, `admin-` and six random characters, and a random password of 16 characters, and prints both once to its log. Every user can do everything.
 
 The Account page (your user name in the side bar) changes your password and your user name, and adds or removes users. Each change asks for your current password; a wrong one counts as a failed sign-in. A password needs at least 12 characters, at least one of them neither a letter nor a digit, and at most 72 bytes. A new password ends your other sessions; the one you use stays signed in. You cannot remove yourself, so one user always remains.
 
-Forgotten password, for the UI's own users (`OAS_UI_AUTH_FILE` not set): stop the UI, delete `/data/htpasswd` and start the UI again; it creates a new user and prints it to the log. Stop it first, so that no change on the Account page can write the old users back. `docker compose run` uses the volume your project mounts at `/data`, whatever its name:
+Forgotten password, for the UI's own users (`OAS_CONTROL_AUTH_FILE` not set): stop the UI, delete `/data/htpasswd` and start the UI again; it creates a new user and prints it to the log. Stop it first, so that no change on the Account page can write the old users back. `docker compose run` uses the volume your project mounts at `/data`, whatever its name:
 
 ```sh
-docker compose stop oas-waf-ui &&
-  docker compose run --rm --no-deps --entrypoint rm oas-waf-ui -f /data/htpasswd &&
-  docker compose up -d --wait oas-waf-ui &&    # returns once it is healthy
-  docker compose logs oas-waf-ui | grep -A4 "first start" | tail -5    # the newest one
+docker compose stop oas-waf-control &&
+  docker compose run --rm --no-deps --entrypoint rm oas-waf-control -f /data/htpasswd &&
+  docker compose up -d --wait oas-waf-control &&    # returns once it is healthy
+  docker compose logs oas-waf-control | grep -A4 "first start" | tail -5    # the newest one
 ```
 
 The UI prints the credentials before the file is saved. If a start fails in between, the next start creates and prints new ones; if a log line was lost anyway, reset as above.
 
-Users managed outside the UI: set `OAS_UI_AUTH_FILE` to an htpasswd file with bcrypt entries (`htpasswd -B`) and mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. The Account page then only shows a notice.
+Users managed outside the UI: set `OAS_CONTROL_AUTH_FILE` to an htpasswd file with bcrypt entries (`htpasswd -B`) and mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. The Account page then only shows a notice.
 
-To move from `OAS_UI_AUTH_FILE` to the Account page: stop the UI and leave the file unchanged until you are done. While the service still has `OAS_UI_AUTH_FILE` and its mount, copy the file into the volume mounted at `/data`. Then remove `OAS_UI_AUTH_FILE` and the mount from the service and start it with `docker compose up -d --wait`. Sign in and check that the Account page lists the users you expect.
+To move from `OAS_CONTROL_AUTH_FILE` to the Account page: stop the UI and leave the file unchanged until you are done. While the service still has `OAS_CONTROL_AUTH_FILE` and its mount, copy the file into the volume mounted at `/data`. Then remove `OAS_CONTROL_AUTH_FILE` and the mount from the service and start it with `docker compose up -d --wait`. Sign in and check that the Account page lists the users you expect.
 
 ```sh
-docker compose stop oas-waf-ui &&
-  docker compose run --rm --no-deps --entrypoint sh oas-waf-ui -c '
+docker compose stop oas-waf-control &&
+  docker compose run --rm --no-deps --entrypoint sh oas-waf-control -c '
     set -e
     if [ "$AUTH_FILE" != /data/htpasswd ] || [ -L /data/htpasswd ]; then    # skip if it is that regular file already
       if [ -e /data/htpasswd ] && [ ! -e /data/htpasswd.bak ]; then cp -P /data/htpasswd /data/htpasswd.bak; fi    # earlier users, kept once
@@ -622,34 +622,34 @@ docker compose stop oas-waf-ui &&
 
 The copy is synced to disk and then renamed into place, as a regular file, so a crash leaves either the complete file or none, and the original stays untouched until you are done. A user file the UI had before is kept as `htpasswd.bak`; a repeated run does not overwrite that copy.
 
-The UI keeps its session key in `OAS_UI_DATA_DIR/session.key`.
+The UI keeps its session key in `OAS_CONTROL_DATA_DIR/session.key`.
 
 ### Sign-in with OpenID Connect
 
-People can sign in to this UI through Authelia, authentik, Keycloak or another provider for OpenID Connect. This is about the UI itself; to put a sign-in in front of one of your sites, see `OAS_UI_PROXY_SIGN_IN`.
+People can sign in to this UI through Authelia, authentik, Keycloak or another provider for OpenID Connect. This is about the UI itself; to put a sign-in in front of one of your sites, see `OAS_CONTROL_PROXY_SIGN_IN`.
 
-1. Create a confidential client (an application) for the UI at the provider, with the authorization code flow and this redirect URI: `<OAS_UI_BASE_URL>/login/oidc/callback`, for example `https://appsec.example.com/login/oidc/callback`.
+1. Create a confidential client (an application) for the UI at the provider, with the authorization code flow and this redirect URI: `<OAS_CONTROL_BASE_URL>/login/oidc/callback`, for example `https://appsec.example.com/login/oidc/callback`.
 2. Set the variables for the UI and recreate its container:
 
    ```yaml
    environment:
-     OAS_UI_OIDC_ISSUER: https://auth.example.com
-     OAS_UI_OIDC_CLIENT_ID: oas-waf-ui
-     OAS_UI_OIDC_CLIENT_SECRET: ${OAS_UI_OIDC_CLIENT_SECRET}
-     OAS_UI_OIDC_GROUPS: admins          # who may use the UI
-     OAS_UI_OIDC_LABEL: Authelia         # "Sign in with Authelia"
+     OAS_CONTROL_OIDC_ISSUER: https://auth.example.com
+     OAS_CONTROL_OIDC_CLIENT_ID: oas-waf-control
+     OAS_CONTROL_OIDC_CLIENT_SECRET: ${OAS_CONTROL_OIDC_CLIENT_SECRET}
+     OAS_CONTROL_OIDC_GROUPS: admins          # who may use the UI
+     OAS_CONTROL_OIDC_LABEL: Authelia         # "Sign in with Authelia"
    ```
 
 3. The UI itself has to reach the provider over HTTPS, by the same name as the browser. In the example stack all networks of the UI are internal, so attach it to one that leads there as well. For a certificate of your own authority, mount a file with the authorities and name it in `SSL_CERT_FILE`; it replaces the built-in list, so add the public ones if the UI looks for updates.
 
-**Authelia:** `OAS_UI_OIDC_ISSUER` is Authelia's address. The client:
+**Authelia:** `OAS_CONTROL_OIDC_ISSUER` is Authelia's address. The client:
 
 ```yaml
 identity_providers:
   oidc:
     clients:
-      - client_id: oas-waf-ui
-        client_name: oas-waf-ui
+      - client_id: oas-waf-control
+        client_name: oas-waf-control
         client_secret: '$pbkdf2-sha512$...'   # authelia crypto hash generate pbkdf2 --variant sha512
         authorization_policy: two_factor
         require_pkce: true
@@ -658,39 +658,39 @@ identity_providers:
         scopes: [openid, profile, groups]
 ```
 
-**authentik:** create an application with an OAuth2/OpenID provider. `OAS_UI_OIDC_ISSUER` is `https://auth.example.com/application/o/<slug>/`. Choose a signing key: without one, authentik signs with the client secret, which the UI refuses. The groups are part of the scope `profile`.
+**authentik:** create an application with an OAuth2/OpenID provider. `OAS_CONTROL_OIDC_ISSUER` is `https://auth.example.com/application/o/<slug>/`. Choose a signing key: without one, authentik signs with the client secret, which the UI refuses. The groups are part of the scope `profile`.
 
-**Keycloak:** `OAS_UI_OIDC_ISSUER` is `https://auth.example.com/realms/<realm>`; turn "Client authentication" on. Keycloak sends no groups by default: add a mapper of the type "Group Membership" with the claim name `groups` and "Full group path" off.
+**Keycloak:** `OAS_CONTROL_OIDC_ISSUER` is `https://auth.example.com/realms/<realm>`; turn "Client authentication" on. Keycloak sends no groups by default: add a mapper of the type "Group Membership" with the claim name `groups` and "Full group path" off.
 
 What to know:
 
-- Everybody let in can do everything, like the UI's own users. Prefer `OAS_UI_OIDC_GROUPS`: at some providers people can change their user name themselves, and `OAS_UI_OIDC_USERS` compares just that name, in the same spelling.
+- Everybody let in can do everything, like the UI's own users. Prefer `OAS_CONTROL_OIDC_GROUPS`: at some providers people can change their user name themselves, and `OAS_CONTROL_OIDC_USERS` compares just that name, in the same spelling.
 - The admin list applies first. An address that is not on it reaches neither the sign-in nor the way back from the provider.
-- A session lasts up to 12 hours, also if the provider removes the account or the group in the meantime. To end all of these sessions at once, change `OAS_UI_OIDC_GROUPS` or `OAS_UI_OIDC_USERS` and recreate the container.
+- A session lasts up to 12 hours, also if the provider removes the account or the group in the meantime. To end all of these sessions at once, change `OAS_CONTROL_OIDC_GROUPS` or `OAS_CONTROL_OIDC_USERS` and recreate the container.
 - Signing out ends the sessions in this UI, not the one at the provider.
-- The UI's own users stay as a way in when the provider is down. `OAS_UI_PASSWORD_LOGIN: "0"` turns them off; set it only once the other sign-in works, and remove it to get back in.
+- The UI's own users stay as a way in when the provider is down. `OAS_CONTROL_PASSWORD_LOGIN: "0"` turns them off; set it only once the other sign-in works, and remove it to get back in.
 - If a sign-in fails, the page says so in general words and the container log says why.
 
 ### Backups
 
-Once a day the UI copies its database and, when it keeps its own users (no `OAS_UI_AUTH_FILE`), `htpasswd` into `OAS_UI_DATA_DIR/backups/<time in UTC>/`, and keeps the newest `OAS_UI_BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. If the volume has no room for a new copy, the oldest ones make place for it, but never the newest; if that is not enough, the Settings page says that the copy failed. Policy changes are backed up separately, before each change, in `OAS_UI_DATA_DIR/policy-backups`.
+Once a day the UI copies its database and, when it keeps its own users (no `OAS_CONTROL_AUTH_FILE`), `htpasswd` into `OAS_CONTROL_DATA_DIR/backups/<time in UTC>/`, and keeps the newest `OAS_CONTROL_BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. If the volume has no room for a new copy, the oldest ones make place for it, but never the newest; if that is not enough, the Settings page says that the copy failed. Policy changes are backed up separately, before each change, in `OAS_CONTROL_DATA_DIR/policy-backups`.
 
 The copies lie on the same volume as the data, so they do not help when the volume is lost. Copy `backups/` somewhere else as well, for example with your host's backup or snapshots of the volume.
 
 To restore a copy, stop the UI, put the files back and start it again. Take the newest copy from before the problem:
 
 ```sh
-docker compose stop oas-waf-ui &&
-  docker compose run --rm --no-deps --entrypoint sh oas-waf-ui -c '
+docker compose stop oas-waf-control &&
+  docker compose run --rm --no-deps --entrypoint sh oas-waf-control -c '
     set -e
     ls /data/backups
     copy=/data/backups/2026-12-14T030000Z    # the one to restore
-    rm -f /data/oas-waf-ui.db-wal /data/oas-waf-ui.db-shm
-    cp "$copy"/*.db /data/oas-waf-ui.db    # its name in copies from before 1.0.0 was another one
+    rm -f /data/oas-waf-control.db-wal /data/oas-waf-control.db-shm
+    cp "$copy"/*.db /data/oas-waf-control.db    # its name in copies from before 1.0.0 was another one
     if [ -f "$copy/htpasswd" ]; then cp "$copy/htpasswd" /data/htpasswd; fi
     rm -f /data/session.key    # ends every session: the copy does not know who signed out since
-    chmod 600 /data/oas-waf-ui.db /data/htpasswd 2>/dev/null || true' &&
-  docker compose up -d --wait oas-waf-ui
+    chmod 600 /data/oas-waf-control.db /data/htpasswd 2>/dev/null || true' &&
+  docker compose up -d --wait oas-waf-control
 ```
 
 Then sign in and check the events, the admin list on the Settings page and the users on the Account page. Events and agent lines logged after the copy are read again from the agent's log as far as Docker still keeps it.
@@ -700,7 +700,7 @@ Then sign in and check the events, the admin list on the Settings page and the u
 - Access is limited to the admin list, checked by the app on every request; requests from other addresses get 403. A change that would remove the address you are using is refused. Restricting the reverse proxy to your admin network as well is recommended.
 - The UI asks for a user name and password on its own login page, which password managers can fill. Passwords are stored as bcrypt hashes; the first password is random and appears only in the container log. Sessions last 12 hours; signing out ends all sessions of that user, and changing a password ends that user's other sessions. After 5 failed sign-ins within 5 minutes, the client address is locked for 5 minutes; after 5 failed sign-ins for one user name, from any addresses, that name is locked for 5 minutes as well. If the user file cannot be read or has no bcrypt entry, the UI does not start; if it breaks later, nobody can sign in until it is fixed.
 - The sign-in through OpenID Connect uses the authorization code flow with PKCE, state and nonce. The UI checks the signature of the ID token against the provider's keys and accepts only signatures made with a private key (RS, PS, ES and EdDSA). It talks to the provider over HTTPS only and does not keep the provider's tokens.
-- Every form uses a CSRF token and is accepted only from `OAS_UI_BASE_URL`.
+- Every form uses a CSRF token and is accepted only from `OAS_CONTROL_BASE_URL`.
 - The UI only reads from Docker, through the socket proxy. It never gets the Docker socket itself.
 - Run the UI as exactly one process (one container, one uvicorn worker, as the image does). Nginx changes, the login limit and the background jobs live in that process; a second one would run them twice.
 - The image installs only the dependency versions and hashes in `requirements.txt`, on a base image pinned by digest.

@@ -6,7 +6,7 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from oas_waf_ui.tuning import TuningClient
+from oas_waf_control.tuning import TuningClient
 from support import add, ev, insert_event
 
 VHOST = "server {{\n    listen 443 ssl;\n    server_name {names};\n    location / {{ proxy_pass http://127.0.0.1:3003; }}\n}}\n"
@@ -126,7 +126,7 @@ def test_menu_number_follows_events_and_policy(client, policy):
 
 
 def test_menu_number_is_counted_once_per_state(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     calls = []
     real = open_groups.scan_groups
@@ -190,7 +190,7 @@ def test_menu_number_follows_the_removal_of_old_events(client, policy):
 
 
 def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     add(client, ev(path="/a"))
     real, calls = open_groups.scan_groups, []
@@ -219,7 +219,7 @@ def test_an_incomplete_count_is_kept_only_for_a_while(client, policy, monkeypatc
 
 @pytest.mark.parametrize("name", ["_", r"~^(a|b)\.example\.com$", ".example.com"])
 def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
-    from oas_waf_ui.web.sites_view import Site
+    from oas_waf_control.web.sites_view import Site
 
     site = Site(name=name, names=[name], kind="file", rule="Any", events=5)
     assert site.links(view="list") == ["/events?view=list&host=Any"]
@@ -231,8 +231,8 @@ def test_events_link_of_a_block_without_an_exact_name_uses_the_rule(name):
 def test_names_that_do_not_fit_in_one_address_are_split(names):
     from urllib.parse import parse_qs, urlsplit
 
-    from oas_waf_ui.web.routes_events import SITES_MAX
-    from oas_waf_ui.web.sites_view import URL_MAX, Site
+    from oas_waf_control.web.routes_events import SITES_MAX
+    from oas_waf_control.web.sites_view import URL_MAX, Site
 
     site = Site(name="_", names=["_"], kind="file", rule="Any", seen={(n, "") for n in names})
     links = site.links(view="list")
@@ -249,7 +249,7 @@ def test_every_part_of_a_long_list_is_linked(sclient):
 
 
 def test_none_open_is_only_said_when_everything_was_checked(sclient, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"))
     assert "none open" in row(sclient.get("/sites").text, 'data-host="shop.example.com"')
@@ -338,7 +338,7 @@ def test_the_page_works_without_the_events(sclient, monkeypatch):
 
 
 def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     monkeypatch.setattr(open_groups, "VARIANT_LIMIT", 1)
     add(
@@ -353,7 +353,7 @@ def test_no_definite_zero_when_a_group_had_too_many_variants(sclient, monkeypatc
 def test_learning_statistics_are_asked_a_few_at_a_time(client):
     import asyncio
 
-    from oas_waf_ui import tuning
+    from oas_waf_control import tuning
 
     running, most = 0, 0
 
@@ -442,7 +442,7 @@ def test_the_link_of_the_last_day_shows_yesterday_and_today(client, policy):
 
 
 def test_the_event_list_uses_the_check_of_the_menu(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     add(client, ev())
     calls = []

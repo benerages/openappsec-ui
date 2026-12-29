@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from oas_waf_ui import backup, before_1_0
-from oas_waf_ui.agents import AgentState, keep_one_agent
-from oas_waf_ui.db import EventFilter, Store
+from oas_waf_control import backup, before_1_0
+from oas_waf_control.agents import AgentState, keep_one_agent
+from oas_waf_control.db import EventFilter, Store
 from support import ev, insert_event
 
 SINCE = datetime(2026, 12, 1, tzinfo=UTC)

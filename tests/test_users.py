@@ -5,9 +5,9 @@ import stat
 import bcrypt
 import pytest
 
-from oas_waf_ui import users
-from oas_waf_ui.auth import AuthError
-from oas_waf_ui.users import (
+from oas_waf_control import users
+from oas_waf_control.auth import AuthError
+from oas_waf_control.users import (
     UserError,
     UserFile,
     ensure_user_file,

@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui.exception_builder import MatchBudget, Matcher
-from oas_waf_ui.policy import PolicyException, PolicyFile, rules_left_out
-from oas_waf_ui.trusted import build_trusted, covered_by
-from oas_waf_ui.web.exception_views import covering_details
+from oas_waf_control.exception_builder import MatchBudget, Matcher
+from oas_waf_control.policy import PolicyException, PolicyFile, rules_left_out
+from oas_waf_control.trusted import build_trusted, covered_by
+from oas_waf_control.web.exception_views import covering_details
 from support import ev
 
 APP, SHOP = "app.example.com", "shop.example.com"

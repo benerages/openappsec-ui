@@ -1,7 +1,7 @@
 import pytest
 
-from oas_waf_ui.pattern import problem
-from oas_waf_ui.service_exception import url_pattern
+from oas_waf_control.pattern import problem
+from oas_waf_control.service_exception import url_pattern
 
 # what oas-agent takes, see "Patterns" in docs/behaviour/exceptions.md of its repository
 GOOD = [

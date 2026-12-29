@@ -1,5 +1,5 @@
 from conftest import BASE_URL, csrf_post
-from oas_waf_ui.csrf import COOKIE as CSRF_COOKIE
+from oas_waf_control.csrf import COOKIE as CSRF_COOKIE
 
 
 def _list(client):
@@ -28,7 +28,7 @@ def test_add_invalid_rejected(client):
     r = csrf_post(client, "/settings/admin", {"network": "not-an-ip", "label": "x"})
     assert r.status_code == 400
     assert "Invalid address or network" in r.text
-    assert _list(client) == [("192.0.2.0/24", "from OAS_UI_ADMIN_ALLOW")]
+    assert _list(client) == [("192.0.2.0/24", "from OAS_CONTROL_ADMIN_ALLOW")]
 
 
 def test_add_duplicate_rejected(client):
@@ -91,14 +91,14 @@ def test_lockout_prevented(client):
     r = csrf_post(client, "/settings/admin/delete", {"network": "192.0.2.0/24"})
     assert r.status_code == 400
     assert "This would lock you out" in r.text
-    assert _list(client) == [("192.0.2.0/24", "from OAS_UI_ADMIN_ALLOW")]
+    assert _list(client) == [("192.0.2.0/24", "from OAS_CONTROL_ADMIN_ALLOW")]
 
 
 def test_delete_entry(client):
     csrf_post(client, "/settings/admin", {"network": "198.51.100.0/24", "label": "x"})
     r = csrf_post(client, "/settings/admin/delete", {"network": "198.51.100.0/24"})
     assert r.status_code == 303
-    assert _list(client) == [("192.0.2.0/24", "from OAS_UI_ADMIN_ALLOW")]
+    assert _list(client) == [("192.0.2.0/24", "from OAS_CONTROL_ADMIN_ALLOW")]
 
 
 def test_update_entry(client):
@@ -122,11 +122,11 @@ def test_update_lockout_prevented(client):
 def test_override_readonly(make_client):
     c = make_client(admin_allow_override=("192.0.2.10",))
     r = c.get("/settings")
-    assert "OAS_UI_ADMIN_ALLOW_OVERRIDE is active" in r.text
+    assert "OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active" in r.text
     assert 'action="/settings/admin"' not in r.text
     r = csrf_post(c, "/settings/admin", {"network": "198.51.100.0/24", "label": "x"})
     assert r.status_code == 409
-    assert c.app.state.store.admin_list() == [("192.0.2.0/24", "from OAS_UI_ADMIN_ALLOW")]
+    assert c.app.state.store.admin_list() == [("192.0.2.0/24", "from OAS_CONTROL_ADMIN_ALLOW")]
 
 
 def test_settings_page_escapes_label(client):

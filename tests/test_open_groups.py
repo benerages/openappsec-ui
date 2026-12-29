@@ -9,11 +9,11 @@ from datetime import UTC, datetime
 
 import pytest
 
-from oas_waf_ui import exception_builder, open_groups
-from oas_waf_ui.db import EventFilter, Store
-from oas_waf_ui.exception_builder import MatchBudget
-from oas_waf_ui.open_groups import cached_scan, scan_groups
-from oas_waf_ui.policy import PolicyException
+from oas_waf_control import exception_builder, open_groups
+from oas_waf_control.db import EventFilter, Store
+from oas_waf_control.exception_builder import MatchBudget
+from oas_waf_control.open_groups import cached_scan, scan_groups
+from oas_waf_control.policy import PolicyException
 from support import insert_event
 from test_db import ev
 
@@ -141,7 +141,7 @@ def test_the_stamp_reads_no_count_of_the_events(store):
 def test_a_stamp_taken_during_a_purge_already_counts_the_removed_batch(store, monkeypatch):
     """The purge releases the lock between batches; a check in between must not take the half
     purged events for the ones it checked before."""
-    import oas_waf_ui.db as db_module
+    import oas_waf_control.db as db_module
 
     monkeypatch.setattr(db_module, "PURGE_BATCH", 2)
     add(store, random.Random(1), 5)
@@ -168,7 +168,7 @@ def test_a_stamp_taken_during_a_purge_already_counts_the_removed_batch(store, mo
 
 
 def test_an_event_filter_up_to_an_id_still_finds_events_by_time(store):
-    from oas_waf_ui.db import _where
+    from oas_waf_control.db import _where
 
     clause, params = _where(replace(FILTER, upto_id=5))
     plan = store._q(f"EXPLAIN QUERY PLAN SELECT id FROM events {clause}", params)

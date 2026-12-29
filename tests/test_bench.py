@@ -13,11 +13,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from oas_waf_ui.db import EventFilter, Store
-from oas_waf_ui.events import Event
-from oas_waf_ui.open_groups import scan_groups
-from oas_waf_ui.policy import PolicyException
-from oas_waf_ui.timefmt import to_agent_ts
+from oas_waf_control.db import EventFilter, Store
+from oas_waf_control.events import Event
+from oas_waf_control.open_groups import scan_groups
+from oas_waf_control.policy import PolicyException
+from oas_waf_control.timefmt import to_agent_ts
 
 pytestmark = pytest.mark.bench
 

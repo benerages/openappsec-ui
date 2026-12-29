@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from oas_waf_ui import access_lists
-from oas_waf_ui.access_changes import LockoutRisk, apply_access_change, follow_admins, includes, list_items
-from oas_waf_ui.access_lists import AccessList, Entry, allows, combine, from_rows, parse, render
-from oas_waf_ui.config import Settings
-from oas_waf_ui.errors import ChangeRefused
-from oas_waf_ui.proxy_hosts import (
+from oas_waf_control import access_lists
+from oas_waf_control.access_changes import LockoutRisk, apply_access_change, follow_admins, includes, list_items
+from oas_waf_control.access_lists import AccessList, Entry, allows, combine, from_rows, parse, render
+from oas_waf_control.config import Settings
+from oas_waf_control.errors import ChangeRefused
+from oas_waf_control.proxy_hosts import (
     FileChange,
     ProxyHost,
     ProxyHostChanged,
@@ -20,7 +20,7 @@ from oas_waf_ui.proxy_hosts import (
     file_version,
     parse_host_file,
 )
-from oas_waf_ui.proxy_hosts import render as render_host
+from oas_waf_control.proxy_hosts import render as render_host
 from support import FakeReloader
 
 LAN = """# Internal networks only
@@ -300,13 +300,13 @@ def test_a_description_cannot_make_a_list_follow_the_admins():
 
 def test_the_name_of_the_map_is_taken(files):
     with pytest.raises(ValueError, match="uses itself"):
-        change(files, "00-oas-waf-ui", parse("x", LAN), new=True)
+        change(files, "00-oas-waf-control", parse("x", LAN), new=True)
     # and the undo tells the map from a file of that name elsewhere
-    target = FileChange(files.access_dir, "00-oas-waf-ui.conf", None, LAN)
+    target = FileChange(files.access_dir, "00-oas-waf-control.conf", None, LAN)
     files.begin("x", [target])
     files.put(target)
     files.restore()
-    assert not Path(files.access_dir, "00-oas-waf-ui.conf").exists()
+    assert not Path(files.access_dir, "00-oas-waf-control.conf").exists()
 
 
 def test_an_address_removed_during_the_test_is_not_let_in(files):
@@ -614,7 +614,7 @@ BLOCK = "deny 203.0.113.9;\n"
 
 
 def test_another_choice_of_the_same_name_does_not_replace_the_private_networks(files):
-    """OAS_UI_PROXY_ACCESS set up later may have a choice "Private" of its own."""
+    """OAS_CONTROL_PROXY_ACCESS set up later may have a choice "Private" of its own."""
     Path(files.access_dir, "block.conf").write_text(BLOCK)
     Path(files.access_dir, "other.conf").write_text("deny 198.51.100.1;\n")
     path = combined_site(files, "private", "file:block")
@@ -679,7 +679,7 @@ def test_a_list_only_an_unused_snippet_includes_can_be_changed(files):
 
 
 def test_each_file_is_split_into_directives_once_for_all_lists(files, monkeypatch):
-    from oas_waf_ui import access_changes
+    from oas_waf_control import access_changes
 
     for i in range(10):
         Path(files.access_dir, f"l{i}.conf").write_text(f"allow 192.0.2.{i};\ndeny all;\n")

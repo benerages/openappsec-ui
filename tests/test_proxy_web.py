@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui.proxy_hosts import file_version, parse_host_file
+from oas_waf_control.proxy_hosts import file_version, parse_host_file
 from support import ChecksPass, FakeReloader, pending_from_0_10
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
@@ -45,7 +45,7 @@ def version(conf, host="app.example.com"):
 
 def test_tab_and_setup_note_when_off(client):
     html = client.get("/nginx").text
-    assert 'href="/sites"' in html and "OAS_UI_PROXY_CONF_DIR" in html
+    assert 'href="/sites"' in html and "OAS_CONTROL_PROXY_CONF_DIR" in html
 
 
 def test_create_writes_and_reloads(pclient, conf):
@@ -71,7 +71,7 @@ def test_create_refuses_existing_host(pclient, conf):
     assert r.status_code == 400 and "already" in r.text
     (conf / "hand.example.com.conf").write_text("server {}\n")
     r = csrf_post(pclient, "/nginx", form(host="hand.example.com"))
-    assert r.status_code == 400 and "not written by oas-waf-ui" in r.text
+    assert r.status_code == 400 and "not written by oas-waf-control" in r.text
 
 
 def test_failed_nginx_test_is_shown_and_rolled_back(pclient, conf):
@@ -142,7 +142,7 @@ def test_form_lists_certificates_with_names_and_access(pclient):
 
 
 def test_watcher_not_running_message(pclient, conf):
-    from oas_waf_ui.proxy_hosts import Reloader
+    from oas_waf_control.proxy_hosts import Reloader
 
     pclient.app.state.reloader = Reloader(str(conf), timeout=0.2, interval=0.05)
     r = csrf_post(pclient, "/nginx", form())
@@ -207,7 +207,7 @@ def test_unconfirmed_undo_is_shown(pclient, conf):
 def test_unfinished_change_is_settled_in_the_background(pclient, conf, monkeypatch):
     import asyncio
 
-    from oas_waf_ui.web import app as app_module
+    from oas_waf_control.web import app as app_module
 
     files = pclient.app.state.proxy_files
     leave_unfinished(conf, files)
@@ -237,7 +237,7 @@ def test_unconfirmed_undo_stays_visible_while_it_is_tried_again(pclient, conf):
     """During a retry the lock is held; a change waiting for its first answer is not reported."""
     import asyncio
 
-    from oas_waf_ui.proxy_hosts import apply_change, render, settle
+    from oas_waf_control.proxy_hosts import apply_change, render, settle
 
     files, seen = pclient.app.state.proxy_files, []
 
@@ -256,7 +256,7 @@ def test_unconfirmed_undo_stays_visible_while_it_is_tried_again(pclient, conf):
     files.finish()
     (conf / "app.example.com.conf").unlink(missing_ok=True)
     seen.clear()
-    from oas_waf_ui.proxy_hosts import ProxyHost
+    from oas_waf_control.proxy_hosts import ProxyHost
 
     h = ProxyHost("app.example.com", "http://192.0.2.1:3000", "wild", "private")
     asyncio.run(apply_change(files, Looks(), h.host, render(h, pclient.app.state.settings), new=True))
@@ -555,9 +555,11 @@ def test_custom_template_without_advanced_vars_warns_and_refuses(make_client, co
     c.app.state.reloader = FakeReloader()
 
     html = c.get("/nginx/new").text
-    assert "OAS_UI_PROXY_TEMPLATE" in html and "custom_location" in html and "custom_server" in html
+    assert "OAS_CONTROL_PROXY_TEMPLATE" in html and "custom_location" in html and "custom_server" in html
     r = csrf_post(c, "/nginx", form(custom_location="proxy_buffering off;"))
-    assert r.status_code == 400 and "OAS_UI_PROXY_TEMPLATE" in r.text and not (conf / "app.example.com.conf").exists()
+    assert (
+        r.status_code == 400 and "OAS_CONTROL_PROXY_TEMPLATE" in r.text and not (conf / "app.example.com.conf").exists()
+    )
 
 
 def test_switches_are_saved_and_shown_again(pclient):
@@ -610,7 +612,7 @@ def test_a_sign_in_that_is_gone_is_kept_until_the_user_decides(sign_in_client, m
     assert csrf_post(sign_in_client, "/nginx", form(sign_in="my-login")).status_code == 303
     c = make_client(proxy_conf_dir=str(conf), proxy_cert_dir=str(CERTS), proxy_cert_path="/etc/nginx/certs/live")
     c.app.state.reloader = FakeReloader()
-    assert "not in OAS_UI_PROXY_SIGN_IN any more" in c.get("/nginx/edit?host=app.example.com").text
+    assert "not in OAS_CONTROL_PROXY_SIGN_IN any more" in c.get("/nginx/edit?host=app.example.com").text
     r = csrf_post(c, "/nginx/edit", form(sign_in="my-login", version=version(conf)))
     assert r.status_code == 400 and "auth_request" in (conf / "app.example.com.conf").read_text()
 
@@ -654,7 +656,7 @@ def test_a_new_site_has_hsts_unless_turned_off(pclient, conf):
 
 def test_a_program_error_during_a_change_is_not_shown_as_a_refusal(pclient, monkeypatch, caplog):
     """A ValueError from a bug or a broken file is an error of the UI, not a reason the user can act on."""
-    from oas_waf_ui.web import routes_proxy
+    from oas_waf_control.web import routes_proxy
 
     async def broken(*_args, **_kwargs):
         raise ValueError("Expecting value: line 1 column 1 (char 0)")
@@ -666,8 +668,8 @@ def test_a_program_error_during_a_change_is_not_shown_as_a_refusal(pclient, monk
 
 
 def test_a_refusal_during_a_change_is_shown_as_such(pclient, monkeypatch):
-    from oas_waf_ui.errors import ChangeRefused
-    from oas_waf_ui.web import routes_proxy
+    from oas_waf_control.errors import ChangeRefused
+    from oas_waf_control.web import routes_proxy
 
     async def refused(*_args, **_kwargs):
         raise ChangeRefused("app.example.com already exists")

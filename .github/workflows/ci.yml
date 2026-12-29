@@ -38,8 +38,8 @@ jobs:
       # The runner comes with a Docker Hub login. When that is refused, every pull fails; the images
       # needed here are public.
       - run: docker logout
-      - run: docker build -t oas-waf-ui:test .
-      - run: .github/scripts/smoke-test.sh oas-waf-ui:test
+      - run: docker build -t oas-waf-control:test .
+      - run: .github/scripts/smoke-test.sh oas-waf-control:test
 
   secret-scan:
     runs-on: ubuntu-latest

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML, YAMLError
 
-from oas_waf_ui.policy import MODES, PolicyConflict, PolicyException, PolicyFile, PolicyInvalid
+from oas_waf_control.policy import MODES, PolicyConflict, PolicyException, PolicyFile, PolicyInvalid
 
 FIXTURE = Path(__file__).parent / "fixtures" / "local_policy.yaml"
 
@@ -396,7 +396,7 @@ def test_read_parses_the_file_again_only_when_it_changed(tmp_path, monkeypatch):
     import shutil
     from pathlib import Path
 
-    from oas_waf_ui.policy import PolicyFile
+    from oas_waf_control.policy import PolicyFile
 
     path = tmp_path / "local_policy.yaml"
     shutil.copy(Path(__file__).parent / "fixtures" / "local_policy.yaml", path)

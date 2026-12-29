@@ -5,8 +5,8 @@ import httpx
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui.config import LOCAL_TENANT, Settings
-from oas_waf_ui.tuning import TuningClient, TuningUnavailable
+from oas_waf_control.config import LOCAL_TENANT, Settings
+from oas_waf_control.tuning import TuningClient, TuningUnavailable
 
 STATS = {
     "status": "Ready",
@@ -73,9 +73,12 @@ def test_tenant_header(settings):
 
 def test_empty_tenant_is_the_local_one():
     """compose.yaml passes an empty value when .env has none; decisions would then not reach the agent."""
-    for env in ({}, {"OAS_UI_TUNING_TENANT": ""}, {"OAS_UI_TUNING_TENANT": " "}):
-        assert Settings.from_env({"OAS_UI_BASE_URL": "https://appsec.example.com", **env}).tuning_tenant == LOCAL_TENANT
-    own = Settings.from_env({"OAS_UI_BASE_URL": "https://appsec.example.com", "OAS_UI_TUNING_TENANT": "t-1"})
+    for env in ({}, {"OAS_CONTROL_TUNING_TENANT": ""}, {"OAS_CONTROL_TUNING_TENANT": " "}):
+        assert (
+            Settings.from_env({"OAS_CONTROL_BASE_URL": "https://appsec.example.com", **env}).tuning_tenant
+            == LOCAL_TENANT
+        )
+    own = Settings.from_env({"OAS_CONTROL_BASE_URL": "https://appsec.example.com", "OAS_CONTROL_TUNING_TENANT": "t-1"})
     assert own.tuning_tenant == "t-1"
 
 
@@ -200,7 +203,7 @@ def test_logs_csv(settings):
 
 
 def test_logs_are_cut_after_max_rows_and_bytes(settings, monkeypatch):
-    from oas_waf_ui import tuning
+    from oas_waf_control import tuning
 
     many = "time,url\r\n" + "".join(f"t{i},/p{i}\r\n" for i in range(tuning.MAX_LOG_ROWS + 5))
     logs = run(client_for(settings, lambda r: httpx.Response(200, text=many)).logs("Any", "a"))
@@ -297,7 +300,7 @@ def test_tuning_logs_page(client, policy):
 
 
 def test_tuning_logs_page_says_when_the_list_was_cut(client, policy):
-    from oas_waf_ui import tuning
+    from oas_waf_control import tuning
 
     many = "url\r\n" + "".join(f"/p{i}\r\n" for i in range(tuning.MAX_LOG_ROWS + 1))
     with_tuning(client, lambda r: httpx.Response(200, text=many))
@@ -442,7 +445,7 @@ def slow_shop(delay):
 def test_slow_host_does_not_delay_selected_host(client, policy, monkeypatch):
     import time
 
-    from oas_waf_ui.web import routes_tuning
+    from oas_waf_control.web import routes_tuning
 
     monkeypatch.setattr(routes_tuning, "OVERVIEW_SECONDS", 0.3)
     with_tuning(client, slow_shop(3))
@@ -456,7 +459,7 @@ def test_slow_host_does_not_delay_selected_host(client, policy, monkeypatch):
 def test_overview_wait_is_bounded_without_selected_host(client, policy, monkeypatch):
     import time
 
-    from oas_waf_ui.web import routes_tuning
+    from oas_waf_control.web import routes_tuning
 
     monkeypatch.setattr(routes_tuning, "OVERVIEW_SECONDS", 0.3)
     with_tuning(client, slow_shop(3))
@@ -503,7 +506,7 @@ def test_overview_suggestions_are_not_fetched_twice(client, policy):
 
 
 def test_overview_limits_parallel_requests(client, policy, monkeypatch):
-    from oas_waf_ui.web import routes_tuning
+    from oas_waf_control.web import routes_tuning
 
     monkeypatch.setattr(routes_tuning, "OVERVIEW_PARALLEL", 2)
     running, peak = 0, 0

@@ -5,10 +5,10 @@ from html import unescape as html_unescape
 
 import httpx
 
-from oas_waf_ui.crowdsec import CrowdSecClient
-from oas_waf_ui.events import Event
-from oas_waf_ui.timefmt import to_agent_ts
-from oas_waf_ui.web.routes_dashboard import buckets
+from oas_waf_control.crowdsec import CrowdSecClient
+from oas_waf_control.events import Event
+from oas_waf_control.timefmt import to_agent_ts
+from oas_waf_control.web.routes_dashboard import buckets
 from support import insert_event
 
 
@@ -59,7 +59,7 @@ def test_root_is_the_dashboard(client, policy):
 
 def test_without_logs_explains_how_to_enable_traffic(client, policy):
     html = client.get("/dashboard").text
-    assert "OAS_UI_NGINX_LOG_DIR" in html
+    assert "OAS_CONTROL_NGINX_LOG_DIR" in html
 
 
 def test_numbers(make_client, policy, tmp_path):
@@ -253,7 +253,7 @@ def test_hero_says_when_everything_is_covered(client, policy):
 
 
 def drop_scan_limit(monkeypatch, n=1):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", n)
 
@@ -267,7 +267,7 @@ COVERS_THE_NEW_ONE = """exceptions:
 
 def cover(policy, name="exc-new", tail=COVERS_THE_NEW_ONE):
     """Attach an exception to the default rule, so it applies to every site."""
-    from oas_waf_ui.policy import PolicyFile
+    from oas_waf_control.policy import PolicyFile
 
     text_before = policy.read_text()
     policy.write_text(re.sub(r"(  default:\n)", rf"\1    exceptions: [{name}]\n", text_before, count=1) + tail)

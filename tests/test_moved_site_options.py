@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from oas_waf_ui.adopt import adopt, same_directives
-from oas_waf_ui.config import Settings
-from oas_waf_ui.nginx_syntax import parse
-from oas_waf_ui.proxy_hosts import lifted, parse_host_file, render, validate, written
+from oas_waf_control.adopt import adopt, same_directives
+from oas_waf_control.config import Settings
+from oas_waf_control.nginx_syntax import parse
+from oas_waf_control.proxy_hosts import lifted, parse_host_file, render, validate, written
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
 LIVE = "/etc/nginx/certs/live/wild"
@@ -185,11 +185,11 @@ def test_sign_in(settings, own_lines):
     assert validate(h, settings) == []
     text = render(h, settings)
     server, root = block(text), block(text, ROOT)
-    assert "auth_request /.oas-waf-ui/auth" in server and "error_page 401 = @oas_ui_sign_in" in server
+    assert "auth_request /.oas-waf-control/auth" in server and "error_page 401 = @oas_control_sign_in" in server
     # the name of the user comes from the service only, wherever nginx takes the lines from
     for lines in [server, root] if own_lines else [server]:
         assert [line for line in lines if "remote-user" in line.lower()] == [
-            "proxy_set_header Remote-User $oas_ui_user0"
+            "proxy_set_header Remote-User $oas_control_user0"
         ]
     assert own_lines or not any(line.startswith("proxy_set_header") for line in root)
     assert parse_host_file(text).sign_in == "a"

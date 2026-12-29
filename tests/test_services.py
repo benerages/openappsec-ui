@@ -9,9 +9,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui.db import Store
-from oas_waf_ui.service_exception import url_pattern
-from oas_waf_ui.service_profile import (
+from oas_waf_control.db import Store
+from oas_waf_control.service_exception import url_pattern
+from oas_waf_control.service_profile import (
     MAX_BYTES,
     MAX_ROUTES,
     Field,
@@ -24,7 +24,7 @@ from oas_waf_ui.service_profile import (
     read_site,
     read_source,
 )
-from oas_waf_ui.service_report import (
+from oas_waf_control.service_report import (
     Matcher,
     TooSlow,
     log_files,
@@ -33,7 +33,7 @@ from oas_waf_ui.service_report import (
     parse_request,
     read_requests,
 )
-from oas_waf_ui.service_verdict import verdict
+from oas_waf_control.service_verdict import verdict
 from support import REPO, add, answer, ev, group, parse, route, text_field
 
 
@@ -384,15 +384,15 @@ def test_the_newest_lines_of_a_packed_log_are_read(tmp_path, monkeypatch):
     with gzip.open(log, "wt") as fh:
         fh.write("".join(line(f"/{i:04}") + "\n" for i in range(5000)))
     for chunk in (100, 4_000_000):
-        monkeypatch.setattr("oas_waf_ui.service_report._CHUNK", chunk)
+        monkeypatch.setattr("oas_waf_control.service_report._CHUNK", chunk)
         requests, unread, cut = read_requests([str(log)], limit=1000)
         assert requests[-1].path == "/4999" and 5 < len(requests) < 15 and unread == 0 and cut
-    monkeypatch.setattr("oas_waf_ui.service_report.MAX_UNPACKED", 10_000)
+    monkeypatch.setattr("oas_waf_control.service_report.MAX_UNPACKED", 10_000)
     assert read_requests([str(log)]) == ([], 0, True)
 
 
 def test_only_so_many_requests_are_kept(tmp_path, monkeypatch):
-    monkeypatch.setattr("oas_waf_ui.service_report.MAX_REQUESTS", 3)
+    monkeypatch.setattr("oas_waf_control.service_report.MAX_REQUESTS", 3)
     log = tmp_path / "a.access.log"
     log.write_text("".join(line(f"/{i}") + "\n" for i in range(5)))
     requests, _unread, cut = read_requests([str(log)])
@@ -495,7 +495,7 @@ def test_only_sources_of_the_rows_are_read():
 
 
 def test_rows_there_was_no_time_for_can_still_be_reviewed(monkeypatch):
-    monkeypatch.setattr("oas_waf_ui.service_report.REPORT_SECONDS", 0)
+    monkeypatch.setattr("oas_waf_control.service_report.REPORT_SECONDS", 0)
     event = group("/o/r/_edit/a")
     (row,) = field_rows([event])["fields"]
     assert (row["urls"], row["refused"], row["events"]) == ([], "", event.count)
@@ -721,7 +721,7 @@ def test_wrong_input_is_shown_again(site):
 def test_without_logs_the_answer_is_still_stored(make_client, tmp_path):
     client = make_client()
     csrf_post(client, "/services", {"site": "app.example.com", "repos": REPO, "ref": "v1"})
-    assert "OAS_UI_NGINX_LOG_DIR" in send(client, answer()).text
+    assert "OAS_CONTROL_NGINX_LOG_DIR" in send(client, answer()).text
     assert client.app.state.store.service_profile("app.example.com").answer
     (tmp_path / "empty").mkdir()
     client = make_client(nginx_log_dir=str(tmp_path / "empty"))

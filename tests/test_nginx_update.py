@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui import before_1_0, nginx_update
-from oas_waf_ui.proxy_hosts import MAP_FILE, ProxyHostFiles, parse_host_file
-from oas_waf_ui.proxy_hosts.older import outdated
+from oas_waf_control import before_1_0, nginx_update
+from oas_waf_control.proxy_hosts import MAP_FILE, ProxyHostFiles, parse_host_file
+from oas_waf_control.proxy_hosts.older import outdated
 from support import FakeReloader
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
@@ -77,7 +77,7 @@ def web(make_client, dirs):
 
 def check_new(conf, extra):
     texts = {p.name: p.read_text() for d in (conf, extra) for p in d.glob("*.conf")}
-    assert before_1_0.MAP_FILE not in texts and "map $http_upgrade $oas_ui_connection" in texts[MAP_FILE]
+    assert before_1_0.MAP_FILE not in texts and "map $http_upgrade $oas_control_connection" in texts[MAP_FILE]
     assert not [
         name
         for name, text in texts.items()
@@ -92,7 +92,7 @@ def check_new(conf, extra):
     off = parse_host_file(texts["off.example.com.conf"], "off.example.com")
     assert off.waf == "off" and off.custom_server == "keepalive_timeout 10s;"
     assert texts["off.example.com.conf"].count("waf off;") == 1 and "waf on;" not in texts["off.example.com.conf"]
-    assert "waf on;" in texts["hand.conf"] and "$oas_ui_connection" in texts["hand.conf"]
+    assert "waf on;" in texts["hand.conf"] and "$oas_control_connection" in texts["hand.conf"]
     assert texts["quiet.conf"] == "server {\n    listen 80;\n    return 404;\n}\n"
 
 
@@ -114,17 +114,17 @@ def test_nothing_changes_if_nginx_refuses(web, dirs):
     before = {p.name: p.read_text() for d in dirs for p in d.iterdir()}
     web.app.state.reloader = FakeReloader(checks=False)
     r = csrf_post(web, "/nginx/update", {"what": "old"})
-    assert r.status_code == 502 and "[emerg] no" in r.text and "python -m oas_waf_ui.nginx_update" in r.text
+    assert r.status_code == 502 and "[emerg] no" in r.text and "python -m oas_waf_control.nginx_update" in r.text
     assert {p.name: p.read_text() for d in dirs for p in d.iterdir()} == before
 
 
 def command(monkeypatch, settings, dirs, *arguments):
     env = {
-        "OAS_UI_BASE_URL": "https://appsec.example.com",
-        "OAS_UI_DATA_DIR": settings.data_dir,
-        "OAS_UI_PROXY_CONF_DIR": str(dirs[0]),
-        "OAS_UI_PROXY_EXTRA_CONF_DIR": str(dirs[1]),
-        "OAS_UI_PROXY_CERT_DIR": str(CERTS),
+        "OAS_CONTROL_BASE_URL": "https://appsec.example.com",
+        "OAS_CONTROL_DATA_DIR": settings.data_dir,
+        "OAS_CONTROL_PROXY_CONF_DIR": str(dirs[0]),
+        "OAS_CONTROL_PROXY_EXTRA_CONF_DIR": str(dirs[1]),
+        "OAS_CONTROL_PROXY_CERT_DIR": str(CERTS),
     }
     os.makedirs(settings.data_dir, exist_ok=True)
     for name, value in env.items():

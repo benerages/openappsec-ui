@@ -3,8 +3,8 @@ import os
 import pytest
 
 from mmdb_writer import country, write
-from oas_waf_ui import geoip
-from oas_waf_ui.geoip import Country, GeoIP
+from oas_waf_control import geoip
+from oas_waf_control.geoip import Country, GeoIP
 
 NETWORKS = {
     "203.0.113.0/24": country("CH", "Switzerland"),
@@ -204,7 +204,7 @@ def test_pages_without_geoip_db_show_no_country(client):
     add(client, ev(source_ip="203.0.113.9"))
     for address in ("/events", "/events?view=list", "/events/1", "/dashboard"):
         assert 'class="cc"' not in client.get(address).text
-    assert "Set <code>OAS_UI_GEOIP_DB</code>" in client.get("/settings").text
+    assert "Set <code>OAS_CONTROL_GEOIP_DB</code>" in client.get("/settings").text
 
 
 def test_settings_page_tells_the_database_and_credit(make_client, db, tmp_path):

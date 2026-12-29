@@ -10,8 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from oas_waf_ui.config import Settings
-from oas_waf_ui.proxy_hosts import CHECK_FILE, FileChange, ProxyHostChanged, ProxyHostFiles, Reloader, apply_changes
+from oas_waf_control.config import Settings
+from oas_waf_control.proxy_hosts import (
+    CHECK_FILE,
+    FileChange,
+    ProxyHostChanged,
+    ProxyHostFiles,
+    Reloader,
+    apply_changes,
+)
 
 pytestmark = pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
 WATCHER = Path(__file__).parent.parent / "contrib" / "nginx-reload-watcher.sh"

@@ -4,8 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from oas_waf_ui.db import SCHEMA_VERSION, EventFilter, Store
-from oas_waf_ui.events import Event
+from oas_waf_control.db import SCHEMA_VERSION, EventFilter, Store
+from oas_waf_control.events import Event
 from support import insert_agent_line, insert_event
 
 
@@ -336,7 +336,7 @@ def _random_events(rng, n):
 def test_groups_are_the_same_as_with_the_query_before(store, seed):
     import random
 
-    from oas_waf_ui.db import EventGroup, _where
+    from oas_waf_control.db import EventGroup, _where
 
     rng = random.Random(seed)
     fill(store, *_random_events(rng, 300))
@@ -524,8 +524,8 @@ def test_dashboard_events(store):
 def _old_dashboard_events(store, since):
     """dashboard_events as it was until 0.15, summing rows per site, address, hour, kind and rule
     in Python: the reference for the numbers SQL works out now."""
-    from oas_waf_ui.db import _HARMLESS, DashboardEvents
-    from oas_waf_ui.timefmt import to_agent_ts
+    from oas_waf_control.db import _HARMLESS, DashboardEvents
+    from oas_waf_control.timefmt import to_agent_ts
 
     def top(counts, n=5):
         return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
@@ -739,7 +739,7 @@ def test_requests_without_a_finding_can_be_left_out(store):
 def test_event_columns_match_the_event_fields():
     from dataclasses import fields
 
-    from oas_waf_ui.db import _EVENT_COLUMNS
+    from oas_waf_control.db import _EVENT_COLUMNS
 
     assert list(_EVENT_COLUMNS) == [f.name for f in fields(Event)]
 
@@ -798,7 +798,7 @@ def test_a_new_database_gets_the_current_version(store):
 
 
 def test_a_database_of_a_newer_version_is_refused(tmp_path):
-    from oas_waf_ui.db import NewerDatabase
+    from oas_waf_control.db import NewerDatabase
 
     path = str(tmp_path / "new.db")
     Store(path).close()
@@ -810,7 +810,7 @@ def test_a_database_of_a_newer_version_is_refused(tmp_path):
 
 
 def test_a_failed_step_leaves_the_version_and_the_data(tmp_path, monkeypatch):
-    import oas_waf_ui.db as db_module
+    import oas_waf_control.db as db_module
 
     path = str(tmp_path / "old.db")
     _old_database(path)
@@ -834,7 +834,7 @@ def test_the_admin_list_keeps_an_address_once(store):
 
 
 def test_purge_removes_in_batches(store, monkeypatch):
-    import oas_waf_ui.db as db_module
+    import oas_waf_control.db as db_module
 
     monkeypatch.setattr(db_module, "PURGE_BATCH", 2)
     for i in range(5):
@@ -880,7 +880,7 @@ def test_health_check_and_snapshot(store, tmp_path):
 
 def test_health_check_writes_at_most_every_few_seconds(store, monkeypatch):
     """/healthz needs no sign-in, so many requests must not become many writes."""
-    import oas_waf_ui.db as db
+    import oas_waf_control.db as db
 
     clock = [1000.0]
     monkeypatch.setattr(db.time, "monotonic", lambda: clock[0])
@@ -966,7 +966,7 @@ def test_the_sums_per_site_and_hour_are_filled_from_an_older_database(tmp_path):
     """A database of 0.15 has only the table per address; the step that adds the sums fills them."""
     import random
 
-    import oas_waf_ui.db as db_module
+    import oas_waf_control.db as db_module
 
     path = str(tmp_path / "v3.db")
     store = Store(path)

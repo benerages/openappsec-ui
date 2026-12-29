@@ -5,11 +5,11 @@ from types import SimpleNamespace
 
 import httpx
 
-from oas_waf_ui.agent_status import AgentMonitor
-from oas_waf_ui.ingest import LogFollower
-from oas_waf_ui.timefmt import to_agent_ts
-from oas_waf_ui.tuning import TuningClient
-from oas_waf_ui.web.policy_writes import mark_written
+from oas_waf_control.agent_status import AgentMonitor
+from oas_waf_control.ingest import LogFollower
+from oas_waf_control.timefmt import to_agent_ts
+from oas_waf_control.tuning import TuningClient
+from oas_waf_control.web.policy_writes import mark_written
 from support import insert_agent_line
 
 

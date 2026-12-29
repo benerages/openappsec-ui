@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from oas_waf_ui.adopt import NotAdoptable, adopt, apply_adoption, same_directives
-from oas_waf_ui.config import Settings
-from oas_waf_ui.nginx_syntax import ParseError, parse
-from oas_waf_ui.proxy_hosts import ProxyHostChanged, ProxyHostFiles, file_version, parse_host_file, render
+from oas_waf_control.adopt import NotAdoptable, adopt, apply_adoption, same_directives
+from oas_waf_control.config import Settings
+from oas_waf_control.nginx_syntax import ParseError, parse
+from oas_waf_control.proxy_hosts import ProxyHostChanged, ProxyHostFiles, file_version, parse_host_file, render
 from support import FakeReloader
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"

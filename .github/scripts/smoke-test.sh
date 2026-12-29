@@ -5,10 +5,10 @@ set -eu
 image=$1
 want=${2:-}
 
-name=oas-waf-ui-smoke-test
+name=oas-waf-control-smoke-test
 trap 'docker rm -f -v "$name" >/dev/null 2>&1 || true' EXIT
 docker run -d --name "$name" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-  -e OAS_UI_BASE_URL=https://appsec.example.com -e OAS_UI_ADMIN_ALLOW=192.0.2.0/24 -e OAS_UI_UPDATE_CHECK=0 -v /data "$image" >/dev/null
+  -e OAS_CONTROL_BASE_URL=https://appsec.example.com -e OAS_CONTROL_ADMIN_ALLOW=192.0.2.0/24 -e OAS_CONTROL_UPDATE_CHECK=0 -v /data "$image" >/dev/null
 
 i=0
 until docker exec "$name" python -c \
@@ -23,9 +23,9 @@ until docker exec "$name" python -c \
   sleep 1
 done
 
-version=$(docker exec "$name" python -c 'import oas_waf_ui; print(oas_waf_ui.__version__)')
+version=$(docker exec "$name" python -c 'import oas_waf_control; print(oas_waf_control.__version__)')
 if [ -n "$want" ] && [ "$version" != "$want" ]; then
-  echo "the tag says $want, but src/oas_waf_ui/__init__.py says $version"
+  echo "the tag says $want, but src/oas_waf_control/__init__.py says $version"
   exit 1
 fi
 echo "version $version is healthy"

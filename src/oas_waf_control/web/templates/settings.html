@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+
+<h2>Admin access</h2>
+<p>Only these addresses and networks can open this interface. Your address is
+<code>{{ client_ip }}</code>; a change that would remove it is refused.</p>
+{% if followers %}<p class="muted">These nginx access lists follow this list and change with it: {% for f in followers %}<a href="/nginx/access"><code>{{ f }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+{% if behind %}<div class="note warn" role="status">Not up to date yet: {% for f in behind %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. nginx still uses the addresses from before.
+  The UI updates the lists after a change here and tries again every minute; the <a href="/nginx/access">Access lists page</a> says why if it fails.</div>{% endif %}
+
+{% if override %}
+<div class="note warn">OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active. These addresses apply to this interface until the variable is
+removed; the stored list below is read-only. nginx access lists that follow the admin list keep following the
+stored list, never these addresses.</div>
+<div class="list">
+  {% for network in override_list %}<div class="entry"><code>{{ network }}</code></div>{% endfor %}
+</div>
+<h2>Stored list</h2>
+{% if stored %}<div class="list">
+  {% for network, label in stored %}<div class="entry"><span><code>{{ network }}</code> <span class="muted">{{ label }}</span></span></div>{% endfor %}
+</div>{% else %}<p class="muted">Empty.</p>{% endif %}
+{% else %}
+{% if stored %}
+<div class="list">
+  {% for network, label in stored %}
+  <div class="entry">
+    <div><strong>{{ label or 'No label' }}</strong><div class="muted"><code>{{ network }}</code></div></div>
+    <form class="inline" method="post" action="/settings/admin/delete" data-confirm="Remove {{ network }}? Devices at this address can no longer open this interface.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="network" value="{{ network }}">
+      <button type="submit" class="danger quiet small">Remove</button>
+    </form>
+    {% set editing = form.edit == network %}
+    <details{% if editing %} open{% endif %}>
+      <summary>Edit</summary>
+      <form class="row" method="post" action="/settings/admin/update">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="network" value="{{ network }}">
+        <label>Address or network <input name="new_network" value="{{ form.new_network if editing else network }}" class="mono" size="30" required></label>
+        <label>Label <input name="label" value="{{ form.label if editing else label }}" size="24"></label>
+        <button type="submit">Save</button>
+      </form>
+    </details>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="panel">No entries yet. Add your own address first.</p>
+{% endif %}
+
+<h2>Add an address</h2>
+<form class="row" method="post" action="/settings/admin">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Address or network <input name="network" value="{{ form.network }}" class="mono" placeholder="192.0.2.10 or 2001:db8::/48" size="30" required></label>
+  <label>Label <input name="label" value="{{ form.add_label }}" placeholder="Office laptop" size="24"></label>
+  <button type="submit">Add address</button>
+</form>
+{% endif %}
+
+<h2>Countries</h2>
+{% if not geoip.enabled %}
+<p class="muted">Off. Set <code>OAS_CONTROL_GEOIP_DB</code> to a MaxMind DB file to show the country of each source address.</p>
+{% else %}
+{% if geoip.error %}<div class="note warn">{{ geoip.error }}{% if geoip.loaded %} The file read before stays in use.{% endif %}</div>{% endif %}
+{% if geoip.loaded %}
+<p>Source addresses show their country from <code>{{ geoip.path }}</code> ({{ geoip.type }}{% if geoip.built %}, built {{ geoip.built }}{% endif %}). Lookups stay on this host.</p>
+{% if geoip.credit %}{% set before, label, link, after = geoip.credit %}<p class="muted small-text">{{ before }}<a href="{{ link }}" rel="noopener noreferrer">{{ label }}</a>{{ after }}</p>{% endif %}
+{% endif %}
+{% endif %}
+
+{% if backup_error %}
+<h2>Database backups</h2>
+<div class="note error" role="alert">The last daily copy of the database failed: {{ backup_error }}. The UI tries again every hour.</div>
+{% endif %}
+
+<h2>Policy backups</h2>
+<p>A copy of the policy file is saved before every change. <a href="/settings/backups">Show backups</a></p>
+
+<h2>Version</h2>
+<p>OAS WAF <a href="{{ ui.notes }}" target="_blank" rel="noopener noreferrer">{{ ui.running }}</a>.
+  {% if not ui.enabled %}The UI does not look for newer versions (<code>OAS_CONTROL_UPDATE_CHECK=0</code>).
+  {% elif ui.newest %}<strong><a href="{{ ui.newest_notes }}" target="_blank" rel="noopener noreferrer">{{ ui.newest }}</a> is available.</strong> The README describes the update.
+  {% elif ui.checked %}This is the newest version.{% endif %}
+  {% if ui.checked %}Last checked {{ ui.checked|epochtime }}.{% endif %}
+  {% if ui.error %}The UI could not check GitHub for a newer version: {{ ui.error }}. It needs a network with internet access for that.{% endif %}</p>
+{% if nginx_release %}<p>{% include "_nginx_version.html" %}
+  {% if nginx_release.updates %}<strong>{{ nginx_release.updates|map(attribute='version')|join(' and ') }} is available</strong>, see <a href="/sites">Sites</a>.{% endif %}</p>{% endif %}
+
+<h2>Account</h2>
+<p>Password, user name and other users are on the <a href="/account">account page</a>.</p>
+{% endblock %}

@@ -2,8 +2,8 @@ from dataclasses import replace
 
 import pytest
 
-from oas_waf_ui.policy import PolicyFile, PolicyInvalid
-from oas_waf_ui.protection import Limit, ProtectionFile
+from oas_waf_control.policy import PolicyFile, PolicyInvalid
+from oas_waf_control.protection import Limit, ProtectionFile
 
 POLICY = """\
 policies:

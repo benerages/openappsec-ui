@@ -13,9 +13,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from conftest import BASE_URL, TEST_PASSWORD, TEST_USER, csrf_post
-from oas_waf_ui.auth import SESSION_COOKIE
-from oas_waf_ui.config import Settings
-from oas_waf_ui.oidc import OidcClient
+from oas_waf_control.auth import SESSION_COOKIE
+from oas_waf_control.config import Settings
+from oas_waf_control.oidc import OidcClient
 from support import login
 
 ISSUER = "https://auth.example.com/application/o/ui/"
@@ -340,7 +340,7 @@ def test_without_passwords(start, make_client, provider):
     assert login(client, password=TEST_PASSWORD, user=TEST_USER).status_code == 403
     assert client.app.state.auth.session(token) is None
     assert attempt(client, provider) == "/events?open=1"
-    assert "OAS_UI_PASSWORD_LOGIN is off" in client.get("/account").text
+    assert "OAS_CONTROL_PASSWORD_LOGIN is off" in client.get("/account").text
 
 
 def test_without_a_provider(make_client):
@@ -352,11 +352,11 @@ def test_without_a_provider(make_client):
 # settings
 
 ENV = {
-    "OAS_UI_BASE_URL": BASE_URL,
-    "OAS_UI_OIDC_ISSUER": ISSUER,
-    "OAS_UI_OIDC_CLIENT_ID": CLIENT,
-    "OAS_UI_OIDC_CLIENT_SECRET": SECRET,
-    "OAS_UI_OIDC_GROUPS": "admins, ops",
+    "OAS_CONTROL_BASE_URL": BASE_URL,
+    "OAS_CONTROL_OIDC_ISSUER": ISSUER,
+    "OAS_CONTROL_OIDC_CLIENT_ID": CLIENT,
+    "OAS_CONTROL_OIDC_CLIENT_SECRET": SECRET,
+    "OAS_CONTROL_OIDC_GROUPS": "admins, ops",
 }
 
 
@@ -364,21 +364,21 @@ def test_settings(tmp_path):
     s = Settings.from_env(ENV)
     assert s.oidc_groups == ("admins", "ops") and s.password_login and SECRET not in repr(s)
     (tmp_path / "secret").write_text("from-file\n")
-    env = {**ENV, "OAS_UI_OIDC_CLIENT_SECRET": "", "OAS_UI_OIDC_CLIENT_SECRET_FILE": str(tmp_path / "secret")}
+    env = {**ENV, "OAS_CONTROL_OIDC_CLIENT_SECRET": "", "OAS_CONTROL_OIDC_CLIENT_SECRET_FILE": str(tmp_path / "secret")}
     assert Settings.from_env(env).oidc_client_secret == "from-file"
 
 
 @pytest.mark.parametrize(
     "change, says",
     [
-        ({"OAS_UI_OIDC_ISSUER": "http://auth.example.com"}, "https"),
-        ({"OAS_UI_OIDC_ISSUER": "https://auth.example.com?x"}, "https"),
-        ({"OAS_UI_OIDC_ISSUER": "", "OAS_UI_PASSWORD_LOGIN": "0"}, "OAS_UI_PASSWORD_LOGIN"),
-        ({"OAS_UI_OIDC_CLIENT_ID": ""}, "OAS_UI_OIDC_CLIENT_ID"),
-        ({"OAS_UI_OIDC_CLIENT_SECRET": ""}, "OAS_UI_OIDC_CLIENT_SECRET"),
-        ({"OAS_UI_OIDC_CLIENT_SECRET": "", "OAS_UI_OIDC_CLIENT_SECRET_FILE": "/nowhere"}, "cannot be read"),
-        ({"OAS_UI_OIDC_GROUPS": ""}, "OAS_UI_OIDC_USERS"),
-        ({"OAS_UI_OIDC_SCOPES": "profile"}, "openid"),
+        ({"OAS_CONTROL_OIDC_ISSUER": "http://auth.example.com"}, "https"),
+        ({"OAS_CONTROL_OIDC_ISSUER": "https://auth.example.com?x"}, "https"),
+        ({"OAS_CONTROL_OIDC_ISSUER": "", "OAS_CONTROL_PASSWORD_LOGIN": "0"}, "OAS_CONTROL_PASSWORD_LOGIN"),
+        ({"OAS_CONTROL_OIDC_CLIENT_ID": ""}, "OAS_CONTROL_OIDC_CLIENT_ID"),
+        ({"OAS_CONTROL_OIDC_CLIENT_SECRET": ""}, "OAS_CONTROL_OIDC_CLIENT_SECRET"),
+        ({"OAS_CONTROL_OIDC_CLIENT_SECRET": "", "OAS_CONTROL_OIDC_CLIENT_SECRET_FILE": "/nowhere"}, "cannot be read"),
+        ({"OAS_CONTROL_OIDC_GROUPS": ""}, "OAS_CONTROL_OIDC_USERS"),
+        ({"OAS_CONTROL_OIDC_SCOPES": "profile"}, "openid"),
     ],
 )
 def test_half_a_setup_stops_the_start(change, says):

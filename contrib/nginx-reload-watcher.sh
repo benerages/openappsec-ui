@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs inside the nginx container next to nginx. oas-waf-ui writes proxy host files into a
+# Runs inside the nginx container next to nginx. oas-waf-control writes proxy host files into a
 # directory nginx includes and then asks, through a request file, for a config test and a reload.
 # This script answers: it runs `nginx -t`, reloads only when the test passes, and writes the result
 # for the UI. It needs nothing beyond a POSIX shell and awk (busybox is fine).
@@ -32,7 +32,7 @@
 # also refuses to test another nginx.conf, or another file that is included outside of the http and stream blocks:
 # there a configuration could load a module, code that would then run as the user of this script.
 #
-# Usage: nginx-reload-watcher.sh /etc/nginx/oas-waf-ui
+# Usage: nginx-reload-watcher.sh /etc/nginx/oas-waf-control
 set -uf  # -f: a name like *.example.com is not a file pattern
 dir=${1:?usage: nginx-reload-watcher.sh <proxy host directory>}
 dir=$(printf '%s\n' "$dir" | sed -e 's|//*|/|g' -e 's|\(.\)/$|\1|')

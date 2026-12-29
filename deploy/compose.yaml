@@ -72,8 +72,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [docker-api]
 
-  oas-waf-ui:
-    image: ghcr.io/oas-waf/oas-waf-ui:${OAS_VERSION:?set OAS_VERSION in .env}
+  oas-waf-control:
+    image: ghcr.io/oas-waf/oas-waf-control:${OAS_VERSION:?set OAS_VERSION in .env}
     restart: unless-stopped
     # a running nginx change may wait on the watcher; uvicorn stops waiting for requests after 20 s
     stop_grace_period: 30s
@@ -87,44 +87,44 @@ services:
     depends_on: [socket-proxy]
     environment:
       TZ: ${TZ:-Europe/Zurich}
-      OAS_UI_BASE_URL: ${OAS_UI_BASE_URL:?set OAS_UI_BASE_URL in .env}
-      OAS_UI_ADMIN_ALLOW: ${OAS_UI_ADMIN_ALLOW:?set OAS_UI_ADMIN_ALLOW in .env}
-      OAS_UI_ADMIN_ALLOW_OVERRIDE: ${OAS_UI_ADMIN_ALLOW_OVERRIDE:-}
+      OAS_CONTROL_BASE_URL: ${OAS_CONTROL_BASE_URL:?set OAS_CONTROL_BASE_URL in .env}
+      OAS_CONTROL_ADMIN_ALLOW: ${OAS_CONTROL_ADMIN_ALLOW:?set OAS_CONTROL_ADMIN_ALLOW in .env}
+      OAS_CONTROL_ADMIN_ALLOW_OVERRIDE: ${OAS_CONTROL_ADMIN_ALLOW_OVERRIDE:-}
       # only nginx shares this network, so its X-Real-IP header can be trusted
-      OAS_UI_TRUSTED_PROXIES: ${UI_SUBNET:-172.30.80.0/24}
-      OAS_UI_TUNING_URL: ${OAS_UI_TUNING_URL:-}  # compose.learning.yaml sets it
-      OAS_UI_RETENTION_DAYS: ${OAS_UI_RETENTION_DAYS:-90}
-      OAS_UI_AGENT_LOG_RETENTION_DAYS: ${OAS_UI_AGENT_LOG_RETENTION_DAYS:-30}
-      # The sites that the UI writes. Without OAS_UI_PROXY_CONF_DIR it writes none.
-      OAS_UI_PROXY_CONF_DIR: /sites
-      OAS_UI_PROXY_CERT_DIR: /certs/live
-      OAS_UI_PROXY_CERT_PATH: /etc/nginx/certs/live   # the same directory as nginx sees it
-      OAS_UI_PROXY_LOG_DIR: /var/log/oas              # the same for the logs
-      OAS_UI_NGINX_LOG_DIR: /nginx-logs
+      OAS_CONTROL_TRUSTED_PROXIES: ${UI_SUBNET:-172.30.80.0/24}
+      OAS_CONTROL_TUNING_URL: ${OAS_CONTROL_TUNING_URL:-}  # compose.learning.yaml sets it
+      OAS_CONTROL_RETENTION_DAYS: ${OAS_CONTROL_RETENTION_DAYS:-90}
+      OAS_CONTROL_AGENT_LOG_RETENTION_DAYS: ${OAS_CONTROL_AGENT_LOG_RETENTION_DAYS:-30}
+      # The sites that the UI writes. Without OAS_CONTROL_PROXY_CONF_DIR it writes none.
+      OAS_CONTROL_PROXY_CONF_DIR: /sites
+      OAS_CONTROL_PROXY_CERT_DIR: /certs/live
+      OAS_CONTROL_PROXY_CERT_PATH: /etc/nginx/certs/live   # the same directory as nginx sees it
+      OAS_CONTROL_PROXY_LOG_DIR: /var/log/oas              # the same for the logs
+      OAS_CONTROL_NGINX_LOG_DIR: /nginx-logs
       # Optional: sign in through Authelia, authentik or Keycloak (see README.md, "Sign-in with OpenID
       # Connect"). The UI also needs a network that reaches the provider.
-      OAS_UI_OIDC_ISSUER: ${OAS_UI_OIDC_ISSUER:-}
-      OAS_UI_OIDC_CLIENT_ID: ${OAS_UI_OIDC_CLIENT_ID:-}
-      OAS_UI_OIDC_CLIENT_SECRET: ${OAS_UI_OIDC_CLIENT_SECRET:-}
-      OAS_UI_OIDC_GROUPS: ${OAS_UI_OIDC_GROUPS:-}
-      OAS_UI_OIDC_USERS: ${OAS_UI_OIDC_USERS:-}
-      OAS_UI_OIDC_LABEL: ${OAS_UI_OIDC_LABEL:-}
-      OAS_UI_PASSWORD_LOGIN: ${OAS_UI_PASSWORD_LOGIN:-1}
+      OAS_CONTROL_OIDC_ISSUER: ${OAS_CONTROL_OIDC_ISSUER:-}
+      OAS_CONTROL_OIDC_CLIENT_ID: ${OAS_CONTROL_OIDC_CLIENT_ID:-}
+      OAS_CONTROL_OIDC_CLIENT_SECRET: ${OAS_CONTROL_OIDC_CLIENT_SECRET:-}
+      OAS_CONTROL_OIDC_GROUPS: ${OAS_CONTROL_OIDC_GROUPS:-}
+      OAS_CONTROL_OIDC_USERS: ${OAS_CONTROL_OIDC_USERS:-}
+      OAS_CONTROL_OIDC_LABEL: ${OAS_CONTROL_OIDC_LABEL:-}
+      OAS_CONTROL_PASSWORD_LOGIN: ${OAS_CONTROL_PASSWORD_LOGIN:-1}
       # All networks of the UI are internal. For a CrowdSec LAPI outside this project, also
       # attach the UI to a network that reaches it (see README.md, "CrowdSec").
-      OAS_UI_CROWDSEC_LAPI_URL: ${OAS_UI_CROWDSEC_LAPI_URL:-}
-      OAS_UI_CROWDSEC_BOUNCER_KEY: ${OAS_UI_CROWDSEC_BOUNCER_KEY:-}
+      OAS_CONTROL_CROWDSEC_LAPI_URL: ${OAS_CONTROL_CROWDSEC_LAPI_URL:-}
+      OAS_CONTROL_CROWDSEC_BOUNCER_KEY: ${OAS_CONTROL_CROWDSEC_BOUNCER_KEY:-}
       # a MaxMind DB file for the country of source addresses, e.g. /geoip/GeoLite2-Country.mmdb
-      OAS_UI_GEOIP_DB: ${OAS_UI_GEOIP_DB:-}
+      OAS_CONTROL_GEOIP_DB: ${OAS_CONTROL_GEOIP_DB:-}
       # looking for newer versions needs a network with internet access (see README.md, "Updating")
-      OAS_UI_UPDATE_CHECK: ${OAS_UI_UPDATE_CHECK:-1}
+      OAS_CONTROL_UPDATE_CHECK: ${OAS_CONTROL_UPDATE_CHECK:-1}
     volumes:
       - ./policy:/etc/oas                    # the policy directory, writable for UID 10001
       - ./nginx/sites:/sites                 # writable for UID 10001
       - ./nginx/certs:/certs:ro
       - nginx-logs:/nginx-logs:ro
-      - oas-waf-ui-data:/data                # database, policy backups, users
-      # - ./geoip:/geoip:ro                  # the directory with the OAS_UI_GEOIP_DB file, not the file alone
+      - oas-waf-control-data:/data                # database, policy backups, users
+      # - ./geoip:/geoip:ro                  # the directory with the OAS_CONTROL_GEOIP_DB file, not the file alone
     networks: [ui, oas-backend, docker-api]
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 
@@ -133,7 +133,7 @@ volumes:
   oas: {driver_opts: {type: tmpfs, device: tmpfs, o: "size=1m,mode=0750,uid=10002,gid=101"}}
   oas-state:
   nginx-logs:
-  oas-waf-ui-data:
+  oas-waf-control-data:
 
 networks:
   ui:

@@ -10,9 +10,9 @@ import httpx
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui.policy import PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
-from oas_waf_ui.service_exception import conditions, url_pattern
-from oas_waf_ui.tuning import TuningClient
+from oas_waf_control.policy import PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
+from oas_waf_control.service_exception import conditions, url_pattern
+from oas_waf_control.tuning import TuningClient
 from support import REPO, add, answer, ev, route, text_field
 
 SITE = "app.example.com"
@@ -291,7 +291,7 @@ def test_notice_only_for_an_exception_that_exists(site):
 
 
 def test_a_row_without_a_check_links_to_the_review(site, monkeypatch):
-    monkeypatch.setattr("oas_waf_ui.service_report.REPORT_SECONDS", 0)
+    monkeypatch.setattr("oas_waf_control.service_report.REPORT_SECONDS", 0)
     store_answer(site)
     assert ">Review" in page_text(site) and "Compare again to review" not in page_text(site)
 
@@ -326,7 +326,7 @@ def test_a_slow_or_wrong_tuning_service_does_not_stop_the_page(site, monkeypatch
     async def slow(_request):
         await asyncio.sleep(5)
 
-    monkeypatch.setattr("oas_waf_ui.web.routes_service_fields.TUNING_SECONDS", 0.01)
+    monkeypatch.setattr("oas_waf_control.web.routes_service_fields.TUNING_SECONDS", 0.01)
     site.app.state.tuning = TuningClient(site.app.state.settings, transport=httpx.MockTransport(slow))
     assert "could not be checked" in review(site).text
 
@@ -339,7 +339,7 @@ def test_a_slow_or_wrong_tuning_service_does_not_stop_the_page(site, monkeypatch
 
 def test_a_huge_profile_does_not_hold_the_page_up(site, monkeypatch):
     allow(site)
-    monkeypatch.setattr("oas_waf_ui.web.routes_services.CHECK_SECONDS", 0.2)
+    monkeypatch.setattr("oas_waf_control.web.routes_services.CHECK_SECONDS", 0.2)
     prefixes = [f"/{c}" for c in "abcdefghij"]
     routes = [route("/a" * 240 + f"/r{i}", ["POST"]) for i in range(100)]
     assert store_answer(site, *routes, matching={"case_sensitive": True, "prefixes": prefixes}).status_code == 303

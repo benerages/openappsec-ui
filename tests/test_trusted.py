@@ -6,9 +6,9 @@ from datetime import datetime
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui.exception_builder import MatchBudget, Matcher
-from oas_waf_ui.policy import PolicyException, PolicyFile
-from oas_waf_ui.trusted import (
+from oas_waf_control.exception_builder import MatchBudget, Matcher
+from oas_waf_control.policy import PolicyException, PolicyFile
+from oas_waf_control.trusted import (
     MAX_AT_ONCE,
     build_trusted,
     covered_by,

@@ -7,25 +7,25 @@ tone_instructions: >-
 reviews:
   profile: assertive
   path_filters:
-    - "!src/oas_waf_ui/web/static/htmx.min.js"
+    - "!src/oas_waf_control/web/static/htmx.min.js"
   path_instructions:
-    - path: "src/oas_waf_ui/policy.py"
+    - path: "src/oas_waf_control/policy.py"
       instructions: |
         This module rewrites a hand-maintained local_policy.yaml. Check that a change
         touches only the target lines (comments, order, quoting and blank lines kept),
         that the hash check, backup, validation and atomic replace happen on every write,
         and that no input can produce YAML oas-agent rejects.
-    - path: "src/oas_waf_ui/{access,csrf}.py"
+    - path: "src/oas_waf_control/{access,csrf}.py"
       instructions: |
         Security boundary. Look for ways to bypass the admin allow list (spoofed
         X-Real-IP, IPv4-mapped IPv6, unparseable addresses), to lock out the last admin,
         or to get a state-changing request past the CSRF and Origin checks.
-    - path: "src/oas_waf_ui/web/**"
+    - path: "src/oas_waf_control/web/**"
       instructions: |
         Event data (paths, payloads, host names) is attacker-controlled. Check that it is
         only ever rendered through Jinja2 autoescape, never in inline scripts or event
         handler attributes, and that every POST route calls verify_csrf.
-    - path: "src/oas_waf_ui/{ingest,db}.py"
+    - path: "src/oas_waf_control/{ingest,db}.py"
       instructions: |
         Check that following the Docker log stream survives proxy outages and a recreated
         agent container, never stores an event twice and never blocks the event loop.

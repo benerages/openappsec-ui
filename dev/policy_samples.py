@@ -15,12 +15,12 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from oas_waf_ui.events import Event
-from oas_waf_ui.exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, validate_conditions
-from oas_waf_ui.policy import OFFERED_MODES, PolicyException, PolicyFile
-from oas_waf_ui.protection import BLOCK_MODES, CONFIDENCES, COUNTS, RULE_MODES, UNITS, Limit, ProtectionFile
-from oas_waf_ui.service_exception import conditions, url_pattern
-from oas_waf_ui.trusted import build_trusted, read_network
+from oas_waf_control.events import Event
+from oas_waf_control.exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, validate_conditions
+from oas_waf_control.policy import OFFERED_MODES, PolicyException, PolicyFile
+from oas_waf_control.protection import BLOCK_MODES, CONFIDENCES, COUNTS, RULE_MODES, UNITS, Limit, ProtectionFile
+from oas_waf_control.service_exception import conditions, url_pattern
+from oas_waf_control.trusted import build_trusted, read_network
 
 NOW = datetime(2026, 12, 29, 12, 0)
 HOST = "app.example.com"

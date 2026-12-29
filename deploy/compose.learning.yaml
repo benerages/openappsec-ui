@@ -10,9 +10,9 @@ services:
       TUNING_HOST: oas-learnd
       LOCAL_TUNING_ENABLED: "true"           # events go there, for suggestions
 
-  oas-waf-ui:
+  oas-waf-control:
     environment:
-      OAS_UI_TUNING_URL: http://oas-learnd
+      OAS_CONTROL_TUNING_URL: http://oas-learnd
 
   oas-learnd:
     image: ghcr.io/oas-waf/oas-learnd:${OAS_VERSION:?set OAS_VERSION in .env}

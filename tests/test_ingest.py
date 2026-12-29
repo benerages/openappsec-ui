@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from oas_waf_ui.agents import AgentState
-from oas_waf_ui.config import Settings
-from oas_waf_ui.db import EventFilter, Store
-from oas_waf_ui.ingest import LogFollower, StreamDecoder, since_param, split_ts
+from oas_waf_control.agents import AgentState
+from oas_waf_control.config import Settings
+from oas_waf_control.db import EventFilter, Store
+from oas_waf_control.ingest import LogFollower, StreamDecoder, since_param, split_ts
 from support import insert_event
 
 WEB = json.dumps(
@@ -171,7 +171,7 @@ def test_missing_container_sets_status(store):
 
 
 def test_docker_host_tcp_to_http():
-    from oas_waf_ui.ingest import docker_base_url
+    from oas_waf_control.ingest import docker_base_url
 
     assert docker_base_url("tcp://socket-proxy:2375") == "http://socket-proxy:2375"
     assert docker_base_url("http://h:1") == "http://h:1"
@@ -225,7 +225,7 @@ def fixed_clock(monkeypatch):
     """Event times in these tests are from December 2026; keep them inside the retention period."""
     from datetime import UTC, datetime
 
-    from oas_waf_ui import ingest
+    from oas_waf_control import ingest
 
     monkeypatch.setattr(ingest, "_utcnow", lambda: datetime(2026, 12, 14, tzinfo=UTC))
 
@@ -259,7 +259,7 @@ def test_replay_resumes_after_retention_emptied_the_table(store):
 def test_expired_events_are_not_ingested(store, monkeypatch):
     from datetime import UTC, datetime
 
-    from oas_waf_ui import ingest
+    from oas_waf_control import ingest
 
     monkeypatch.setattr(ingest, "_utcnow", lambda: datetime(2027, 6, 1, tzinfo=UTC))
     docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
@@ -497,7 +497,7 @@ def _quiet_docker(ids):
 
 
 def test_a_replaced_agent_ends_a_quiet_stream(store, monkeypatch):
-    from oas_waf_ui import ingest
+    from oas_waf_control import ingest
 
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, _ = _quiet_docker(["cid1", "cid1", "cid2"])
@@ -507,7 +507,7 @@ def test_a_replaced_agent_ends_a_quiet_stream(store, monkeypatch):
 
 
 def test_a_failed_check_ends_a_quiet_stream(store, monkeypatch):
-    from oas_waf_ui import ingest
+    from oas_waf_control import ingest
 
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, _ = _quiet_docker(["cid1", None])
@@ -521,7 +521,7 @@ def test_the_agent_counts_as_seen_only_after_a_check(store, monkeypatch):
     the checks."""
     import sqlite3
 
-    from oas_waf_ui import ingest
+    from oas_waf_control import ingest
 
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, requests = _quiet_docker(["cid1"] * 6 + ["cid2"])
@@ -545,7 +545,7 @@ def test_the_agent_counts_as_seen_only_after_a_check(store, monkeypatch):
 def test_the_docker_connection_sends_keepalives():
     import socket
 
-    from oas_waf_ui.ingest import keepalive_transport
+    from oas_waf_control.ingest import keepalive_transport
 
     transport = keepalive_transport()
     options = transport._pool._socket_options

@@ -1,6 +1,6 @@
 # Local test stack: oas-agent, nginx with its module, a dummy backend and a socket proxy, to run the UI against
 # real events. dev/README.md has the steps. Never point it at an agent in use.
-name: oas-waf-ui-dev
+name: oas-waf-control-dev
 
 services:
   agent:

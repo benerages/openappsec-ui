@@ -4,7 +4,7 @@ import stat
 import bcrypt
 import pytest
 
-from oas_waf_ui.auth import SESSION_SECONDS, Authenticator, AuthError, LoginLimiter, Session
+from oas_waf_control.auth import SESSION_SECONDS, Authenticator, AuthError, LoginLimiter, Session
 
 
 def hash_pw(password: str, prefix: str = "$2b$") -> str:
@@ -212,7 +212,7 @@ def test_sign_out_ends_every_session_of_the_user(htpasswd, key):
 
 
 def test_sign_outs_are_kept_in_the_store(htpasswd, key, tmp_path):
-    from oas_waf_ui.db import Store
+    from oas_waf_control.db import Store
 
     store = Store(str(tmp_path / "s.db"))
     try:
@@ -278,7 +278,7 @@ def test_invalid_utf8_at_start_raises(tmp_path, key):
 
 
 def test_file_replaced_while_first_read_is_read_again(htpasswd, key, tmp_path, monkeypatch):
-    from oas_waf_ui import auth as auth_module
+    from oas_waf_control import auth as auth_module
 
     real = auth_module._read_htpasswd
 

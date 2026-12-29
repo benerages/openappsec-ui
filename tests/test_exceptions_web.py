@@ -6,9 +6,9 @@ from html import unescape as html_unescape
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui.events import Event
-from oas_waf_ui.timefmt import to_agent_ts
-from oas_waf_ui.web.exception_views import safe_back
+from oas_waf_control.events import Event
+from oas_waf_control.timefmt import to_agent_ts
+from oas_waf_control.web.exception_views import safe_back
 from support import insert_event
 
 
@@ -47,7 +47,7 @@ def add_event(client, **kw):
 
 
 def _all():
-    from oas_waf_ui.db import EventFilter
+    from oas_waf_control.db import EventFilter
 
     return EventFilter(since=None, until=None)
 
@@ -132,7 +132,7 @@ def test_create_writes_policy_and_attaches_to_host(client, policy):
 def test_create_twice_in_one_second_gets_distinct_names(client, policy, monkeypatch):
     from datetime import datetime
 
-    from oas_waf_ui.web import routes_exceptions
+    from oas_waf_control.web import routes_exceptions
 
     class Frozen(datetime):
         @classmethod
@@ -570,7 +570,7 @@ def test_events_fold_long_paths(client, policy):
 def test_events_match_exceptions_off_the_event_loop(client, policy, monkeypatch):
     import asyncio
 
-    from oas_waf_ui.exception_builder import Matcher
+    from oas_waf_control.exception_builder import Matcher
 
     eid = add_event(client)
     _save(client, eid)
@@ -631,8 +631,8 @@ def test_events_page_matching_is_bounded(client, policy):
 
 
 def test_exception_form_says_when_matching_was_cut_short(client, policy, monkeypatch):
-    from oas_waf_ui.exception_builder import MatchBudget
-    from oas_waf_ui.web import routes_exceptions
+    from oas_waf_control.exception_builder import MatchBudget
+    from oas_waf_control.web import routes_exceptions
 
     eid = add_event(client)
     _save(client, eid)
@@ -739,7 +739,7 @@ def test_open_filter_hides_covered_groups(client, policy):
 
 
 def test_open_filter_paginates_remaining(client, policy, monkeypatch):
-    from oas_waf_ui.web import routes_events
+    from oas_waf_control.web import routes_events
 
     eid = add_event(client, event_time="2026-12-14T08:15:00.000")
     add_event(client, path="/b", event_time="2026-12-14T08:14:00.000")
@@ -756,7 +756,7 @@ def test_open_filter_paginates_remaining(client, policy, monkeypatch):
 
 
 def test_open_filter_budget_exhausted_keeps_groups_and_warns(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     eid = add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
@@ -768,7 +768,7 @@ def test_open_filter_budget_exhausted_keeps_groups_and_warns(client, policy, mon
 
 
 def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
@@ -779,7 +779,7 @@ def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
 
 
 def test_covered_offers_no_older_events_where_the_check_ends_before_them(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     add_event(client, event_time="2026-12-14T08:12:00.000")
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
@@ -792,7 +792,7 @@ def test_covered_offers_no_older_events_where_the_check_ends_before_them(client,
 
 
 def test_open_filter_cap_keeps_the_newest_groups(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     add_event(client, path="/old1", event_time="2026-12-07T10:00:00.000")
     add_event(client, path="/old2", event_time="2026-12-08T10:00:00.000")
@@ -828,14 +828,14 @@ def test_grouped_row_names_site_when_rule_differs(client, policy):
 
 def test_new_form_defaults_skip_for_value_only(client, policy):
     eid = add_event(client)
-    from oas_waf_ui.exception_builder import default_action
+    from oas_waf_control.exception_builder import default_action
 
     event = client.app.state.store.get_event(eid)
     assert default_action(event, {"url", "paramValue"}) == "skip"
 
 
 def test_open_filter_clamps_page_after_groups_shrink(client, policy, monkeypatch):
-    from oas_waf_ui.web import routes_events
+    from oas_waf_control.web import routes_events
 
     add_event(client, path="/a", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/b", event_time="2026-12-14T08:12:00.000")
@@ -941,8 +941,8 @@ def test_drop_that_would_block_the_ui_is_refused(client, policy):
 
 # --- CodeRabbit round 2 -------------------------------------------------------------------------
 def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
-    from oas_waf_ui.web import routes_events
+    from oas_waf_control import open_groups
+    from oas_waf_control.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
@@ -958,7 +958,7 @@ def test_open_filter_shows_unchecked_groups_after_checked_ones(client, policy, m
 
 
 def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy, monkeypatch):
-    from oas_waf_ui import open_groups
+    from oas_waf_control import open_groups
 
     add_event(client, source_ip="198.51.100.1", event_time="2026-12-14T08:10:00.000")
     eid = add_event(client, source_ip="198.51.100.2", event_time="2026-12-14T08:12:00.000")
@@ -977,8 +977,8 @@ def test_open_filter_keeps_groups_with_more_variants_than_checked(client, policy
 def test_open_filter_unchecked_groups_survive_new_events(client, policy, monkeypatch):
     """An event that arrives between the scan and the fetch of the unchecked groups must not swap
     an unchecked group for a scanned one."""
-    from oas_waf_ui import open_groups
-    from oas_waf_ui.db import Store
+    from oas_waf_control import open_groups
+    from oas_waf_control.db import Store
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
@@ -1003,7 +1003,7 @@ def test_create_checks_the_version_it_writes(client, policy, monkeypatch):
     """The checks must read the version that is written, not one changed in between."""
     from dataclasses import replace as dc_replace
 
-    from oas_waf_ui.policy import PolicyFile
+    from oas_waf_control.policy import PolicyFile
 
     eid = add_event(client)
     before = policy.read_text()
@@ -1017,7 +1017,7 @@ def test_create_checks_the_version_it_writes(client, policy, monkeypatch):
 
 
 def test_edit_checks_the_version_it_writes(client, policy, monkeypatch):
-    from oas_waf_ui.web import routes_exceptions
+    from oas_waf_control.web import routes_exceptions
 
     name = created(client, policy)
     before = policy.read_text()
@@ -1056,9 +1056,9 @@ def test_open_filter_policy_note_follows_the_agent(client, policy):
 
 def test_open_filter_leaves_groups_that_arrive_after_the_scan_to_the_next_one(client, policy, monkeypatch):
     """A new group arriving between the scan and the fetch must not push an unchecked group off the last page."""
-    from oas_waf_ui import open_groups
-    from oas_waf_ui.db import Store
-    from oas_waf_ui.web import routes_events
+    from oas_waf_control import open_groups
+    from oas_waf_control.db import Store
+    from oas_waf_control.web import routes_events
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
@@ -1090,8 +1090,8 @@ def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy)
 def test_open_filter_host_totals_skip_events_of_hidden_groups(client, policy, monkeypatch):
     """An event added to a hidden (checked and covered) group during matching must not count
     towards the host's unchecked groups."""
-    from oas_waf_ui import open_groups
-    from oas_waf_ui.db import Store
+    from oas_waf_control import open_groups
+    from oas_waf_control.db import Store
 
     eid = add_event(client, path="/new", event_time="2026-12-14T08:13:00.000")
     add_event(client, path="/old", event_time="2026-12-14T08:12:00.000")
@@ -1286,8 +1286,8 @@ def test_new_form_suggests_broader_url_and_param_patterns(client, policy):
 
 
 def test_create_preserves_multiline_event_sample_as_single_condition(client, policy):
-    from oas_waf_ui.exception_builder import matches
-    from oas_waf_ui.policy import PolicyFile
+    from oas_waf_control.exception_builder import matches
+    from oas_waf_control.policy import PolicyFile
 
     eid = add_event(client, matched_sample="first\nsecond")
     html = client.get(f"/exceptions/new?event={eid}").text
@@ -1582,8 +1582,8 @@ def test_drop_on_a_wildcard_rule_that_covers_the_ui_is_refused(client, policy):
 
 
 def test_a_drop_exception_is_listed_as_drop():
-    from oas_waf_ui.policy import PolicyException
-    from oas_waf_ui.web.routes_exceptions import sentence
+    from oas_waf_control.policy import PolicyException
+    from oas_waf_control.web.routes_exceptions import sentence
 
     exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={"sourceIp": ["192.0.2.1"]})
     assert sentence(exc)["verb"] == "Drop"
@@ -1621,7 +1621,7 @@ def test_a_change_of_a_policy_that_cannot_be_read_says_why(client, policy, conte
 
 
 def test_a_policy_that_breaks_while_an_exception_is_saved(client, policy, monkeypatch):
-    from oas_waf_ui.policy import PolicyConflict, PolicyFile
+    from oas_waf_control.policy import PolicyConflict, PolicyFile
 
     policy.write_text(policy.read_text() + "exceptions:\n  - name: h\n    action: skip\n    url: [^/health$]\n")
 

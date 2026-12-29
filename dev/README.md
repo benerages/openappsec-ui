@@ -23,9 +23,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: app.example.com' "http://127.
 To run the UI against this stack:
 
 ```sh
-OAS_UI_BASE_URL=http://127.0.0.1:8090 OAS_UI_ADMIN_ALLOW=127.0.0.1 OAS_UI_DOCKER_HOST=tcp://127.0.0.1:12375 \
-OAS_UI_AGENT_CONTAINER=oas-agent-dev OAS_UI_POLICY_PATH=dev/policy/local_policy.yaml OAS_UI_DATA_DIR=data \
-.venv/bin/uvicorn oas_waf_ui.web.app:create_app --factory --port 8090
+OAS_CONTROL_BASE_URL=http://127.0.0.1:8090 OAS_CONTROL_ADMIN_ALLOW=127.0.0.1 OAS_CONTROL_DOCKER_HOST=tcp://127.0.0.1:12375 \
+OAS_CONTROL_AGENT_CONTAINER=oas-agent-dev OAS_CONTROL_POLICY_PATH=dev/policy/local_policy.yaml OAS_CONTROL_DATA_DIR=data \
+.venv/bin/uvicorn oas_waf_control.web.app:create_app --factory --port 8090
 ```
 
 ## What the UI writes into a policy

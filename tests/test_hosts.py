@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from conftest import csrf_post
-from oas_waf_ui.events import Event
-from oas_waf_ui.timefmt import to_agent_ts
-from oas_waf_ui.tuning import TuningClient
+from oas_waf_control.events import Event
+from oas_waf_control.timefmt import to_agent_ts
+from oas_waf_control.tuning import TuningClient
 from support import insert_event
 
 
@@ -270,7 +270,7 @@ def test_restoring_identical_content_keeps_status(client, policy):
 def test_policy_io_runs_off_the_event_loop(client, policy, monkeypatch):
     import asyncio
 
-    from oas_waf_ui.policy import PolicyFile
+    from oas_waf_control.policy import PolicyFile
 
     on_loop = []
     original_read, original_set_mode = PolicyFile.read, PolicyFile.set_mode
@@ -322,7 +322,7 @@ def test_backups_show_the_time_in_the_ui_time_zone(client, policy, settings):
 def test_dashboard_axis_labels_are_numeric():
     from datetime import UTC, datetime
 
-    from oas_waf_ui.web.routes_dashboard import RANGES, buckets
+    from oas_waf_control.web.routes_dashboard import RANGES, buckets
 
     now = datetime(2026, 3, 5, 12, 30, tzinfo=UTC)
     labels = [label for key in RANGES for label in buckets(now, key, "Europe/Zurich").labels]

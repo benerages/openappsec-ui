@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from oas_waf_ui.traffic import parse_access_line, site_of
+from oas_waf_control.traffic import parse_access_line, site_of
 
 LINE = (
     '203.0.113.9 - - [14/Dec/2026:09:12:07 +0100] "GET /index.html?a=1 HTTP/2.0" 200 512 '
@@ -50,9 +50,9 @@ import os  # noqa: E402
 
 import pytest  # noqa: E402
 
-from oas_waf_ui.config import Settings  # noqa: E402
-from oas_waf_ui.db import Store  # noqa: E402
-from oas_waf_ui.traffic import AccessLogFollower  # noqa: E402
+from oas_waf_control.config import Settings  # noqa: E402
+from oas_waf_control.db import Store  # noqa: E402
+from oas_waf_control.traffic import AccessLogFollower  # noqa: E402
 
 NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)
 SINCE = datetime(2026, 1, 1, tzinfo=UTC)
@@ -140,7 +140,7 @@ def test_restart_does_not_count_twice(follower, logs, tmp_path):
 
 
 def test_large_file_is_read_in_chunks(follower, logs, monkeypatch):
-    from oas_waf_ui import traffic
+    from oas_waf_control import traffic
 
     monkeypatch.setattr(traffic, "CHUNK_BYTES", 100)
     (logs / "a.example.com.access.log").write_text(line() * 5)
@@ -191,7 +191,7 @@ def test_truncated_file_that_grew_again_starts_over(follower, logs):
 def test_copytruncate_during_a_read_is_noticed(follower, logs, monkeypatch):
     """The fingerprint must describe the file the counted bytes came from: a copytruncate between
     reading the lines and taking the fingerprint must not make the next poll trust the old position."""
-    from oas_waf_ui import traffic
+    from oas_waf_control import traffic
 
     log = logs / "a.example.com.access.log"
     log.write_text(line(ip="192.0.2.1") * 2)
@@ -249,7 +249,7 @@ def test_failed_database_write_is_reported(follower, logs, monkeypatch):
 def test_copytruncate_between_start_and_lines_is_not_counted_twice(follower, logs, monkeypatch):
     """A copytruncate after the start of the file was checked but before the lines are read must
     not count lines of the new file at the old position: the new file is read from its start."""
-    from oas_waf_ui import traffic
+    from oas_waf_control import traffic
 
     log = logs / "a.example.com.access.log"
     log.write_text(line(ip="192.0.2.1") * 2)

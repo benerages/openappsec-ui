@@ -6,8 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import BASE_URL
-from oas_waf_ui.auth import SESSION_COOKIE, AuthError
-from oas_waf_ui.csrf import COOKIE as CSRF_COOKIE
+from oas_waf_control.auth import SESSION_COOKIE, AuthError
+from oas_waf_control.csrf import COOKIE as CSRF_COOKIE
 from support import login, write_htpasswd
 
 
@@ -161,7 +161,7 @@ def test_login_requires_csrf(auth_client):
 def test_broken_auth_file_refuses_start(settings, tmp_path):
     from dataclasses import replace
 
-    from oas_waf_ui.web.app import create_app
+    from oas_waf_control.web.app import create_app
 
     empty = tmp_path / "empty"
     empty.write_text("")
@@ -219,4 +219,4 @@ def test_parts_of_a_page_do_not_get_the_login_page(auth_client):
 
 
 def test_login_page_says_whose_ui_it_is(auth_client):
-    assert "The web UI of OAS WAF, an independent open source project." in auth_client.get("/login").text
+    assert "The user interface of OAS WAF, an independent open source project." in auth_client.get("/login").text

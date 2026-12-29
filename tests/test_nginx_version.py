@@ -7,8 +7,8 @@ from html import unescape
 import httpx
 import pytest
 
-from oas_waf_ui.db import Store
-from oas_waf_ui.nginx_version import (
+from oas_waf_control.db import Store
+from oas_waf_control.nginx_version import (
     DOWNLOAD_PAGE,
     STATE,
     VERSION_FILE,
@@ -17,7 +17,7 @@ from oas_waf_ui.nginx_version import (
     running,
     updates,
 )
-from oas_waf_ui.releases import MAX_PAGE
+from oas_waf_control.releases import MAX_PAGE
 
 PAGE = """<h4>Mainline version</h4><a href="/download/nginx-1.31.11.tar.gz">nginx-1.31.11</a>
 <a href="/download/nginx-1.31.11.tar.gz.asc">pgp</a> <a href="/download/nginx-1.31.11.zip">zip</a>
@@ -102,7 +102,7 @@ def test_the_page_says_that_a_newer_version_is_out(site):
     assert not site.check.due(site.store)
     request = site.requests[0]
     assert str(request.url) == DOWNLOAD_PAGE
-    assert request.headers["user-agent"] == "oas-waf-ui"  # nothing about this installation
+    assert request.headers["user-agent"] == "oas-waf-control"  # nothing about this installation
     (site.dir / VERSION_FILE).write_text("nginx/1.30.10\n")  # the new container has started
     html = site.page()
     assert "is available" not in html and "This is the newest stable version." in html

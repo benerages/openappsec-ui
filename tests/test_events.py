@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from oas_waf_ui.events import Event, PolicyLoaded
+from oas_waf_control.events import Event, PolicyLoaded
 from support import classify_line, parse_line
 
 NAMES = ["web_request", "policy_loaded", "other_service", "broken"]
