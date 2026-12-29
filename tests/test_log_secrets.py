@@ -260,7 +260,7 @@ def test_long_lines_take_linear_time(piece):
 
 
 def test_other_lines_stay_exactly_the_same():
-    for text in ("", "Check Point Nano Agent started", '{"a":  1}', line("[host:  x]", "id=1' or 1=1--")):
+    for text in ("", "the agent has started", '{"a":  1}', line("[host:  x]", "id=1' or 1=1--")):
         assert line_for_storage(text) == text
     done = line_for_storage(line(f"[cookie: {SECRET}]", f"auth={SECRET}"))
     assert line_for_storage(done) == done

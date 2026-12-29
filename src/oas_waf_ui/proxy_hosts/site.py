@@ -303,7 +303,7 @@ def _variables(words: Sequence[str]) -> set[str]:
 
 def _against_http3(text: str, settings: Settings) -> str:
     """What in a server block with HTTP/3 would not work there, where requests need not have a Host
-    header. nginx keeps an empty $http_host that a set or if has read, even if the attachment adds the
+    header. nginx keeps an empty $http_host that a set or if has read, even if the module adds the
     header afterwards."""
 
     def walk(
@@ -338,7 +338,7 @@ def _against_http3(text: str, settings: Settings) -> str:
             ):
                 return (
                     "the site compares $http_host, which is empty there, so nobody could open it that way. Use the "
-                    "check for HTTP/3 in docs/agent-behavior.md instead"
+                    "check for HTTP/3 in the README (How it works) instead"
                 )
             if own and "http_host" in early and _sets("proxy_set_header", {"host"})(s):
                 return (

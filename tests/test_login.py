@@ -218,5 +218,5 @@ def test_parts_of_a_page_do_not_get_the_login_page(auth_client):
     assert r.status_code == 401 and "<html" not in r.text
 
 
-def test_login_page_says_the_ui_is_unofficial(auth_client):
-    assert "Unofficial UI for open-appsec, not affiliated with Check Point." in auth_client.get("/login").text
+def test_login_page_says_whose_ui_it_is(auth_client):
+    assert "The web UI of OAS WAF, an independent open source project." in auth_client.get("/login").text

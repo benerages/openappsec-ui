@@ -472,7 +472,7 @@ def test_a_check_of_the_names_that_knows_http3(settings, tmp_path):
         'set $names "$host $http_host"; if ($http3) { set $names "$host $host"; } if ($names !~* x) { return 400; }',
         'set $own $http_host; if ($own = "") { set $own $host; }',
         "if ($http3) { set $own $host; } proxy_set_header Host $own;",
-        "proxy_set_header Host $http_host;",  # the attachment adds it before nginx looks
+        "proxy_set_header Host $http_host;",  # the module adds it before nginx looks
         "set $own $http_host; if ($request_method = TRACE) { return 405; }",
     ],
 )

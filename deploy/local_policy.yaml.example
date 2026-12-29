@@ -1,42 +1,40 @@
-# Starting policy: detect-learn reports attacks without blocking them. Switch a host to
-# prevent-learn on the Hosts page once its events look right.
-# Copy to appsec/localconfig/local_policy.yaml before the first start.
+# The policy. Copy this file to policy/local_policy.yaml. A change counts within seconds and needs no
+# new start. Look at it first:
+#   docker compose run --rm --no-deps oas-agent check-policy /etc/oas/local_policy.yaml
+apiVersion: v1beta1
 
 policies:
+  # For every place that no rule below names.
   default:
-    mode: detect-learn
-    practices: [webapp-default-practice]
-    triggers: [appsec-default-log-trigger]
-    custom-response: appsec-default-web-user-response
+    mode: detect-learn           # writes events and blocks nothing
+    practices: [web]
+    triggers: [log]
+    custom-response: blocked
   specific-rules:
-    - host: "app.example.com"
-      mode: detect-learn
-      practices: [webapp-default-practice]
-      triggers: [appsec-default-log-trigger]
-      custom-response: appsec-default-web-user-response
+    - host: app.example.com
+      mode: detect-learn         # later `prevent-learn`, which blocks
 
 practices:
-  - name: webapp-default-practice
+  - name: web
     web-attacks:
-      minimum-confidence: high
       override-mode: as-top-level
+      minimum-confidence: high   # blocks from this confidence on
+      # The rules for files that no site offers, such as /.env, then block although the site only observes:
+      # rule-modes: {base: prevent}
 
 log-triggers:
-  - name: appsec-default-log-trigger
+  - name: log
     appsec-logging:
-      all-web-requests: false
-      detect-events: true
-      prevent-events: true
+      detect-events: true        # requests that were reported and not blocked
+      prevent-events: true       # requests that were blocked
     extended-logging:
       url-path: true
-      # The query string can carry tokens or other secrets; the UI does not need it.
-      url-query: false
-    log-destination:
-      cloud: false
-      stdout:
-        format: json
+      url-query: true
 
 custom-responses:
-  - name: appsec-default-web-user-response
-    mode: response-code-only
+  - name: blocked
+    mode: block-page             # a page with a number that the visitor can tell you
     http-response-code: 403
+    # Without these two, the page has texts of its own in the language of the browser, English or German.
+    # message-title: Not allowed
+    # message-body: Please write to the operator of this site.

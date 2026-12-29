@@ -33,7 +33,7 @@ def suggestion(id_, decision="undecided", title="/login.php"):
 
 
 def envelope(items):
-    """List endpoints of smartsync-tuning wrap the list: {"tuningEvents": [...]}."""
+    """List endpoints of oas-learnd wrap the list: {"tuningEvents": [...]}."""
     return {"tuningEvents": items}
 
 

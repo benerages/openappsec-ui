@@ -1,139 +1,62 @@
-# open-appsec, managed locally (no SaaS portal), with NGINX, the local tuning
-# service and oas-waf-ui. See README.md, section "Installation".
+# OAS WAF: nginx, oas-agent, which decides about its requests, and the web UI. README.md has every step.
 #
-#   cp .env.example .env              # then edit it
-#   docker compose up -d
+#   .env                              from .env.example
+#   policy/local_policy.yaml          from local_policy.yaml.example, written by the UI
+#   policy/rules/                     for rule packs. It can be empty, but it has to be there at the start
+#   nginx/nginx.conf, nginx/conf.d/   the configuration of nginx
+#   nginx/sites/                      the sites that the UI writes
+#   nginx/certs/live/<name>/          fullchain.pem and privkey.pem of each certificate
 #
-# Directories next to this file (created on first start unless noted):
-#   appsec/localconfig/local_policy.yaml   policy, create it before the first start
-#   appsec/{config,data,logs,smartsync,db} agent and tuning state
-#   nginx/nginx.conf, nginx/conf.d/        NGINX configuration, nginx/certs/ for TLS
-name: openappsec
+# compose.learning.yaml adds the learning service.
+name: oas-waf
 
 services:
-  # --- open-appsec --------------------------------------------------------
-
-  appsec-agent:
-    container_name: openappsec-agent # the UI reads this container's logs (OAS_UI_AGENT_CONTAINER)
-    image: ghcr.io/benerages/openappsec-agent:${AGENT_VERSION:-1.1.38-8} # see README, "The agent image"
-    restart: unless-stopped
-    ipc: shareable # NGINX joins it for the attachment
+  oas-agent:
+    container_name: oas-agent                # the UI reads the log of this container
+    image: ghcr.io/oas-waf/oas-agent:${OAS_VERSION:?set OAS_VERSION in .env}
+    user: "10002:101"                        # 101 is the group of the workers in the nginx image
+    read_only: true
+    cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      TZ: ${TZ:-Europe/Zurich}
-      autoPolicyLoad: "true" # loads local_policy.yaml within about 30 s after a change
-      registered_server: NGINX
-      # without this the tuning service gets no logs (v1beta1 has no key for it)
-      LOCAL_TUNING_ENABLED: "true"
-      SHARED_STORAGE_HOST: appsec-shared-storage
-      LEARNING_HOST: appsec-smartsync
-      TUNING_HOST: appsec-tuning-svc
-    volumes:
-      - shm:/dev/shm/check-point
-      - ./appsec/config:/etc/cp/conf
-      - ./appsec/data:/etc/cp/data
-      - ./appsec/logs:/var/log/nano_agent
-      - ./appsec/localconfig:/ext/appsec
-    healthcheck:
-      test: ["CMD-SHELL", "test -S /dev/shm/check-point/cp-nano-attachment-registration"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-    depends_on: [appsec-smartsync, appsec-tuning-svc]
-    # security events go to stdout only; keep the log from filling the disk
-    logging:
-      driver: json-file
-      options: {max-size: "50m", max-file: "5"}
-    networks: [default, appsec-backend]
-
-  appsec-nginx:
-    # The official nginx, newest stable version, with the open-appsec attachment and Brotli.
-    # To stay on a branch or a version, set NGINX_BRANCH in .env; see README, "The nginx image".
-    image: ghcr.io/benerages/openappsec-nginx:${NGINX_BRANCH:-latest}
+      GEOIP_DB: ${GEOIP_DB:-}                # for countries in the policy
+    networks: [oas-backend]                  # internal: no way to the outside
+    mem_limit: 896m
+    memswap_limit: 896m
+    pids_limit: 512
+    ulimits: {core: 0, nofile: 4096}
+    stop_grace_period: 10s
     restart: unless-stopped
-    ipc: "service:appsec-agent"
-    security_opt: ["no-new-privileges:true"]
-    depends_on:
-      appsec-agent: {condition: service_healthy}
+    healthcheck: {test: [CMD, /usr/bin/oas-agent, health, --short], interval: 10s, timeout: 6s, retries: 3}
     volumes:
-      - shm:/dev/shm/check-point
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
-      - ./nginx/certs:/etc/nginx/certs:ro
+      - oas:/run/oas
+      - oas-state:/var/lib/oas
+      - ./policy:/etc/oas:ro
+      # - ./geoip:/geoip:ro                  # the folder with GEOIP_DB, not the file alone
+    logging: {driver: json-file, options: {max-size: 50m, max-file: "5"}}
+
+  # It does not wait for oas-agent: it starts without it, and connects when it is there.
+  oas-nginx:
+    image: ghcr.io/oas-waf/oas-nginx:${OAS_VERSION:?set OAS_VERSION in .env}
+    # the watcher tests and loads the sites that the UI writes
+    command:
+      ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/sites & exec nginx -g 'daemon off;'"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    networks: [default, ui]
     ports:
       - "80:80"
       - "443:443"
-      # - "443:443/udp" # for HTTP/3, see the README
-    networks: [default, ui]
-
-  appsec-smartsync:
-    image: ghcr.io/benerages/openappsec-smartsync:${SMARTSYNC_VERSION:-1.1.38-5} # see README, "The learning services"
-    restart: unless-stopped
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      TZ: ${TZ:-Europe/Zurich}
-      SHARED_STORAGE_HOST: appsec-shared-storage
-    depends_on: [appsec-shared-storage]
-    networks: [appsec-backend]
-
-  appsec-shared-storage:
-    image: ghcr.io/benerages/openappsec-smartsync-shared-files:${STORAGE_VERSION:-1.1.38-5}
-    restart: unless-stopped
-    ipc: host # as in the official compose file
-    user: root # as in the official compose file
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      TZ: ${TZ:-Europe/Zurich}
+      # - "443:443/udp"                      # for HTTP/3, see README.md
     volumes:
-      - ./appsec/smartsync:/db
-    # writes a lot to stdout; keep the log from filling the disk
-    logging:
-      driver: json-file
-      options: {max-size: "50m", max-file: "3"}
-    networks: [appsec-backend]
-
-  appsec-tuning-svc:
-    image: ghcr.io/benerages/openappsec-smartsync-tuning:${TUNING_VERSION:-1.1.38-3}
-    restart: unless-stopped
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      TZ: ${TZ:-Europe/Zurich}
-      SHARED_STORAGE_HOST: appsec-shared-storage
-      QUERY_DB_HOST: appsec-db
-      QUERY_DB_USER: postgres
-      # letters and digits only: Compose replaces "$", and versions before 1.1.38-2 cannot use some other characters
-      QUERY_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, letters and digits only}
-    volumes:
-      - ./appsec/config:/etc/cp/conf
-    depends_on:
-      appsec-shared-storage: {condition: service_started}
-      appsec-db: {condition: service_healthy}
-    # writes a lot to stdout; keep the log from filling the disk
-    logging:
-      driver: json-file
-      options: {max-size: "50m", max-file: "3"}
-    networks: [appsec-backend]
-
-  appsec-db:
-    image: docker.io/library/postgres:18
-    restart: unless-stopped
-    shm_size: 128mb
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      TZ: ${TZ:-Europe/Zurich}
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, letters and digits only}
-    volumes:
-      - ./appsec/db:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
-    networks: [appsec-backend]
-
-  # --- oas-waf-ui ------------------------------------------------------
+      - oas:/run/oas:ro
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/sites:/etc/nginx/sites
+      - ./nginx/certs:/etc/nginx/certs:ro
+      - ./nginx-reload-watcher.sh:/usr/local/bin/nginx-reload-watcher.sh:ro
+      - nginx-logs:/var/log/oas              # one log for each site, for the numbers of the overview
+    logging: {driver: json-file, options: {max-size: 50m, max-file: "5"}}
 
   # Read-only access to container logs; the UI never gets the Docker socket.
   socket-proxy:
@@ -142,6 +65,7 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs: [/run]
+    mem_limit: 64m
     security_opt: ["no-new-privileges:true"]
     environment: {CONTAINERS: 1, ALLOW_LOGS: 1, POST: 0} # the UI only reads /containers/json, /containers/.../json, /stats and /logs
     volumes:
@@ -149,7 +73,7 @@ services:
     networks: [docker-api]
 
   oas-waf-ui:
-    image: ghcr.io/oas-waf/oas-waf-ui:${OPENAPPSEC_UI_VERSION:-latest}
+    image: ghcr.io/oas-waf/oas-waf-ui:${OAS_VERSION:?set OAS_VERSION in .env}
     restart: unless-stopped
     # a running nginx change may wait on the watcher; uvicorn stops waiting for requests after 20 s
     stop_grace_period: 30s
@@ -157,23 +81,27 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 128
     depends_on: [socket-proxy]
     environment:
       TZ: ${TZ:-Europe/Zurich}
       OAS_UI_BASE_URL: ${OAS_UI_BASE_URL:?set OAS_UI_BASE_URL in .env}
       OAS_UI_ADMIN_ALLOW: ${OAS_UI_ADMIN_ALLOW:?set OAS_UI_ADMIN_ALLOW in .env}
       OAS_UI_ADMIN_ALLOW_OVERRIDE: ${OAS_UI_ADMIN_ALLOW_OVERRIDE:-}
-      # only NGINX shares this network, so its X-Real-IP header can be trusted
+      # only nginx shares this network, so its X-Real-IP header can be trusted
       OAS_UI_TRUSTED_PROXIES: ${UI_SUBNET:-172.30.80.0/24}
-      OAS_UI_POLICY_PATH: /ext/appsec/local_policy.yaml
-      # a second agent beside it, with commas: openappsec-agent,oas-agent (see README, "Two agents")
-      OAS_UI_AGENT_CONTAINER: openappsec-agent
-      OAS_UI_DOCKER_HOST: tcp://socket-proxy:2375
-      OAS_UI_TUNING_URL: http://appsec-tuning-svc
-      OAS_UI_TUNING_TENANT: ${OAS_UI_TUNING_TENANT:-}
+      OAS_UI_TUNING_URL: ${OAS_UI_TUNING_URL:-}  # compose.learning.yaml sets it
       OAS_UI_RETENTION_DAYS: ${OAS_UI_RETENTION_DAYS:-90}
       OAS_UI_AGENT_LOG_RETENTION_DAYS: ${OAS_UI_AGENT_LOG_RETENTION_DAYS:-30}
-      # Optional: sign in through Authelia, authentik or Keycloak (see README, "Sign-in with OpenID
+      # The sites that the UI writes. Without OAS_UI_PROXY_CONF_DIR it writes none.
+      OAS_UI_PROXY_CONF_DIR: /sites
+      OAS_UI_PROXY_CERT_DIR: /certs/live
+      OAS_UI_PROXY_CERT_PATH: /etc/nginx/certs/live   # the same directory as nginx sees it
+      OAS_UI_PROXY_LOG_DIR: /var/log/oas              # the same for the logs
+      OAS_UI_NGINX_LOG_DIR: /nginx-logs
+      # Optional: sign in through Authelia, authentik or Keycloak (see README.md, "Sign-in with OpenID
       # Connect"). The UI also needs a network that reaches the provider.
       OAS_UI_OIDC_ISSUER: ${OAS_UI_OIDC_ISSUER:-}
       OAS_UI_OIDC_CLIENT_ID: ${OAS_UI_OIDC_CLIENT_ID:-}
@@ -183,33 +111,37 @@ services:
       OAS_UI_OIDC_LABEL: ${OAS_UI_OIDC_LABEL:-}
       OAS_UI_PASSWORD_LOGIN: ${OAS_UI_PASSWORD_LOGIN:-1}
       # All networks of the UI are internal. For a CrowdSec LAPI outside this project, also
-      # attach the UI to a network that reaches it (see README, "CrowdSec").
+      # attach the UI to a network that reaches it (see README.md, "CrowdSec").
       OAS_UI_CROWDSEC_LAPI_URL: ${OAS_UI_CROWDSEC_LAPI_URL:-}
       OAS_UI_CROWDSEC_BOUNCER_KEY: ${OAS_UI_CROWDSEC_BOUNCER_KEY:-}
-      # a MaxMind DB file for the country of source addresses, e.g. /geoip/GeoLite2-City.mmdb
-      # (see README, "Countries"); mount its directory below
+      # a MaxMind DB file for the country of source addresses, e.g. /geoip/GeoLite2-Country.mmdb
       OAS_UI_GEOIP_DB: ${OAS_UI_GEOIP_DB:-}
-      # looking for newer versions of the UI needs a network with internet access (see README, "Updating")
+      # looking for newer versions needs a network with internet access (see README.md, "Updating")
       OAS_UI_UPDATE_CHECK: ${OAS_UI_UPDATE_CHECK:-1}
     volumes:
-      - ./appsec/localconfig:/ext/appsec # the policy directory, writable for UID 10001
-      - oas-waf-ui-data:/data # database, policy backups, users
-      # - /path/to/geoip:/geoip:ro # the directory with the OAS_UI_GEOIP_DB file, not the file alone
-    networks: [ui, appsec-backend, docker-api]
+      - ./policy:/etc/oas                    # the policy directory, writable for UID 10001
+      - ./nginx/sites:/sites                 # writable for UID 10001
+      - ./nginx/certs:/certs:ro
+      - nginx-logs:/nginx-logs:ro
+      - oas-waf-ui-data:/data                # database, policy backups, users
+      # - ./geoip:/geoip:ro                  # the directory with the OAS_UI_GEOIP_DB file, not the file alone
+    networks: [ui, oas-backend, docker-api]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 
 volumes:
-  shm:
-    driver: local
-    driver_opts: {type: tmpfs, device: tmpfs}
+  # In memory, because it has only the sockets. The group can get in but not write.
+  oas: {driver_opts: {type: tmpfs, device: tmpfs, o: "size=1m,mode=0750,uid=10002,gid=101"}}
+  oas-state:
+  nginx-logs:
   oas-waf-ui-data:
 
 networks:
   ui:
-    internal: true # NGINX <-> UI
+    internal: true # nginx <-> UI
     ipam:
       config:
         - subnet: ${UI_SUBNET:-172.30.80.0/24}
-  appsec-backend:
-    internal: true # smartsync, storage, tuning and database without internet access
+  oas-backend:
+    internal: true # the agent, the UI and the learning service
   docker-api:
     internal: true # UI <-> socket proxy

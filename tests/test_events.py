@@ -6,7 +6,7 @@ import pytest
 from oas_waf_ui.events import Event, PolicyLoaded
 from support import classify_line, parse_line
 
-NAMES = ["web_request", "policy_loaded", "nano_started", "broken"]
+NAMES = ["web_request", "policy_loaded", "other_service", "broken"]
 
 
 @pytest.fixture
@@ -30,7 +30,7 @@ def test_policy_loaded(lines):
 
 
 def test_other_and_garbage(lines):
-    assert parse_line(lines["nano_started"]) is None
+    assert parse_line(lines["other_service"]) is None
     assert parse_line(lines["broken"]) is None
     assert parse_line("not json {") is None and parse_line("") is None
 
@@ -71,15 +71,15 @@ def test_classify_policy_loaded_system():
         {"eventAudience": "Security", "eventName": "Web AppSec Policy Loaded Successfully", "eventSeverity": "Info"}
     )
     assert classify_line(line) == ("system", "Web AppSec Policy Loaded Successfully", "Info")
-    assert classify_line(json.dumps({"eventName": "Check Point Nano-service started"})) == (
+    assert classify_line(json.dumps({"eventName": "Another service started"})) == (
         "system",
-        "Check Point Nano-service started",
+        "Another service started",
         "",
     )
 
 
 def test_classify_text():
-    assert classify_line("Check Point Nano Agent Version 1.1.38 Install Package") == ("text", "", "")
+    assert classify_line("the agent has started") == ("text", "", "")
 
 
 def test_classify_json_non_object_text():

@@ -203,11 +203,11 @@ def agent(store, n, log_time, kind="system", name="Web AppSec Policy Loaded Succ
 def test_agent_log_insert_dedupe_query_kind_filter(store):
     assert agent(store, 1, "2026-12-13T10:00:00.000") is True
     assert agent(store, 1, "2026-12-13T10:00:00.000") is False
-    agent(store, 2, "2026-12-13T11:00:00.000", kind="text", name="", raw="Nano Agent started")
+    agent(store, 2, "2026-12-13T11:00:00.000", kind="text", name="", raw="the agent has started")
     agent(store, 3, "2026-12-13T09:00:00.000", kind="security", name="Web Request")
     lines, total = store.query_agent_log()
     assert total == 3 and [line.kind for line in lines] == ["text", "system", "security"]
-    assert lines[0].raw == "Nano Agent started" and lines[0].log_time == "2026-12-13T11:00:00.000"
+    assert lines[0].raw == "the agent has started" and lines[0].log_time == "2026-12-13T11:00:00.000"
     text, total = store.query_agent_log("text")
     assert total == 1 and text[0].name == ""
     page2, total = store.query_agent_log(page=2, per_page=2)

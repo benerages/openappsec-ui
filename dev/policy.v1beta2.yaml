@@ -1,0 +1,33 @@
+apiVersion: v1beta2
+policies:
+  default:
+    mode: detect-learn
+    threatPreventionPractices: [web]
+    accessControlPractices: []
+    triggers: [log]
+    customResponse: blocked
+  specificRules:
+    - host: app.example.com
+      mode: prevent-learn
+      threatPreventionPractices: [web]
+      accessControlPractices: []
+
+threatPreventionPractices:
+  - name: web
+    webAttacks: {overrideMode: inherited, minimumConfidence: high}
+    snortSignatures: {overrideMode: inactive}
+    intrusionPrevention: {overrideMode: inactive}
+    fileSecurity: {overrideMode: inactive}
+
+logTriggers:
+  - name: log
+    appsecLogging: {detectEvents: true, preventEvents: true}
+    accessControlLogging: {}
+    additionalSuspiciousEventsLogging: {}
+    extendedLogging: {urlPath: true, urlQuery: true}
+    logDestination: {}
+
+customResponses:
+  - name: blocked
+    mode: block-page
+    httpResponseCode: 403

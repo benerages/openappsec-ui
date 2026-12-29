@@ -1,37 +1,31 @@
+apiVersion: v1beta1
 policies:
   default:
-    mode: prevent-learn
-    practices: [webapp-default-practice]
-    triggers: [appsec-default-log-trigger]
-    custom-response: appsec-default-web-user-response
+    mode: detect-learn
+    practices: [web]
+    triggers: [log]
+    custom-response: blocked
   specific-rules:
-    - host: "app.example.com"
+    - host: app.example.com
       mode: prevent-learn
-      practices: [webapp-default-practice]
-      triggers: [appsec-default-log-trigger]
-      custom-response: appsec-default-web-user-response
+      practices: [web]
 
 practices:
-  - name: webapp-default-practice
+  - name: web
     web-attacks:
-      minimum-confidence: high
       override-mode: as-top-level
+      minimum-confidence: high
 
 log-triggers:
-  - name: appsec-default-log-trigger
+  - name: log
     appsec-logging:
-      all-web-requests: false
       detect-events: true
       prevent-events: true
     extended-logging:
       url-path: true
       url-query: true
-    log-destination:
-      cloud: false
-      stdout:
-        format: json
 
 custom-responses:
-  - name: appsec-default-web-user-response
-    mode: response-code-only
+  - name: blocked
+    mode: block-page
     http-response-code: 403

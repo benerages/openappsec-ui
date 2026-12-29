@@ -11,9 +11,14 @@ import pytest
 
 import oas_waf_ui
 from oas_waf_ui.config import Settings
-from oas_waf_ui.ui_version import LATEST, STATE, UiUpdateCheck
+from oas_waf_ui.ui_version import RELEASES as ASKED
+from oas_waf_ui.ui_version import STATE, UiUpdateCheck
 
-RELEASES = "https://github.com/benerages/oas-waf-ui/releases/tag/"
+RELEASES = "https://github.com/oas-waf/openappsec-rust/releases/tag/"
+
+
+def releases(*tags):
+    return httpx.Response(200, json=[{"tag_name": tag, "html_url": "https://evil.example.com/"} for tag in tags])
 
 
 @pytest.fixture
@@ -22,7 +27,7 @@ def ui(make_client, monkeypatch):
     monkeypatch.setattr(oas_waf_ui, "__version__", "0.20.0")
 
     class Ui:
-        answer = httpx.Response(200, json={"tag_name": "v0.21.0", "html_url": "https://evil.example.com/"})
+        answer = releases("v0.21.0", "v0.20.0", "v0.22.0-rc.1", "nightly")
 
         def __init__(self):
             self.requests = []
@@ -55,7 +60,7 @@ def test_the_menu_shows_the_version(ui):
 def test_the_version_is_the_one_of_the_package():
     from pathlib import Path
 
-    assert re.fullmatch(r"\d+\.\d+\.\d+", oas_waf_ui.__version__)
+    assert re.fullmatch(r"\d+\.\d+\.\d+(-rc\.\d+)?", oas_waf_ui.__version__)
     project = (Path(__file__).parent.parent / "pyproject.toml").read_text()
     assert 'version = { attr = "oas_waf_ui.__version__" }' in project
 
@@ -68,15 +73,35 @@ def test_a_newer_release_is_announced(ui):
     assert "evil.example.com" not in html  # the address is not taken from the answer
     assert "0.21.0 is available" in ui.page("/settings") and "Last checked" in ui.page("/settings")
     assert not ui.check.due(ui.store)
-    assert str(ui.requests[0].url) == LATEST
+    assert str(ui.requests[0].url) == ASKED
     assert ui.requests[0].headers["user-agent"] == "oas-waf-ui"  # nothing about this installation
 
 
 @pytest.mark.parametrize("tag", ["v0.20.0", "v0.19.9", "v0.9.0"])
 def test_no_notice_without_a_newer_release(ui, tag):
-    ui.answer = httpx.Response(200, json={"tag_name": tag})
+    ui.answer = releases(tag)
     ui.fetch()
     assert "is available" not in ui.page() and "This is the newest version." in ui.page("/settings")
+
+
+@pytest.mark.parametrize(
+    ("running", "tags", "newest"),
+    [
+        ("1.0.0-rc.1", ["v1.0.0-rc.2", "v1.0.0-rc.1"], "1.0.0-rc.2"),
+        ("1.0.0-rc.9", ["v1.0.0-rc.10", "v1.0.0-rc.9"], "1.0.0-rc.10"),
+        ("1.0.0-rc.2", ["v1.0.0", "v1.0.0-rc.2"], "1.0.0"),
+        ("1.0.0-rc.1", ["v1.0.0-rc.1"], ""),
+        ("1.0.0", ["v1.1.0-rc.1", "v1.0.0", "v1.0.0-rc.2"], ""),  # who runs a release gets no candidates
+        ("1.0.0", ["v1.0.1"], "1.0.1"),
+    ],
+)
+def test_release_candidates(ui, monkeypatch, running, tags, newest):
+    monkeypatch.setattr(oas_waf_ui, "__version__", running)
+    ui.answer = releases(*tags)
+    ui.fetch()
+    html = ui.page()
+    assert f"Version {running}" in html
+    assert (f"{newest} is available" in html) if newest else ("is available" not in html)
 
 
 def test_the_notice_goes_with_the_update(ui, monkeypatch):
@@ -92,8 +117,10 @@ def test_the_notice_goes_with_the_update(ui, monkeypatch):
         (httpx.Response(403), "HTTP 403"),
         (httpx.Response(200, text="<html>"), "names no releases"),
         (httpx.Response(200, json=["v0.21.0"]), "names no releases"),
-        (httpx.Response(200, json={"tag_name": "v0.21.0-rc1"}), "names no releases"),
-        (httpx.Response(200, json={"tag_name": 21}), "names no releases"),
+        (httpx.Response(200, json={"message": "Not Found"}), "names no releases"),
+        (httpx.Response(200, json=[]), "names no releases"),
+        (httpx.Response(200, json=[{"tag_name": 21}]), "names no releases"),
+        (httpx.Response(200, json=[{"tag_name": "v0.21.0", "draft": True}]), "names no releases"),
     ],
 )
 def test_without_an_answer_only_the_settings_page_says_so(ui, answer, reason, caplog):

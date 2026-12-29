@@ -130,7 +130,7 @@ def test_agent_page_live_metrics_and_healthy_verdict(client, policy):
                     "RestartCount": 0,
                     "Config": {
                         "Image": "ghcr.io/oas-waf/oas-agent:1.0.0",
-                        "Labels": {"com.docker.compose.project": "openappsec"},
+                        "Labels": {"com.docker.compose.project": "oas-waf"},
                     },
                     "State": {
                         "Status": "running",

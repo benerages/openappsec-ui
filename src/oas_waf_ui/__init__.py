@@ -1,3 +1,3 @@
-"""Unofficial web UI for locally managed open-appsec."""
+"""The web UI of OAS WAF."""
 
-__version__ = "0.28.0"  # pyproject.toml takes it from here; the release's tag must be the same
+__version__ = "1.0.0-rc.1"  # pyproject.toml takes it from here; the release's tag must be the same

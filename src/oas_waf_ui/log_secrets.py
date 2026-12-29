@@ -1,9 +1,8 @@
-"""Take sessions, tokens and passwords out of the agent's log lines.
+"""Take sessions, tokens and passwords out of the agent's log lines, once more.
 
-The agent writes the headers of a request into its event, for every request that an exception matches even if
-the policy does not ask for them. Whoever can read the database or a backup could then use the sessions in it. Our own
-agent leaves the credentials out from 1.1.38-7 on (http_log_secrets.h, with the same lists); this is for the agents of
-upstream, older ones and the lines they have written already."""
+The agent leaves the credentials of a request out of its event. Whoever can read the database or a backup could use the
+sessions in it, so the UI does the same with every line that it stores, also with those in a database of an earlier
+version."""
 
 from __future__ import annotations
 

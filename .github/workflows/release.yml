@@ -6,7 +6,7 @@ on:
   workflow_dispatch:  # for a release whose run failed for a reason outside of the repository
     inputs:
       tag:
-        description: Existing tag to build, v0.20.0 or newer (also becomes "latest")
+        description: Existing tag to build
         required: true
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install --require-hashes -r requirements-dev.txt -r requirements-build.txt && pip install --no-deps --no-build-isolation -e .
-      - run: ruff check src tests && ruff format --check src tests
+      - run: ruff check src tests dev && ruff format --check src tests dev
       - run: mypy src
       - name: shellcheck
         run: >-
@@ -37,6 +37,7 @@ jobs:
 
   image:
     needs: test
+    if: github.repository_owner == 'oas-waf'  # only there may it publish the image
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,7 +52,7 @@ jobs:
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "not a release tag: $TAG"; exit 1; }
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
       # The runner comes with a Docker Hub login. When that is refused, every pull fails; the images
       # needed here are public.
@@ -84,6 +85,5 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/oas-waf-ui:${{ steps.version.outputs.version }}
-            ghcr.io/${{ github.repository_owner }}/oas-waf-ui:latest
+            ghcr.io/oas-waf/oas-waf-ui:${{ steps.version.outputs.version }}
           labels: *labels

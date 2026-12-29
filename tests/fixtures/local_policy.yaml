@@ -1,5 +1,5 @@
-# open-appsec local policy (v1beta1)
-# Changes are picked up automatically (autoPolicyLoad).
+# A local policy (v1beta1)
+# Changes are picked up automatically.
 #
 # Phase 1: detect-learn everywhere.
 

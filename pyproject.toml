@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "oas-waf-ui"
 dynamic = ["version"]
-description = "Unofficial web UI for locally managed open-appsec"
+description = "The web UI of OAS WAF"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"

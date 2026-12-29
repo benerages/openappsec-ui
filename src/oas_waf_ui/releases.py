@@ -18,7 +18,7 @@ RETRY_SECONDS = 3600
 TIMEOUT_SECONDS = 10.0
 MAX_PAGE = 1024 * 1024
 
-Version = tuple[int, int, int]
+Version = tuple[int, ...]
 
 
 def dotted(version: Version) -> str:
@@ -54,7 +54,7 @@ class ReleaseCheck:
         """When the page was last read, and the releases it named."""
         try:
             data = json.loads(store.get_state(self.state) or "")
-            found = [(int(a), int(b), int(c)) for a, b, c in data["releases"]]
+            found = [tuple(map(int, version)) for version in data["releases"]]
             return float(data["checked"]), found
         except (ValueError, TypeError, KeyError):
             return 0.0, []

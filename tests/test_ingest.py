@@ -288,7 +288,7 @@ def test_ingest_stores_every_line(store):
     body = log_body(
         f"2026-12-13T21:43:40.100000000Z {LOADED}",
         f"2026-12-13T21:44:34.800000000Z {WEB}",
-        "2026-12-13T21:45:01.000000000Z Check Point Nano Agent started",
+        "2026-12-13T21:45:01.000000000Z the agent has started",
         "2026-12-13T21:45:02.000000000Z    ",
     )
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(FakeDocker(body=body))).run_once())
@@ -299,7 +299,7 @@ def test_ingest_stores_every_line(store):
         ("security", "2026-12-13T21:44:34.800"),
         ("system", "2026-12-13T21:43:40.100"),
     ]
-    assert lines[0].raw == "Check Point Nano Agent started"
+    assert lines[0].raw == "the agent has started"
     assert store.query_events(EventFilter(None, None))[1] == 1
 
 

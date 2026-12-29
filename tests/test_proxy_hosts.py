@@ -1302,7 +1302,7 @@ def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
 
 
 def test_a_request_with_two_different_host_names_is_refused(settings):
-    """nginx goes by the name in the request line, open-appsec by the Host header."""
+    """nginx goes by the name in the request line, the agent by the Host header."""
     text = render(host(), settings)
     assert 'set $oas_ui_names "$host $http_host";' in text
     pattern = re.search(r'if \(\$oas_ui_names !~\* "(.+)"\) \{\n        return 400;', text).group(1)

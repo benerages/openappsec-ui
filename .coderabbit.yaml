@@ -14,7 +14,7 @@ reviews:
         This module rewrites a hand-maintained local_policy.yaml. Check that a change
         touches only the target lines (comments, order, quoting and blank lines kept),
         that the hash check, backup, validation and atomic replace happen on every write,
-        and that no input can produce YAML the open-appsec agent rejects.
+        and that no input can produce YAML oas-agent rejects.
     - path: "src/oas_waf_ui/{access,csrf}.py"
       instructions: |
         Security boundary. Look for ways to bypass the admin allow list (spoofed

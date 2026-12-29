@@ -65,7 +65,7 @@ def test_parse_inspect_stats_cgroup_v1_v2_and_siblings():
         "RestartCount": 2,
         "Config": {
             "Image": "ghcr.io/oas-waf/oas-agent:1.0.0",
-            "Labels": {"com.docker.compose.project": "openappsec", "com.docker.compose.service": "appsec-agent"},
+            "Labels": {"com.docker.compose.project": "oas-waf", "com.docker.compose.service": "oas-agent"},
         },
         "State": {
             "Status": "running",
@@ -81,7 +81,7 @@ def test_parse_inspect_stats_cgroup_v1_v2_and_siblings():
     assert info.short_id == "0123456789ab"
     assert info.running and info.health == "unhealthy" and info.health_streak == 3
     assert info.health_output == "socket missing"
-    assert info.restart_count == 2 and info.compose_project == "openappsec"
+    assert info.restart_count == 2 and info.compose_project == "oas-waf"
 
     # cgroup v2 stats + multi-core CPU normalization
     stats_v2 = parse_container_stats(
@@ -138,7 +138,7 @@ def test_parse_inspect_stats_cgroup_v1_v2_and_siblings():
             {"Id": "0123456789abcdef9999", "Names": ["/oas-agent"], "State": "running", "Status": "Up 1d"},
             {
                 "Id": "oneoff",
-                "Names": ["/openappsec-run-1"],
+                "Names": ["/oas-waf-run-1"],
                 "State": "exited",
                 "Status": "Exited (1) 5 minutes ago",
                 "Labels": {"com.docker.compose.service": "migrate", "com.docker.compose.oneoff": "True"},

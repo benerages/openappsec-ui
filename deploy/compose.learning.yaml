@@ -1,0 +1,50 @@
+# The learning service for compose.yaml, and its database. With it several agents learn together, and the UI
+# shows suggestions. .env needs POSTGRES_PASSWORD.
+#
+#   docker compose -f compose.yaml -f compose.learning.yaml up --detach --wait
+services:
+  oas-agent:
+    environment:
+      SHARED_STORAGE_HOST: oas-learnd
+      LEARNING_HOST: oas-learnd
+      TUNING_HOST: oas-learnd
+      LOCAL_TUNING_ENABLED: "true"           # events go there, for suggestions
+
+  oas-waf-ui:
+    environment:
+      OAS_UI_TUNING_URL: http://oas-learnd
+
+  oas-learnd:
+    image: ghcr.io/oas-waf/oas-learnd:${OAS_VERSION:?set OAS_VERSION in .env}
+    environment:
+      QUERY_DB_HOST: oas-db
+      QUERY_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [learnd-files:/db]
+    networks: [oas-backend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 832m
+    pids_limit: 512
+    restart: unless-stopped
+    logging: {driver: json-file, options: {max-size: 50m, max-file: "3"}}
+
+  oas-db:
+    image: docker.io/library/postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [oas-db:/var/lib/postgresql]
+    networks: [oas-backend]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, postgres]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+
+volumes:
+  learnd-files:
+  oas-db:
