@@ -126,9 +126,7 @@ def survey(
         part = _part(r, *would[r.host])
         if not part or covered(r):
             continue
-        visitor = not senders.is_scanner(r.source) and (
-            not sites[r.site].logged or senders.is_visitor(r.site, r.source)
-        )
+        visitor = not senders.is_scanner(r.source) and senders.is_visitor(r.site, r.source)
         for days, start in starts.items():
             if r.hour >= start:
                 counted.setdefault((r.site, days, part), _Counter()).add(r, visitor)
@@ -175,7 +173,7 @@ class Advice:
 
     blocks: bool = False  # it does so already
     ready: bool = False
-    unknown: bool = False  # whether requests are examined
+    unknown: bool = False  # Control cannot tell whether anything is learned
     blockers: list[str] = field(default_factory=list)  # nothing is learned
     missing: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)  # for blocking
@@ -197,6 +195,7 @@ def advice(site: Site, examined: SiteState) -> Advice:
         said.unknown = True
         said.blockers.append(f"It is not known whether requests to this site are examined: {examined.why}.")
     if not site.logged:
+        said.unknown = examined.state != NOT_EXAMINED
         if site.affected[DAYS].requests:
             said.blockers.append(
                 "Control finds no access log of this site, so it cannot tell visitors from scanners. "

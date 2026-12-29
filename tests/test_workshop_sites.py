@@ -177,6 +177,14 @@ def test_without_an_access_log_it_says_so(store, site):
     flag(store, VISITORS[0], 1)
     said = advice(site(), OK)
     assert not said.ready and "access log" in said.blockers[0]
+    assert said.unknown  # the agent may well learn there
+    count = site().affected[7].model
+    assert (count.senders, count.visitors) == (1, 0)
+
+
+def test_what_is_not_examined_is_known_without_an_access_log(site):
+    said = advice(site(), SiteState(NOT_EXAMINED, "its protection is off"))
+    assert not said.unknown and "off" in said.blockers[0]
 
 
 def test_it_never_claims_to_know_the_memory_of_the_agent(store, site):
