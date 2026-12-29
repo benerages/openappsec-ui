@@ -1,0 +1,10 @@
+{# after an exception was made or taken back on the page of its event #}
+{% if saved %}
+<div class="note ok" role="status">
+  <p><strong>Saved: {{ saved.title }}</strong>, {{ saved.where }}. {{ saved.effect[0]|upper }}{{ saved.effect[1:] }}.</p>
+  <p>{% with exception = saved.name, met = 0 %}{% include "_exception_status.html" %}{% endwith %}
+  <form class="inline" method="post" action="/exceptions/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ pane.sha256 }}"><input type="hidden" name="name" value="{{ saved.name }}"><input type="hidden" name="event" value="{{ pane.event.id }}"><input type="hidden" name="back" value="{{ pane.back }}"><button type="submit" class="link">Undo</button></form></p>
+</div>
+{% elif deleted %}
+<div class="note ok" role="status">Exception deleted. Such requests are examined again. {{ load_hint }}</div>
+{% endif %}

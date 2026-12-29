@@ -12,12 +12,13 @@
     <span class="hide-note">Source hide ended: not blocked again
       <form class="inline" method="post" action="/events/hides/again"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Hide again</button></form>
       <form class="inline" method="post" action="/events/hides/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Remove</button></form></span>
-    {%- elif e.source_ip %}
-    <form class="inline" method="post" action="/events/hides/source"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="source_ip" value="{{ e.source_ip }}"><select name="reason" aria-label="Hide as" class="small"><option value="bad_actor">Bad actor</option><option value="noise">Noise</option></select> <button type="submit" class="link">Hide this source</button></form>
     {%- endif %}</dd>
   {% if e.severity %}<dt>Severity</dt><dd>{{ e.severity }}</dd>{% endif %}
   {% if e.signature %}<dt>Found by</dt><dd>the rule <code>{{ e.signature }}</code></dd>{% endif %}
   {% if e.details and not e.country %}<dt>Reason</dt><dd>{{ e.details }}</dd>{% endif %}
   {% if e.country %}<dt>Country</dt><dd>{{ e.country }}</dd>{% endif %}
-  <dt>Rule</dt><dd>{{ 'Default rule' if e.host == 'Any' else e.host or '–' }}</dd>
+  <dt>Settings of</dt><dd>{{ 'the default' if e.host == 'Any' else e.host or '–' }}</dd>
 </dl>
+{% if e.source_ip and not pane.source_hide %}
+<form class="hide-source" method="post" action="/events/hides/source"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="source_ip" value="{{ e.source_ip }}"><button type="submit" class="link">Hide this source</button> <label>as <select name="reason" class="small">{% for value, label in reason_choices.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label></form>
+{% endif %}

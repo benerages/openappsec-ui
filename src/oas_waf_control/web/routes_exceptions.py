@@ -370,9 +370,11 @@ def create(
     except PolicyWriteError as err:
         return _form(request, ev, **kept, message=write_error(err), status_code=500)
     mark_written(request)
-    target = safe_back(back)
-    separator = "&" if "?" in target else "?"
-    return RedirectResponse(f"{target}{separator}{urlencode({'saved': exc.name})}", status_code=303)
+    return RedirectResponse(_event_page(event, back, n, saved=exc.name), status_code=303)
+
+
+def _event_page(event: int, back: str, n: int = 0, **done: str) -> str:
+    return f"/events/{event}?" + urlencode({**({"n": n} if n else {}), "back": safe_back(back), **done})
 
 
 def _site_choices(request: Request, rule_names: list[str]) -> list[str]:
@@ -392,6 +394,7 @@ def _list(
     trusted: Collection[str] = (),
     form: dict[str, str] | None = None,
     applied: bool = False,
+    deleted: bool = False,
 ) -> Response:
     """The page. `trusted`: the names of entries just added; `form`: input for a trusted address that was
     not saved, `message` says why; `applied`: the default rule's exceptions were just attached to every rule."""
@@ -439,6 +442,7 @@ def _list(
             "left_out": left_out,
             "left_out_rules": sorted({rule for rules in left_out.values() for rule in rules}),
             "applied": applied,
+            "deleted": deleted,
         },
         status_code=status_code,
     )
@@ -452,10 +456,13 @@ def list_exceptions(
     applied: str = "",
     trusted: list[str] = Query([]),
     trust: str = "",
+    deleted: str = "",
 ) -> Response:
     """`trust`: an address to fill into the open form."""
     form = {"address": trust, "site": ALL_SITES, "comment": ""} if trust else None
-    return _list(request, host, updated=updated, trusted=trusted, applied=applied == "1", form=form)
+    return _list(
+        request, host, updated=updated, trusted=trusted, applied=applied == "1", form=form, deleted=deleted == "1"
+    )
 
 
 @router.post("/exceptions/apply")
@@ -524,8 +531,15 @@ def trust(
 
 @router.post("/exceptions/delete")
 def delete(
-    request: Request, name: str = Form(""), sha256: str = Form(""), host: str = Form(""), csrf: str | None = Form(None)
+    request: Request,
+    name: str = Form(""),
+    sha256: str = Form(""),
+    host: str = Form(""),
+    event: int = Form(0),
+    back: str = Form(""),
+    csrf: str | None = Form(None),
 ) -> Response:
+    """`event`: the page of this event is the one to go back to."""
     verify_csrf(request, csrf)
     host = host.strip()
     try:
@@ -537,8 +551,11 @@ def delete(
     except PolicyWriteError as err:
         return _list(request, host, message=write_error(err), status_code=500)
     mark_written(request)
-    target = f"/exceptions?{urlencode({'host': host})}" if host else "/exceptions"
-    return RedirectResponse(target, status_code=303)
+    if event:
+        return RedirectResponse(_event_page(event, back, deleted="1"), status_code=303)
+    return RedirectResponse(
+        f"/exceptions?{urlencode({**({'host': host} if host else {}), 'deleted': '1'})}", status_code=303
+    )
 
 
 # --- edit -----------------------------------------------------------------------------------

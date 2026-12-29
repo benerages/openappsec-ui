@@ -2,6 +2,7 @@ import hashlib
 import re
 from datetime import UTC, datetime, timedelta
 from html import unescape as html_unescape
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -117,7 +118,7 @@ def test_create_writes_policy_and_attaches_to_host(client, policy):
             "sha256": sha(policy),
         },
     )
-    assert r.status_code == 303 and r.headers["location"].startswith("/events?saved=ui-")
+    assert r.status_code == 303 and re.match(rf"/events/{eid}\?.*saved=ui-", r.headers["location"])
     text = policy.read_text()
     name = re.search(r"- name: (ui-\d{8}-\d{6}-sql-injection)", text).group(1)
     assert '- host: "app.example.com"\n      mode: detect-learn' in text
@@ -308,9 +309,9 @@ def test_create_redirects_back_with_filters(client, policy):
         {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy), "back": back},
     )
     assert r.status_code == 303
-    assert re.fullmatch(
-        r"/events\?host=app\.example\.com&type=SQL&saved=ui-\d{8}-\d{6}-sql-injection", r.headers["location"]
-    ), r.headers["location"]
+    query = parse_qs(urlsplit(r.headers["location"]).query)
+    assert query["back"] == ["/events?host=app.example.com&type=SQL"]
+    assert re.fullmatch(r"ui-\d{8}-\d{6}-sql-injection", query["saved"][0])
 
 
 def test_create_without_back_goes_to_events(client, policy):
@@ -320,7 +321,7 @@ def test_create_without_back_goes_to_events(client, policy):
         "/exceptions",
         {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy)},
     )
-    assert r.headers["location"].startswith("/events?saved=ui-")
+    assert re.match(rf"/events/{eid}\?.*saved=ui-", r.headers["location"])
 
 
 @pytest.mark.parametrize(
@@ -486,7 +487,7 @@ def test_create_with_malformed_back_still_redirects(client, policy):
         {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": sha(policy), "back": "http://["},
     )
     assert r.status_code == 303
-    assert r.headers["location"].startswith("/events?saved=ui-")
+    assert re.match(rf"/events/{eid}\?.*saved=ui-", r.headers["location"])
 
 
 def handwritten_with(policy, conditions: str):
@@ -859,7 +860,7 @@ def test_host_filter_overrides_empty_asset(client, policy):
 
 def test_narrowed_banner_names_only_set_filters(client, policy):
     html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&asset=").text
-    assert "rule (none)" in html and "path <code>any</code>" not in html
+    assert "settings of (none)" in html and "path <code>any</code>" not in html
 
 
 def test_list_filter_form_keeps_open(client, policy):
@@ -1388,13 +1389,13 @@ def test_delete_keeps_host_filter(client, policy):
         },
     )
     assert r.status_code == 303
-    assert r.headers["location"] == "/exceptions?host=app.example.com"
+    assert r.headers["location"] == "/exceptions?host=app.example.com&deleted=1"
 
     # Without a host filter, redirects to /exceptions
     name = created(client, policy)
     r2 = csrf_post(client, "/exceptions/delete", {"name": name, "sha256": sha(policy), "host": ""})
     assert r2.status_code == 303
-    assert r2.headers["location"] == "/exceptions"
+    assert r2.headers["location"] == "/exceptions?deleted=1"
 
 
 # --- short form next to the event list (v0.12) ------------------------------------------------
@@ -1416,7 +1417,7 @@ def test_short_form_skips_only_the_parameter(client, policy):
             "sha256": sha(policy),
         },
     )
-    assert r.status_code == 303 and r.headers["location"].startswith("/events?open=1&saved=ui-")
+    assert r.status_code == 303 and re.match(rf"/events/{eid}\?.*open%3D1.*saved=ui-", r.headers["location"])
     assert "    action: skip\n" in policy.read_text()
 
 
@@ -1526,13 +1527,13 @@ def test_short_form_names_the_rule_when_the_site_is_left_out(client, policy):
     policy.write_text(text.replace('- host: "app.example.com"', '- host: "*.wild.example.com"', 1))
     eid = add_event(client, host="*.wild.example.com", http_host="sub.wild.example.com")
     pane = client.get(f"/events/{eid}/pane").text
-    assert re.search(r'every-site">Without the site, this counts for every site of the rule <code>\*\.wild', pane)
+    assert re.search(r'every-site">Without the site, this counts for every site of <code>\*\.wild', pane)
 
 
 def test_short_form_heading_follows_the_parameter(client, policy):
     pane = client.get(f"/events/{add_event(client)}/pane").text
     heading = re.search(r"<h2>False alarm\?.*?</h2>", pane, re.S).group(0)
-    assert re.search(r'class="only-parameter">Stop inspecting <code>id</code> here<', heading)
+    assert re.search(r'class="only-parameter">Do not inspect the parameter <code>id</code> here<', heading)
     assert 'class="whole-request">Let the whole request through<' in heading
 
 
