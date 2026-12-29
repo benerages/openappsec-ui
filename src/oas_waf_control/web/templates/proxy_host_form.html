@@ -21,7 +21,7 @@
       <input name="host" value="{{ h.host }}" class="mono" size="40" required autocomplete="off"
              placeholder="app.example.com"{% if editing %} readonly{% endif %}>
     </label>
-    <label>Upstream
+    <label>Address of the application (upstream)
       <input name="upstream" value="{{ h.upstream }}" class="mono" size="40" required autocomplete="off"
              placeholder="http://127.0.0.1:3000">
     </label>
@@ -35,7 +35,7 @@
     </label>
     {% if not certs %}<p class="note warn">No certificates found in <code>OAS_CONTROL_PROXY_CERT_DIR</code>.</p>{% endif %}
     <div class="field-group" id="access-choices" role="group" aria-labelledby="access-label">
-      <span class="field-label" id="access-label">Access</span>
+      <span class="field-label" id="access-label">Who may open the site</span>
       <div class="access-picks">
         {% for a in accesses %}
         <label class="check">
@@ -51,7 +51,7 @@
         {% endfor %}
       </div>
     </div>
-      <p class="muted">Pick one or more access lists, or Public. When more than one list is chosen, allowlists combine as a union, blocklists and explicit deny rules take precedence (subtracting from allowed addresses), and this site updates automatically when any of those lists is edited in the UI.</p>
+      <p class="muted">With an access list, such as Private networks, everybody else gets the answer 403, also visitors from the internet. Of several lists, each lets its addresses in, and an address that one of them denies stays out.</p>
     {% if sign_ins or h.sign_in %}
     <label>Sign-in
       <select name="sign_in">
@@ -62,13 +62,6 @@
     </label>
     <p class="muted">Holds for the whole site, also for locations added under Advanced, and in addition to Access. The application gets the name of
       the user in headers. A location of your own that sets headers itself has to set these too, otherwise a client can send its own.</p>
-    {% else %}
-    <label>Sign-in
-      <select disabled><option>Not set up yet</option></select>
-    </label>
-    <p class="muted">Lets people in only after they have signed in with Authelia, tinyauth, authentik or oauth2-proxy. Set such a service up first, then
-      name it in the environment of this UI and recreate the container, for example
-      <code>OAS_CONTROL_PROXY_SIGN_IN="Authelia=authelia http://127.0.0.1:9091"</code>. The README has more.</p>
     {% endif %}
     {% if client_cas or h.client_ca %}
     <label>Client certificate
@@ -81,22 +74,15 @@
     <label class="check"><input type="checkbox" name="client_cert_optional" value="1"{% if h.client_cert_optional %} checked{% endif %}> Also let requests without a client certificate through; the application decides</label>
     <p class="muted">The application gets the result in headers. The same applies to them as to those of the sign-in: a location of your own that
       sets headers itself has to set these too.</p>
-    {% else %}
-    <label>Client certificate
-      <select disabled><option>Not set up yet</option></select>
-    </label>
-    <p class="muted">Lets in only browsers with a certificate from your own authority. Name its certificate, as nginx sees it, in the environment of this UI,
-      for example <code>OAS_CONTROL_PROXY_CLIENT_CA="Staff=/etc/nginx/ca/staff.pem"</code>.</p>
     {% endif %}
-    <label>Maximum request body (optional)
-      <input name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m">
-    </label>
     </div>
     {% if h.adopted %}<p class="muted">This host was moved here from an existing file. Its listeners, headers and log files are under Advanced, as they were written.
       An option you choose here takes the place of the same setting there. If that stands in an included file, the UI copies the other lines of the file into
       this site, and later changes to the file no longer reach it. The preview shows the result.</p>{% endif %}
   </fieldset>
   {% set written = written or {} %}
+  <details class="settings"{% if editing or errors %} open{% endif %}>
+  <summary>More settings <span class="muted">for the browser, the application and the time when the agent is away</span></summary>
   <fieldset>
     <legend>OAS WAF</legend>
     <div class="form-stack beside">
@@ -132,11 +118,6 @@
     </label>
     <p class="muted">Browsers open the first page as before and then change to HTTP/3 by themselves, if UDP port 443 reaches this server.
       A change of any site here reloads nginx, and that can stop uploads that run over HTTP/3.</p>
-    {% else %}
-    <label>HTTP/3
-      <select disabled><option>Not set up yet</option></select>
-    </label>
-    <p class="muted">Faster on poor connections. It needs UDP port 443 and a listener for it. The README says how to set it up.</p>
     {% endif %}
     <label>HTTPS only (HSTS)
       <select name="hsts">
@@ -163,6 +144,9 @@
   <fieldset>
     <legend>Connection to the application</legend>
     <div class="form-stack beside">
+    <label>Maximum request body (optional)
+      <input name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m">
+    </label>
     {% if not h.adopted %}<label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>{% endif %}
     <label class="check"><input type="checkbox" name="upstream_host" value="1"{% if h.upstream_host %} checked{% endif %}> Send the host name of the upstream instead of this site's</label>
     {% if written.upstream_host and not h.upstream_host %}<p class="muted">Now sent as Host: {{ written.upstream_host }}</p>{% endif %}
@@ -172,6 +156,9 @@
     {% if written.response_buffering and h.response_buffering %}<p class="muted">Set now: proxy_buffering {{ written.response_buffering }}</p>{% endif %}
     </div>
   </fieldset>
+  {% set missing = [('a sign-in through Authelia, authentik and the like' if not (sign_ins or h.sign_in)), ('client certificates' if not (client_cas or h.client_ca)), ('HTTP/3' if not (http3_ready or written.http3 or h.http3))]|select|list %}
+  {% if missing %}<p class="muted">Not set up, and explained in the README: {{ missing|join(', ') }}.</p>{% endif %}
+  </details>
   <details class="advanced"{% if h.custom_location or h.custom_server %} open{% endif %}>
     <summary>Advanced: custom nginx configuration</summary>
     <div class="advanced-body">
