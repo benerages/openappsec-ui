@@ -286,3 +286,17 @@ def test_less_than_a_minute_is_just_now():
     for seconds in (0, 45, 59):
         assert format_ago(to_agent_ts(NOW - timedelta(seconds=seconds)), NOW) == "just now"
     assert format_ago(to_agent_ts(NOW - timedelta(seconds=60)), NOW) == "1 minute ago"
+
+
+def test_the_bar_names_the_sites_that_nobody_reaches(make_client, tmp_path):
+    from oas_waf_control.protection_state import answered_with_503
+
+    site = "server {{ server_name {}; waf on; {} location / {{ proxy_pass http://a; }} }}"
+    closed, open_ = site.format("a.example.com", "waf_agent_down block;"), site.format("b.example.com", "")
+    assert answered_with_503([closed, open_, "server {"]) == ["a.example.com"]
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    (conf / "a.conf").write_text(closed)
+    client = make_client(proxy_conf_dir=str(tmp_path), proxy_extra_conf_dir=str(conf))
+    client.app.state.store.set_state("agent_running", "stopped")
+    assert "Visitors of a.example.com get an error page (503)" in client.get("/settings").text
