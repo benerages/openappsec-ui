@@ -980,3 +980,15 @@ def test_the_sums_per_site_and_hour_are_filled_from_an_older_database(tmp_path):
     assert store._db.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
     assert store.traffic_summary(datetime(2026, 1, 1, tzinfo=UTC)) == expected
     store.close()
+
+
+def test_variants_of_many_groups_do_not_hold_the_database_all_the_time(store, monkeypatch):
+    """Others can read and write between the parts."""
+    events = [gev("2026-12-13T10:00:00.000", path=f"/{n}", ip=f"192.0.2.{n % 2}") for n in range(1200)]
+    fill(store, *events, gev("2026-12-13T11:00:00.000", path="/7", ip="192.0.2.99"))
+    keys = [("a.example.com", f"/{n}", "SQL Injection", "id") for n in range(1200)]
+    f = EventFilter(since=None, until=None)
+    found = {}
+    plans = _plans(store, monkeypatch, lambda: found.update(store.group_variants(f, limit=5, keys=keys)))
+    assert len(plans) == 3
+    assert set(found) == set(keys) and found[keys[7]][1] == 2 and all(found[k][1] == 1 for k in keys if k != keys[7])

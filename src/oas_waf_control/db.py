@@ -871,9 +871,16 @@ class Store:
         """For the given groups (site, path, attack type, parameter): the ids of the newest event
         of each variant, newest first, at most `limit`, and the number of variants. A variant is
         what an exception can tell apart within a group: the source address and the
-        value. Only events of these groups are read."""
-        if not keys:
-            return {}
+        value. Only events of these groups are read, some hundred groups at a time: others can use the
+        database in between."""
+        found: dict[tuple[str, str, str, str], tuple[list[int], int]] = {}
+        for start in range(0, len(keys), 500):
+            found |= self._variants(f, limit, keys[start : start + 500])
+        return found
+
+    def _variants(
+        self, f: EventFilter, limit: int, keys: list[tuple[str, str, str, str]]
+    ) -> dict[tuple[str, str, str, str], tuple[list[int], int]]:
         clause, params = _where(f)
         variant = f"{_GROUP_KEY}, source_ip, matched_sample"
         values = ", ".join(["(?, ?, ?, ?)"] * len(keys))
