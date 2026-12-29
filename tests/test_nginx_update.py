@@ -107,7 +107,7 @@ def test_the_page_says_so_and_changes_them_together(web, dirs, settings):
     assert "from an earlier version" not in page and "The files were brought up to date" in page
     copies = list((Path(settings.data_dir) / "nginx-files").rglob("*.conf"))
     assert {p.name for p in copies} >= {"app.example.com.conf", "hand.conf"}
-    assert "Off, requests are not examined" in page
+    assert "Not examined: switched off in nginx" in page
 
 
 def test_nothing_changes_if_nginx_refuses(web, dirs):

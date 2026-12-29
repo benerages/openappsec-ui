@@ -657,10 +657,42 @@ def test_the_rule_that_decides_for_a_host():
 
     rules = ["Any", "*.example.com", ".example.com", "app.example.com", "shop.*"]
     assert rule_for_host(rules, "app.example.com") == "app.example.com"
-    assert rules_for_host(rules, "ui.example.com") == ["*.example.com", ".example.com"]
+    assert rules_for_host(rules, "ui.example.com") == ["*.example.com"]  # one that fits it all leaves nothing over
     assert rule_for_host(rules, "ui.example.com") == "*.example.com"
     assert rule_for_host(rules, "shop.example.org") == "shop.*"
     assert rule_for_host(rules, "example.org") == "Any"
+
+
+def test_the_rule_that_decides_is_the_one_of_the_agent():
+    """First the exact name, then the longest wildcard, then the port, then the path (behaviour/policy.md)."""
+    from oas_waf_control.policy import rule_for_host, rules_for_host
+
+    rules = ["Any", "*.example.com", "*.shop.example.com"]
+    assert rule_for_host(rules, "a.shop.example.com") == "*.shop.example.com"
+    assert rule_for_host(rules, "b.example.com") == "*.example.com"
+    rules = ["Any", "app.example.com", "https://app.example.com", "app.example.com/api/"]
+    assert rule_for_host(rules, "app.example.com") == "https://app.example.com"
+    # a rule for a part of the site does not decide for all of it, and may still concern it
+    assert rule_for_host(["Any", "app.example.com/api/"], "app.example.com") == "Any"
+    assert rules_for_host(["Any", "app.example.com/api/"], "app.example.com") == ["app.example.com/api/"]
+    assert rule_for_host(["Any", "app.example.com:8080"], "app.example.com") == "Any"
+    assert rules_for_host(["Any", "app.example.com:8080"], "app.example.com") == ["app.example.com:8080"]
+    assert rule_for_host(["Any", "app.example.com:443"], "app.example.com") == "app.example.com:443"
+    # names of every host
+    assert rules_for_host(["Any", "/api", "*:8443", "*.example.com"], "a.example.com") == ["*.example.com"]
+    assert set(rules_for_host(["Any", "/api", "*:8443"], "a.example.com")) == {"/api", "*:8443"}
+    assert rule_for_host(["Any", "[2001:db8::1]"], "[2001:db8::1]") == "[2001:db8::1]"
+
+
+@pytest.mark.parametrize(
+    "rule", ["https://ui.example.com", "ui.example.com:443", "ui.example.com:8443", "ui.example.com/exceptions", "/exc"]
+)
+def test_a_drop_for_a_part_of_this_interface_is_one_too(rule):
+    from oas_waf_control.exception_builder import blocks_ui
+
+    exc = replace(_exc({"url": ["^/exceptions.*$"]}, hosts=[rule]), action="drop")
+    assert blocks_ui(exc, "ui.example.com")
+    assert blocks_ui(exc, "ui.example.com", ["Any", rule])
 
 
 def test_many_patterns_are_compiled_once(ev):

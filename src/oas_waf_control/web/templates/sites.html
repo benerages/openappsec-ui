@@ -106,7 +106,7 @@
       {% if s.exceptions %}<div class="under"><a href="/exceptions?host={{ s.rule|urlencode }}">{{ s.exceptions }} exception{{ '' if s.exceptions == 1 else 's' }}</a></div>{% endif %}
       {% elif s.rule %}{% if s.does %}{{ does(s.does) }}{% endif %}<div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">same as the default</a>{% if s.name != '_' and '~' not in s.name %} <form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ s.name }}"><button type="submit" class="link" title="So that it can have a mode, limits and exceptions of its own">Own settings</button></form>{% endif %}</div>
       {% else %}<span class="muted">–</span>{% endif %}
-      {% if s.waf == 'off' %}<div class="under warn-text">Off, requests are not examined</div>{% elif s.waf == 'some' %}<div class="under">off for a part of the site</div>{% endif %}
+      {% if s.examined and s.examined.why and not s.own %}<div class="under{{ '' if s.examined.state == 'examined' else ' warn-text' }}">{{ {'examined': 'Examined, ', 'not examined': 'Not examined: '}.get(s.examined.state, 'Not known whether examined: ') }}{{ s.examined.why }}</div>{% endif %}
     </td>
     {% if has_learning %}<td data-l="Learning">{% if s.learning_error %}<span title="Learning service unreachable">–</span>{% elif not s.rule %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}
       {% if s.learning and s.learning.advice %}<div class="under"{% if s.learning.advice_tip %} title="{{ s.learning.advice_tip }}"{% endif %}><a href="/tuning?host={{ s.rule|urlencode }}">{{ s.learning.advice }}</a></div>{% endif %}{% endif %}</td>{% endif %}

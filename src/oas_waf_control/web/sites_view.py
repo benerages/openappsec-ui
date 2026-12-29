@@ -22,6 +22,7 @@ from ..nginx_update import OLD, SILENT, plan
 from ..own_site import Place, may_block
 from ..policy import DEFAULT_HOST, MODES, HostRule, mode_choices, rule_for_host
 from ..protection import Effective, ProtectionFile, effective
+from ..protection_state import SiteState, inspection, site_state
 from ..proxy_hosts import (
     ManualConfig,
     ProxyHost,
@@ -80,6 +81,7 @@ class Site:
     learning_error: bool = False
     does: Effective | None = None  # what happens there in the end
     own: bool = False  # this interface, which the agent never examines
+    examined: SiteState | None = None
 
     @property
     def open_groups(self) -> int:
@@ -267,8 +269,10 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         policy_error = f"Policy file could not be read: {exc}"
     rows = _rows(nginx, rules)
     done = await in_thread(effects, request, rules) if rules else {}
+    whole = await in_thread(inspection, state(request).store)
     for row in rows:
         row.does = done.get(row.rule)
+        row.examined = site_state(whole, row.waf, row.does, own=row.own, in_nginx=bool(row.kind))
     own_blocked = await in_thread(_own_blocked, request) if rules else []
 
     store = state(request).store

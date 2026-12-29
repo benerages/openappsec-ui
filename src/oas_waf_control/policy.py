@@ -17,7 +17,7 @@ from collections import deque
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 import regex
 from ruamel.yaml import YAML, YAMLError
@@ -119,25 +119,61 @@ def name_matches(pattern: str, host: str) -> bool:
     return False
 
 
+class RulePlace(NamedTuple):
+    """Where a rule counts, from its `host`: [http://|https://]name[:port][/path]. The scheme and its port are the
+    same. An empty port or path is every one."""
+
+    name: str
+    port: str
+    path: str
+
+    @classmethod
+    def of(cls, host: str) -> RulePlace:
+        found = _RULE_HOST.fullmatch(host.strip())
+        if found is None:
+            return cls(host.strip().lower(), "", "")
+        scheme, name, port, path = found.groups()
+        port = port or {"http": "80", "https": "443"}.get((scheme or "").lower(), "")
+        return cls((name or "*").lower().rstrip("."), port, "" if path in (None, "/") else path)
+
+
+_RULE_HOST = re.compile(r"(?:(https?)://)?(\[[^\]]*\]|[^:/]*)(?::([0-9]+))?(/.*)?", re.IGNORECASE)
+_WHOLE = {"443": 0, "": 1, "80": 2}  # ports for which a site is taken as a whole, the likelier one first
+
+
 def rules_for_host(rule_names: Iterable[str], host: str) -> list[str]:
-    """The rules that may decide for requests to `host`, most likely first: the rule of exactly that
-    name, else every wildcard rule that matches it. Empty: the default rule decides."""
-    names = [name for name in rule_names if name != DEFAULT_HOST]
+    """The rules that may decide for requests to `host`. As in the agent, the exact name goes first, then the longest
+    wildcard. The first one here decides for the site as a whole, if there is such a rule; the others are for a path
+    or another port of it. Empty: the default rule decides."""
     wanted = host.strip().lower().rstrip(".")
-    exact = [name for name in names if name.strip().lower().rstrip(".") == wanted]
-    return exact[:1] or [name for name in names if name_matches(name, host)]
+    whole: list[tuple[int, int, str]] = []
+    parts: list[tuple[int, str]] = []
+    for name in rule_names:
+        place = RulePlace.of(name)
+        if name == DEFAULT_HOST or not (place.name == "*" or name_matches(place.name, wanted)):
+            continue
+        worse = 0 if place.name == wanted else 1000 - len(place.name)
+        if place.path or place.port not in _WHOLE:
+            parts.append((worse, name))
+        else:
+            whole.append((worse, _WHOLE[place.port], name))
+    whole.sort(key=lambda one: one[:2])
+    least = whole[0][0] if whole else 1000
+    return [name for _worse, _port, name in whole[:1]] + [name for worse, name in parts if worse <= least]
 
 
 def rule_for_host(rule_names: Iterable[str], host: str) -> str:
-    """The rule that decides for requests to `host`, see rules_for_host; the default rule if none."""
-    return next(iter(rules_for_host(rule_names, host)), DEFAULT_HOST)
+    """The rule that decides for the site as a whole, see rules_for_host; the default rule if there is none."""
+    first = next(iter(rules_for_host(rule_names, host)), DEFAULT_HOST)
+    place = RulePlace.of(first)
+    return first if first == DEFAULT_HOST or not (place.path or place.port not in _WHOLE) else DEFAULT_HOST
 
 
 def _may_concern(exc: PolicyException, rule: str) -> bool:
     """Whether requests that the rule decides can meet the exception's host condition; True if that
     cannot be told. A client may write the name in capitals, with a dot at the end or with a port."""
     patterns = exc.conditions.get("hostName")
-    host = re.sub(r"^https?://|(?::[0-9]+)?(?:/.*)?$", "", rule.strip().lower()).rstrip(".")
+    host = RulePlace.of(rule).name
     if not patterns or "*" in host or host.startswith("."):
         return True
     for pattern in patterns:
