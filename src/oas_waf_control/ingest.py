@@ -18,6 +18,7 @@ from .config import Settings
 from .db import Store
 from .events import Event, PolicyLoaded, PolicyRefused, Report, Stats, read_line
 from .log_secrets import line_for_storage
+from .protection_state import is_gap, read_numbers
 from .threads import in_thread
 from .timefmt import normalize_ts, to_agent_ts
 
@@ -158,7 +159,7 @@ class LogFollower:
         policy_loaded = get("policy_loaded_at") or ""
         policy_refused = get("policy_refused_at") or ""
         reports: dict[str, str] = {}
-        numbers = get(STATS) or ""
+        numbers, unexamined = get(STATS) or "", get("unexamined_at") or ""
         line_hash_of = self.state.line_hasher()
         agent_lines: list[tuple[str, str, str, str, str, str, str]] = []
         events: list[tuple[str, str, Event]] = []
@@ -172,6 +173,9 @@ class LogFollower:
             (kind, name, severity), parsed = read_line(rest)
             if isinstance(parsed, Stats):
                 numbers = max(numbers, f"{log_time} {rest}")
+                said = read_numbers(log_time, rest)
+                if said is not None and is_gap(said):
+                    unexamined = max(unexamined, log_time)
                 continue
             if rest.strip() and log_time >= agent_cutoff:
                 agent_lines.append((docker_ts, line_hash, log_time, kind, name, severity, rest))
@@ -193,6 +197,7 @@ class LogFollower:
                     reports["policy_refused_report"] = _report_json(parsed.report)
         state: dict[str, str] = {}
         found = {"policy_loaded_at": policy_loaded, "policy_refused_at": policy_refused, STATS: numbers, **reports}
+        found["unexamined_at"] = unexamined
         state |= {key: value for key, value in found.items() if value != (get(key) or "")}
         if progress and backfilling:
             # the replay of older lines has caught up once it reaches where reading had got to
@@ -251,16 +256,25 @@ class LogFollower:
         return response
 
     def _note_running(self, response: httpx.Response) -> None:
-        """Without an answer about it, the last known state stays."""
+        """And what its health check says. Without an answer about it, the last known state stays."""
         try:
             running = MISSING if response.status_code == 404 else ""
+            state = None
             if response.status_code == 200:
                 info = response.json()
                 state = info.get("State") if isinstance(info, dict) else None
                 is_running = state.get("Running") if isinstance(state, dict) else None
                 running = "" if is_running is None else RUNNING if is_running else STOPPED
-            if running and running != self.state.get("agent_running"):
+            before = self.state.get("agent_running")
+            if running and running != before:
+                if running == RUNNING and before:  # it was away until now
+                    self.state.set("unexamined_at", self._now())
                 self.state.set("agent_running", running)
+            if running == RUNNING:
+                health = state.get("Health") if isinstance(state, dict) else None
+                said = str(health.get("Status") or "") if isinstance(health, dict) else ""
+                if said != (self.state.get("agent_health") or ""):
+                    self.state.set("agent_health", said)
         except ValueError:  # no JSON; whoever asked says so
             pass
         except Exception:

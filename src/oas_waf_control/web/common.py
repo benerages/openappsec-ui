@@ -19,13 +19,15 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from ..agents import AgentState
-from ..app_state import state
+from ..app_state import AppState, state
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
 from ..policy import DEFAULT_HOST, PolicyFile
+from ..protection_state import NOT_EXAMINED, answered_with_503, inspection
 from ..service_profile import ProfileError, read_site
+from ..textfiles import read_regular
 from ..threads import in_thread
 from ..timefmt import fmt_agent_time, parse_agent_time
 from ..traffic import site_of
@@ -87,9 +89,9 @@ def policy_status(store: Store, now: datetime | None = None) -> dict[str, Any]:
     """State of the last policy write: loaded, refused, waiting, unconfirmed or unknown."""
     agent = AgentState(store)
     written = store.get_state("policy_written_at") or ""
-    loaded_at, refused_at = agent.get("policy_loaded_at") or "", agent.get("policy_refused_at") or ""
+    loaded_at, refused_at = agent.get("policy_loaded_at") or "", agent.refused_at
     refused = None
-    if refused_at and refused_at >= max(written, loaded_at):
+    if refused_at:
         phase, refused = "refused", _refusal(agent, refused_at)
     elif loaded_at and loaded_at >= written:
         phase = "loaded"
@@ -102,12 +104,25 @@ def policy_status(store: Store, now: datetime | None = None) -> dict[str, Any]:
     return {"state": phase, "loaded_at": loaded_at, "written_at": written, "refused": refused}
 
 
-def _ingest_context(store: Store) -> dict[str, Any]:
-    """What the header says about reading the log."""
-    status = AgentState(store).get("ingest_status") or "not started"
-    ok = status == "connected"
-    label = "Agent connected" if ok else "Event collection disconnected"
-    return {"ingest_ok": ok, "ingest_status": status, "ingest_label": label}
+def nginx_texts(app: AppState) -> list[str]:
+    """The files of nginx that this interface can read."""
+    files = app.proxy_files
+    texts = []
+    for directory in (files.dir, files.extra_dir) if files is not None else ():
+        try:
+            names = sorted(os.listdir(directory)) if directory else []
+        except OSError:
+            continue
+        texts += [read_regular(os.path.join(directory, name)) or "" for name in names if name.endswith(".conf")]
+    return texts
+
+
+def _inspection_context(app: AppState) -> dict[str, Any]:
+    """What every page says about whether requests are examined, see protection_state.py."""
+    found = inspection(app.store)
+    closed = answered_with_503(nginx_texts(app)) if found.state == NOT_EXAMINED else []
+    key = hashlib.sha256(repr((found.state, found.alarms, closed)).encode()).hexdigest()[:16]
+    return {"inspection": found, "answered_with_503": closed, "inspection_key": key}
 
 
 def make_templates(tz: str) -> Jinja2Templates:
@@ -134,7 +149,7 @@ def header_context(request: Request) -> dict[str, Any]:
         "bar": NAV[:BAR_ITEMS],
         "current": current,
         "policy": policy_status(store),
-        **_ingest_context(store),
+        **_inspection_context(state(request)),
         "client_ip": str(getattr(request.state, "client_ip", "")),
         "user": getattr(request.state, "user", ""),
         "ui": state(request).ui_updates.status(store),

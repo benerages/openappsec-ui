@@ -51,7 +51,7 @@
       {% if not info.image and not info.short_id %}<span class="muted">–</span>{% endif %}
     </div>
     {% if info.version %}<div class="metric-meta">Version {{ info.version }}</div>{% endif %}
-    {% if info.health_output %}<div class="metric-meta">Health check: <code>{{ info.health_output }}</code></div>{% endif %}
+    {% if info.health_output and info.running %}<div class="metric-meta">Health check: <code>{{ info.health_output }}</code></div>{% endif %}
   </section>
 
   <section class="metric-card">
@@ -90,6 +90,8 @@
       <span class="dot bad" aria-hidden="true"></span>Unreadable
       {% elif status.policy_state == 'refused' %}
       <span class="dot bad" aria-hidden="true"></span>Refused
+      {% elif info.not_found or (not info.running and not info.error) %}
+      <span class="dot" aria-hidden="true"></span>Not in force
       {% elif status.policy_state == 'unconfirmed' %}
       <span class="dot warn" aria-hidden="true"></span>Not confirmed
       {% elif status.policy_state == 'waiting' %}
