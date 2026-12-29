@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from ..exception_builder import every_spelling, path_readings, regex_literal
 from ..log_secrets import MASKED
 from ..protection import Protection
+from ..web.display import attack_types
 from .records import Record
 from .senders import Senders, is_among, network_of
 
@@ -54,6 +55,7 @@ class Suggestion:
     warnings: list[str]
     conditions: dict[str, list[str]]
     examples: list[int]  # ids of events
+    counted: set[int]  # ids of the senders that count
     paths: list[str]
     let_through: int  # reported requests that would have passed with the exception, whoever sent them
 
@@ -217,7 +219,7 @@ class _Judge:
             route=paths[0] if same else "/" + "/".join(shown for _pattern, shown in place.parts),
             field=self.name,
             places=sorted({r.place for r in counted if r.place}),
-            types=sorted({r.types for r in counted}),
+            types=sorted({kind for r in counted for kind in attack_types(r.types)}),
             days=len({r.day for r in counted}),
             networks=sorted(networks),
             requests=sum(r.count for r in counted),
@@ -233,6 +235,7 @@ class _Judge:
                 "paramName": sorted({_name(r) for r in counted}),
             },
             examples=_examples(place.records, counted),
+            counted={r.latest_id for r in counted},
             paths=paths,
             let_through=sum(r.count for r in blocking),
         )
@@ -251,9 +254,11 @@ class _Judge:
 
 
 def _examples(everything: list[Record], counted: list[Record]) -> list[int]:
-    """The newest events, each of another sender. What is critical comes first: it has to be seen."""
-    found: dict[str, int] = {}
-    critical = [r for r in everything if r.severity == "Critical"]
-    for r in sorted(critical, key=lambda r: -r.latest_id) + sorted(counted, key=lambda r: -r.latest_id):
+    """Events of different senders, first a critical one of somebody who does not count: that would pass as well. Then
+    those who count, with what is critical first: it has to be seen."""
+    ids = {r.latest_id for r in counted}
+    others = [r for r in everything if r.severity == "Critical" and r.latest_id not in ids]
+    found = {network_of(r.source): r.latest_id for r in sorted(others, key=lambda r: r.latest_id)[-1:]}
+    for r in sorted(counted, key=lambda r: (r.severity != "Critical", -r.latest_id)):
         found.setdefault(network_of(r.source), r.latest_id)
-    return list(found.values())[:EXAMPLES]
+    return list(found.values())[: EXAMPLES + bool(others)]

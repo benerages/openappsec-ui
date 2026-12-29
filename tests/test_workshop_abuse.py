@@ -85,6 +85,17 @@ def test_who_asks_for_what_no_site_offers_does_not_count(store, suggestions):
     assert suggestions() == []
 
 
+def test_who_asks_for_paths_that_are_an_attack_does_not_count(store, suggestions):
+    """Not every such path has a base rule. The path of a site can be a false alarm itself, so one is not enough."""
+    ordinary_use(store)
+    for ip in VISITORS[:2]:
+        flag(store, ip, 6, path="/a.sql", field="", matched_location="url")
+    assert len(suggestions()) == 1
+    for ip in VISITORS[:2]:
+        flag(store, ip, 6, path="/b/shell.php", field="", matched_location="url")
+    assert suggestions() == []
+
+
 def test_a_scanner_of_another_site_does_not_count_here(store, suggestions):
     ordinary_use(store)
     for ip in VISITORS[:2]:
@@ -247,6 +258,23 @@ def test_the_critical_finding_is_among_the_examples(store, suggestions):
     [found] = suggestions()
     [first, *_rest] = found.examples
     assert store.get_events([first])[first].matched_sample == "the critical one"
+
+
+def test_scanners_take_one_example_and_the_visitors_the_others(store, suggestions):
+    for n in range(3):
+        flag(store, f"100.{64 + n}.7.7", 5, severity="Critical")
+    ordinary_use(store)
+    [found] = suggestions()
+    senders = [store.get_events([number])[number].source_ip for number in found.examples]
+    assert senders[0].startswith("100.") and set(senders[1:]) < set(VISITORS)
+    assert found.examples[0] not in found.counted and set(found.examples[1:]) <= found.counted
+
+
+def test_each_kind_of_attack_is_named_once(store, suggestions):
+    ordinary_use(store, incident_type="Cross Site Scripting, Remote Code Execution")
+    flag(store, VISITORS[0], 1, incident_type="Remote Code Execution", minutes=5)
+    [found] = suggestions()
+    assert found.types == ["Cross Site Scripting", "Remote Code Execution"]
 
 
 def test_many_who_did_nothing_else_are_said(store, suggestions):

@@ -2,6 +2,8 @@
 {% from "_macros.html" import country_code %}
 {% macro many(n, one, more='') %}{{ n }} {{ one if n == 1 else more or one ~ 's' }}{% endmacro %}
 {% macro hidden(s) %}<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ s.key }}">{% endmacro %}
+{% macro count(c) %}{% if c.requests %}<strong>{{ many(c.requests, 'request') }}</strong>{% else %}none{% endif %}{% endmacro %}
+{% macro who(c) %}{% if c.requests %} ({{ many(c.senders, 'sender') }}{% if c.visitors %}, <strong>{{ many(c.visitors, 'visitor') }}</strong> among them{% endif %}){% endif %}{% endmacro %}
 {% block title %}Workshop{% endblock %}
 {% block content %}
 <h1>Learning workshop</h1>
@@ -15,7 +17,7 @@
 {% if found.findings.cut_off %}<div class="note warn">There are very many events, so only the newest ones are counted here.</div>{% endif %}
 
 <section aria-labelledby="suggestions">
-<h2 id="suggestions">Probably false alarms</h2>
+<h2 id="suggestions">Suggestions</h2>
 {% if suggestions %}
 <div class="list">
 {% for s in suggestions %}
@@ -34,15 +36,15 @@
       </ul>
       {% for number in s.examples %}{% set e = examples.get(number) %}{% if e %}
       <div class="request">{{ e.method }} {{ e.path }}<br>{{ e.matched_parameter }} = {% if e.matched_sample %}<mark>{{ e.matched_sample }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}</div>
-      <p class="muted"><a href="/events/{{ number }}">{{ e.event_time|agenttime }}</a> from <code>{{ e.source_ip }}</code>{{ country_code(e.source_ip) }}, severity {{ e.severity }}</p>
+      <p class="muted"><a href="/events/{{ number }}">{{ e.event_time|agenttime }}</a> from <code>{{ e.source_ip }}</code>{{ country_code(e.source_ip) }}, severity {{ e.severity }}{% if number not in s.counted %}. This sender is not counted above{% endif %}</p>
       {% endif %}{% endfor %}
       {% if s.paths|length > 1 %}<p>Seen under {% for p in s.paths[:4] %}<code>{{ p }}</code>{{ ', ' if not loop.last }}{% endfor %}{% if s.paths|length > 4 %} and {{ s.paths|length - 4 }} more{% endif %}.</p>{% endif %}
     </details>
     <p>The exception is for this field only. The rest of the request is still examined. It would have let {{ many(s.let_through, 'reported request') }} through in the last 30 days{% if s.let_through > s.requests %}, {{ s.let_through - s.requests }} of them from other senders{% endif %}.</p>
+    {% if s.critical %}<label class="check"><input type="checkbox" name="sure" value="1" required form="create-{{ s.key }}"> I have looked at the examples, and this is no attack.</label>{% endif %}
     <div class="row">
-      <form method="post" action="/workshop/exception">
+      <form method="post" action="/workshop/exception" id="create-{{ s.key }}">
         {{ hidden(s) }}<input type="hidden" name="seen" value="{{ fingerprint(s) }}"><input type="hidden" name="sha256" value="{{ sha256 }}">
-        {% if s.critical %}<label class="check"><input type="checkbox" name="sure" value="1" required> I have looked at the examples, and this is no attack.</label>{% endif %}
         <button type="submit"{% if not s.probable %} class="quiet"{% endif %}>Create exception</button>
       </form>
       <form method="post" action="/workshop/decide">{{ hidden(s) }}<input type="hidden" name="what" value="{{ attack }}"><button type="submit" class="quiet">It was an attack</button></form>
@@ -79,22 +81,17 @@
 <article class="exc" id="site-{{ site.name }}">
   <div>
     <h3>{{ site.name }}</h3>
-    <p>{% if a.blocks %}<span class="v blocked">Blocks already</span>{% elif a.blockers %}<span class="v off">Does not learn</span>{% elif a.ready %}<span class="v exception">Can block</span>{% else %}<span class="v detected">Not yet</span>{% endif %}</p>
+    <p>{% if a.blocks %}<span class="v blocked">Blocks already</span>{% elif a.unknown %}<span class="v off">Not known</span>{% elif a.blockers %}<span class="v off">Does not learn</span>{% elif a.ready %}<span class="v exception">Can block</span>{% else %}<span class="v detected">Not yet</span>{% endif %}</p>
     {% for line in a.blockers %}<p class="warn-text">{{ line }}</p>{% endfor %}
     {% if a.missing %}<p>What is missing:</p><ul>{% for line in a.missing %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
     {% for line in a.reasons %}<p>{{ line }}</p>{% endfor %}
     {% if site.since %}<p class="muted">First request {{ 'at least ' if site.cut_off }}{{ many(site.days, 'day') }} ago. In the last week {{ many(site.visitors, 'visitor') }}, {{ many(site.requests, 'request') }}.</p>{% endif %}
     {% if site.affected[30].requests %}
     <details{% if not a.blocks %} open{% endif %}>
-      <summary>{{ 'What was or would have been blocked' if a.blocks else 'Had this site blocked' }}</summary>
-      <div class="scroll"><table class="tb">
-        <thead><tr><th>In the last</th><th>Attacks found by the model</th><th>Known bad paths</th>{% if site.affected[30].limits.requests %}<th>Limits and countries</th>{% endif %}</tr></thead>
-        <tbody>{% for days, part in site.affected.items() %}<tr>
-          <td data-l="In the last">{{ many(days, 'day') }}</td>
-          {% for label, c in [('Attacks found by the model', part.model), ('Known bad paths', part.rules)] + ([('Limits and countries', part.limits)] if site.affected[30].limits.requests else []) %}
-          <td data-l="{{ label }}">{% if c.requests %}{{ many(c.requests, 'request') }} of {{ many(c.senders, 'sender') }}{% if c.visitors %}, <strong>{{ many(c.visitors, 'visitor') }}</strong>{% endif %}{% else %}<span class="muted">none</span>{% endif %}</td>
-          {% endfor %}</tr>{% endfor %}</tbody>
-      </table></div>
+      <summary>{{ 'What was blocked, or would have been' if a.blocks else 'Had this site blocked, this would not have passed' }}</summary>
+      <ul>{% for days, part in site.affected.items() %}
+        <li>{{ 'Last day' if days == 1 else 'Last ' ~ days ~ ' days' }}: {{ count(part.model) }} found by the model{{ who(part.model) }}, {{ count(part.rules) }} for known bad paths{{ who(part.rules) }}{% if part.limits.requests %}, {{ count(part.limits) }} over a limit or from a country{{ who(part.limits) }}{% endif %}.</li>{% endfor %}
+      </ul>
       {% for label, c in [('Found by the model most often', site.affected[30].model), ('Known bad paths', site.affected[30].rules)] if c.paths %}<p>{{ label }}: {% for path, n in c.paths %}<code>{{ path|short_path }}</code> ({{ n }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endfor %}
       <p class="muted">Only what the agent reported is counted. What an exception lets through is left out.</p>
     </details>

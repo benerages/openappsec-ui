@@ -15,7 +15,7 @@ from ..policy import HostRule, rule_for_host
 from ..protection import Effective, Protection, effective
 from ..protection_state import EXAMINED, NOT_EXAMINED, SiteState
 from .records import DAYS, Record, Traffic, Use
-from .senders import Senders, sender_of
+from .senders import Senders, network_of, sender_of
 from .suggestions import would_block
 
 PERIODS = (1, 7, DAYS)
@@ -35,7 +35,7 @@ class Count:
 
     requests: int = 0
     senders: int = 0
-    visitors: int = 0  # of these: no scanners, and with ordinary use of the site
+    visitors: int = 0  # networks of those that are no scanners and use the site as visitors do
     paths: list[tuple[str, int]] = field(default_factory=list)
 
 
@@ -79,7 +79,7 @@ class _Counter:
         self.requests += r.count
         self.senders.add(sender_of(r.source))
         if is_visitor:
-            self.visitors.add(sender_of(r.source))
+            self.visitors.add(network_of(r.source))
         self.paths[r.path] += r.count
 
     def count(self) -> Count:
@@ -175,6 +175,7 @@ class Advice:
 
     blocks: bool = False  # it does so already
     ready: bool = False
+    unknown: bool = False  # whether requests are examined
     blockers: list[str] = field(default_factory=list)  # nothing is learned
     missing: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)  # for blocking
@@ -193,6 +194,7 @@ def advice(site: Site, examined: SiteState) -> Advice:
     if examined.state == NOT_EXAMINED:
         said.blockers.append(f"Requests to this site are not examined: {examined.why}.")
     elif examined.state != EXAMINED:
+        said.unknown = True
         said.blockers.append(f"It is not known whether requests to this site are examined: {examined.why}.")
     if not site.logged:
         if site.affected[DAYS].requests:

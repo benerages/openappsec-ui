@@ -23,6 +23,7 @@ _PRIVATE = [
 MANY_KINDS = 5  # of attacks from one sender in several fields
 MANY_KINDS_IN_ONE = 6  # in one field: a text about programs has several at once
 MANY_FIELDS = 5  # with findings
+MANY_PATHS = 2  # that are a finding themselves
 FEW_REFUSED = 10  # pages that are not there, as any browser asks for some
 REFUSED_SHARE = 4  # beyond that, there have to be so many times as many answers
 
@@ -78,6 +79,7 @@ class Sender:
     blocked: int = 0
     rules: bool = False
     never_ordinary: bool = False
+    paths: set[str] = field(default_factory=set)
     kinds: set[str] = field(default_factory=set)
     fields: set[tuple[str, str]] = field(default_factory=set)
 
@@ -88,6 +90,7 @@ class Sender:
             self.rules
             or self.never_ordinary
             or len(self.kinds) >= (MANY_KINDS if len(self.fields) > 1 else MANY_KINDS_IN_ONE)
+            or len(self.paths) >= MANY_PATHS
             or len(self.fields) >= MANY_FIELDS
             or (missing > FEW_REFUSED and missing * REFUSED_SHARE > self.answered)
         )
@@ -135,6 +138,8 @@ class Senders:
             sender.kinds.update(attack_types(r.types))
             if r.action != "Prevent" and (used := self._visits.get((logs.get(r.site, ""), key))):
                 used.flagged += r.count
+            if not r.field and r.place == "url":
+                sender.paths.add(r.path)
             place = (r.base_field, "" if r.field else r.path)
             sender.fields.add(place)
             self._fields.setdefault((r.site, key), set()).add(place)

@@ -3,7 +3,7 @@
 import pytest
 
 from oas_waf_control.db import Store
-from oas_waf_control.protection_state import EXAMINED, NOT_EXAMINED, SiteState
+from oas_waf_control.protection_state import EXAMINED, NOT_EXAMINED, UNKNOWN, SiteState
 from oas_waf_control.workshop import advice
 from workshop_support import BLOG, POLICY, VISITORS, flag, ordinary_use, seen, visit, write_policy
 
@@ -55,6 +55,13 @@ def test_model_and_base_rules_are_apart(store, site):
     assert found.model.paths == [("/notes/save", 4)]
 
 
+def test_many_addresses_of_one_network_are_one_visitor(store, site):
+    """Otherwise one sender could make a site look as if it must not block."""
+    ordinary_use(store, senders=[f"203.0.113.{n}" for n in range(10)], days=(0,))
+    found = site().affected[1].model
+    assert (found.senders, found.visitors) == (10, 1)
+
+
 def test_what_the_confidence_does_not_block_does_not_count(store, site):
     ordinary_use(store, days=(0,), severity="Medium")
     assert site().affected[1].model.requests == 0
@@ -94,6 +101,11 @@ def test_a_site_that_is_not_examined_does_not_learn(store, site):
     daily_visitors(store, 20, range(8))
     said = advice(site(), SiteState(NOT_EXAMINED, "switched off in nginx (waf off;)"))
     assert not said.ready and "switched off in nginx" in said.blockers[0]
+
+
+def test_not_known_is_not_the_same_as_not_examined(site):
+    assert advice(site(), SiteState(UNKNOWN, "the agent has not said yet")).unknown
+    assert not advice(site(), SiteState(NOT_EXAMINED, "switched off")).unknown
 
 
 @pytest.mark.parametrize("mode", ["inactive"])

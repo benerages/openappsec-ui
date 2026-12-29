@@ -56,6 +56,11 @@ def test_without_data_it_says_what_will_be_here(client):
     assert "Nothing to suggest" in page.text and "3 days" in page.text
 
 
+def test_it_does_not_say_that_a_site_does_not_learn_when_nobody_knows(client):
+    page = client.get("/workshop").text
+    assert ">Not known</span>" in page and "Does not learn" not in page
+
+
 def test_it_is_in_the_menu(client):
     assert '<a href="/workshop"' in client.get("/dashboard").text
 
