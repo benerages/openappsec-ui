@@ -186,12 +186,12 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
     seconds = int(now.timestamp())
     is_fresh = seconds - last <= FRESH.total_seconds()
     answers, failures = a.recent(now)
-    mostly = failures >= MOST and failures >= MOST_SHARE * (answers + failures)
-    if a.failed or mostly:
-        since = _at(a.failed_first or 60 * min((m for m, n in a.minutes.items() if n[1]), default=0))
+    if a.failed:
+        mostly = failures >= MOST and failures >= MOST_SHARE * (answers + failures)
+        since = _at(a.failed_first)
         long_enough = mostly or (a.failed > 1 and seconds - a.failed_first >= SETTLE)
-        status = a.status or 502
-        if a.failed and is_fresh and status == 503 and closed:  # no need to wait: both sides say so
+        status = a.status
+        if is_fresh and status == 503 and closed:  # no need to wait: both sides say so
             why = "OAS WAF is away, and this site is set to answer with 503 then (waf_agent_down block;)."
             todo = "Start OAS WAF again. Visitors get in without it if the site says waf_agent_down pass;."
             return _Service("closed", "error-page", STATES["error-page"], why, since, todo)
@@ -199,7 +199,7 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
             many = f"the last {a.failed}" if a.failed > 1 else f"{failures} of {answers + failures}"
             why = f"nginx gets no usable answer from the service: {many} answers were errors ({status})."
             return _Service("bad", "unreachable", STATES["unreachable"], why, since, CHECK_SERVICE)
-        if a.failed and seconds - a.failed_first >= SETTLE:
+        if seconds - a.failed_first >= SETTLE:
             when = ago(timedelta(seconds=seconds - last))
             why = f"The last answer, {when} ago, was an error ({status}). The next visitor tells whether it is over."
             return _Service("warn", "failing", "Last answer was an error", why, since, CHECK_SERVICE)
@@ -208,8 +208,9 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
         return unknown(f"The last visitor came {gone} ago and got an answer. Nobody has asked since.")
     if failures >= SOME and failures >= SOME_SHARE * (answers + failures):
         why = (
-            f"{failures} of {answers + failures} answers in the last {WINDOW} minutes were errors (502, 503 or 504), "
-            "so the service does not always answer in time."
+            f"{failures} of {answers + failures} answers in the last {WINDOW} minutes were errors (502, 503 or 504). "
+            + ("" if a.failed else "The last one was not. ")
+            + f"After a restart of the service this goes away by itself within {WINDOW} minutes."
         )
         return _Service("warn", "failing", STATES["failing"], why, None, CHECK_SERVICE)
     why = f"The service answered {ago(timedelta(seconds=max(0, seconds - a.answer)))} ago."
@@ -259,6 +260,9 @@ def health(
         why = f"It runs, but its {checked.text}."
         todo = "If that is not meant to be, switch it on at the site; the page Agent says whether OAS WAF works."
         return Health("not-examined", "warn", STATES["not-examined"], why, marks, None, todo)
+    if service.state == "ok" and checked.state == "unknown":
+        why = f"{service.why} But it is {checked.text}."
+        return Health("unknown", "unknown", "Running, but not known whether examined", why, marks)
     level = "bad" if service.state == "closed" else service.state
     return Health(service.key, level, service.label, service.why, marks, service.since, service.todo)
 

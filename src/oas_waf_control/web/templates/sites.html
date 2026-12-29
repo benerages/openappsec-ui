@@ -65,7 +65,8 @@
 {{ list_chips(listed) }}
 {% if rows and sha256 %}
 <div class="several">
-<form id="several" method="post" action="/rules/modes">
+{# without autocomplete: after Back, a browser ticks by the place in the list, which can be another site by now #}
+<form id="several" method="post" action="/rules/modes" autocomplete="off">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}">
   <label>Set the chosen sites to <select name="mode">{% for value, text in mode_choices('detect-learn').items() %}<option value="{{ value }}"{% if value == 'detect-learn' %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
   <button type="submit" class="quiet">Set</button>
@@ -89,7 +90,7 @@
   <tr class="host"{% if s.kind != 'file' %} data-host="{{ s.name }}"{% else %} data-manual="{{ r.filename }}"{% endif %}>
     <td class="wide" id="site-{{ s.name }}">
       {% set chosen = s.rule if s.own_rule or (s.rule == default and not s.kind) else s.name %}
-      {% if sha256 and s.rule and not s.own and chosen != '_' and '~' not in chosen %}<input type="checkbox" class="choose" name="host" value="{{ chosen }}" form="several" aria-label="Choose {{ label }}">{% endif %}
+      {% if sha256 and s.rule and not s.own and chosen != '_' and '~' not in chosen %}<input type="checkbox" class="choose" name="host" value="{{ chosen }}" form="several" autocomplete="off" aria-label="Choose {{ label }}">{% endif %}
       {% if s.kind == 'file' %}
       <span class="cell-title">{% for n in s.names if r.server_names %}{% if n == '_' %}Any other name{% else %}{{ n }}{% endif %}{% if not loop.last %}, {% endif %}{% else %}No name{% endfor %}</span>
       {% if r.filename in ui_files %}<span class="tag">this interface</span>{% endif %}{% if r.is_default_server %} <span class="tag">default server</span>{% endif %}{% if r.is_symlink %} <span class="tag">symlink</span>{% elif not r.writable %} <span class="tag">read-only</span>{% endif %}

@@ -286,10 +286,11 @@ The overview and the list of sites say for each site whether it runs, and since 
 | What it says | When |
 | --- | --- |
 | Running | The service answered within the last hour, and the requests are examined. An error of the program itself (500) and a sign-in in front of it (401, 302) are answers too. |
-| Service not reachable | nginx answered with 502, 503 or 504 at least twice, for at least 30 seconds, without a good answer in between. A short restart changes nothing. Also when 80 % of the answers in five minutes are such errors. |
+| Service not reachable | nginx answered with 502, 503 or 504 at least twice, for at least 30 seconds, without a good answer in between. A short restart changes nothing. Also when 80 % of the answers in five minutes are such errors and the last one is. |
 | Visitors get an error page | The same, because OAS WAF is away and the site says `waf_agent_down block;`. |
-| Some requests fail, or the last answer was an error | Some of these errors among good answers, or one that nobody has followed up. |
+| Some requests fail, or the last answer was an error | Some of these errors among good answers, or one that nobody has followed up. After a restart of the service this can stay for up to five minutes. |
 | Not examined | The site runs, but its requests are not examined. |
+| Running, but not known whether examined | The service answers, but the numbers of OAS WAF are missing or old, or the nginx file of the site does not say `waf on;`. It does not count as running. |
 | Not known yet | Nobody has visited the site for an hour, or it has no access log that can be read. |
 
 A change shows within about 15 seconds after the visit that proves it, and an open overview asks again every 30 seconds. An error 503 that the program sends itself, for example during its own maintenance, cannot be told from one of nginx.

@@ -118,9 +118,18 @@ def test_an_outage_comes_before_not_examined():
     assert h.label == "Service not reachable"
 
 
-def test_not_known_whether_examined_stays_visible_in_its_mark():
-    h = judged((20, 200), examined=SiteState(UNKNOWN, "no numbers yet"))
-    assert h.level == "ok" and h.marks[2].state == "unknown" and "no numbers yet" in h.marks[2].text
+@pytest.mark.parametrize("examined", [SiteState(UNKNOWN, "no new numbers"), None])
+def test_a_running_site_is_not_green_while_nobody_knows_whether_it_is_examined(examined):
+    h = judged((20, 200), examined=examined)
+    assert (h.key, h.level, h.label) == ("unknown", "unknown", "Running, but not known whether examined")
+    assert "not known whether requests are examined" in h.why
+    assert [m.state for m in h.marks] == ["ok", "ok", "unknown"]
+
+
+def test_a_quick_restart_is_not_called_unreachable_once_the_service_answers_again():
+    h = judged((200, 200), *[(120 - n, 502) for n in range(20)], (60, 200), (30, 200), (5, 200))
+    assert (h.level, h.label) == ("warn", "Some requests fail")
+    assert "20 of 24" in h.why and "The last one was not" in h.why and "within 5 minutes" in h.why
 
 
 def test_error_pages_because_the_agent_is_away_are_not_blamed_on_the_service():

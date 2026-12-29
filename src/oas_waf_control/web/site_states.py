@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from fastapi import Request
 
 from ..app_state import state
-from ..policy import HostRule
+from ..policy import DEFAULT_HOST, HostRule, rule_for_host
 from ..protection import Effective
 from ..protection_state import NOT_EXAMINED, Inspection, answered_with_503, inspection, site_state
 from ..proxy_hosts import nginx_name_matches
@@ -128,7 +128,9 @@ def tiles(
     files = proxy_files(request)
     found = [r for r in rows_of(nginx_sites(files), rules) if r.kind and r.names != ["_"]] if files is not None else []
     if files is None:
-        names = requests.keys() | states.logs | events.keys()
+        hosts = [rule.host for rule in rules]
+        named = {n for n in events if rule_for_host(hosts, n) not in ("", DEFAULT_HOST)}
+        names = requests.keys() | states.logs | named
     else:  # a log without a server block here, such as one of an nginx on another host; default.access.log is no site
         names = {n for n in requests if "." in n and find(found, n) is None}
     found += [r for r in rows_of([Site(n, [n], "log") for n in sorted(names)], rules) if r.kind]

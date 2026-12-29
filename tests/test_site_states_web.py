@@ -123,6 +123,13 @@ def test_without_logs_the_state_is_unknown_and_the_page_works(make_client, polic
     assert "Not known yet" in text(tile(html, "app.example.com")) and "OAS_CONTROL_NGINX_LOG_DIR" in html
 
 
+def test_without_the_files_of_nginx_a_name_that_only_a_scanner_asked_for_is_no_site_either(make_client, policy):
+    client = make_client()
+    add(client, ev(), *(ev(http_host=f"h{n}.scan.example", host="Any") for n in range(3)))
+    for page in ("/dashboard", "/_status/sites"):
+        assert re.findall(r'<li class="site[^"]*" data-site="([^"]+)"', client.get(page).text) == ["app.example.com"]
+
+
 def test_an_open_page_gets_the_new_state(hclient):
     answered(hclient, "app.example.com", (20, 200))
     r = hclient.get("/_status/sites?range=24h")
@@ -144,3 +151,18 @@ def test_a_log_without_a_server_block_is_a_site_only_with_a_host_name(hclient):
     hclient.app.state.store.add_traffic(counts, {})
     html = hclient.get("/dashboard").text
     assert 'data-site="elsewhere.example.com">\n  <a' in html and 'data-site="default">\n  <a' not in html
+
+
+def test_old_numbers_of_the_agent_make_no_site_green(hclient):
+    answered(hclient, "app.example.com", (20, 200))
+    hclient.app.state.store.set_state(STATS, f"{to_agent_ts(datetime.now(UTC) - timedelta(hours=1))} {EXAMINED}")
+    html = hclient.get("/dashboard").text
+    assert '<li class="site unknown" data-site="app.example.com"' in html and "0 of 3" in text(html)
+
+
+def test_the_browser_does_not_put_an_old_choice_on_another_site(hclient):
+    """It would go by the place in the list after Back, and the order changes with the state of the sites."""
+    html = hclient.get("/sites").text
+    boxes = re.findall(r'<input type="checkbox" class="choose"[^>]*>', html)
+    assert boxes and all('autocomplete="off"' in box for box in boxes)
+    assert re.search(r'<form id="several"[^>]* autocomplete="off"', html)
