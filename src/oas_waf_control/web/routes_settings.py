@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import difflib
 import threading
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
@@ -14,7 +16,8 @@ from ..access_lists import read_lists
 from ..admin_followers import admin_entries, sync_followers
 from ..app_state import state
 from ..csrf import verify_csrf
-from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyInvalid, PolicyWriteError
+from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
+from ..policy_changes import what_changed
 from .common import policy_file, render, serialized
 from .own_rule import write_own_site
 from .policy_writes import CONFLICT, mark_written, write_error
@@ -132,24 +135,57 @@ def delete_entry(request: Request, network: str = Form(""), csrf: str | None = F
     return _save(request, [(n, lab) for n, lab in items if n != network])
 
 
-def _backups_page(request: Request, message: str = "", status_code: int = 200) -> Response:
+def _what_came_after(pf: PolicyFile, names: list[str]) -> list[str]:
+    """For each copy, newest first, the change that it was made for: from it to the next newer version."""
+    try:
+        with open(pf.path, encoding="utf-8", newline="") as fh:
+            newer = fh.read()
+    except (OSError, UnicodeDecodeError):
+        newer = ""
+    said = []
+    for name in names:
+        text = pf.backup_text(name)
+        said.append(", ".join(what_changed(text, newer)))
+        newer = text
+    return said
+
+
+def _backups_page(
+    request: Request, message: str = "", status_code: int = 200, *, show: str = "", restored: str = ""
+) -> Response:
+    """`show`: a copy to compare with the file; `restored`: the one that has just been restored."""
     pf = policy_file(request)
     try:
         sha256 = pf.sha256()
     except OSError as exc:  # also a file that is gone: a copy can still be restored
         sha256, message = "", message or f"Policy file could not be read: {exc}"
-    backups = [(name, pf.backup_time(name)) for name in pf.backups()]
+    names = pf.backups()
+    backups = [
+        (name, pf.backup_time(name), change) for name, change in zip(names, _what_came_after(pf, names), strict=True)
+    ]
+    diff = None
+    if show in names and sha256:
+        now, then = (text.splitlines() for text in (pf.text(), pf.backup_text(show)))
+        diff = "\n".join(difflib.unified_diff(now, then, "now", "after restoring", n=2, lineterm=""))
     return render(
         request,
         "backups.html",
-        {"backups": backups, "keep": KEEP_BACKUPS, "sha256": sha256, "message": message},
+        {
+            "backups": backups,
+            "keep": KEEP_BACKUPS,
+            "sha256": sha256,
+            "message": message,
+            "shown": show if diff is not None else "",
+            "diff": diff,
+            "restored": pf.backup_time(restored) if restored in names else None,
+        },
         status_code=status_code,
     )
 
 
 @router.get("/settings/backups")
-def backups_page(request: Request) -> Response:
-    return _backups_page(request)
+def backups_page(request: Request, show: str = "", restored: str = "") -> Response:
+    return _backups_page(request, show=show, restored=restored)
 
 
 @router.post("/settings/backups/restore")
@@ -168,4 +204,4 @@ def restore_backup(
     if new_sha256 != sha256:  # identical content: the agent will not reload, keep the status
         mark_written(request)
         write_own_site(state(request))  # an older copy may not have it
-    return RedirectResponse("/settings/backups", status_code=303)
+    return RedirectResponse(f"/settings/backups?{urlencode({'restored': name})}", status_code=303)

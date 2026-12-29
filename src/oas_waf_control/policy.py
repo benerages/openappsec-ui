@@ -420,7 +420,7 @@ class PolicyFile:
         self._yaml.indent(mapping=2, sequence=4, offset=2)
 
     # --- reading -------------------------------------------------------------------------
-    def _text(self) -> str:
+    def text(self) -> str:
         with open(self.path, encoding="utf-8", newline="") as fh:
             return fh.read()
 
@@ -434,7 +434,7 @@ class PolicyFile:
 
     def load_document(self, text: str | None = None) -> CommentedMap:
         """Parse the policy; the file's indentation, line endings and head are kept for render()."""
-        text = self._text() if text is None else text
+        text = self.text() if text is None else text
         mapping, sequence, offset = _guess_indent(text)
         self._yaml.indent(mapping=mapping, sequence=sequence, offset=offset)
         self._newline = "\r\n" if "\r\n" in text else "\n"
@@ -542,7 +542,7 @@ class PolicyFile:
     def read(self) -> PolicySnapshot:
         """What the policy says now. The file is read every time, but parsed again only when its
         content changed: most pages read it, and it rarely changes. Each caller gets its own copy."""
-        text = self._text()
+        text = self.text()
         sha = _sha256(text)
         with _SNAPSHOTS_GUARD:
             cached = _SNAPSHOTS.get(self.path)
@@ -551,6 +551,10 @@ class PolicyFile:
             with _SNAPSHOTS_GUARD:
                 _SNAPSHOTS[self.path] = cached
         return copy.deepcopy(cached)
+
+    def read_text(self, text: str) -> PolicySnapshot:
+        """The same for a text that is not the file, such as a copy of it."""
+        return self._snapshot(self.load_document(text), _sha256(text))
 
     # --- validation ----------------------------------------------------------------------
     def _validate(self, text: str) -> None:
@@ -633,7 +637,7 @@ class PolicyFile:
         """`own_site`: the change is one of the rule for this interface, which nothing else may touch."""
         with self._lock:
             try:
-                old_text = self._text()
+                old_text = self.text()
                 if _sha256(old_text) != expected_sha256:
                     raise PolicyConflict("the policy file changed since it was loaded")
                 doc = self.load_document(old_text)
@@ -792,7 +796,7 @@ class PolicyFile:
         return self._preview(self._exception_mutation(host, exc))
 
     def _preview(self, mutate) -> str:
-        old_text = self._text()
+        old_text = self.text()
         doc = self.load_document(old_text)
         mutate(doc)
         new_text = self._with_old_layout(old_text, self.render(doc))
@@ -940,6 +944,16 @@ class PolicyFile:
             return datetime.strptime(name[len(_BACKUP_PREFIX) :][:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
         except ValueError:
             return None
+
+    def backup_text(self, name: str) -> str:
+        """What a copy holds; "" for one that is not there."""
+        if name not in self.backups():
+            return ""
+        try:
+            with open(os.path.join(self.backup_dir, name), encoding="utf-8", errors="replace", newline="") as fh:
+                return fh.read()
+        except OSError:
+            return ""
 
     def restore(self, name: str, expected_sha256: str) -> str:
         """Put a backup in the place of the policy, whatever state that is in: `expected_sha256` is ""
