@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import ipaddress
+import json
 import re
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -19,9 +20,18 @@ from urllib.parse import unquote
 import regex
 
 from .events import Event
+from .field_names import hidden_sign, normalised_name, normalised_path, why_not_offered
 from .log_secrets import MASKED
 from .pattern import problem
-from .policy import DEFAULT_HOST, PolicyException, rules_for_host, rules_with_own_exceptions
+from .policy import (
+    DEFAULT_HOST,
+    PolicyException,
+    RulePlace,
+    asset_of,
+    rule_for_host,
+    rules_for_host,
+    rules_with_own_exceptions,
+)
 
 # skip: what is found in the matching parameters is ignored (in the whole request without a condition on one),
 # or with protectionName what these rules find; accept: the whole request passes once every condition matches,
@@ -36,11 +46,39 @@ ACTION_LABELS = {
 PARAM_KEYS: frozenset[str] = frozenset({"paramName", "paramValue"})
 NARROW_KEYS = PARAM_KEYS | {"protectionName"}  # with one of these, Skip leaves the rest of the request inspected
 
+SAMPLE_BYTES = 1530  # the agent writes 1536 of a text at most
+
+
+def sent_value(e: Event) -> str:
+    """The value of the parameter. If a form has a single one, the event has all of the form."""
+    start = e.matched_parameter.lower() + "="
+    if e.matched_location == "body" and e.matched_parameter and e.matched_sample.lower().startswith(start):
+        return e.matched_sample[len(start) :]
+    return e.matched_sample
+
+
+def _is_cut(e: Event) -> bool:
+    return len(e.matched_sample.encode()) >= SAMPLE_BYTES
+
+
+def has_whole_value(e: Event) -> bool:
+    """Whether a condition on the value can match: the event has all of it, and nothing in it was hidden."""
+    return bool(sent_value(e)) and not _is_cut(e) and MASKED not in e.matched_sample
+
+
+def name_of_body(e: Event) -> str:
+    """The name that the agent gives to a body without names: the path. Empty for every other finding, and for a path
+    that can be read in two ways."""
+    if e.matched_location != "body" or e.matched_parameter or not e.path.startswith("/") or MASKED in e.path:
+        return ""
+    return normalised_path(e.path) if path_readings(e.path) == (e.path,) else ""
+
+
 FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
     ("hostName", "Site", lambda e: e.http_host),
     ("url", "Path", lambda e: e.path),
     ("paramName", "Parameter", lambda e: e.matched_parameter),
-    ("paramValue", "Value", lambda e: e.matched_sample),
+    ("paramValue", "Value", sent_value),
     ("protectionName", "Rule", lambda e: e.signature),
     ("sourceIp", "Source address", lambda e: e.source_ip),
     ("countryCode", "Country", lambda e: e.country),
@@ -105,7 +143,9 @@ def default_condition_text(e: Event, key: str) -> str:
     if getter is None:
         raise ValueError(f"unknown field: {key}")
     value = getter(e)
-    if not value:
+    if key == "paramName":
+        value = "" if why_not_offered(value) else value or name_of_body(e)
+    if not value or key == "paramValue" and _is_cut(e):
         return ""
     if key not in REGEX_KEYS:
         return value
@@ -132,6 +172,21 @@ def one_spelling(pattern: str) -> str:
         if re.fullmatch(r"(?:\\\.|[A-Za-z0-9_-])+", name):
             return f"^{name}$"
     return pattern
+
+
+def rules_of_event(e: Event, rule_names: Collection[str]) -> list[str]:
+    """The rules of the policy that an exception from this event belongs to. An event names its rule without scheme and
+    port, so there can be more than one; the default if there is none. A site can have got a rule of its own since."""
+    try:
+        named = json.loads(e.raw)["eventData"]["ruleName"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        named = ""
+    if named in rule_names and named != DEFAULT_HOST and asset_of(named) == e.host:
+        return [named]
+    if e.host != DEFAULT_HOST and (found := [rule for rule in rule_names if asset_of(rule) == e.host]):
+        return found
+    now = rule_for_host(rule_names, e.http_host)
+    return [now if not RulePlace.of(now).port else DEFAULT_HOST]
 
 
 def exception_name(text: str, now: datetime, taken: Collection[str] = ()) -> str:
@@ -179,6 +234,8 @@ def build_exception(
         text = default_condition_text(e, key)
         if text:
             raw_conditions[key] = text.split("\n")
+        elif key == "paramName" and (why := why_not_offered(e.matched_parameter)):
+            raise ValueError(f"No exception is offered for this parameter. {why}")
 
     conditions = validate_conditions(raw_conditions) if raw_conditions else {}
 
@@ -194,7 +251,7 @@ def build_exception(
 def default_action(e: Event, selected: Collection[str]) -> str:
     """Skip when the exception names the event's parameter, its value or the rule that was found, so only that is
     ignored; Allow otherwise, since there is nothing to skip."""
-    used = {key for key, _label, getter in FIELDS if key in selected and getter(e)}
+    used = {key for key, _label, getter in FIELDS if key in selected and (getter(e) or default_condition_text(e, key))}
     return "skip" if used & NARROW_KEYS else "accept"
 
 
@@ -269,6 +326,8 @@ def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]
                     regex.compile(value)
                 except (regex.error, ValueError) as err:
                     raise ValueError(f"not a valid regular expression: {value} ({err})") from None
+                if key == "paramName" and (sign := hidden_sign(value)):
+                    raise ValueError(f"the name of a parameter has a sign that cannot be seen: {sign}")
                 if why := problem(value):
                     raise ValueError(f"{value}: {why}")
         if values:
@@ -315,6 +374,10 @@ def _compiled(pattern: str) -> regex.Pattern | None:
         return None
 
 
+_SEMICOLON = re.compile(";|%3b", re.IGNORECASE)
+_PARAMETER = re.compile(r"[A-Za-z0-9_*-]*=")
+
+
 @functools.lru_cache(maxsize=8192)
 def path_readings(path: str) -> tuple[str, ...]:
     """What the agent compares a condition on the path with, unless the exception is a block; all of it has to
@@ -323,8 +386,15 @@ def path_readings(path: str) -> tuple[str, ...]:
         return ()
     first, semicolon, rest = path.partition(";")
     if semicolon and re.search(r"[/\\\\%]", rest):
-        return path, first
-    return (first,) if re.match(r"[A-Za-z0-9_*-]*=", rest) else (path,)
+        as_sent: tuple[str, ...] = (path, first)
+    else:
+        as_sent = (first,) if _PARAMETER.match(rest) else (path,)
+    # nginx decodes the path, and then an escaped semicolon is one like any other
+    if (found := _SEMICOLON.search(path)) and found[0] != ";":
+        rest = unquote(path[found.end() :], "latin-1")
+        if re.search(r"[/\\\\%]", rest) or "?" not in rest and _PARAMETER.match(rest):
+            return tuple(dict.fromkeys((*as_sent, path[: found.start()])))
+    return as_sent
 
 
 def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> bool:
@@ -350,6 +420,14 @@ def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> b
         return False  # too costly to tell: show the event as open rather than covered
 
 
+def _names(e: Event) -> tuple[str, ...]:
+    """What the agent compares a condition on the name with."""
+    own = e.matched_parameter
+    if not own and e.matched_location in ("url", "body"):
+        return own, normalised_path(e.path)
+    return own, normalised_name(own)
+
+
 def path_matches(pattern: str, path: str, budget: MatchBudget) -> bool:
     """Whether an exception with this `url` applies to the path as the agent reports it."""
     return _value_matches("url", pattern, path, budget)
@@ -368,7 +446,7 @@ class Matcher:
     def __init__(self, exceptions: Iterable[PolicyException], budget: MatchBudget) -> None:
         self.budget = budget
         exceptions = list(exceptions)
-        self._own = rules_with_own_exceptions(exceptions)
+        self._own = set(map(asset_of, rules_with_own_exceptions(exceptions)))
         self._default: list = []  # (exception, conditions)
         self._by_host: dict[str, list] = {}
         self._known: dict[tuple[str, tuple[str, ...], str], bool] = {}
@@ -379,7 +457,7 @@ class Matcher:
                 continue
             if DEFAULT_HOST in exc.hosts:
                 self._default.append((exc, conditions))
-            for host in set(exc.hosts):
+            for host in set(map(asset_of, exc.hosts)):
                 self._by_host.setdefault(host, []).append((exc, conditions))
 
     @staticmethod
@@ -401,6 +479,13 @@ class Matcher:
             return bool(readings) and all(self._matches(key, patterns, reading) for reading in readings)
         return self._matches(key, patterns, value)
 
+    def _of_group(
+        self, exc: PolicyException, key: str, patterns: tuple[str, ...], get: Callable[[Event], str], e: Event
+    ) -> bool:
+        if key == "paramName":
+            return any(self._matches(key, patterns, name) for name in dict.fromkeys(_names(e)))
+        return self._condition(exc, key, patterns, get(e))
+
     def _matches(self, key: str, patterns: tuple[str, ...], value: str) -> bool:
         asked = (key, patterns, value)
         known = self._known.get(asked)
@@ -414,14 +499,14 @@ class Matcher:
 
     def _candidates(self, e: Event) -> list:
         """The exceptions that match in what all events of a group have in common, with their other conditions."""
-        group = (e.host, e.http_host, e.path, e.matched_parameter)
+        group = (e.host, e.http_host, e.path, e.matched_parameter, e.matched_location)
         if (left := self._left.get(group)) is not None:
             return left
         left = []
         for exc, conditions in self._for(e.host):
             if self.budget.exhausted:
                 return left  # not all of them: the next event asks again
-            if all(self._condition(exc, k, patterns, get(e)) for k, get, patterns in conditions if k in _OF_A_GROUP):
+            if all(self._of_group(exc, k, patterns, get, e) for k, get, patterns in conditions if k in _OF_A_GROUP):
                 left.append((exc, [one for one in conditions if one[0] not in _OF_A_GROUP]))
         if len(self._left) >= self.KNOWN // 10:
             self._left.clear()
@@ -701,11 +786,11 @@ def suggest_param_patterns(
     max_params: int = 5,
 ) -> list[ConditionSuggestion]:
     """Suggest combining exact parameter names when several parameters triggered on the same path."""
-    if not e.matched_parameter or not e.path:
+    if not e.matched_parameter or not e.path or why_not_offered(e.matched_parameter):
         return []
     merged: dict[str, int] = {}
     for param, count in param_counts:
-        if param:
+        if param and not why_not_offered(param):
             merged[param] = merged.get(param, 0) + max(count, 1)
     if e.matched_parameter not in merged:
         merged[e.matched_parameter] = 1

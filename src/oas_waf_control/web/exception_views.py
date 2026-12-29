@@ -4,6 +4,9 @@ new one, and the way back to the event list. Shared by the event and exception p
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from fastapi import HTTPException, Request
@@ -13,13 +16,19 @@ from ..db import StoredEvent
 from ..events import Event, exception_id
 from ..exception_builder import (
     ACTION_LABELS,
-    PARAM_KEYS,
     MatchBudget,
     Matcher,
     blocks_ui,
+    build_exception,
+    default_action,
     default_condition_text,
+    has_whole_value,
+    path_readings,
+    rules_of_event,
 )
-from ..policy import DEFAULT_HOST, PolicyException, rules_left_out
+from ..exception_width import Seen, Width, plain, width
+from ..field_names import why_not_offered
+from ..policy import DEFAULT_HOST, PolicyException, asset_of, rules_left_out
 from ..policy_changes import exception_title
 from .common import known_sites, policy_file, ui_host
 from .display import readable
@@ -29,58 +38,46 @@ FOR_ONE_SOURCE = ("hostName", "sourceIp")  # if the country or a limit was the r
 
 
 def preselected(event: Event) -> tuple[str, ...]:
-    return FOR_ONE_SOURCE if event.by_country_or_limit else PRESELECTED
+    """What is filled in at first: as little as covers the finding."""
+    if event.by_country_or_limit:
+        return FOR_ONE_SOURCE
+    if event.signature or event.harmless or default_condition_text(event, "paramName"):
+        return tuple(key for key in PRESELECTED if default_condition_text(event, key))
+    return ("hostName", "url", "paramValue" if has_whole_value(event) else "sourceIp")
 
 
-ACTION_EFFECTS = {
-    "accept": "the whole request passes, also an attack in another parameter",
-    "suppressLog": "the request is no longer logged; whether the request is blocked does not change",
-    "skip": "everything that is found in the request is ignored; rules, countries and limits still count",
-    "drop": "the request is always blocked, also when it is harmless",
-}
-
-SKIP_PARAMETER_EFFECT = "the matching parameter is not inspected; the rest of the request still is"
-SKIP_RULE_EFFECT = "what this rule finds there is ignored; the rest of the request is still inspected"
-
-
-def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, str]:
+def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, Any]:
     """What an exception does and where it applies, for markers and warnings. `left_out`: the rules an
     exception of the default rule does not reach, see rules_left_out."""
     if DEFAULT_HOST in exc.hosts:
         scope = "the default, so every site" + (f" except {', '.join(left_out)}" if left_out else "")
     else:
         scope = ", ".join(exc.hosts) or "no site"
-    label = ACTION_LABELS.get(exc.action, exc.action)
-    effect = ACTION_EFFECTS.get(exc.action, "")
-    if exc.action == "skip" and "protectionName" in exc.conditions:
-        effect = SKIP_RULE_EFFECT
-    elif exc.action == "skip" and any(key in PARAM_KEYS for key in exc.conditions):
-        effect = SKIP_PARAMETER_EFFECT
-    sites = " or ".join(map(readable, exc.conditions.get("hostName", ())))
+    meaning = width(exc)
     return {
         "name": exc.name,
         "action": exc.action,
-        "label": label,
-        "effect": effect,
+        "label": ACTION_LABELS.get(exc.action, exc.action),
+        "effect": plain(meaning.passes),
+        "meaning": meaning,
         "scope": scope,
         "title": exception_title(exc),
-        "where": f"only on {sites}" if sites else "on every site" if DEFAULT_HOST in exc.hosts else f"on {scope}",
     }
 
 
-def applied(event: Event, exceptions: Sequence[PolicyException]) -> list[dict[str, str]]:
+def applied(event: Event, exceptions: Sequence[PolicyException]) -> list[dict[str, Any]]:
     """The exceptions that the agent names in the event. They decided then, also if they are not there any more or say
     something else now."""
     ids = set(event.exceptions.split())
     left_out = rules_left_out(exceptions)
     found = [describe(exc, left_out.get(exc.name, ())) for exc in exceptions if exception_id(exc.name) in ids]
-    gone = {"name": "", "action": "", "label": "Exception", "effect": "it is not in the policy any more", "scope": ""}
+    gone = {"name": "", "action": "", "label": "Exception", "effect": "It is not in the policy any more.", "scope": ""}
     return found or [gone]
 
 
 def covering_details(
     event: Event, exceptions: list[PolicyException], budget: MatchBudget | None = None
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     left_out = rules_left_out(exceptions)
     found = Matcher(exceptions, budget or MatchBudget()).covering(event)
     details = [describe(exc, left_out.get(exc.name, ())) for exc in found]
@@ -119,9 +116,28 @@ QUICK_FIELDS = (
     ("hostName", "Site"),
     ("url", "Path"),
     ("paramName", "Parameter"),
+    ("paramValue", "Value"),
     ("protectionName", "Rule"),
     ("sourceIp", "Source address"),
 )
+
+
+DOTS = (
+    "The path of this event has a segment “.” or “..”. It stands for another place than the text says, so the agent "
+    "never applies an exception with a path to it, except a block."
+)
+NAMELESS = "a body without names"
+NOT_CONFIRMED = "Not saved yet: tick what stands above the button, or change the exception."
+
+
+def meaning_of(request: Request, exc: PolicyException, event: Event | None = None) -> Width:
+    """How far an exception that is not saved yet reaches. `event`: the one that it is made from."""
+    return width(exc, event, Seen(*state(request).store.seen_elsewhere(event)) if event else None)
+
+
+def without_name(event: Event) -> str:
+    """Why the parameter of the event is not filled in, if it has one."""
+    return why_not_offered(event.matched_parameter)
 
 
 AUTO = "auto"  # the short form sends no effect: it follows from the checked fields
@@ -139,11 +155,26 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         incomplete = budget.incomplete
     except Exception as exc:  # noqa: BLE001 - show the event and the reason
         sha256, hosts, existing, incomplete, policy_error = "", [], [], False, str(exc)
+    rules = rules_of_event(event, hosts)
+    rule = rules[0]
+    checked = preselected(event)
+    why = without_name(event)
+    offered = not why or bool(event.signature)  # else what is left is not as narrow as it looks
     rows = [
-        {"key": key, "label": label, "text": text, "plain": readable(text), "checked": key in PRESELECTED}
+        {
+            "key": key,
+            "label": label,
+            "text": text,
+            "plain": NAMELESS if key == "paramName" and not event.matched_parameter else readable(text),
+            "checked": key in checked,
+        }
         for key, label in QUICK_FIELDS
-        if (text := default_condition_text(event, key))
+        if (text := default_condition_text(event, key)) and (key != "paramValue" or key in checked)
     ]
+    meaning = None
+    if offered and not policy_error:
+        draft = build_exception(event, set(checked), default_action(event, checked), "", datetime.now(UTC))
+        meaning = meaning_of(request, replace(draft, hosts=rules), event) if draft.conditions else None
     params = [("event", str(event.id)), *([("n", str(n))] if n else []), ("back", back)]
     return {
         "event": event,
@@ -152,14 +183,18 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         "sha256": sha256,
         "existing": existing,
         "rows": rows,
+        "offered": offered,
+        "without_name": why,
+        "dots": "" if path_readings(event.path) else DOTS,
+        "exact_text": has_whole_value(event),
+        "meaning": meaning,
         "incomplete": incomplete,
         "policy_error": policy_error,
         # only whether to hint at the full form, which works the patterns out
         "patterns": state(request).store.has_similar(event),
-        "default_rule": event.host not in hosts or event.host == DEFAULT_HOST,
-        "protection_url": "/sites/protection?"
-        + urlencode({"host": event.host if event.host in hosts else DEFAULT_HOST}, safe="*"),
-        "wildcard_rule": event.host if event.host in hosts and "*" in event.host else "",
+        "default_rule": rule == DEFAULT_HOST,
+        "protection_url": "/sites/protection?" + urlencode({"host": rule}, safe="*"),
+        "wildcard_rule": rule if "*" in rule else "",
         "full_url": "/exceptions/new?" + urlencode(params),
         "page_url": f"/events/{event.id}?" + urlencode(params[1:]),
     }
@@ -189,5 +224,5 @@ def site_choices(request: Request, rule_names: list[str]) -> list[str]:
     """What an address can be trusted for: the rules, and the sites that have none of their own. This interface is
     not one of them, as the agent never blocks it."""
     rules = [name for name in rule_names if name != DEFAULT_HOST]
-    have = {name.strip().lower().rstrip(".") for name in rules} | {ui_host(request)}
+    have = {asset_of(name).strip().lower().rstrip(".") for name in rules} | {ui_host(request)}
     return rules + [site for site in known_sites(request) if site not in have]

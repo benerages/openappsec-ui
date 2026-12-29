@@ -28,7 +28,7 @@ def add_event(client, **kw):
         query="id=1",
         source_ip="192.0.2.7",
         incident_type="SQL Injection",
-        severity="Critical",
+        severity="High",
         action="Prevent",
         confidence="Very High",
         matched_location="url parameter",
@@ -599,7 +599,7 @@ def test_marker_and_warning_name_action_and_scope(client, policy):
     policy.write_text(text)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "✓ Stop logging only" in html
-    assert "whether the request is blocked does not change" in html
+    assert "Whether they are blocked does not change" in html
     assert "still blocked" not in html
     form = client.get(f"/exceptions/new?event={eid}").text
     assert "Stop logging only" in form and "app.example.com" in form
@@ -701,8 +701,8 @@ def test_edit_offers_four_actions(client, policy):
 def test_list_and_edit_warn_on_allow_with_parameter(client, policy):
     eid = add_event(client)
     name = _save(client, eid)  # accept with url + paramName
-    assert "lets the whole request through" in client.get("/exceptions").text
-    assert "lets the whole request through" in client.get(f"/exceptions/edit?name={name}").text
+    assert "attacks in other parameters included" in client.get("/exceptions").text
+    assert "attacks in other parameters included" in client.get(f"/exceptions/edit?name={name}").text
     eid2 = add_event(client, path="/other")
     r = csrf_post(
         client,
@@ -723,7 +723,7 @@ def test_marker_effect_for_skip_parameter(client, policy):
     )
     assert r.status_code == 303
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert "the matching parameter is not inspected; the rest of the request still is" in html
+    assert "Whatever is sent as id to /search.php on app.example.com is not examined any more" in html
 
 
 # --- only without exception (v0.5) ------------------------------------------------------------
@@ -1450,8 +1450,9 @@ def test_rejected_short_form_opens_the_full_one_with_its_input(client, policy):
 def test_short_form_warns_for_the_default_rule_only(client, policy):
     own = add_event(client)
     other = add_event(client, host="blog.example.org", http_host="blog.example.org")
-    assert "this counts for every site" not in client.get(f"/events/{own}/pane").text
-    assert "this counts for every site" in client.get(f"/events/{other}/pane").text
+    data = {"fields": ["url", "paramName"], "action": "auto"}
+    assert "on every site" not in csrf_post(client, "/exceptions/meaning", {**data, "event": own}).text
+    assert "on every site" in csrf_post(client, "/exceptions/meaning", {**data, "event": other}).text
 
 
 def test_short_form_needs_the_policy(client, policy):
@@ -1526,15 +1527,16 @@ def test_short_form_names_the_rule_when_the_site_is_left_out(client, policy):
     text = policy.read_text()
     policy.write_text(text.replace('- host: "app.example.com"', '- host: "*.wild.example.com"', 1))
     eid = add_event(client, host="*.wild.example.com", http_host="sub.wild.example.com")
+    data = {"event": eid, "fields": ["url", "paramName"], "action": "auto"}
+    said = csrf_post(client, "/exceptions/meaning", data).text
+    assert "to <code>/search.php</code> on <code>*.wild.example.com</code> is not examined" in said
+
+
+def test_a_path_with_dots_is_said_before(client, policy):
+    """The agent never applies an exception with a path there."""
+    eid = add_event(client, path="/open/../other")
     pane = client.get(f"/events/{eid}/pane").text
-    assert re.search(r'every-site">Without the site, this counts for every site of <code>\*\.wild', pane)
-
-
-def test_short_form_heading_follows_the_parameter(client, policy):
-    pane = client.get(f"/events/{add_event(client)}/pane").text
-    heading = re.search(r"<h2>False alarm\?.*?</h2>", pane, re.S).group(0)
-    assert re.search(r'class="only-parameter">Do not inspect the parameter <code>id</code> here<', heading)
-    assert 'class="whole-request">Let the whole request through<' in heading
+    assert "never applies an exception with a path to it" in pane and "Create exception" not in pane
 
 
 def test_a_block_keeps_the_exact_host_name(client, policy):
@@ -1558,7 +1560,7 @@ def test_an_allow_with_three_fields_and_values(client, policy):
 def test_an_exception_for_a_rule(client, policy):
     eid = add_event(client, matched_parameter="", matched_sample="", path="/docs/.env", signature="base-env")
     pane = client.get(f"/events/{eid}/pane").text
-    assert "Ignore the rule <code>base-env</code> here" in pane and "the rule <code>base-env</code>" in pane
+    assert "What the rule <code>base-env</code> finds in requests to <code>/docs/.env</code>" in pane
     data = {"event": eid, "fields": ["hostName", "url", "protectionName"], "action": "auto", "sha256": sha(policy)}
     assert csrf_post(client, "/exceptions", data).status_code == 303
     assert "    action: skip\n" in policy.read_text() and "protectionName:\n      - ^base-env$" in policy.read_text()

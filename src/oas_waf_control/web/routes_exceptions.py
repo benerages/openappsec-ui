@@ -28,10 +28,12 @@ from ..exception_builder import (
     default_condition_text,
     matches,
     path_readings,
+    rules_of_event,
     suggest_param_patterns,
     suggest_url_patterns,
     validate_conditions,
 )
+from ..exception_width import Width, open_doubts, width
 from ..policy import (
     DEFAULT_HOST,
     UNREADABLE,
@@ -52,14 +54,17 @@ from .display import readable
 from .exception_views import (
     ACTION_CHOICES,
     AUTO,
+    DOTS,
+    NOT_CONFIRMED,
     back_param,
     check_ui_reachable,
     covering_details,
-    describe,
+    meaning_of,
     preselected,
     safe_back,
     site_choices,
     stored_event,
+    without_name,
 )
 from .policy_writes import CONFLICT, mark_written, write_error
 
@@ -111,7 +116,7 @@ def sentence(exc: PolicyException) -> dict:
         "rules": exc.hosts if sites and limited else [],  # when they say more than the sites
         "sources": _quoted(cond.get("sourceIp", [])),
         "other": {key: values for key, values in cond.items() if key not in known},
-        "effect": describe(exc)["effect"],
+        "meaning": width(exc),
         "every_site": DEFAULT_HOST in exc.hosts and "hostName" not in cond,
     }
 
@@ -131,10 +136,6 @@ NO_EVENT_MATCH = (
 RAW_VALUE = (
     "The event shows the value in lower case and decoded. Except for Skip inspection, the agent also compares the "
     "value as it was sent, which the UI cannot check."
-)
-DOTS = (
-    "The path of this event has a segment “.” or “..”. It stands for another place than the text says, so the agent "
-    "never applies an exception with a path to it, except a block."
 )
 
 
@@ -205,8 +206,7 @@ def _build(
     if not exc.conditions:
         raise ValueError(NEED_FIELD)
     hosts = [rule.host for rule in snapshot.rules]
-    if exc.hosts[0] not in hosts:
-        exc = replace(exc, hosts=[DEFAULT_HOST])
+    exc = replace(exc, hosts=rules_of_event(event, hosts))
     check_ui_reachable(request, exc, hosts)
     return exc
 
@@ -224,6 +224,7 @@ def _form(
     status_code: int = 200,
     auto_action: bool | None = None,
     texts: dict[str, str | None] | None = None,
+    sure: Collection[str] = (),
 ) -> Response:
     selected = set(preselected(event) if fields is None else fields)
     action = action or default_action(event, selected)
@@ -238,6 +239,7 @@ def _form(
             {
                 "key": key,
                 "label": label,
+                "why": without_name(event) if key == "paramName" else "",
                 "value": raw,
                 "text": text,
                 "checked": key in selected and has_value,
@@ -253,8 +255,14 @@ def _form(
     except PolicyInvalid as exc:
         sha256, hosts, existing, match_incomplete = "", [], [], False
         message = message or str(exc)
-    target = event.host if event.host in hosts else DEFAULT_HOST
+    target = " and ".join(rules_of_event(event, hosts))
     suggestions = _suggestions(request, event)
+    meaning = None
+    if sha256:
+        try:
+            meaning = meaning_of(request, _build(request, event, sorted(selected), action, "", texts=texts), event)
+        except (ValueError, PolicyInvalid):  # the message says why, or it is said once something is entered
+            pass
     return render(
         request,
         "exception_new.html",
@@ -272,6 +280,9 @@ def _form(
             "existing": existing,
             "match_incomplete": match_incomplete,
             "suggestions": suggestions,
+            "meaning": meaning,
+            "sure": sure,
+            "without_name": without_name(event),
             "back": safe_back(back),
             "back_q": back_param(safe_back(back)),
         },
@@ -282,6 +293,31 @@ def _form(
 @router.get("/exceptions/new")
 def new_exception(request: Request, event: int, back: str = "", n: int = 0) -> Response:
     return _form(request, stored_event(request, event), back=back, n=n)
+
+
+def _meaning(request: Request, meaning: Width | None, sure: Collection[str], error: str = "") -> Response:
+    context = {"meaning": meaning, "sure": sure, "error": error}
+    return render(request, "_exception_meaning.html", context)
+
+
+@router.post("/exceptions/meaning")
+def meaning(
+    request: Request,
+    event: int = Form(...),
+    fields: list[str] = Form(default=[]),
+    action: str = Form(AUTO),
+    sure: list[str] = Form(default=[]),
+    texts: dict[str, str | None] = Depends(_cond_texts),
+    csrf: str | None = Form(None),
+) -> Response:
+    """What the exception in the form lets through; it follows what is entered."""
+    verify_csrf(request, csrf)
+    ev = stored_event(request, event)
+    try:
+        exc = _build(request, ev, fields, default_action(ev, fields) if action == AUTO else action, "", texts=texts)
+    except (ValueError, PolicyInvalid) as err:
+        return _meaning(request, None, sure, str(err))
+    return _meaning(request, meaning_of(request, exc, ev), sure)
 
 
 @router.post("/exceptions/preview")
@@ -328,6 +364,7 @@ def create(
     back: str = Form(""),
     n: int = Form(0),
     auto: str = Form(""),
+    sure: list[str] = Form(default=[]),
     texts: dict[str, str | None] = Depends(_cond_texts),
     csrf: str | None = Form(None),
 ) -> Response:
@@ -343,11 +380,14 @@ def create(
         "n": n,
         "auto_action": auto == "1",
         "texts": texts,
+        "sure": sure,
     }
     if not fields:
         return _form(request, ev, **kept, message=NEED_FIELD, status_code=400)
     try:
         exc = _build(request, ev, fields, action, comment, sha256, texts=texts)
+        if open_doubts(meaning_of(request, exc, ev).doubts, sure):
+            return _form(request, ev, **kept, message=NOT_CONFIRMED, status_code=400)
         policy_file(request).add_exception(exc.hosts[0], exc, sha256)
     except PolicyConflict:
         return _form(request, ev, **kept, message=CONFLICT, status_code=409)
@@ -588,9 +628,12 @@ def _edit_form(
     texts: dict[str, str] | None = None,
     message: str = "",
     status_code: int = 200,
+    sure: Collection[str] = (),
+    meaning: Width | None = None,
 ) -> Response:
     if texts is None:
         texts = _texts(exc)
+        meaning = _change(exc, exc)
     extra = [k for k in exc.conditions if k not in EDIT_KEYS]
     actions = list(OFFERED_ACTIONS) + ([exc.action] if exc.action not in OFFERED_ACTIONS else [])
     return render(
@@ -603,7 +646,8 @@ def _edit_form(
             "comment": exc.comment if comment is None else comment,
             "actions": actions,
             "choices": ACTION_CHOICES,
-            "broad": allows_whole_request(exc),
+            "meaning": meaning,
+            "sure": sure,
             "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
             "extra": extra,
             "multiline": _multiline(exc),
@@ -629,6 +673,13 @@ def _check_edit(
     cleaned = {**(validate_conditions(conditions) if any(map(any, conditions.values())) or not extra else {}), **extra}
     check_ui_reachable(request, replace(exc, action=action, conditions=cleaned))
     return cleaned
+
+
+def _change(old: PolicyException, new: PolicyException) -> Width:
+    """How far the changed exception reaches. What it did before needs no new confirmation."""
+    before = {doubt.text for doubt in width(old).doubts if (old.action, old.conditions) == (new.action, new.conditions)}
+    after = width(new)
+    return replace(after, doubts=tuple(doubt for doubt in after.doubts if doubt.text not in before))
 
 
 @router.get("/exceptions/edit")
@@ -672,6 +723,24 @@ def edit_preview(
     )
 
 
+@router.post("/exceptions/edit/meaning")
+def edit_meaning(
+    request: Request,
+    name: str = Form(...),
+    action: str = Form(""),
+    sure: list[str] = Form(default=[]),
+    entered: dict[str, str | None] = Depends(_cond_texts),
+    csrf: str | None = Form(None),
+) -> Response:
+    verify_csrf(request, csrf)
+    try:
+        exc, _sha = _existing(request, name)
+        conditions = _check_edit(request, exc, action, _entered({key: value or "" for key, value in entered.items()}))
+    except (ValueError, PolicyInvalid) as err:
+        return _meaning(request, None, sure, str(err))
+    return _meaning(request, _change(exc, replace(exc, action=action, conditions=conditions)), sure)
+
+
 @router.post("/exceptions/edit")
 def edit_save(
     request: Request,
@@ -679,6 +748,7 @@ def edit_save(
     action: str = Form(""),
     comment: str = Form(""),
     sha256: str = Form(""),
+    sure: list[str] = Form(default=[]),
     entered: dict[str, str | None] = Depends(_cond_texts),
     csrf: str | None = Form(None),
 ) -> Response:
@@ -688,12 +758,15 @@ def edit_save(
     except PolicyInvalid as err:
         return _list(request, message=str(err), status_code=500)
     texts = {key: value or "" for key, value in entered.items()}
-    kept: dict[str, Any] = {"action": action, "comment": comment, "texts": texts}
+    kept: dict[str, Any] = {"action": action, "comment": comment, "texts": texts, "sure": sure}
     try:
         if current_sha != sha256:
             # the checks below read this version; the write must not apply them to another one
             raise PolicyConflict("the policy changed since the form was loaded")
         conditions = _check_edit(request, exc, action, _entered(texts))
+        kept["meaning"] = _change(exc, replace(exc, action=action, conditions=conditions))
+        if open_doubts(kept["meaning"].doubts, sure):
+            return _edit_form(request, exc, sha256, **kept, message=NOT_CONFIRMED, status_code=400)
         new_sha = policy_file(request).update_exception(name, action, comment.strip(), conditions, sha256)
     except PolicyConflict:
         # show the exception as it is now: the rejected input together with the new checksum

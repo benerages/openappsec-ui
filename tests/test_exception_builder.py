@@ -438,10 +438,9 @@ def test_regex_literal_escapes_line_breaks(ev):
     assert "\n" not in text
     assert re.fullmatch(text, "first\nsecond")
 
-    param_ev = replace(ev, matched_parameter="a\nb", path="/form")
-    sugs = suggest_param_patterns(param_ev, [("a\nb", 1), ("other", 1)])
-    assert len(sugs) == 1
-    assert sugs[0].value.split("\n") == [r"^a\nb$", "^other$"]
+    param_ev = replace(ev, matched_parameter="a|b", path="/form")
+    (found,) = suggest_param_patterns(param_ev, [("a|b", 1), ("a\nb", 1), ("other", 1)])
+    assert found.value.split("\n") == [r"^a\|b$", "^other$"]  # one name in each line
 
 
 def test_a_masked_path_gives_a_pattern(ev):
@@ -606,6 +605,12 @@ def test_a_pattern_the_agent_refuses_is_not_saved(ev):
         ("/open;x/admin", ["/open;x/admin", "/open"]),
         ("/open;x=1", ["/open"]),
         ("/open;x", ["/open;x"]),
+        ("/open/a%3Bb/c", ["/open/a%3Bb/c", "/open/a"]),  # nginx decodes it, and the agent looks at that as well
+        ("/open/a%3bx=1", ["/open/a%3bx=1", "/open/a"]),
+        ("/open/a%3bb;c/d", ["/open/a%3bb;c/d", "/open/a%3bb", "/open/a"]),
+        ("/open/a%3b%25", ["/open/a%3b%25", "/open/a"]),
+        ("/open/a%3bb", ["/open/a%3bb"]),
+        ("/open//a%23b%3Fc", ["/open//a%23b%3Fc"]),
         ("/open/../other", []),
         ("/open/%2e%2E/other", []),
         ("/open/..;v=1/other", []),

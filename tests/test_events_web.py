@@ -568,7 +568,10 @@ def test_no_exception_is_suggested_for_a_country_or_a_limit(client, policy):
     assert '<a href="/sites/protection?host=app.example.com#countries">countries</a>' in by_type["Geo Filter"]
     assert '<a href="/sites/protection?host=app.example.com#limits">limits</a>' in by_type["Request Rate Limit"]
     assert "limit in the policy file" in by_type["Inspection limit"]
-    other = add(client, ev(host="gone.example.com", incident_type="Geo Filter", matched_parameter=""))[0]
+    other = add(
+        client,
+        ev(host="gone.example.com", http_host="gone.example.com", incident_type="Geo Filter", matched_parameter=""),
+    )[0]
     assert "/sites/protection?host=Any#countries" in client.get(f"/events/{other}").text
     form = client.get(
         f"/exceptions/new?event={next(i for i, p in zip(ids, pages, strict=True) if 'Geo Filter' in p)}"
@@ -634,7 +637,7 @@ def test_too_little_of_the_number_or_something_else(client):
 def test_the_comment_of_an_exception_has_the_time_of_the_page(client, policy):
     from conftest import csrf_post
 
-    e = ev()
+    e = ev(severity="High")
     e.event_time = "2026-12-29T18:20:37.383"
     (i,) = add(client, e)
     sha = re.search(r'name="sha256" value="([^"]+)"', client.get(f"/events/{i}").text).group(1)

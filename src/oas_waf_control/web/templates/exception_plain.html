@@ -8,6 +8,7 @@
 <form method="post" action="/exceptions/plain">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="sha256" value="{{ sha256 }}">
+  <div hx-post="/exceptions/plain/meaning" hx-trigger="change, input delay:400ms" hx-include="closest form" hx-target="#exception-meaning">
   <fieldset>
     <legend>Which requests</legend>
     <p class="muted">Everything that you fill in has to match. <code>*</code> stands for any text.</p>
@@ -24,7 +25,9 @@
     {% for value, text in choices.items() %}<label class="check"><input type="radio" name="action" value="{{ value }}"{% if value == form.action %} checked{% endif %}> {{ text }}</label>
     {% endfor %}
   </fieldset>
+  </div>
   <label class="comment">Comment <input name="comment" value="{{ form.comment }}" size="50"></label>
+  <div id="exception-meaning" class="meaning" aria-live="polite">{% include "_exception_meaning.html" %}</div>
   <div class="actions"><button type="submit">Save exception</button></div>
 </form>
 {% endblock %}

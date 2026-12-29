@@ -141,6 +141,12 @@ _RULE_HOST = re.compile(r"(?:(https?)://)?(\[[^\]]*\]|[^:/]*)(?::([0-9]+))?(/.*)
 _WHOLE = {"443": 0, "": 1, "80": 2}  # ports for which a site is taken as a whole, the likelier one first
 
 
+def asset_of(rule: str) -> str:
+    """What the agent writes for a rule in its events: name and path as in the file, without scheme and port."""
+    found = None if rule == DEFAULT_HOST else _RULE_HOST.fullmatch(rule.strip())
+    return rule if found is None else (found[2] or "") + (found[4] or "")
+
+
 def rules_for_host(rule_names: Iterable[str], host: str) -> list[str]:
     """The rules that may decide for requests to `host`. As in the agent, the exact name goes first, then the longest
     wildcard. The first one here decides for the site as a whole, if there is such a rule; the others are for a path
@@ -776,8 +782,13 @@ class PolicyFile:
             for name, rule in rules:
                 if name != DEFAULT_HOST and as_list(rule.get("exceptions")) and _may_concern(exc, name):
                     self._attach(doc, rule, [exc.name])
+        for name, rule in rules:  # other rules of the same events, such as the one for http
+            if name != host and name in exc.hosts and asset_of(name) == asset_of(host):
+                self._attach_to(doc, name, rule, exc)
+        self._attach_to(doc, host, self.rule(doc, host), exc)
+
+    def _attach_to(self, doc: CommentedMap, host: str, rule: CommentedMap, exc: PolicyException) -> None:
         names = [exc.name]
-        rule = self.rule(doc, host)
         if host != DEFAULT_HOST and not as_list(rule.get("exceptions")):
             present = self._snapshot(doc, "").exceptions
             names = [e.name for e in present if DEFAULT_HOST in e.hosts and _may_concern(e, host)] + names

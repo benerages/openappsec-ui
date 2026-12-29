@@ -1,0 +1,14 @@
+{# What an exception lets through, and what has to be confirmed. The words come from exception_width.py. #}
+{% from "_macros.html" import said %}
+{% if error %}<p class="muted">{{ error[0]|upper }}{{ error[1:] }}{{ '' if error.endswith('.') else '.' }}</p>{% endif %}
+{% if meaning %}
+<p class="passes">{{ said(meaning.passes) }} {{ said(meaning.who) }}</p>
+<details class="exact small-text"><summary>Exact conditions</summary>
+  <dl>{% for label, values in meaning.exact %}<dt>{{ label }}</dt><dd>{% for v in values %}<code>{{ v|visible }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endfor %}</dl>
+</details>
+{% if meaning.doubts %}
+<div class="doubts" role="group" aria-label="To confirm">
+  {% for d in meaning.doubts %}<label class="check"><input type="checkbox" name="sure" value="{{ d.key }}" id="sure-{{ d.key }}" required{% if d.key in (sure or []) %} checked{% endif %}><span>{{ said(d.text) }}</span></label>{% endfor %}
+</div>
+{% endif %}
+{% endif %}

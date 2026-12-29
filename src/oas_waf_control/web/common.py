@@ -26,6 +26,7 @@ from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
+from ..field_names import visible
 from ..policy import DEFAULT_HOST, PolicyFile
 from ..protection_state import NOT_EXAMINED, answered_with_503, inspection
 from ..service_profile import ProfileError, read_site
@@ -135,6 +136,7 @@ def make_templates(tz: str) -> Jinja2Templates:
     )
     templates.env.filters["localtime"] = lambda value: value.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y %H:%M:%S")
     templates.env.filters["short_path"] = short_path
+    templates.env.filters["visible"] = visible
     templates.env.filters["attack_types"] = attack_types
     templates.env.globals["asset"] = asset
     templates.env.globals["load_hint"] = LOAD_HINT

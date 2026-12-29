@@ -6,7 +6,7 @@
 {% if text|length > limit %}<details class="clip"><summary title="Click to show or hide the whole path"><code class="short">{{ text[:limit] }}…</code><code class="full">{{ text }}</code></summary></details>{% else %}<code>{{ text }}</code>{% endif %}
 {%- endmacro %}
 {% macro exceptions_badge(names) -%}
-{% if names %}<span class="covered">{% for x in names if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}" title="Matched by the exception {{ x.name }} in the saved policy: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.">✓ {{ x.label }}</a>{% if not loop.last %} {% endif %}{% endfor %}</span>{% endif %}
+{% if names %}<span class="covered">{% for x in names if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}" title="Matched by the exception {{ x.name }} in the saved policy: {{ x.effect }} Attached to {{ x.scope }}.">✓ {{ x.label }}</a>{% if not loop.last %} {% endif %}{% endfor %}</span>{% endif %}
 {%- endmacro %}
 {% macro hide_post(action, hide, label) -%}
 <form class="inline" method="post" action="{{ action }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="hide_id" value="{{ hide.id }}"><button type="submit" class="link">{{ label }}</button></form>

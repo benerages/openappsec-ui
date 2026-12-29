@@ -1089,6 +1089,19 @@ class Store:
             for check, more in checks
         )
 
+    def seen_elsewhere(self, e: Event) -> tuple[bool, bool]:
+        """Whether the site had findings in this parameter in a body too, and critical ones on the same path."""
+        if not e.matched_parameter:
+            return False, False
+        common = "host = ? AND site = ? AND matched_parameter = ? AND event_time >= ?"
+        params: list[object] = [e.host, e.http_host or e.host, e.matched_parameter, self._similar_since(e.event_time)]
+        checks = [("matched_location = 'body'", []), ("path = ? AND severity = 'Critical'", [e.path])]
+        in_bodies, critical = (
+            bool(self._q(f"SELECT EXISTS (SELECT 1 FROM events WHERE {common} AND {check})", [*params, *more])[0][0])
+            for check, more in checks
+        )
+        return in_bodies, critical
+
     def last_docker_ts(self) -> str | None:
         rows = self._q("SELECT max(docker_ts) FROM events")
         return rows[0][0]

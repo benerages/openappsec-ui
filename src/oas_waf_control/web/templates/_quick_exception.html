@@ -1,10 +1,11 @@
+{% from "_macros.html" import said %}
 {% set e = pane.event %}
 {% if pane.policy_error %}<div class="note warn">The policy could not be read, so no exception can be added now: {{ pane.policy_error }}</div>
 {% else %}
 {% if pane.existing %}
 <div class="quick">
   <h2>{{ 'Decided by' if e.settled else 'Covered by' }} {{ 'an exception' if pane.existing|length == 1 else pane.existing|length ~ ' exceptions' }}</h2>
-  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.title }}</a>: {{ x.effect }}. {{ x.where[0]|upper }}{{ x.where[1:] }}.{% else %}{{ x.label }}: {{ x.effect }}.{% endif %}</p>{% endfor %}
+  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.title }}</a>: {{ said(x.meaning.passes) }} {{ said(x.meaning.who) }}{% else %}{{ x.label }}: {{ x.effect }}{% endif %}</p>{% endfor %}
   {% if not e.settled %}<p class="muted small-text">If it was saved a moment ago, the agent may not have loaded it yet.</p>{% endif %}
 </div>
 {% endif %}
@@ -12,6 +13,12 @@
 {% if e.harmless and not e.settled %}<p class="muted">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well. The agent logs such a request when an exception applies to it.</p>{% endif %}
 {% if e.settled %}{# nothing to decide #}
 {% elif e.by_country_or_limit %}<p class="muted">The agent wrote this event because of {{ {'Geo Filter': 'the country of the sender', 'Illegal http method violation': 'its method', 'Schema Validation': 'the API document of the site'}.get(e.incident_type, 'a limit') }}, not because of an attack. An exception for the path would let everybody through there without any inspection. Change the {% if e.incident_type == 'Geo Filter' %}<a href="{{ pane.protection_url }}#countries">countries</a>{% elif e.incident_type == 'Request Rate Limit' %}<a href="{{ pane.protection_url }}#limits">limits</a>{% else %}{{ 'limit' if 'limit' in e.incident_type else 'setting' }} in the policy file{% endif %}, or <a href="{{ pane.full_url }}">let this one address through</a>.</p>
+{% elif pane.dots %}<p class="muted">{{ pane.dots }}</p>
+{% elif not pane.offered %}
+<div class="quick">
+  {% with event = e, without_name = pane.without_name %}{% include "_without_name.html" %}{% endwith %}
+  <p>Look at the request first. If it is harmless, you can <a href="{{ pane.full_url }}">write an exception by hand</a>{% if pane.exact_text %} for exactly this text{% endif %}.</p>
+</div>
 {% else %}
 {% set folded = pane.existing or e.harmless %}
 {% if folded %}<details class="quick"><summary>{{ 'Add another exception' if pane.existing else 'Create an exception anyway' }}</summary>{% endif %}
@@ -23,7 +30,9 @@
   <input type="hidden" name="n" value="{{ pane.n }}">
   <input type="hidden" name="action" value="auto">
   <input type="hidden" name="auto" value="1">
-  <h2>False alarm? {% if e.signature %}<span class="only-parameter">Ignore the rule <code>{{ e.signature }}</code> here</span><span class="whole-request">Let the whole request through</span>{% elif e.matched_parameter %}<span class="only-parameter">Do not inspect the parameter <code>{{ e.matched_parameter }}</code> here</span><span class="whole-request">Let the whole request through</span>{% else %}Let this request through{% endif %}</h2>
+  <h2>False alarm? Make an exception</h2>
+  {% if pane.without_name %}{% with event = e, without_name = pane.without_name %}{% include "_without_name.html" %}{% endwith %}{% endif %}
+  <div class="conds" hx-post="/exceptions/meaning" hx-trigger="change, input delay:400ms" hx-include="closest form" hx-target="#exception-meaning">
   {% for r in pane.rows %}
   <div class="cond">
     <input type="checkbox" name="fields" value="{{ r.key }}" id="f-{{ r.key }}"{% if r.checked %} checked{% endif %}>
@@ -33,9 +42,8 @@
   </div>
   {% endfor %}
   <label class="check small-text as-patterns"><input type="checkbox"> Edit as patterns</label>
-  <p class="muted small-text only-parameter">Only this {{ 'rule' if e.signature else 'parameter' }} is skipped. The rest of each request is still inspected.</p>
-  <p class="warn-text whole-request">Without {{ 'the rule' if e.signature else 'a parameter' }}, the whole request passes uninspected.</p>
-  {% if pane.default_rule %}<p class="warn-text every-site">Without the site, this counts for every site.</p>{% elif pane.wildcard_rule %}<p class="warn-text every-site">Without the site, this counts for every site of <code>{{ pane.wildcard_rule }}</code>.</p>{% endif %}
+  </div>
+  <div id="exception-meaning" aria-live="polite">{% with meaning = pane.meaning %}{% include "_exception_meaning.html" %}{% endwith %}</div>
   {% if pane.patterns %}<p class="small-text">There are similar requests. <a href="{{ pane.full_url }}">Cover them together</a></p>{% endif %}
   <div class="actions">
     <button type="submit">Create exception</button>

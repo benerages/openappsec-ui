@@ -9,7 +9,6 @@ Name and attachment stay as they are.</p>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if extra %}<div class="note">This exception also uses {{ extra|join(', ') }}. That stays as it is; change it in the policy file.</div>{% endif %}
-{% if broad %}<div class="note warn">This exception lets the whole request through as soon as the parameter or value matches, also an attack in another parameter. To leave only that parameter uninspected, choose “Skip inspection”.</div>{% endif %}
 {% if multiline %}<div class="note warn">A value of {{ multiline|join(', ') }} spans several lines, which the UI cannot edit. Change it in the policy file.</div>{% endif %}
 
 <form method="post" action="/exceptions/edit" id="exception-form">
@@ -17,6 +16,7 @@ Name and attachment stay as they are.</p>
   <input type="hidden" name="name" value="{{ exc.name }}">
   <input type="hidden" name="sha256" value="{{ sha256 }}">
 
+  <div hx-post="/exceptions/edit/meaning" hx-trigger="change, input delay:400ms" hx-include="#exception-form" hx-target="#exception-meaning">
   <fieldset>
     <legend>All filled-in fields must match</legend>
     <p class="muted">Site, path, parameter, value and rule are regular expressions matched against the whole value;
@@ -40,8 +40,11 @@ Name and attachment stay as they are.</p>
       {{ choices.get(a) or (a ~ ' (set in the policy file)') }}</label>
     {% endfor %}
   </fieldset>
+  </div>
 
   <label class="comment">Comment <input name="comment" value="{{ comment }}" size="50"></label>
+
+  <div id="exception-meaning" class="meaning" aria-live="polite">{% include "_exception_meaning.html" %}</div>
 
   <div class="actions">
     <button type="submit">Save changes</button>

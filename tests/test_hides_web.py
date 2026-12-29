@@ -336,7 +336,7 @@ def test_the_all_tab_checks_no_groups_when_nothing_is_hidden(client, policy, mon
 def test_the_all_tab_does_not_mark_a_covered_group(client, policy):
     from test_exceptions_web import sha
 
-    e = ev(path="/a")
+    e = ev(path="/a", severity="High")
     [eid] = add(client, e)
     csrf_post(client, "/events/hides", {"only": key(e), "reason": "noise"})
     r = csrf_post(client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "sha256": sha(policy)})
@@ -417,7 +417,7 @@ def test_hiding_a_source_hides_its_groups_from_open(client, policy):
 def test_the_list_view_does_not_mark_a_covered_event(client, policy):
     from test_exceptions_web import sha
 
-    e = ev(path="/a")
+    e = ev(path="/a", severity="High")
     [eid] = add(client, e)
     csrf_post(client, "/events/hides", {"only": key(e), "reason": "noise"})
     assert "Hidden: Noise" in client.get("/events?view=list").text

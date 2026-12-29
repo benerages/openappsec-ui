@@ -26,7 +26,7 @@ def sha(policy):
 @pytest.fixture
 def saved(client, policy):
     """The answer after an exception for the first event."""
-    [eid] = add(client, ev())
+    [eid] = add(client, ev(severity="High"))
     data = {
         "event": eid,
         "fields": ["hostName", "url", "paramName"],
@@ -48,7 +48,7 @@ def test_the_event_stays_and_says_what_happens_now(client, saved):
     parts = urlsplit(where)
     assert parts.path == f"/events/{eid}" and parse_qs(parts.query)["back"] == ["/events?open=1"]
     said = words(client.get(where).text)
-    assert "Saved: skip parameter id on /search" in said and "only on app.example.com" in said
+    assert "Saved: skip parameter id on /search" in said and "sent as id to /search on app.example.com" in said
     assert "The agent usually loads it within 10 seconds" in said
 
 
