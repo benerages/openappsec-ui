@@ -271,6 +271,8 @@ To block or allow countries, the agent needs such a file too, in its own variabl
 
 The list of sites and the single events sort by a click on the title of a column, a second click turns the order round. On a phone there is "Sort by" instead. Filters can be combined, and a value in a row, such as a state or an attack type, is a filter too. What is set stands above the list with a cross, and the list of sites says how many are left. The choice is in the address, so it can be kept as a bookmark, comes back after a site was switched, and works without JavaScript. The last order is kept for each user.
 
+The sites on the overview, the exceptions, the access lists, the copies of the policy and the log of the agent work the same way. The exceptions say how many requests used them, as far as events are kept, and can be filtered by site, effect and whether they were ever used.
+
 "Set the chosen sites to" changes only sites that are listed and ticked, and the question names them. "Switch all to Detect" means every site, whatever the list shows.
 
 ### Closing a message

@@ -14,7 +14,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
 from ..csrf import verify_csrf
-from ..events import Event
+from ..events import Event, exception_id
 from ..exception_builder import (
     ACTION_LABELS,
     FIELDS,
@@ -67,6 +67,7 @@ from .exception_views import (
     stored_event,
     without_name,
 )
+from .listing import Column, Facet, Listing, before, remember
 from .policy_writes import CONFLICT, mark_written, write_error
 
 router = APIRouter()
@@ -403,6 +404,59 @@ def _event_page(event: int, back: str, n: int = 0, **done: str) -> str:
     return f"/events/{event}?" + urlencode({**({"n": n} if n else {}), "back": safe_back(back), **done})
 
 
+UNLOGGED = "suppressLog"  # an exception with this effect leaves no event, so nothing is known about its use
+
+
+def _sources(exc: PolicyException) -> str:
+    return " ".join(exc.conditions.get("sourceIp", ()))
+
+
+def _listed(
+    request: Request, exceptions: list[PolicyException], hosts: list[str], uses: dict[str, int], host: str
+) -> Listing:
+    """All exceptions, those for trusted addresses too: a filter counts for both parts of the page."""
+
+    def used(exc: PolicyException) -> int:
+        return uses.get(exc.name, 0)
+
+    columns = [
+        Column[PolicyException]("name", "What it does", lambda e: exception_title(e).lower()),
+        Column[PolicyException]("address", "Address", _sources),
+        Column[PolicyException]("site", "For", lambda e: sorted(h.lower() for h in e.hosts)),
+        Column[PolicyException]("comment", "Comment", lambda e: e.comment.lower()),
+        Column[PolicyException]("used", "Used", used, falling=True),
+    ]
+    facets = [
+        Facet[PolicyException](
+            "host",
+            "Site",
+            {h: "Default (all other sites)" if h == DEFAULT_HOST else h for h in hosts},
+            lambda e: e.hosts,
+        ),
+        Facet[PolicyException]("effect", "Effect", ACTION_LABELS, lambda e: [e.action]),
+        Facet[PolicyException](
+            "used",
+            "Used",
+            {"yes": "Used", "no": "Never used"},
+            lambda e: [] if e.action == UNLOGGED else ["yes" if used(e) else "no"],
+        ),
+    ]
+    query = remember(request, "/exceptions", columns, facets, changed=request.method != "GET")
+    if host:  # the answer to a change says it in the form, not in the address
+        query.chosen["host"] = host
+    return Listing(
+        "/exceptions",
+        exceptions,
+        columns,
+        facets,
+        query,
+        tie=lambda e: 0,  # as in the policy
+        text=lambda e: " ".join(
+            [e.name, exception_title(e), e.comment, *(v for c in e.conditions.values() for v in c)]
+        ),
+    )
+
+
 def _list(
     request: Request,
     host: str = "",
@@ -428,7 +482,6 @@ def _list(
                 "trusted": [],
                 "sha256": "",
                 "host": host,
-                "hosts": [],
                 "labels": ACTION_LABELS,
                 "updated": "",
                 "broad": set(),
@@ -438,7 +491,10 @@ def _list(
         )
     hosts = [r.host for r in snapshot.rules if not r.own]
     host = host if host in hosts else ""
-    items = [e for e in snapshot.exceptions if not host or host in e.hosts]
+    by_id = state(request).store.counts_by_exception()
+    uses = {e.name: by_id.get(exception_id(e.name), 0) for e in snapshot.exceptions}
+    listed = _listed(request, snapshot.exceptions, hosts, uses, host)
+    items = listed.rows
     left_out = rules_left_out(snapshot.exceptions)
     titles = {e.name: exception_title(e) for e in snapshot.exceptions}
     return render(
@@ -452,7 +508,8 @@ def _list(
             "form": form,
             "sha256": snapshot.sha256,
             "host": host,
-            "hosts": hosts,
+            "listed": listed,
+            "uses": uses,
             "labels": ACTION_LABELS,
             "message": message,
             "updated": updated,
@@ -489,6 +546,8 @@ def list_exceptions(
     back: list[str] = Query([]),
 ) -> Response:
     """`trust`: an address to fill into the open form."""
+    if (updated or applied or trusted or deleted) and (again := before(request, "/exceptions")):
+        return RedirectResponse(again, status_code=303)  # with the filters from before the change
     form = {"address": trust, "site": ALL_SITES, "comment": ""} if trust else None
     return _list(
         request,

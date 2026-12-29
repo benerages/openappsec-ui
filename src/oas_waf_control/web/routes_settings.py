@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import threading
+from datetime import datetime
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Request
@@ -19,6 +20,7 @@ from ..csrf import verify_csrf
 from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
 from ..policy_changes import what_changed
 from .common import policy_file, render, serialized
+from .listing import Column, Listing, remember
 from .own_rule import write_own_site
 from .policy_writes import CONFLICT, mark_written, write_error
 
@@ -150,6 +152,13 @@ def _what_came_after(pf: PolicyFile, names: list[str]) -> list[str]:
     return said
 
 
+Copy = tuple[str, datetime | None, str]  # file, when, and what the change after it did
+COPIES = [
+    Column[Copy]("time", "Before", lambda c: c[0], falling=True),
+    Column[Copy]("change", "This change", lambda c: c[2].lower()),
+]
+
+
 def _backups_page(
     request: Request, message: str = "", status_code: int = 200, *, show: str = "", restored: str = ""
 ) -> Response:
@@ -163,6 +172,15 @@ def _backups_page(
     backups = [
         (name, pf.backup_time(name), change) for name, change in zip(names, _what_came_after(pf, names), strict=True)
     ]
+    listed = Listing(
+        "/settings/backups",
+        backups,
+        COPIES,
+        [],
+        remember(request, "/settings/backups", COPIES, [], changed=request.method != "GET"),
+        tie=lambda copy: 0,  # the newest first
+        text=lambda copy: copy[2],
+    )
     diff = None
     if show in names and sha256:
         now, then = (text.splitlines() for text in (pf.text(), pf.backup_text(show)))
@@ -171,7 +189,8 @@ def _backups_page(
         request,
         "backups.html",
         {
-            "backups": backups,
+            "backups": listed.rows,
+            "listed": listed,
             "keep": KEEP_BACKUPS,
             "sha256": sha256,
             "message": message,

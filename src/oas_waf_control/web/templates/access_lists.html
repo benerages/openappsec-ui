@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_message.html" import closable %}
+{% from "_listing.html" import list_bar, list_chips, list_head, none_left %}
 {% block title %}Access lists{% endblock %}
 {% block content %}
 <div class="head">
@@ -21,10 +22,13 @@
   <details><summary>Why</summary><pre class="raw">{{ output }}</pre></details></div>
 {% endfor %}{% endcall %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
+{% if listed.total > 1 %}{{ list_bar(listed, 'Name, address or site') }}{% endif %}
+{{ list_chips(listed) }}
+{{ none_left(listed) }}
 {% if items %}
 <div class="list scroll">
 <table class="tb">
-  <thead><tr><th>List</th><th>Addresses</th><th>Everyone else</th><th>Used by</th><th></th></tr></thead>
+  <thead><tr>{{ list_head(listed, 'name') }}{{ list_head(listed, 'addresses') }}{{ list_head(listed, 'everyone') }}{{ list_head(listed, 'used') }}<th></th></tr></thead>
   <tbody>
   {% for i in items %}
   {% set a = i.access %}
@@ -34,7 +38,7 @@
     <td class="wide" data-l="Addresses">{% if a.entries|length > 6 %}<details><summary>{{ a.entries|length }} addresses</summary>{% endif %}
       {% for e in a.entries %}<div>{% if e.action == 'deny' %}<span class="warn-text">deny</span> {% endif %}<code>{{ e.address }}</code>{% if e.note %} <span class="muted">{{ e.note }}</span>{% endif %}</div>{% else %}<span class="muted">none</span>{% endfor %}
       {% if a.entries|length > 6 %}</details>{% endif %}</td>
-    <td data-l="Everyone else">{{ 'denied' if a.everyone_else == 'deny' else 'allowed' }}</td>
+    <td data-l="Everyone else"><a class="only" href="{{ listed.only('everyone', 'deny' if a.everyone_else == 'deny' else 'allow') }}">{{ 'denied' if a.everyone_else == 'deny' else 'allowed' }}</a></td>
     <td data-l="Used by">{% for f in i.usage.files %}<div><code>{{ f }}</code></div>{% else %}<span class="muted">not used</span>{% endfor %}</td>
     <td class="wide"><div class="links">
       {% if i.writable %}
@@ -52,7 +56,7 @@
   </tbody>
 </table>
 </div>
-{% else %}
+{% elif not listed.total %}
 <p class="muted">No access lists yet. Add one, then pick it under Access in a site.</p>
 {% endif %}
 <p class="muted">These are the files in <code>{{ directory }}</code> that hold nothing but <code>allow</code> and

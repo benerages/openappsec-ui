@@ -1,18 +1,18 @@
 {# sorting and filtering of a list, see listing.py; without scripts these are links and a form #}
 {% macro list_head(l, key, num=false) %}{% set t = l.titles[key] %}<th{% if num %} class="num"{% endif %} aria-sort="{{ t.aria }}"><a class="sort" href="{{ t.href }}">{{ t.label }}<span class="arrow" aria-hidden="true">{{ {'ascending': '↑', 'descending': '↓'}.get(t.aria, '↕') }}</span></a></th>{% endmacro %}
 
-{% macro list_bar(l, placeholder='', live='') %}{% set p = l.query.prefix %}
+{% macro list_bar(l, placeholder='', live='', titles=true) %}{% set p = l.query.prefix %}
 {# on a phone the filters are behind this switch, as on the page Events; for one list of a page #}
 <input type="checkbox" id="show-filters" class="switch" aria-controls="filters">
 <label for="show-filters" class="switch-label">Filters and order{% if l.chips %}<span class="tag">{{ l.chips|map(attribute='value')|join(', ') }}</span>{% endif %}</label>
-<form class="filters listing" id="filters" method="get" action="{{ l.path }}" data-list>
+<form class="filters listing" id="filters" method="get" action="{{ l.path }}{{ l.anchor }}" data-list>
   {% for name, value in l.keep %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   <div class="row">
   <label>Search <input type="search" name="{{ p }}q" value="{{ l.query.text }}" maxlength="100"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %} autocomplete="off"{% if live and not l.query.text %} data-filter="{{ live }}"{% endif %}></label>
   {% for facet, choices in l.facets %}
   <label>{{ facet.label }} <select name="{{ p }}{{ facet.key }}"><option value="">All</option>{% for value, text in choices.items() %}<option value="{{ value }}"{% if l.query.chosen.get(facet.key) == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
   {% endfor %}
-  <label class="sort-by">Sort by <select name="{{ p }}sort">{% for value, text in l.orders %}<option value="{{ value }}"{% if value == l.order %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
+  <label class="sort-by{{ '' if titles else ' always' }}">Sort by <select name="{{ p }}sort">{% for value, text in l.orders %}<option value="{{ value }}"{% if value == l.order %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
   <button type="submit" class="quiet">Show</button>
   </div>
 </form>
@@ -22,5 +22,5 @@
 {% macro chips(found, clear, shown='', what='') %}{% if found %}
 <p class="chips" role="status">{% if shown %}<strong>{{ shown }}</strong> {% endif %}{% for c in found %}<a class="chip" href="{{ c.href }}" title="Remove this filter"><span>{{ c.label }}: {{ c.value or '(none)' }}</span><span aria-hidden="true">×</span><span class="sr-only"> remove</span></a>{% endfor %} <a href="{{ clear }}">Remove all</a></p>
 {% endif %}{% endmacro %}
-{% macro list_chips(l) %}{{ chips(l.chips, l.clear, l.shown ~ ' of ' ~ l.total) }}{% endmacro %}
+{% macro list_chips(l) %}{{ chips(l.chips, l.clear, l.shown ~ ' of ' ~ l.total if l.shown != l.total else '') }}{% endmacro %}
 {% macro none_left(l) %}{% if l.total and not l.shown %}<p class="panel">Nothing matches these filters. <a href="{{ l.clear }}">Show all {{ l.total }}</a></p>{% endif %}{% endmacro %}

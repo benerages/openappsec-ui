@@ -6,6 +6,7 @@ import asyncio
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import urlencode
 
@@ -34,6 +35,7 @@ from ..threads import in_thread
 from ..timefmt import to_agent_ts
 from .common import policy_status, render_async
 from .display import compact, pretty_json
+from .listing import Column, Facet, Listing, Query, remember
 
 router = APIRouter()
 
@@ -90,12 +92,28 @@ def _summary(raw: str) -> dict[str, str]:
     return {key: value for key, value in parts.items() if isinstance(value, str) and value}
 
 
-def _db_snapshot(store: Store, settings: Settings, kind: str, page: int, now: datetime) -> _DbSnapshot:
-    lines, total = store.query_agent_log(kind, page, PER_PAGE)
+SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
+COLUMNS = [
+    Column[AgentLine]("time", "Time", lambda line: line.log_time, falling=True),
+    Column[AgentLine]("kind", "Kind", lambda line: line.kind),
+    Column[AgentLine]("severity", "Severity", lambda line: line.severity, falling=True),
+]
+FACETS = [Facet[AgentLine]("severity", "Severity", {s: s for s in SEVERITIES}, lambda line: [line.severity])]
+
+
+def _db_snapshot(store: Store, settings: Settings, kind: str, page: int, now: datetime, query: Query) -> _DbSnapshot:
+    find = partial(
+        store.query_agent_log,
+        severity=query.chosen.get("severity", ""),
+        text=query.text,
+        order=query.sort or "time",
+        falling=query.falling if query.sort else True,
+    )
+    lines, total = find(kind, page, PER_PAGE)
     pages = max(1, -(-total // PER_PAGE))
     if page > pages:  # a page behind the last one: show the last one
         page = pages
-        lines, total = store.query_agent_log(kind, page, PER_PAGE)
+        lines, total = find(kind, page, PER_PAGE)
     since_24h = now - timedelta(hours=24)
     cutoff_24h = to_agent_ts(since_24h)
     log_summary = store.agent_log_summary(since_24h, recent_limit=5)
@@ -163,6 +181,8 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
     settings = app_st.settings
     now = datetime.now(UTC)
 
+    query = await in_thread(remember, request, "/agent", COLUMNS, FACETS)
+
     async with asyncio.TaskGroup() as tg:
         live_t = tg.create_task(
             app_st.agent_monitor.collect(
@@ -180,6 +200,7 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
                 kind,
                 page,
                 now,
+                query,
             )
         )
     live = live_t.result()
@@ -210,19 +231,33 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
     }
 
     def page_url(n: int, *, force_refresh: bool = False) -> str:
-        params: dict[str, str] = {}
-        if kind:
-            params["kind"] = kind
+        params = dict([("kind", kind)] if kind else []) | dict(query.pairs())
         if n > 1 or not force_refresh:
             params["page"] = str(n)
         if force_refresh:
             params["refresh"] = "1"
         return "/agent?" + urlencode(params) if params else "/agent"
 
+    listed = Listing(
+        "/agent",
+        db.lines,
+        COLUMNS,
+        FACETS,
+        query,
+        tie=lambda line: 0,
+        keep=[("kind", kind)] if kind else [],
+        anchor="#log",
+        total=db.total,
+    )
     return await render_async(
         request,
         "agent.html",
         {
+            "listed": listed,
+            "kind_urls": {
+                key: "/agent?" + urlencode([("kind", key), *query.pairs()] if key else [("page", "1"), *query.pairs()])
+                for key in ("", *SHORT_KINDS)
+            },
             "verdict": verdict,
             "checks": checks,
             "info": live.info,
@@ -251,7 +286,9 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
             "prev_url": page_url(db.page - 1) if db.page > 1 else "",
             "next_url": page_url(db.page + 1) if db.page * PER_PAGE < db.total else "",
             "kind": kind,
-            "log_open": bool(kind) or "page" in request.query_params,  # else closed: it is long
+            "log_open": bool(
+                {"kind", "page", "sort", "q", "severity"} & set(request.query_params)
+            ),  # else closed: it is long
             "kinds": KINDS,
             "short_kinds": SHORT_KINDS,
             "status": status,

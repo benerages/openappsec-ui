@@ -22,6 +22,7 @@ from ..app_state import state
 from ..csrf import verify_csrf
 from ..policy import DEFAULT_HOST, HostRule, PolicySnapshot, rule_for_host
 from ..protection import Effective
+from ..site_health import STATES
 from ..threads import in_thread
 from ..traffic import NO_LOGS, READING
 from ..trusted import Network, is_trusted
@@ -29,6 +30,8 @@ from ..tuning import stats_by_rule
 from .common import policy_file, render_async
 from .display import compact, learning
 from .first_steps import close, first_steps
+from .listing import Column, Facet, Listing, remember
+from .listing import Query as ListQuery
 from .open_events import OpenSummary, open_summary
 from .overview_charts import ADDRESSES, Slow, compared, countries_chart, kinds_chart, sparkline
 from .overview_charts import Tile as Number
@@ -272,14 +275,40 @@ def _open_groups(waiting: OpenSummary) -> dict[str, int]:
     return found
 
 
-def _tile_context(found: list[Tile], range_key: str, traffic_counts: bool, url: Callable[..., str]) -> dict[str, Any]:
+TILE_COLUMNS = [
+    Column[Tile]("name", "Site", lambda t: t.name.lower()),
+    Column[Tile]("requests", "Requests", lambda t: t.requests, falling=True),
+    Column[Tile]("found", "Found", lambda t: t.found, falling=True),
+]
+TILE_FACETS = [Facet[Tile]("state", "State", STATES, lambda t: [t.health.key])]
+MANY_TILES = 8  # with more of them there are filters
+
+
+def _tile_context(
+    found: list[Tile], range_key: str, traffic_counts: bool, url: Callable[..., str], query: ListQuery
+) -> dict[str, Any]:
     """What _site_tiles.html needs."""
+    keep = [("range", range_key)]
+    listed = Listing(
+        "/dashboard",
+        found,
+        TILE_COLUMNS,
+        TILE_FACETS,
+        query,
+        tie=lambda t: 0,  # tiles() puts what needs somebody first
+        text=lambda t: " ".join(t.row.names),
+        keep=keep,
+        anchor="#sites",
+    )
 
     def events_of(tile: Tile) -> str:
         return url(("view", "list"), *(("site", name) for name in sorted(tile.counted)[:SITES_MAX]))
 
     return {
         "tiles": found,
+        "tiles_listed": listed,
+        "tiles_filter": len(found) > MANY_TILES or listed.query.is_narrowed,
+        "tiles_url": "/_status/sites?" + urlencode([*keep, *query.pairs()]),
         "range_key": range_key,
         "traffic_counts": traffic_counts,
         "events_of": events_of,
@@ -318,7 +347,8 @@ async def site_tiles(request: Request) -> Response:
     except Exception as exc:  # noqa: BLE001 - the page itself says why
         log.debug("the policy could not be read: %s", exc)
     found = await in_thread(tiles, request, rules, does, by_site, ev.sites)
-    context = _tile_context(found, range_key, traffic_counts, _events_url(bs, now, settings.tz))
+    query = ListQuery.read(request.query_params.multi_items(), TILE_COLUMNS, TILE_FACETS)
+    context = _tile_context(found, range_key, traffic_counts, _events_url(bs, now, settings.tz), query)
     return await render_async(request, "_site_tiles.html", {**context, "again": True})
 
 
@@ -388,6 +418,7 @@ async def dashboard(request: Request) -> Response:
     open_groups = _open_groups(waiting)
     counts_by_site = {site: numbers[0] for site, numbers in by_site.items()}
     shown = await in_thread(tiles, request, policy.rules if policy else [], does, counts_by_site, ev.sites)
+    tile_query = await in_thread(remember, request, "/dashboard", TILE_COLUMNS, TILE_FACETS)
     tile_of = {name: tile for tile in shown for name in (tile.name, *tile.counted)}
     sites = []
     for name in set(ev.sites) | set(by_site):
@@ -513,6 +544,6 @@ async def dashboard(request: Request) -> Response:
             "table": table,
             "policy_error": policy_error,
             # unavailable counts are left out, not shown as 0
-            **_tile_context(shown, range_key, traffic_on and traffic_read, events_url),
+            **_tile_context(shown, range_key, traffic_on and traffic_read, events_url, tile_query),
         },
     )

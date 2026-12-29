@@ -9,7 +9,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -1036,6 +1036,14 @@ class Store:
         """How many events name this exception."""
         return self._q("SELECT count(*) FROM events WHERE instr(exceptions, ?) > 0", (exception_id,))[0][0]
 
+    def counts_by_exception(self) -> dict[str, int]:
+        """How many events name each exception, by its id."""
+        found: dict[str, int] = {}
+        for ids, count in self._q("SELECT exceptions, count(*) FROM events WHERE exceptions != '' GROUP BY exceptions"):
+            for one in set(ids.split()):
+                found[one] = found.get(one, 0) + count
+        return found
+
     @staticmethod
     def _similar_since(event_time: str) -> str:
         """SIMILAR_DAYS before the event, or before now for an event without a time."""
@@ -1289,7 +1297,25 @@ class Store:
         " AND lower(raw) NOT LIKE '%0 warning%' AND lower(raw) NOT LIKE '%no warning%')"
     )
 
-    def query_agent_log(self, kind: str = "", page: int = 1, per_page: int = 100) -> tuple[list[AgentLine], int]:
+    AGENT_LOG_ORDERS: Mapping[str, str] = {
+        "time": "log_time",
+        "kind": "kind",
+        "severity": "CASE lower(severity) WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 "
+        "WHEN 'low' THEN 2 WHEN 'info' THEN 1 ELSE 0 END",
+    }
+
+    def query_agent_log(
+        self,
+        kind: str = "",
+        page: int = 1,
+        per_page: int = 100,
+        *,
+        severity: str = "",
+        text: str = "",
+        order: str = "time",
+        falling: bool = True,
+    ) -> tuple[list[AgentLine], int]:
+        """`order`: a key of AGENT_LOG_ORDERS; lines that are equal in it come newest first."""
         if kind == "issues":
             clause, params = (
                 f"WHERE kind IN ('system', 'text') AND (({self._ISSUE_ERROR_SQL}) OR ({self._ISSUE_WARN_SQL}))",
@@ -1299,9 +1325,16 @@ class Store:
             clause, params = "WHERE kind = ?", [kind]
         else:
             clause, params = "", []
+        for more, value in (("lower(severity) = lower(?)", severity), ("instr(lower(raw), lower(?)) > 0", text)):
+            if value:
+                clause, params = f"{clause} AND {more}" if clause else f"WHERE {more}", [*params, value]
+        way = "DESC" if falling else "ASC"
+        ordered = f"log_time {way}, id {way}"
+        if order != "time":
+            ordered = f"{self.AGENT_LOG_ORDERS[order]} {way}, log_time DESC, id DESC"
         total = self._q(f"SELECT count(*) FROM agent_log {clause}", params)[0][0]
         rows = self._q(
-            f"SELECT {_AGENT_COLUMNS} FROM agent_log {clause} ORDER BY log_time DESC, id DESC LIMIT ? OFFSET ?",
+            f"SELECT {_AGENT_COLUMNS} FROM agent_log {clause} ORDER BY {ordered} LIMIT ? OFFSET ?",
             [*params, per_page, (max(page, 1) - 1) * per_page],
         )
         return [AgentLine(*r) for r in rows], total

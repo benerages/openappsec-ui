@@ -18,6 +18,7 @@ from ..csrf import verify_csrf
 from ..proxy_hosts import ProxyHostChanged
 from ..threads import in_thread
 from .common import render_async, ui_host
+from .listing import Column, Facet, Listing, before, remember
 from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
 
 log = logging.getLogger(__name__)
@@ -44,14 +45,40 @@ async def _item(request: Request, name: str) -> ListItem:
     return item
 
 
+COLUMNS = [
+    Column[ListItem]("name", "List", lambda i: i.access.name.lower()),
+    Column[ListItem]("addresses", "Addresses", lambda i: len(i.access.entries), falling=True),
+    Column[ListItem]("everyone", "Everyone else", lambda i: i.access.everyone_else != "deny"),
+    Column[ListItem]("used", "Used by", lambda i: len(i.usage.files), falling=True),
+]
+FACETS = [
+    Facet[ListItem](
+        "everyone",
+        "Everyone else",
+        {"deny": "Denied", "allow": "Allowed"},
+        lambda i: ["deny" if i.access.everyone_else == "deny" else "allow"],
+    ),
+    Facet[ListItem]("used", "Used", {"yes": "Used", "no": "Not used"}, lambda i: ["yes" if i.usage.files else "no"]),
+]
+
+
+def _text(item: ListItem) -> str:
+    a = item.access
+    return " ".join([a.name, a.description, *(f"{e.address} {e.note}" for e in a.entries), *item.usage.files])
+
+
 async def _list(request: Request, status_code: int = 200, **extra) -> Response:
     items = await in_thread(list_items, required_files(request), ui_host(request))
+    changed = request.method != "GET" or "done" in request.query_params
+    query = await in_thread(lambda: remember(request, "/nginx/access", COLUMNS, FACETS, changed=changed))
+    listed = Listing("/nginx/access", items, COLUMNS, FACETS, query, tie=lambda i: i.access.name.lower(), text=_text)
     return await render_async(
         request,
         "access_lists.html",
         {
             "enabled": True,
-            "items": items,
+            "items": listed.rows,
+            "listed": listed,
             "failed": state(request).follow_failed,
             "override": override_active(request.app),
             "behind": {
@@ -103,6 +130,8 @@ async def lists_page(request: Request) -> Response:
     if not _ready(request):
         return await render_async(request, "access_lists.html", {"enabled": False})
     done = request.query_params.get("done", "")
+    if done and (again := await in_thread(before, request, "/nginx/access")):
+        return RedirectResponse(again, status_code=303)  # with the filters from before the change
     return await _list(request, done=DONE.get(done, ""), done_name=request.query_params.get("name", ""))
 
 

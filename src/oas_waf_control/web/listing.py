@@ -111,11 +111,20 @@ class Listing[T]:
         first: Callable[[T], Any] | None = None,
         pin: Callable[[T], int] | None = None,
         keep: Sequence[tuple[str, str]] = (),
+        anchor: str = "",
+        total: int | None = None,
     ) -> None:
         """`tie`: the order of rows that are equal. `first`: the default order, before `tie`. `text`: what the search
         looks at. `pin`: -1 for rows that stay on top, 1 for those that stay at the end. `keep`: other parts of the
-        address."""
-        self.path, self.columns, self.query, self.keep = path, columns, query, list(keep)
+        address. `anchor`: the place of the list on its page, such as #log. `total`: the database has filtered and
+        sorted, and `rows` are one page of so many."""
+        self.path, self.columns, self.query, self.keep, self.anchor = path, columns, query, list(keep), anchor
+        self.labels = {facet.key: facet.label for facet in facets}
+        self._choices = {facet.key: facet.choices for facet in facets}
+        if total is not None:
+            self.facets = [(facet, facet.choices) for facet in facets]
+            self.rows, self.shown, self.total = list(rows), total, total
+            return
         # a choice that no row has is not offered, unless it is the one that is set
         there = {facet.key: {value for row in rows for value in facet.of(row)} for facet in facets}
         self.facets = [
@@ -142,12 +151,10 @@ class Listing[T]:
         if pin is not None:
             found.sort(key=pin)
         self.rows, self.shown, self.total = found, len(found), len(rows)
-        self.labels = {facet.key: facet.label for facet in facets}
-        self._choices = {facet.key: facet.choices for facet in facets}
 
     def _url(self, pairs: list[tuple[str, str]]) -> str:
         every = [*self.keep, *pairs]
-        return self.path + ("?" + urlencode(every) if every else "")
+        return self.path + ("?" + urlencode(every) if every else "") + self.anchor
 
     @property
     def titles(self) -> dict[str, Title]:
@@ -207,13 +214,14 @@ def _kept(request: Request, path: str) -> dict[str, Any]:
 
 
 def before(request: Request, path: str) -> str:
-    """This address with the filters that the user had a moment ago; "" if there were none, or it has some already. The
+    """This address with the filters that the user had a moment ago; "" if there were none, or it has them already. The
     page checks them as it does any address."""
     kept = _kept(request, path)
     query, at, now = str(kept.get("query") or ""), kept.get("at"), int(time.time())
     pairs = parse_qsl(query)
     here = request.query_params.multi_items()
-    if not any(key != "sort" for key, _value in pairs) or {k for k, _v in pairs} & {k for k, _v in here}:
+    pairs = [(key, value) for key, value in pairs if key not in {k for k, _v in here}]
+    if not any(key != "sort" for key, _value in pairs):
         return ""
     if not isinstance(at, int) or not 0 <= now - at <= KEEP_SECONDS:
         return ""

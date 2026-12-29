@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_message.html" import closable %}
 {% from "_macros.html" import chart, country_code, does, dot, learn, lying %}
+{% from "_listing.html" import list_bar, list_chips, none_left %}
 {% block title %}Overview{% endblock %}
 {% block content %}
 <div class="head">
@@ -105,6 +106,8 @@
 
 <section aria-labelledby="sites">
   <div class="section-head"><h2 id="sites">Are the sites running?</h2><a href="/sites">Manage sites</a></div>
+  {% if tiles_filter %}{{ list_bar(tiles_listed, 'Name of a site', titles=false) }}{% endif %}
+  {{ list_chips(tiles_listed) }}{{ none_left(tiles_listed) }}
   {% if tiles %}{% include "_site_tiles.html" %}{% endif %}
   {% if sites %}
   <details class="chart-table"{% if not tiles %} open{% endif %}>

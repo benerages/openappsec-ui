@@ -248,7 +248,7 @@ details.settings { margin: 0 0 1.2rem; } details.settings > summary { padding: 0
 .chip { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 1.9rem; max-width: 100%; padding: 0.1rem 0.7rem; border: 1px solid var(--accent); border-radius: 999px; background: var(--soft); color: var(--ink); text-decoration: none; overflow-wrap: anywhere; } .chip:hover { background: var(--hover); }
 a.only { color: inherit; text-decoration: none; } a.only:hover, a.only:focus-visible { text-decoration: underline; } a.tag { position: relative; z-index: 1; text-decoration: none; } a.tag:hover { text-decoration: underline; }
 .listing select { max-width: 13rem; } .listing input { width: 13rem; }
-@media (min-width: 82.01rem) { .sort-by { display: none; } } /* the titles sort there */
+@media (min-width: 82.01rem) { .sort-by:not(.always) { display: none; } } /* the titles sort there */
 
 /* ---------- the state of the sites: a shape and a word, never the color alone ---------- */
 .runs { display: inline-flex; flex-wrap: wrap; align-items: baseline; }

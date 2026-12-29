@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_message.html" import closable %}
+{% from "_listing.html" import list_bar, list_chips, list_head %}
 {% block title %}Agent{% endblock %}
 {% block content %}
 <div class="head">
@@ -253,17 +254,19 @@
 <summary><h2 class="flush">Log</h2> <span class="muted">every line that the agent wrote</span></summary>
 <div class="head">
   <nav class="seg push" aria-label="Kind of line">
-    <a href="/agent?page=1#log"{% if not kind %} aria-current="page"{% endif %}>All</a>
-    {% for key, label in short_kinds.items() %}<a href="/agent?kind={{ key }}#log"{% if key == kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    <a href="{{ kind_urls[''] }}#log"{% if not kind %} aria-current="page"{% endif %}>All</a>
+    {% for key, label in short_kinds.items() %}<a href="{{ kind_urls[key] }}#log"{% if key == kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
   </nav>
 </div>
+{{ list_bar(listed, 'Part of a line') }}
+{{ list_chips(listed) }}
 <p class="muted">{{ total }} line{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.
 Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} days{% if gaps %}; the periods the UI could not read are listed above{% endif %}.</p>
 
 {% if lines %}
 <div class="list scroll">
 <table class="tb">
-  <thead><tr><th>Time</th><th>Kind</th><th>Line</th><th>Severity</th></tr></thead>
+  <thead><tr>{{ list_head(listed, 'time') }}{{ list_head(listed, 'kind') }}<th>Line</th>{{ list_head(listed, 'severity') }}</tr></thead>
   <tbody>
   {% for l, pretty, about in lines %}
   <tr class="agent-line k-{{ l.kind }}">
@@ -282,6 +285,8 @@ Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} day
   </tbody>
 </table>
 </div>
+{% elif listed.query.is_narrowed %}
+<p class="panel">No line matches these filters. <a href="{{ listed.clear }}">Remove them</a></p>
 {% elif kind %}
 <p class="panel">No lines of this kind in the last {{ request.app.state.settings.agent_log_retention_days }} days. <a href="/agent">Show all lines</a></p>
 {% elif status.ingest == 'connected' %}

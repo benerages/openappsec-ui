@@ -1,10 +1,10 @@
 {% from "_macros.html" import dot %}
 {# the sites on the overview; an open page asks for them again #}
-<div id="site-tiles" hx-get="/_status/sites?range={{ range_key }}" hx-trigger="every 30s" hx-swap="outerHTML">
+<div id="site-tiles" hx-get="{{ tiles_url }}" hx-trigger="every 30s" hx-swap="outerHTML">
 {%- set running = tiles|selectattr('health.level', 'equalto', 'ok')|list|length %}
-<p class="muted">{{ running }} of {{ tiles|length }} {{ 'runs' if running == 1 else 'run' }}{% if tiles|length > running %}. What needs you comes first{% endif %}.</p>
+<p class="muted">{{ running }} of {{ tiles|length }} {{ 'runs' if running == 1 else 'run' }}{% if tiles|length > running %}.{% if not tiles_listed.query.sort %} What needs you comes first.{% endif %}{% else %}.{% endif %}</p>
 <ul class="sites-grid">
-{% for t in tiles %}
+{% for t in tiles_listed.rows %}
 <li class="site {{ t.health.level }}" data-site="{{ t.name }}">
   <a class="cell-title" href="/sites#site-{{ t.name|urlencode }}">{{ t.name }}</a>
   <span class="runs" title="{{ t.health.why }}">{{ dot(t.health.level) }}{{ t.health.label }}{% if t.health.since and t.health.level != 'ok' %}<span class="muted since">since {{ (t.health.since|localtime)[:16] }}</span>{% endif %}</span>
