@@ -109,6 +109,13 @@ def test_left_out(pf):
     assert rules_left_out(pf.read().exceptions) == {"a": [APP], "b": [APP, SHOP]}
 
 
+@pytest.mark.parametrize("rule", [f"https://{APP}", f"{APP}:8443", f"http://{APP}:8080/shop/", f"{APP}/shop/"])
+def test_a_rule_for_a_scheme_a_port_or_a_path_is_for_its_host(rule):
+    own = exc("own", [rule])
+    assert rules_left_out([exc("d", ["Any"], hostName=[r"^app\.example\.com$"]), own]) == {"d": [rule]}
+    assert rules_left_out([exc("d", ["Any"], hostName=[r"^shop\.example\.com$"]), own]) == {}
+
+
 def test_left_out_only_where_it_could_apply():
     def left(rule, *patterns):
         return rules_left_out([exc("d", ["Any"], hostName=list(patterns)), exc("own", [rule])]).get("d", [])

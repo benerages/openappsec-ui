@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from oas_waf_ui.policy import PolicyFile
+from oas_waf_ui.policy import PolicyFile, PolicyInvalid
 from oas_waf_ui.protection import Limit, ProtectionFile
 
 POLICY = """\
@@ -143,6 +143,12 @@ def test_limits(pf):
     assert pf.read()[APP].limits == [] and "/login" not in text(pf)
 
 
+@pytest.mark.parametrize("comment", ["? why", "?", "- a", "a: b, #c }", "null", "12"])
+def test_any_comment_of_a_limit_can_be_read_again(pf, comment):
+    change(pf, APP, "limits", limits=[Limit("/*", 300, comment=comment)])
+    assert pf.read()[APP].limits == [Limit("/*", 300, comment=comment)]
+
+
 def test_limits_of_the_default_rule_can_be_left_out_for_a_site(pf):
     change(pf, "Any", "limits", limits=[Limit("/*", 300)])
     assert pf.read()[SHOP].limits == [Limit("/*", 300)] and pf.read()[SHOP].inherited == {"rules", "access"}
@@ -185,6 +191,7 @@ def test_sources_that_teach(pf):
         ("limits", {"limits": [Limit("/a", 1, "hour")]}, "unit"),
         ("countries", {"deny": ["UK"]}, "country code"),
         ("sources", {"sources": ["office"]}, "IP address"),
+        ("sources", {"sources": ["fe80::1%eth0"], "min_sources": 1}, "IP address"),
         ("sources", {"sources": ["192.0.2.1"], "min_sources": 0}, "from 1 on"),
         ("sources", {"sources": ["192.0.2.1"], "min_sources": 2}, "never be 2"),
         ("rules", {"base": "block"}, "mode"),
@@ -285,3 +292,53 @@ def test_the_first_rule_of_a_policy(pf):
         "policies:\n  default:\n    mode: prevent-learn\n  specific-rules:\n    - host: new.example.com\n"
         "      mode: prevent-learn\n"
     )
+
+
+MERGED = """\
+policies:
+  default: &default
+    mode: detect-learn
+    exceptions: [one]
+    access-control-practices: [all]
+  specific-rules:
+    - host: app.example.com
+      mode: detect-learn
+      access-control-practices: [app]
+    - <<: *default
+      host: shop.example.com
+exceptions:
+  - {name: one, action: accept, url: [/x]}
+access-control-practices:
+  - &all
+    name: all
+    rate-limit: &rate
+      override-mode: detect
+      rules: [{uri: /x, limit: 3}]
+    geo-filter: &geo {allow: [CH], deny: [FR]}
+  - name: app
+    rate-limit: {<<: *rate, override-mode: prevent}
+    geo-filter: {<<: *geo, override-mode: detect}
+  - <<: *all
+    name: shop
+"""
+
+
+@pytest.mark.parametrize("entry", ["app", "shop"])
+def test_what_an_entry_takes_over_from_another_one_can_be_changed(pf, entry):
+    write(pf, MERGED.replace("access-control-practices: [app]", f"access-control-practices: [{entry}]"))
+    assert pf.read()[APP].allow == ["CH"] and pf.read()[APP].limits == [Limit("/x", 3)]
+    change(pf, APP, "limits", limits=[])
+    change(pf, APP, "countries", allow=[], deny=["AQ"])
+    found = pf.read()
+    assert (found[APP].limits, found[APP].allow, found[APP].deny) == ([], [], ["AQ"])
+    change(pf, APP, "countries", deny=[])
+    found = pf.read()
+    assert not found[APP].has_countries
+    assert found["Any"].allow == ["CH"] and found["Any"].limits == [Limit("/x", 3)]
+
+
+def test_a_part_that_a_rule_takes_over_is_refused_in_words(pf):
+    write(pf, MERGED)
+    with pytest.raises(PolicyInvalid, match="exceptions.*<<"):
+        pf.policy.remove_exception("one", pf.policy.sha256())
+    assert text(pf) == MERGED

@@ -132,7 +132,7 @@ def _may_concern(exc: PolicyException, rule: str) -> bool:
     """Whether requests that the rule decides can meet the exception's host condition; True if that
     cannot be told. A client may write the name in capitals, with a dot at the end or with a port."""
     patterns = exc.conditions.get("hostName")
-    host = rule.strip().lower().rstrip(".").partition("/")[0]
+    host = re.sub(r"^https?://|(?::[0-9]+)?(?:/.*)?$", "", rule.strip().lower()).rstrip(".")
     if not patterns or "*" in host or host.startswith("."):
         return True
     for pattern in patterns:
@@ -286,7 +286,13 @@ def delete_key(mapping: CommentedMap, key: str, extra: tuple[str, Any] = ("", No
     rest, token = _take_rest(_key_slot(mapping, key))
     rest += extra[0]
     token = token or extra[1]
-    del mapping[key]
+    try:
+        del mapping[key]
+    except KeyError:  # ruamel.yaml cannot take out what a mapping has from another one, or gives to it
+        raise PolicyInvalid(
+            f"{key} is taken over from one part of the policy to another (<<) and cannot be taken out here; "
+            "change it in the policy file"
+        ) from None
     position = keys.index(key)
     if position > 0:
         _put_rest(_key_slot(mapping, keys[position - 1]), rest, token)

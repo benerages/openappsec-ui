@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from .exception_builder import COUNTRIES
 from .policy import (
@@ -208,7 +209,7 @@ class ProtectionFile:
             for name, other in rules
             if other is not rule and entry and as_list(other.get(key))[:1] == [str(entry["name"])]
         ]
-        if entry is not None and own and not used:
+        if entry is not None and own and not used and not _is_shared(entry):
             return entry
         taken = {str(e.get("name")) for e in doc.get(top) or [] if isinstance(e, dict)}
         new = _plain(entry) if entry is not None else _plain(empty)
@@ -359,7 +360,7 @@ def _no_limits(form: Form) -> dict[str, Any]:
 def _child(entry: CommentedMap, key: str) -> CommentedMap:
     """The mapping behind a key, made if it is not there. One that others share through an alias is copied."""
     found = entry.get(key)
-    if isinstance(found, CommentedMap) and found.anchor.value is None and key not in _merged_keys(entry):
+    if isinstance(found, CommentedMap) and not _is_shared(found) and key not in _merged_keys(entry):
         return found
     new = _plain(found) if isinstance(found, dict) else CommentedMap()
     if key in entry:
@@ -367,6 +368,11 @@ def _child(entry: CommentedMap, key: str) -> CommentedMap:
     else:
         append_key(entry, key, new)
     return new
+
+
+def _is_shared(mapping: CommentedMap) -> bool:
+    """Whether another place may use it (an anchor), or it takes values over from one (<<)."""
+    return mapping.anchor.value is not None or bool(mapping.merge)
 
 
 def _merged_keys(entry: CommentedMap) -> set[str]:
@@ -434,7 +440,8 @@ def _limit_map(limit: Limit, old: dict[str, Any] | None) -> CommentedMap:
     if limit.count != "requests" or "count" in new:
         new["count"] = limit.count
     if limit.comment:
-        new["comment"] = limit.comment
+        # ruamel.yaml writes a ? at the start as it is, and between { and } it would begin a key
+        new["comment"] = DoubleQuotedScalarString(limit.comment) if limit.comment.startswith("?") else limit.comment
     else:
         new.pop("comment", None)
     return new
@@ -492,6 +499,8 @@ def _sources(values: Sequence[str], known: Sequence[str]) -> list[str]:
             found.append(value)
             continue
         try:
+            if "%" in value:  # fe80::1%eth0: the zone means something on one machine only
+                raise ValueError(value)
             network = ipaddress.ip_network(value, strict=False)
         except ValueError:
             raise ValueError(f"not an IP address or network: {value}") from None
