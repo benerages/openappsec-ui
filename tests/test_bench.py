@@ -17,11 +17,9 @@ import pytest
 from oas_waf_control.db import EventFilter, Store
 from oas_waf_control.events import Event
 from oas_waf_control.open_groups import scan_groups
-from oas_waf_control.policy import HostRule, PolicyException, PolicySnapshot
-from oas_waf_control.protection import Protection
+from oas_waf_control.policy import PolicyException
 from oas_waf_control.timefmt import to_agent_ts
 from oas_waf_control.workshop import look
-from oas_waf_control.workshop.records import read
 
 pytestmark = pytest.mark.bench
 
@@ -133,17 +131,10 @@ def test_open_groups_after_new_events(store):
 
 
 def test_the_workshop(store):
-    """The first look at 200,000 events, of which hardly two are the same. The page keeps the result."""
-    hosts = [f"site{i}.example.com" for i in range(40)]
-    rules = [HostRule(host, "detect-learn") for host in ["Any", *hosts]]
-    protection = {rule.host: Protection(rule.host, confidence="high") for rule in rules}
+    """A look at 200,000 events: less than a second for each 100,000."""
+    hosts = {f"site{i}.example.com" for i in range(40)}
     exceptions = [PolicyException(f"e{n}", "skip", "", {"url": [f"^/other/{n}$"]}, ["Any"]) for n in range(30)]
-    policy = PolicySnapshot("", rules, exceptions)
-    start = time.perf_counter()
-    found = look(store, policy, protection, {host: host for host in hosts}, NOW)
-    took = time.perf_counter() - start
-    print(f"\nworkshop: {took:.2f} s, {len(found.suggestions)} suggestions")
-    assert took < 6
+    _timed("the workshop", 2, lambda: look(store, hosts, exceptions, NOW))
 
 
 def test_nobody_waits_for_the_workshop(store):
@@ -161,7 +152,7 @@ def test_nobody_waits_for_the_workshop(store):
     writer = threading.Thread(target=write)
     writer.start()
     try:
-        read(store, NOW, NOW - timedelta(days=30))
+        look(store, set(), [], NOW)
     finally:
         done.set()
         writer.join()

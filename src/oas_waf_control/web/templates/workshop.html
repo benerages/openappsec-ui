@@ -1,109 +1,85 @@
 {% extends "base.html" %}
 {% from "_macros.html" import country_code %}
 {% macro many(n, one, more='') %}{{ n }} {{ one if n == 1 else more or one ~ 's' }}{% endmacro %}
-{% macro hidden(s) %}<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ s.key }}">{% endmacro %}
-{% macro count(c) %}{% if c.requests %}<strong>{{ many(c.requests, 'request') }}</strong>{% else %}none{% endif %}{% endmacro %}
-{% macro who(c) %}{% if c.requests %} ({{ many(c.senders, 'sender') }}{% if c.visitors %}, <strong>{{ many(c.visitors, 'visitor') }}</strong> among them{% endif %}){% endif %}{% endmacro %}
+{% macro levels(found) %}{% set there = severities|select('in', found)|list %}{% for s in there %}{{ found[s] }} {{ s }}{{ ', ' if not loop.last }}{% endfor %}{% endmacro %}
 {% block title %}Workshop{% endblock %}
 {% block content %}
-<h1>Learning workshop</h1>
-<p>Here you see what looks like a false alarm, and when a site can block. Nothing happens by itself: you decide.</p>
-{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
-{% if saved %}<div class="note ok" role="status">Exception saved. {{ load_hint }} <a href="/exceptions">See or delete it</a></div>{% endif %}
+<h1>Workshop</h1>
+<p>What the agent reported again and again in the last 30 days, for you to look at. This page changes nothing.</p>
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 <div id="workshop"{% if not found and not error %} hx-get="/workshop" hx-trigger="load delay:1s" hx-select="#workshop" hx-swap="outerHTML"{% endif %}>
 {% if not found and not error %}<p class="panel" role="status">Looking at the events of the last 30 days. This takes a few seconds. <a href="/workshop">Load again</a></p>{% endif %}
 {% if found %}
-{% if found.findings.cut_off %}<div class="note warn">There are very many events, so only the newest ones are counted here.</div>{% endif %}
-
-<section aria-labelledby="suggestions">
-<h2 id="suggestions">Suggestions</h2>
-{% if suggestions %}
+<section aria-labelledby="repeated">
+<h2 id="repeated">Repeated findings</h2>
+<p class="muted">The same field, reported on at least two days. Control cannot tell whether it was an attack or a false alarm: look at the examples, and at who sent them.</p>
+{% if repeated %}
 <div class="list">
-{% for s in suggestions %}
-<article class="exc" data-suggestion="{{ s.key }}">
+{% for one in repeated %}
+<article class="exc">
   <div>
-    <h3>Field <code>{{ s.field }}</code> on {{ s.site }} under <code>{{ s.route }}</code></h3>
-    <p>{{ 'Blocked' if s.blocked == s.requests else 'Reported' }} on {{ many(s.days, 'day') }} by {{ many(s.senders, 'sender') }}, {{ many(s.requests, 'request') }}.
-      {% if s.probable %}<span class="v exception">Probably a false alarm</span>{% elif s.critical %}<span class="v blocked">Look closely</span>{% else %}<span class="v detected">Not certain</span>{% endif %}</p>
-    {% for w in s.warnings %}<p class="warn-text">{{ w }}</p>{% endfor %}
-    <details{% if s.critical %} open{% endif %}>
-      <summary>Why, and examples</summary>
-      <ul>
-        <li>The agent found {{ s.types|join(', ') or 'something' }} in this field{% if s.places %} ({{ s.places|join(', ') }}){% endif %}.</li>
-        {% if not s.trusted %}<li>The senders are in different networks{% if s.probable %}, use other pages of the site too, and came back on other days{% endif %}. Senders that behave like scanners are not counted.</li>{% endif %}
-        {% if s.strangers %}<li>{{ many(s.strangers, 'more sender') }} did hardly anything else at the site and {{ 'is' if s.strangers == 1 else 'are' }} not counted.</li>{% endif %}
-      </ul>
-      {% for number in s.examples %}{% set e = examples.get(number) %}{% if e %}
-      <div class="request">{{ e.method }} {{ e.path }}<br>{{ e.matched_parameter }} = {% if e.matched_sample %}<mark>{{ e.matched_sample }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}</div>
-      <p class="muted"><a href="/events/{{ number }}">{{ e.event_time|agenttime }}</a> from <code>{{ e.source_ip }}</code>{{ country_code(e.source_ip) }}, severity {{ e.severity }}{% if number not in s.counted %}. This sender is not counted above{% endif %}</p>
-      {% endif %}{% endfor %}
-      {% if s.paths|length > 1 %}<p>Seen under {% for p in s.paths[:4] %}<code>{{ p }}</code>{{ ', ' if not loop.last }}{% endfor %}{% if s.paths|length > 4 %} and {{ s.paths|length - 4 }} more{% endif %}.</p>{% endif %}
+    <h3>{% if one.field %}Field <code>{{ one.field }}</code> ({{ one.place or 'place not known' }}){% else %}{{ (one.place or 'request')|capitalize }}, without the name of a field{% endif %}</h3>
+    <p>{{ one.method }} <code>{{ one.route|short_path }}</code> on {{ one.site or 'a name that no site has' }}</p>
+    <p>{{ 'Blocked' if one.blocked == one.requests else 'Reported' }} on {{ many(one.days, 'day') }} by {{ many(one.senders, 'sender') }}, {{ many(one.requests, 'request') }}: {{ levels(one.severities) }}{% if 0 < one.blocked < one.requests %}. {{ one.blocked }} of them blocked{% endif %}.</p>
+    {% if one.state == 'exception' %}<p><span class="v exception">The newest one has an exception</span></p>{% elif one.state == 'hidden' %}<p><span class="v off">Hidden in Events</span></p>{% endif %}
+    {% if one in behind %}<p class="warn-text">{% if behind[one] == 'private' %}All senders have private addresses.{% else %}These requests name another sender in X-Forwarded-For.{% endif %} If a proxy or CDN stands in front of nginx, the senders here are its addresses. Set set_real_ip_from and real_ip_header in nginx then.</p>{% endif %}
+    <details>
+      <summary>{{ examples[one]|length }} of {{ many(one.requests, 'request') }}</summary>
+      {% for e in examples[one] %}
+      <div class="request">{{ e.method }} {{ e.path }}<br>{{ e.matched_parameter or e.matched_location }} = {% if e.matched_sample %}<mark>{{ e.matched_sample }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}</div>
+      <p class="muted"><a href="/events/{{ e.id }}">{{ e.event_time|agenttime }}</a> from <code>{{ e.source_ip }}</code>{{ country_code(e.source_ip) }}, {{ e.severity }}: {{ e.incident_type }}</p>
+      {% endfor %}
     </details>
-    <p>The exception is for this field only. The rest of the request is still examined. It would have let {{ many(s.let_through, 'reported request') }} through in the last 30 days{% if s.let_through > s.requests %}, {{ s.let_through - s.requests }} of them from other senders{% endif %}.</p>
-    {% if s.critical %}<label class="check"><input type="checkbox" name="sure" value="1" required form="create-{{ s.key }}"> I have looked at the examples, and this is no attack.</label>{% endif %}
-    <div class="row">
-      <form method="post" action="/workshop/exception" id="create-{{ s.key }}">
-        {{ hidden(s) }}<input type="hidden" name="seen" value="{{ fingerprint(s) }}"><input type="hidden" name="sha256" value="{{ sha256 }}">
-        <button type="submit"{% if not s.probable %} class="quiet"{% endif %}>Create exception</button>
-      </form>
-      <form method="post" action="/workshop/decide">{{ hidden(s) }}<input type="hidden" name="what" value="{{ attack }}"><button type="submit" class="quiet">It was an attack</button></form>
-      <form method="post" action="/workshop/decide">{{ hidden(s) }}<input type="hidden" name="what" value="{{ later }}"><button type="submit" class="quiet">Later</button></form>
-    </div>
+    <p><a href="{{ link(one) }}">{{ 'All events of this finding' if one.paths|length == 1 and one.fields|length == 1 else 'Events around this finding' }}</a></p>
   </div>
 </article>
 {% endfor %}
 </div>
-{% if more > 0 %}<p class="muted">{{ many(more, 'more suggestion') }} will appear when these are decided.</p>{% endif %}
+{% if more > 0 %}<p class="muted">{{ many(more, 'more finding') }}, with fewer senders or days, in <a href="/events">Events</a>.</p>{% endif %}
 {% else %}
-<p class="panel">Nothing to suggest now. When at least 3 different senders have used the same field on 3 days and the agent took it for an attack, it appears here with an exception that fits.</p>
+<p class="panel">Nothing was reported on more than one day. As soon as the agent reports the same field on a second day, it appears here with examples.</p>
 {% endif %}
-{% if decided %}
-<details class="more">
-  <summary>Decided ({{ decided|length }})</summary>
-  {% for key, d in decided.items() %}
-  <div class="entry"><div>Field <code>{{ d.field }}</code> on {{ d.site }} under <code>{{ d.route }}</code>
-    <div class="muted small-text">{% if d.what == attack %}{{ d.by or 'Somebody' }} said it was an attack. Its senders do not count here for any suggestion.{% else %}{{ d.by or 'Somebody' }} said later: it comes back {{ d.until|agenttime }}.{% endif %}</div></div>
-    <form class="inline" method="post" action="/workshop/back"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ key }}"><button type="submit" class="link">Take back</button></form>
-  </div>
-  {% endfor %}
-</details>
-{% endif %}
+{% if found.left_out or found.is_full %}<p class="warn-text">{% if found.left_out %}{{ many(found.left_out, 'sender') }} had findings in very many places, so they are in this list only in part.{% else %}There were findings in very many places, so this list has them only in part.{% endif %} The sums below have all of them.</p>{% endif %}
 </section>
 
 <section aria-labelledby="sites">
-<h2 id="sites">Can a site block?</h2>
+<h2 id="sites">What was reported</h2>
 {% if sites %}
-<p class="muted">This goes by the events and access logs. What the agent has learned already cannot be seen here yet.</p>
 <div class="list">
-{% for site in sites %}
-{% set a = advice[site.name] %}
-<article class="exc" id="site-{{ site.name }}">
+{% for name in sites %}
+{% set site = found.sites.get(name) %}
+<article class="exc" id="site-{{ name }}">
   <div>
-    <h3>{{ site.name }}</h3>
-    <p>{% if a.blocks %}<span class="v blocked">Blocks already</span>{% elif a.unknown %}<span class="v off">Not known</span>{% elif a.blockers %}<span class="v off">Does not learn</span>{% elif a.ready %}<span class="v exception">Can block</span>{% else %}<span class="v detected">Not yet</span>{% endif %}</p>
-    {% for line in a.blockers %}<p class="warn-text">{{ line }}</p>{% endfor %}
-    {% if a.missing %}<p>What is missing:</p><ul>{% for line in a.missing %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
-    {% for line in a.reasons %}<p>{{ line }}</p>{% endfor %}
-    {% if site.since %}<p class="muted">First request {{ 'at least ' if site.cut_off }}{{ many(site.days, 'day') }} ago. In the last week {{ many(site.visitors, 'visitor') }}, {{ many(site.requests, 'request') }}.</p>{% endif %}
-    {% if site.affected[30].requests %}
-    <details{% if not a.blocks %} open{% endif %}>
-      <summary>{{ 'What was blocked, or would have been' if a.blocks else 'Had this site blocked, this would not have passed' }}</summary>
-      <ul>{% for days, part in site.affected.items() %}
-        <li>{{ 'Last day' if days == 1 else 'Last ' ~ days ~ ' days' }}: {{ count(part.model) }} found by the model{{ who(part.model) }}, {{ count(part.rules) }} for known bad paths{{ who(part.rules) }}{% if part.limits.requests %}, {{ count(part.limits) }} over a limit or from a country{{ who(part.limits) }}{% endif %}.</li>{% endfor %}
-      </ul>
-      {% for label, c in [('Found by the model most often', site.affected[30].model), ('Known bad paths', site.affected[30].rules)] if c.paths %}<p>{{ label }}: {% for path, n in c.paths %}<code>{{ path|short_path }}</code> ({{ n }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endfor %}
-      <p class="muted">Only what the agent reported is counted. What an exception lets through is left out.</p>
-    </details>
-    {% elif site.requests %}<p>In the last 30 days nothing would have been blocked.</p>{% endif %}
+    <h3>{{ name or 'Names that no site has' }}</h3>
+    {% for line in notes.get(name, []) %}<p class="warn-text">{{ line }}</p>{% endfor %}
+    {% if site %}
+    {% for kind, label in [('attacks', 'Attacks'), ('rules', 'Found by a rule, such as a known bad path'), ('limits', 'Limits and API documents'), ('countries', 'Countries')] if site.periods[30][kind].requests %}
+    {% set all = site.periods[30][kind] %}
+    <p><strong>{{ label }}:</strong> {{ site.periods[1][kind].requests }} in the last day, {{ site.periods[7][kind].requests }} in 7 days, {{ many(all.requests, 'request') }} in 30 days, by {{ many(all.senders, 'sender') }}. {{ 'All' if all.blocked == all.requests else all.blocked or 'None' }} blocked.{% if kind == 'attacks' %} {{ levels(all.severities) }}.{% endif %}</p>
+    <p class="muted">Most often: {% for path, n in site.paths[kind] %}<code>{{ path|short_path }}</code> ({{ n }}){{ ', ' if not loop.last }}{% endfor %}</p>
+    {% endfor %}
+    {% else %}<p>Nothing was reported in the last 30 days.</p>{% endif %}
   </div>
-  {% if a.ready %}<div class="actions">{% if site.host == site.name %}<form method="post" action="/rules/mode"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="host" value="{{ site.host }}"><input type="hidden" name="mode" value="prevent-learn"><input type="hidden" name="sha256" value="{{ sha256 }}"><button type="submit">Let it block</button></form>{% else %}<a class="button quiet" href="/sites">Change the mode</a>{% endif %}</div>{% endif %}
 </article>
 {% endfor %}
 </div>
-{% else %}
-<p class="panel">Control knows no site yet. As soon as nginx has one, with an access log of its name, you see here from its first request what blocking would have done.</p>
 {% endif %}
+{% if quiet %}<p>Nothing was reported in the last 30 days for {{ quiet|join(', ') }}.</p>{% endif %}
+{% if not sites and not quiet %}<p class="panel">Control knows no site yet. As soon as nginx or the policy has one, you see here what was reported there.</p>{% endif %}
+</section>
+
+<section aria-labelledby="unknown">
+<h2 id="unknown">What Control does not know</h2>
+<ul>
+  <li>For none of these requests: whether it was an attack or a false alarm. So a small number is no reason to let a site block, and a large one none for an exception.</li>
+  <li>Who a sender is. One sender here is a network (a /24, in IPv6 a /48), and somebody can have several.</li>
+  <li>What went past the agent, and what the agent has learned.</li>
+  {% if since %}<li>What was before. The oldest event here is from {{ since|agenttime }}.</li>{% endif %}
+  {% for start, end in gaps[:3] %}<li>What was from {{ start|agenttime }} to {{ end|agenttime }}: Control did not read the log.</li>{% endfor %}
+  {% if not_judged %}<li>What was in {{ many(not_judged, 'request') }} since the start of the agent, which it did not examine to the end.</li>{% endif %}
+  {% if events_lost %}<li>What was in {{ many(events_lost, 'event') }} since the start of the agent, which it could not write.</li>{% endif %}
+</ul>
+<p class="muted">As of {{ found.at.strftime('%Y-%m-%dT%H:%M:%S')|agenttime }}.</p>
 </section>
 {% endif %}
 </div>

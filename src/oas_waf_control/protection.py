@@ -110,9 +110,12 @@ def effective(mode: str, p: Protection) -> Effective:
     )
 
 
-def _mode(block: Any, form: Form) -> str:
-    word = str(block.get(form.override_mode) or "") if isinstance(block, dict) else ""
-    return SITE if word in _SITE_WORDS else word.removesuffix("-learn")
+def _mode(block: Any, form: Form, entry: Any) -> str:
+    """The mode of a block, or without one that of the practice or entry around it."""
+    words = [str(block.get(form.override_mode) or "")] if isinstance(block, dict) else []
+    if form.practice_mode and isinstance(entry, dict):
+        words.append(str(entry.get(form.practice_mode) or ""))
+    return next((word.removesuffix("-learn") for word in words if word not in _SITE_WORDS), SITE)
 
 
 def _block(entry: Any, key: str) -> dict[str, Any]:
@@ -172,6 +175,15 @@ class ProtectionFile:
                 return _named(doc, names[0], found[0]), rule is rules.get(host)
         return None, False
 
+    def silent(self) -> set[str]:
+        """The rules without events for what is only reported."""
+        doc = self.policy.load_document()
+        form = self.policy.form(doc)
+        trigger = (form.log_triggers, "triggers")
+        block, key = form.event_logging
+        hosts = [host for host, _rule in self.policy.rule_maps(doc)]
+        return {host for host in hosts if not _block(self._entry(doc, host, trigger)[0], block).get(key)}
+
     def _read(self, doc: CommentedMap, form: Form, host: str) -> Protection:
         practice, own = self._entry(doc, host, form.practices)
         web = _block(practice, form.web_attacks)
@@ -202,10 +214,10 @@ class ProtectionFile:
             base=modes.pop("base", SITE),
             other_rules=modes,
             confidence=str(web.get(form.minimum_confidence) or CONFIDENCE),
-            web_mode=_mode(web, form),
-            limits_mode=_mode(rate, form),
+            web_mode=_mode(web, form, practice),
+            limits_mode=_mode(rate, form, access),
             limits=limits,
-            countries_mode=_mode(geo, form),
+            countries_mode=_mode(geo, form, access),
             allow=as_list(geo.get("allow")),
             deny=as_list(geo.get("deny")),
             has_countries=bool(geo),

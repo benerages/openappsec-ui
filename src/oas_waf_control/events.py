@@ -27,12 +27,6 @@ NOT_AN_ATTACK = frozenset(
 )
 
 
-def is_no_attack(incident_type: str) -> bool:
-    """Whether the types of an event name countries and limits only."""
-    types = {part.strip() for part in incident_type.split(",") if part.strip()}
-    return bool(types) and types <= NOT_AN_ATTACK
-
-
 @dataclass
 class Event:
     ref_id: str
@@ -86,7 +80,8 @@ class Event:
     def by_country_or_limit(self) -> bool:
         """The country or a limit was the reason, not an attack. The usual exception, for the site and
         the path, would let everybody through there uninspected."""
-        return is_no_attack(self.incident_type)
+        types = {part.strip() for part in self.incident_type.split(",") if part.strip()}
+        return bool(types) and types <= NOT_AN_ATTACK
 
 
 class Problem(NamedTuple):

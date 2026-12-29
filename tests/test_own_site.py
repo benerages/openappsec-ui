@@ -8,7 +8,8 @@ import pytest
 from ruamel.yaml import YAML
 
 from conftest import csrf_post
-from oas_waf_control.own_site import NAME, PATHS, ensure, hosts_for, may_block, shares_its_host
+from oas_waf_control import own_site
+from oas_waf_control.own_site import NAME, ensure, hosts_for, may_block, shares_its_host
 from oas_waf_control.policy import PolicyException, PolicyFile, PolicyInvalid
 from oas_waf_control.protection import ProtectionFile
 from oas_waf_control.web.own_rule import keep_own_site
@@ -52,7 +53,7 @@ def test_the_paths_are_those_of_the_app(with_services, client):
                 yield route.path
 
     first = {"/" + path.split("/")[1] for path in paths(client.app.routes)}
-    assert first - {"/", "/healthz"} == set(PATHS)
+    assert first - {"/", "/healthz"} == set(own_site.paths())
 
 
 def test_the_rule_is_written_once_and_blocks_nothing(file):

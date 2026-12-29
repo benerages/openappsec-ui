@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
+from . import features
 from .nginx_syntax import ParseError, Statement, parse
 from .policy import (
     DEFAULT_HOST,
@@ -54,8 +55,13 @@ PATHS = (
     "/sites",
     "/static",
     "/tuning",
-    "/workshop",
 )
+
+
+def paths() -> tuple[str, ...]:
+    return (*PATHS, "/workshop") if features.WORKSHOP else PATHS
+
+
 _HOST = re.compile(r"(?:(https?)://)?(\[[^\]]*\]|[^:/]*)(?::([0-9]+))?(/.*)?")
 _PORTS = {"http": "80", "https": "443"}
 
@@ -90,7 +96,7 @@ def hosts_for(base_url: str, *, shared: bool = False) -> list[str]:
             return []
     port = parts.port
     names = [name, *([f"{name}:{port}"] if port not in (None, 80, 443) else [])]
-    return [n + path for n in names for path in (PATHS if shared else ("",))]
+    return [n + path for n in names for path in (paths() if shared else ("",))]
 
 
 def shares_its_host(texts: Iterable[str], host: str) -> bool:
@@ -199,7 +205,7 @@ def _entry(doc: CommentedMap, top: str, content: dict | None) -> None:
 
 
 def _is_ours(path: str) -> bool:
-    return not path or any(path.startswith(p) or p.startswith(path) for p in PATHS)
+    return not path or any(path.startswith(p) or p.startswith(path) for p in paths())
 
 
 def may_block(policy: PolicyFile, wanted: Collection[str]) -> list[str]:

@@ -9,7 +9,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -682,15 +682,21 @@ class Store:
         with self._small_lock:
             return self._small.execute(sql, params).fetchall()
 
-    def read_apart(self, *questions: tuple[str, tuple]) -> list[list[tuple]]:
-        """The answers to long questions, all about the same moment. On a connection of its own, so that nobody waits
-        for them: with WAL, writing goes on meanwhile."""
-        db = sqlite3.connect(
-            f"file:{pathname2url(os.path.abspath(self._path))}?mode=ro", uri=True, isolation_level=None
-        )
+    def reported(self, since: datetime, until: datetime) -> Iterator[tuple]:
+        """What the agent found or refused, newest first, without what an exception decided. On a connection of its
+        own, so that nobody waits for it: with WAL, writing goes on meanwhile. The whole table is read in its order,
+        which is several times as fast as by an index."""
+        path = pathname2url(os.path.abspath(self._path))
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, isolation_level=None)
         try:
-            db.execute("BEGIN")
-            return [db.execute(sql, params).fetchall() for sql, params in questions]
+            yield from db.execute(
+                f"""SELECT id, event_time, method, host, http_host, path, matched_location, matched_parameter,
+                           incident_type, severity, action, source_ip, signature
+                    FROM events NOT INDEXED
+                    WHERE event_time >= ? AND event_time <= ? AND incident_type != '' AND NOT {_SETTLED}
+                    ORDER BY id DESC""",
+                (to_agent_ts(since), to_agent_ts(until)),
+            )
         finally:
             db.close()
 
@@ -1376,10 +1382,6 @@ class Store:
         rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))
         return rows[0][0] if rows else None
 
-    def states(self, prefix: str) -> dict[str, str]:
-        """All values whose key begins with this."""
-        return dict(self._q_small("SELECT key, value FROM state WHERE substr(key, 1, ?) = ?", (len(prefix), prefix)))
-
     def dashboard_events(self, since: datetime) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
         Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
@@ -1491,11 +1493,6 @@ class Store:
             by_hour = self._db.execute(self._TRAFFIC_BY_HOUR, params).fetchall()
             by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
         return ((requests, addresses), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
-
-    def traffic_sites(self, since: datetime) -> list[str]:
-        """The sites that have requests in their access logs."""
-        hour = since.strftime("%Y-%m-%dT%H")
-        return [row[0] for row in self._q("SELECT DISTINCT site FROM traffic_site_hour WHERE hour >= ?", (hour,))]
 
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
         """Rows per address removed; the sums per site and hour go with them."""

@@ -1,173 +1,204 @@
-"""The page of the workshop, see routes_workshop.py: which sites there are, and the result kept for a while."""
+"""The page of the workshop: the result kept for a while, and what Control does not know about it."""
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
+import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from fastapi import Request
 from fastapi.responses import Response
 
 from ..app_state import AppState, state
-from ..db import StoredEvent
-from ..policy import UNREADABLE, PolicySnapshot
-from ..protection import Protection, ProtectionFile
-from ..protection_state import inspection, site_state
+from ..db import EventFilter, StoredEvent
+from ..policy import UNREADABLE, rule_for_host
+from ..protection import ProtectionFile
+from ..protection_state import EXAMINED, UNKNOWN, Inspection, inspection, site_state
 from ..threads import in_thread
-from ..workshop import ATTACK, DAYS, LATER, Advice, Findings, Site, Suggestion, advice, look
+from ..workshop import PERIODS, PRIVATE, Findings, Repeated, look
 from .common import known_sites, policy_file, render_async, ui_host
+from .routes_events import SITES_MAX
+from .sites_view import effects
 
 log = logging.getLogger(__name__)
 
-FRESH_SECONDS = 60.0  # so long a result is shown as it is
-PATIENCE = 0.25  # after which the page comes without it, and asks again
-KEPT_SECONDS = 900.0  # and so long while a new one is made
-SHOWN = 20  # suggestions on the page
+FRESH_SECONDS = 60.0  # so long a result is shown without a new look
+KEPT_SECONDS = 900.0  # and so long while there is none
+PATIENCE = 0.25  # after which the page comes without a new one
+SHOWN = 20  # findings on the page
+SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
+
+
+@dataclass(eq=False)
+class _Look:
+    key: Hashable
+    task: asyncio.Task[Any]
+    begun: float
+    is_told: bool = False  # somebody has seen that it failed
+
+
+class Workshop:
+    """The last look. All who ask at the same time share one."""
+
+    def __init__(self) -> None:
+        self._now: _Look | None = None
+        self._last: _Look | None = None  # that has a result
+
+    async def result(self, key: Hashable, work: Callable[[], Any], patience: float) -> Any:
+        """None if there is nothing for this key yet. The look goes on then, and a later call has it."""
+        now = self._now
+        is_over = now is None or (now.task.done() and (now.is_told or monotonic() - now.begun > FRESH_SECONDS))
+        if now is None or now.key != key or is_over:
+            now = self._now = _Look(key, asyncio.create_task(in_thread(work)), monotonic())
+        done, _pending = await asyncio.wait([now.task], timeout=patience)
+        if done:
+            if now.task.exception() is not None:
+                now.is_told = True
+            elif self._last is None or self._last.begun <= now.begun:  # another one can have been faster
+                self._last = now
+            return now.task.result()
+        last = self._last
+        if last is not None and last.key == key and monotonic() - last.begun < KEPT_SECONDS:
+            return last.task.result()
+        return None
 
 
 @dataclass
 class _Result:
-    key: tuple
-    at: float
     findings: Findings
+    events: dict[int, StoredEvent]
+    silent: set[str]  # rules without events for what is only reported
+    since: str  # the oldest event
+    gaps: list[tuple[str, str]]
 
 
-class Workshop:
-    """The last result. It is worked out once for all who ask at the same time."""
-
-    def __init__(self) -> None:
-        self._last: _Result | None = None
-        self._task: asyncio.Task[Findings] | None = None
-        self._task_key: tuple = ()
-
-    def forget(self) -> None:
-        """After a decision: what is under way does not know of it."""
-        self._last, self._task_key = None, ()
-
-    async def findings(
-        self,
-        app: AppState,
-        policy: PolicySnapshot,
-        protection: Mapping[str, Protection],
-        sites: Mapping[str, str],
-        patience: float | None = None,
-    ) -> Findings | None:
-        """None if it takes longer than `patience`. It goes on then, and a later call has it."""
-        key = (policy.sha256, tuple(sorted(sites.items())))
-        last = self._last if self._last is not None and self._last.key == key else None
-        age = monotonic() - last.at if last else 0.0
-        if last and age < FRESH_SECONDS:
-            return last.findings
-        if self._task is None or self._task.done() or self._task_key != key:
-            self._task_key = key
-            self._task = asyncio.create_task(self._look(app, policy, protection, sites, key))
-        if last and age < KEPT_SECONDS:
-            return last.findings
-        done, _pending = await asyncio.wait([self._task], timeout=patience)
-        return self._task.result() if done else None
-
-    async def _look(self, app: AppState, policy: PolicySnapshot, protection: Any, sites: Any, key: tuple) -> Findings:
-        try:
-            found = await in_thread(look, app.store, policy, protection, sites, datetime.now(UTC))
-        except Exception:  # the page may show the older one meanwhile
-            log.exception("could not look at the events")
-            raise
-        if self._task_key == key:
-            self._last = _Result(key, monotonic(), found)
-        return found
-
-
-def _nginx(app: AppState) -> dict[str, tuple[list[str], str]]:
-    """Name of a site -> all names of its server block, and whether nginx asks the agent there."""
-    files = app.proxy_files
-    if files is None:
-        return {}
-    blocks = [([host.host], host.waf) for host, _version in files.entries()]
-    blocks += [(item.server_names, item.waf) for item in files.manual_entries()]
-    found: dict[str, tuple[list[str], str]] = {}
-    for names, waf in blocks:
-        plain = [name.lower() for name in names if name != "_" and not set(name) & set("*~") and name[0] != "."]
-        for name in plain:
-            found.setdefault(name, (plain, waf))
+def _server_blocks(app: AppState) -> dict[str, set[str]]:
+    """Name of a site -> what its server blocks say about the agent, see ManualConfig.waf. There can be several, such
+    as one for http and one for https."""
+    files, found = app.proxy_files, dict[str, set[str]]()
+    if files is not None:
+        blocks = [([host.host], host.waf) for host, _version in files.entries()]
+        blocks += [(item.server_names, item.waf) for item in files.manual_entries()]
+        for names, waf in blocks:
+            for name in names:
+                if name != "_" and not set(name) & set("*~") and not name.startswith("."):
+                    found.setdefault(name.lower(), set()).add(waf)
     return found
 
 
-def _logs(app: AppState, known: list[str], nginx: Mapping[str, tuple[list[str], str]], own: str) -> dict[str, str]:
-    """Each site with its name in the access logs. A server block with several names writes one log."""
-    logged = set(app.store.traffic_sites(datetime.now(UTC) - timedelta(days=DAYS)))
-    found = {}
-    for name in {*known, *nginx} - {own}:
-        names, _waf = nginx.get(name, ([name], ""))
-        found[name] = next((n for n in [name, *names] if n in logged), name)
+def _examples(one: Repeated, events: dict[int, StoredEvent]) -> list[StoredEvent]:
+    """Three of them: the most severe ones, each with another text if there are any."""
+    there = [events[number] for number in one.examples if number in events]
+    there.sort(key=lambda e: (SEVERITIES.index(e.severity) if e.severity in SEVERITIES else 9, -e.id))
+    texts: dict[str, StoredEvent] = {}
+    for event in there:
+        texts.setdefault(event.matched_sample, event)
+    first = list(texts.values())
+    return (first + [event for event in there if event not in first])[:3]
+
+
+def _names_another_sender(event: StoredEvent) -> bool:
+    """The agent writes `proxyIP` if X-Forwarded-For begins with another address than the one that nginx sees."""
+    try:
+        return bool(json.loads(event.raw)["eventData"].get("proxyIP"))
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return False
+
+
+def _events_link(one: Repeated, day: str) -> str:
+    """All events of a finding, or as near to it as the filter of the events can be."""
+    asked = [("view", "list"), ("from", day), *(("site", name) for name in sorted(one.names)[:SITES_MAX])]
+    if len(one.fields) == 1:
+        asked.append(("param", next(iter(one.fields))))
+    if len(one.paths) == 1:
+        asked.append(("path", next(iter(one.paths))))
+    return "/events?" + urlencode(asked)
+
+
+def _site_notes(names: list[str], blocks: dict[str, set[str]], rules: dict, whole: Inspection, silent: set[str]):
+    """Site -> why something can be missing in its numbers."""
+    found: dict[str, list[str]] = {}
+    for name in names:
+        rule, notes = rule_for_host(rules, name), []
+        states = [
+            site_state(whole, waf, rules.get(rule), in_nginx=name in blocks) for waf in sorted(blocks.get(name, {""}))
+        ]
+        for one in dict.fromkeys(states):
+            part = "One of its server blocks in nginx: " if len(states) > 1 else ""
+            if one.state == UNKNOWN:
+                notes.append(f"{part}It is not known whether requests are examined, because {one.why}.")
+            elif one.state != EXAMINED:
+                notes.append(f"{part}Requests are not examined: {one.why}.")
+            elif one.why:
+                notes.append(f"{part}Requests are examined, {one.why}.")
+        if rule in silent:
+            notes.append("The policy writes no event for what is only reported, so that is missing here.")
+        found[name] = notes
     return found
 
 
-def fingerprint(s: Suggestion) -> str:
-    """What somebody agrees to with the button. If it is something else by then, it has to be read again."""
-    said = (s.key, sorted(s.conditions.items()), s.critical > 0, s.others > 0, s.probable)
-    return hashlib.sha256(repr(said).encode()).hexdigest()[:32]
-
-
-@dataclass
-class Look:
-    """All that the page shows."""
-
-    policy: PolicySnapshot
-    findings: Findings
-    advice: dict[str, Advice]
-    examples: dict[int, StoredEvent]
-
-
-async def look_now(request: Request, patience: float | None = None) -> Look | None:
-    """None if it takes longer than `patience`. Raises what reading the policy raises."""
+async def workshop_page(request: Request) -> Response:
     app = state(request)
     file = policy_file(request)
-    policy = await in_thread(file.read)
-    protection = await in_thread(ProtectionFile(file).read)
-    nginx = await in_thread(_nginx, app)
-    known = await in_thread(known_sites, request)
-    sites = await in_thread(_logs, app, known, nginx, ui_host(request))
-    findings = await app.workshop.findings(app, policy, protection, sites, patience)
-    if findings is None:
-        return None
-    whole = await in_thread(inspection, app.store)
-    said = {}
-    for name, site in findings.sites.items():
-        waf = nginx[name][1] if name in nginx else ""
-        said[name] = advice(site, site_state(whole, waf, site.does, in_nginx=name in nginx))
-    ids = [number for s in findings.suggestions[:SHOWN] for number in s.examples]
-    return Look(policy, findings, said, await in_thread(app.store.get_events, ids))
-
-
-def _order(site: Site) -> tuple:
-    return (site.does is not None and site.does.attacks == "prevent", site.name)
-
-
-async def workshop_page(request: Request, status_code: int = 200, *, message: str = "", saved: str = "") -> Response:
-    found, error = None, ""
+    context: dict[str, Any] = {"error": "", "found": None}
     try:
-        found = await look_now(request, PATIENCE)
-    except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
-        error = str(exc) if str(exc).startswith(UNREADABLE) else f"{UNREADABLE}, or its events: {exc}"
-    context: dict[str, Any] = {"message": message, "saved": saved, "error": error, "found": found}
-    if found is not None:
-        suggestions = found.findings.suggestions
-        context |= {
-            "suggestions": suggestions[:SHOWN],
-            "more": len(suggestions) - SHOWN,
-            "decided": found.findings.decided,
-            "sites": sorted(found.findings.sites.values(), key=_order),
-            "advice": found.advice,
-            "examples": found.examples,
-            "fingerprint": fingerprint,
-            "sha256": found.policy.sha256,
-            "attack": ATTACK,
-            "later": LATER,
-        }
-    return await render_async(request, "workshop.html", context, status_code)
+        policy = await in_thread(file.read)
+        blocks = await in_thread(_server_blocks, app)
+        own = ui_host(request)
+        sites = sorted({*(await in_thread(known_sites, request)), *blocks} - {own})
+
+        def work() -> _Result:
+            now = datetime.now(UTC)
+            found = look(app.store, set(sites), policy.exceptions, now)
+            ids = [number for one in found.repeated[:SHOWN] for number in one.examples]
+            start = now - timedelta(days=PERIODS[-1])
+            oldest = app.store.oldest_event(EventFilter(since=None, until=None), now) or ""
+            return _Result(
+                found, app.store.get_events(ids), ProtectionFile(file).silent(), oldest, app.store.gaps(start)
+            )
+
+        result = await app.workshop.result((policy.sha256, tuple(sites)), work, PATIENCE)
+        if result is not None:
+            does = await in_thread(effects, request, policy.rules)
+            whole = await in_thread(inspection, app.store)
+            context |= _shown(result, sites, _site_notes(sites, blocks, does, whole, result.silent), whole)
+            day = (result.findings.at - timedelta(days=PERIODS[-1])).astimezone(ZoneInfo(app.settings.tz)).date()
+            context["link"] = lambda one: _events_link(one, day.isoformat())
+    except Exception as exc:
+        log.exception("could not look at the events")
+        context["error"] = str(exc) if str(exc).startswith(UNREADABLE) else f"{UNREADABLE}, or its events: {exc}"
+    return await render_async(request, "workshop.html", context)
+
+
+def _shown(result: _Result, sites: list[str], notes: dict[str, list[str]], whole: Inspection) -> dict[str, Any]:
+    found = result.findings
+    repeated = found.repeated[:SHOWN]
+    examples = {one: _examples(one, result.events) for one in repeated}
+    names = [*(name for name in sites if name in found.sites or notes[name]), *(set(found.sites) - set(sites))]
+    start = (found.at - timedelta(days=PERIODS[-1] - 1)).strftime("%Y-%m-%d")
+    return {
+        "found": found,
+        "repeated": repeated,
+        "more": len(found.repeated) - SHOWN,
+        "examples": examples,
+        "behind": {
+            one: "private" if one.networks == {PRIVATE} else "header"
+            for one in repeated
+            if one.networks == {PRIVATE} or any(map(_names_another_sender, examples[one]))
+        },
+        "sites": sorted(names, key=lambda name: (name == "", name)),
+        "quiet": [name for name in sites if name not in names],
+        "notes": notes,
+        "since": result.since if result.since > start else "",
+        "gaps": result.gaps,
+        "not_judged": whole.numbers.not_judged if whole.numbers else 0,
+        "events_lost": whole.numbers.events_lost if whole.numbers else 0,
+        "severities": SEVERITIES,
+    }

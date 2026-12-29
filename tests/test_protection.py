@@ -554,3 +554,38 @@ def test_a_change_leaves_every_other_key_as_it_is(pf, host, section, values, tou
             old.pop(key, None), new.pop(key, None)
         assert new == old
     assert inherits == {"shop.example.com/api/"}
+
+
+BETA2 = """apiVersion: v1beta2
+policies:
+  default: {mode: prevent, threatPreventionPractices: [web], accessControlPractices: [access], triggers: []}
+threatPreventionPractices:
+  - name: web
+    practiceMode: PRACTICE
+    webAttacks: {overrideMode: BLOCK}
+    snortSignatures: {overrideMode: inactive}
+    intrusionPrevention: {overrideMode: inactive}
+    fileSecurity: {overrideMode: inactive}
+accessControlPractices:
+  - name: access
+    practiceMode: PRACTICE
+    rateLimit: {overrideMode: BLOCK, rules: [{uri: /a, limit: 5, unit: minute}]}
+    geoFilter: {overrideMode: BLOCK, deny: [XX]}
+"""
+
+
+@pytest.mark.parametrize(
+    ("practice", "block", "wanted"),
+    [
+        ("detect", "inherited", "detect"),  # as the agent does it: this one only observes, although the rule blocks
+        ("detect-learn", "as-top-level", "detect"),
+        ("inactive", "inherited", "inactive"),
+        ("detect", "prevent-learn", "prevent"),
+        ("inherited", "inherited", "prevent"),
+        ("as-top-level", "inherited", "prevent"),
+    ],
+)
+def test_the_mode_of_the_practice_counts_for_its_blocks(pf, practice, block, wanted):
+    write(pf, BETA2.replace("PRACTICE", practice).replace("BLOCK", block))
+    does = effective("prevent", pf.read()["Any"])
+    assert (does.attacks, does.known, does.limits, does.countries) == (wanted,) * 4
