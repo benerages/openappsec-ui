@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -35,7 +36,7 @@ from ..proxy_hosts import (
 from ..textfiles import read_regular
 from ..threads import in_thread
 from ..tuning import stats_by_rule
-from .common import policy_file, render_async, ui_host
+from .common import LOAD_HINT, policy_file, render_async, ui_host
 from .display import learning
 from .nginx_changes import proxy_files, required_files
 from .open_events import default_since, open_summary
@@ -57,6 +58,26 @@ DONE = {
     "reloaded": "nginx tested and reloaded the configuration.",
     "updated": "The files were brought up to date; nginx tested and loaded the configuration.",
 }
+
+
+def now_so(mode: str, hosts: str) -> str:
+    """What to say after a switch. `hosts`: with commas between them; none for all sites."""
+    if not re.fullmatch(r"[A-Za-z0-9.*_:/,-]*", hosts):
+        return ""
+    many = not hosts or "," in hosts
+    what = (
+        "All other sites"
+        if hosts == DEFAULT_HOST
+        else hosts.replace(",", ", ").replace(DEFAULT_HOST, "all other sites")
+    )
+    many = many or hosts == DEFAULT_HOST
+    said = {
+        "Prevent": f"block{'' if many else 's'} attacks",
+        "Detect": f"only report{'' if many else 's'} attacks",
+        "Inactive": f"{'are' if many else 'is'} not examined",
+        "default": "has the settings of all other sites",
+    }.get(MODES.get(mode, mode))
+    return f"{what or 'All sites'} {said}. {LOAD_HINT}" if said else ""
 
 
 @dataclass
