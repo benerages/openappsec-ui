@@ -21,11 +21,14 @@ from oas_waf_control.agent_status import (
     parse_container_inspect,
     parse_container_stats,
     parse_siblings,
+    read_policy_summary,
     short_image,
 )
 from oas_waf_control.config import Settings
 from oas_waf_control.db import AgentLogSummary, Store
 from oas_waf_control.ingest import LogFollower
+from oas_waf_control.own_site import ensure
+from oas_waf_control.policy import PolicyFile
 from oas_waf_control.timefmt import to_agent_ts
 from oas_waf_control.tuning import TuningClient
 from oas_waf_control.web.common import policy_status
@@ -551,3 +554,14 @@ def test_what_the_agent_says_about_itself(output, level, said):
     assert len(verdict.issues) == len(said)
     for (issue_level, text), word in zip(verdict.issues, said, strict=True):
         assert issue_level == "warn" and word in text
+
+
+def test_the_summary_of_the_policy_leaves_this_interface_out(policy, settings):
+    before = read_policy_summary(str(policy))
+    ensure(PolicyFile(str(policy), settings.data_dir + "/b"), ["appsec.example.com"])
+    after = read_policy_summary(str(policy))
+    assert (after.total_rules, after.inactive_rules) == (before.total_rules, before.inactive_rules)
+
+
+def test_an_image_without_a_name():
+    assert short_image("sha256:2dfd5a8ebcb104854243643ad3d7a249037cce2334a9161609380cc17d228c6e") == "2dfd5a8ebcb1"

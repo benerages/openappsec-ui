@@ -141,6 +141,7 @@ main { width: 100%; max-width: 82rem; padding: 1.7rem 1.9rem 3rem; min-width: 0;
 .scans > :not(summary) { border-top: 1px solid var(--line); }
 .scans > p { margin: 0; padding: 0.75rem 1rem 0.5rem; }
 .scans .grp.short { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 1rem; border-top: 0; }
+.row + .list { margin-top: 0.8rem; }
 /* what happens at a site, a line for each kind of request */
 .does { display: grid; grid-template-columns: max-content max-content; gap: 0 0.7rem; margin-top: 0.25rem; font-size: 0.9rem; }
 
@@ -211,6 +212,7 @@ legend { padding: 0 0.35rem; font-weight: 650; }
 textarea.conf-editor { width: 100%; line-height: 1.5; tab-size: 4; resize: vertical; }
 details.advanced, details.more { margin: 0 0 1.2rem; padding: 0.8rem 1.15rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 details.advanced > summary, details.more > summary { font-weight: 600; }
+details.settings { margin: 0 0 1.2rem; } details.settings > summary { padding: 0.8rem 0; font-weight: 600; } details.settings > summary .muted { font-weight: 400; }
 .agent-log { margin-top: 1.6rem; } .agent-log > summary { min-height: 2.75rem; } .agent-log > summary h2 { display: inline; } .agent-log > .head { margin-top: 0.8rem; }
 .advanced-body { display: grid; gap: 0.9rem; margin-top: 0.8rem; }
 .advanced-body > * { margin: 0; }
@@ -250,6 +252,7 @@ pre.diff .del { color: var(--danger-text); }
 .ladder i.on { background: var(--accent); }
 
 /* ---------- overview ---------- */
+.examined { margin: 0 0 1.4rem; max-width: none; }
 .hero { margin-bottom: 1.9rem; }
 .hero h2 { margin: 0 0 0.3rem; font-size: 1.35rem; font-weight: 660; }
 .hero p { margin-bottom: 1rem; }

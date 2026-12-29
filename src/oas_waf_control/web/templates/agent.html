@@ -51,7 +51,6 @@
       {% if not info.image and not info.short_id %}<span class="muted">–</span>{% endif %}
     </div>
     {% if info.version %}<div class="metric-meta">Version {{ info.version }}</div>{% endif %}
-    {% if info.health_output and info.running %}<div class="metric-meta">Health check: <code>{{ info.health_output }}</code></div>{% endif %}
   </section>
 
   <section class="metric-card">

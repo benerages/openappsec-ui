@@ -1,0 +1,85 @@
+"""What a change of the policy was, in words, from the file before and after it."""
+
+import re
+from dataclasses import replace
+from html import unescape
+
+import pytest
+
+from conftest import csrf_post
+from oas_waf_control.own_site import ensure
+from oas_waf_control.policy import PolicyException, PolicyFile
+from oas_waf_control.policy_changes import what_changed
+from oas_waf_control.protection import Limit, ProtectionFile
+
+APP = "app.example.com"
+
+
+@pytest.fixture
+def file(policy, settings):
+    return PolicyFile(str(policy), settings.data_dir + "/policy-backups")
+
+
+def said(file, change):
+    before = open(file.path).read()
+    change(file.sha256())
+    return what_changed(before, open(file.path).read())
+
+
+def test_modes_and_rules(file):
+    assert said(file, lambda sha: file.set_mode(APP, "prevent", sha)) == [f"{APP} set to Prevent"]
+    assert said(file, lambda sha: file.set_mode("Any", "inactive", sha)) == ["the default set to Inactive"]
+    new = "new.example.com"
+    assert said(file, lambda sha: ProtectionFile(file).add_rule(new, sha)) == [f"{new} got settings of its own"]
+    assert said(file, lambda sha: ensure(file, ["appsec.example.com"])) == ["this interface is never examined"]
+
+
+def test_exceptions(file):
+    skip = PolicyException(
+        "x", "skip", "", {"hostName": [r"^app\.example\.com$"], "url": ["^/a$"], "paramName": ["^b$"]}
+    )
+    assert said(file, lambda sha: file.add_exception(APP, skip, sha)) == ["exception added: skip parameter b on /a"]
+    change = {"url": ["^/a$"]}
+    assert said(file, lambda sha: file.update_exception("x", "accept", "", change, sha)) == [
+        "exception changed: allow /a"
+    ]
+    assert said(file, lambda sha: file.remove_exception("x", sha)) == ["exception removed: allow /a"]
+    trusted = PolicyException("t", "accept", "", {"sourceIp": ["192.0.2.7"]})
+    assert said(file, lambda sha: file.add_exception("Any", trusted, sha)) == ["192.0.2.7 trusted"]
+    assert said(file, lambda sha: file.remove_exception("t", sha)) == ["192.0.2.7 not trusted any more"]
+
+
+def test_what_a_site_says_besides_its_mode(file):
+    protection = ProtectionFile(file)
+
+    def change(sections, **values):
+        return lambda sha: protection.change(replace(protection.read()[APP], **values), sections, sha)
+
+    assert said(file, change(["rules"], base="prevent")) == [f"known bad paths and confidence of {APP}"]
+    assert said(file, change(["limits"], limits=[Limit("/a", 5)])) == [f"limits of {APP}"]
+    assert said(file, change(["countries"], deny=["AQ"])) == [f"countries of {APP}"]
+    assert said(file, change(["sources"], sources=["192.0.2.1"], min_sources=1)) == [
+        f"addresses that teach the agent at {APP}"
+    ]
+
+
+def test_anything_else(file):
+    before = open(file.path).read()
+    assert what_changed(before, before) == []
+    assert what_changed(before, before + "\n# a note\n") == ["something else in the file"]
+    assert what_changed(before, "policies: [") == ["a version that cannot be read"]
+
+
+def test_the_backups_say_what_came_after_them(client, policy, file):
+    file.set_mode(APP, "prevent", file.sha256())
+    file.set_mode("Any", "prevent", file.sha256())
+    html = unescape(client.get("/settings/backups").text)
+    rows = re.findall(r"<tr data-backup=.*?</tr>", html, re.S)
+    assert "the default set to Prevent" in rows[0] and f"{APP} set to Prevent" in rows[1]
+    oldest = file.backups()[-1]
+    diff = unescape(client.get(f"/settings/backups?show={oldest}").text)
+    assert "-    mode: prevent" in diff and "+    mode: detect-learn" in diff
+    assert client.get("/settings/backups?show=../../etc/passwd").status_code == 200
+    r = csrf_post(client, "/settings/backups/restore", {"name": oldest, "sha256": file.sha256()})
+    page = client.get(r.headers["location"]).text
+    assert "Restored the version from" in page and "kept as a new copy" in page

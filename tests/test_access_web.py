@@ -377,7 +377,9 @@ def test_options_for_a_moved_site(make_client, dirs):
     html = c.get("/nginx/edit?host=git.example.com").text
     assert "As written: max-age=9 (in /etc/nginx/snippets/security.conf)" in html and '<option value="off">Off' in html
     assert (
-        'name="sign_in"' in html and "OAS_CONTROL_PROXY_CLIENT_CA" in html and "OAS_CONTROL_PROXY_SIGN_IN" not in html
+        'name="sign_in"' in html
+        and "in the README: client certificates" in html
+        and "OAS_CONTROL_PROXY_SIGN_IN" not in html
     )
     assert 'name="redirect_http"' not in html and 'name="websockets"' not in html
     h = parse_host_file(path.read_text())
@@ -558,7 +560,7 @@ def test_http3_in_the_form(make_client, dirs):
     c = make_client(**common)
     assert (
         'name="http3"' not in c.get("/nginx/new").text
-        and "The README says how to set it up" in c.get("/nginx/new").text
+        and "in the README: a sign-in through" in c.get("/nginx/new").text
     )
     c = make_client(**common, proxy_http3=True)
     c.app.state.reloader = FakeReloader()

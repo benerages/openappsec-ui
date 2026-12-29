@@ -27,6 +27,9 @@
 </section>
 {% endif %}
 
+{% if inspection.state == 'examined' and not no_site %}
+<p class="examined"><span class="dot ok" aria-hidden="true"></span><strong>{{ inspection.label }}.</strong> <span class="muted">nginx is connected, and the agent has examined {{ compact(inspection.numbers.requests) }} {{ plural(inspection.numbers.requests, 'request', 'requests') }} since it started.</span></p>
+{% endif %}
 <section class="hero" aria-labelledby="hero">
   {% set undecided = totals.detected + totals.blocked %}
   <h2 id="hero">{% if waiting.error %}{{ undecided }} {{ plural(undecided, 'request was', 'requests were') }} blocked or reported
@@ -102,7 +105,7 @@
     {% for s in sites %}
     <tr data-site="{{ s.name }}">
       <td class="wide"><span class="cell-title">{{ s.name }}</span></td>
-      <td data-l="Protection">{% if s.own %}<span class="v off">never examined</span>{% elif s.does %}{{ does(s.does) }}{% if s.default_rule %}<div class="under">same as the default</div>{% endif %}{% else %}–{% endif %}</td>
+      <td data-l="Protection">{% if s.own %}<span class="v off">never examined</span>{% elif s.does %}{{ does(s.does) }}{% if s.default_rule %}<div class="under">same as the default</div>{% endif %}{% if inspection.state == 'not examined' %}<div class="under danger-text">not in force now: {{ inspection.why }}</div>{% endif %}{% else %}–{% endif %}</td>
       {% if has_learning %}<td data-l="Learning">{% if s.learning_error %}<span title="Learning service unreachable">–</span>{% elif policy_error %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}{% endif %}</td>{% endif %}
       {% if traffic_counts %}<td class="num" data-l="Requests">{{ compact(s.requests) }}</td>{% endif %}
       <td class="num" data-l="Blocked">{{ s.blocked }}</td>

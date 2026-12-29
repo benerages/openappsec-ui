@@ -6,25 +6,29 @@
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
-<p>Each change made here first saves a copy of the policy file. Restoring a copy replaces the
-current file; the current file is saved as a new copy first. The last {{ keep }} copies are kept.</p>
+{% if restored %}<div class="note ok" role="status">Restored the version from {{ restored|localtime }}. The one before it was kept as a new copy. {{ load_hint }}</div>{% endif %}
+
+<p>Each change made here first saves a copy of the policy file. Restoring one puts the policy back to how it was
+before that change, and before every later one. The last {{ keep }} copies are kept.</p>
 
 {% if backups %}
 <div class="list scroll">
 <table class="tb">
-  <thead><tr><th>Saved</th><th>File</th><th></th></tr></thead>
+  <thead><tr><th>Before</th><th>This change</th><th></th></tr></thead>
   <tbody>
-  {% for name, saved in backups %}
-  <tr>
-    <td class="wide"><strong>{% if saved %}{{ saved|localtime }}{% else %}–{% endif %}</strong></td>
-    <td class="wide"><code>{{ name }}</code></td>
-    <td class="num">
-      <form method="post" action="/settings/backups/restore" data-confirm="Restore {{ name }}? The current policy is replaced.">
+  {% for name, saved, change in backups %}
+  <tr data-backup="{{ name }}">
+    <td data-l="Before"><strong>{% if saved %}{{ saved|localtime }}{% else %}–{% endif %}</strong></td>
+    <td class="wide" data-l="This change">{{ change or 'no change since' }}</td>
+    <td class="wide"><div class="links">
+      {% if name == shown %}<a href="/settings/backups">Close</a>{% else %}<a href="/settings/backups?show={{ name|urlencode }}">What restoring changes</a>{% endif %}
+      <form class="inline" method="post" action="/settings/backups/restore" data-confirm="Put the policy back to how it was at {{ saved|localtime if saved else name }}? Every change since then is undone.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
         <input type="hidden" name="name" value="{{ name }}">
-        <button type="submit" class="quiet">Restore</button>
-      </form>
+        <button type="submit" class="link">Restore</button>
+      </form></div>
+      {% if name == shown %}{% if diff %}<pre class="raw">{{ diff }}</pre>{% else %}<p class="muted">Nothing: the policy is the same.</p>{% endif %}{% endif %}
     </td>
   </tr>
   {% endfor %}
@@ -32,6 +36,6 @@ current file; the current file is saved as a new copy first. The last {{ keep }}
 </table>
 </div>
 {% else %}
-<p class="muted">No backups yet. One is saved before every change made here.</p>
+<p class="muted">No copies yet. One is saved before every change made here.</p>
 {% endif %}
 {% endblock %}

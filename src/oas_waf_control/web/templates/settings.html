@@ -87,7 +87,7 @@ stored list, never these addresses.</div>
   {% elif ui.checked %}This is the newest version.{% endif %}
   {% if ui.checked %}Last checked {{ ui.checked|epochtime }}.{% endif %}
   {% if ui.error %}Could not look for a newer version: {{ ui.error }}.{% endif %}</p>
-{% if nginx_release %}<p>{% include "_nginx_version.html" %}
+{% if nginx_release and not (ui.error and nginx_release.error == ui.error) %}<p>{% include "_nginx_version.html" %}
   {% if nginx_release.updates %}<strong>{{ nginx_release.updates|map(attribute='version')|join(' and ') }} is available</strong>, see <a href="/sites">Sites</a>.{% endif %}</p>{% endif %}
 
 <p>OAS WAF is free. If it helps you, you can <a href="https://buymeacoffee.com/benerages" target="_blank" rel="noopener noreferrer">buy me a coffee</a>.</p>

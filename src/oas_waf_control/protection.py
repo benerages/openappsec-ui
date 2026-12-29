@@ -148,12 +148,16 @@ class ProtectionFile:
         with _KNOWN_GUARD:
             known = _KNOWN.get(self.policy.path)
         if known is None or known[0] != sha:
-            doc = self.policy.load_document()
-            form = self.policy.form(doc)
-            known = sha, {host: self._read(doc, form, host) for host, _rule in self.policy.rule_maps(doc)}
+            known = sha, self.read_text()
             with _KNOWN_GUARD:
                 _KNOWN[self.policy.path] = known
         return copy.deepcopy(known[1])
+
+    def read_text(self, text: str | None = None) -> dict[str, Protection]:
+        """The same for a text that is not the file, such as a copy of it."""
+        doc = self.policy.load_document(text)
+        form = self.policy.form(doc)
+        return {host: self._read(doc, form, host) for host, _rule in self.policy.rule_maps(doc)}
 
     def _entry(self, doc: CommentedMap, host: str, names: tuple[str, str]) -> tuple[CommentedMap | None, bool]:
         """The entry that counts for a rule, and whether the rule itself names it. The first name counts, and

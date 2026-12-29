@@ -1,27 +1,34 @@
 {% extends "base.html" %}
+{% from "_macros.html" import does %}
+{% set said = {'prevent': 'blocked', 'detect': 'reported only', 'inactive': 'off'} %}
 {% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="host" value="{{ host }}"><input type="hidden" name="sha256" value="{{ sha256 }}">{% endmacro %}
-{% macro choice(name, label, choices, current) %}<label>{{ label }}
-  <select name="{{ name }}">{% for value, text in choices.items() %}<option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ text }}</option>{% endfor %}{% if current not in choices %}<option value="{{ current }}" selected>{{ current }}</option>{% endif %}</select>
+{# `mode`: what the empty choice comes to #}
+{% macro choice(name, label, choices, current, mode='') %}<label>{{ label }}
+  <select name="{{ name }}">{% for value, text in choices.items() %}<option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ 'As the mode says (' ~ said.get(mode, mode) ~ ')' if not value and mode else text }}</option>{% endfor %}{% if current not in choices %}<option value="{{ current }}" selected>{{ current }}</option>{% endif %}</select>
 </label>{% endmacro %}
 {% block title %}Protection of {{ label or host }}{% endblock %}
 {% block content %}
 <a class="back" href="/sites">{{ icon('back') }}Sites</a>
-<h1>Protection of {{ label or host }}</h1>
+<h1>{{ label or host }}</h1>
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if done %}<div class="note ok" role="status">{{ done }} {{ load_hint }}</div>{% endif %}
 {% if p %}
-<p>Mode: <strong>{{ mode or 'not set' }}</strong>. <a href="/sites">Change it in the list of sites</a>. A change here counts only for {{ 'sites without a rule of their own' if is_default else 'this site' }}{% if with_it %} and for {{ with_it|join(', ') }}, which take these settings from the default rule{% endif %}.</p>
+<section class="panel" aria-label="What happens now">
+  <p class="muted">{% if is_default %}The default: for every site without settings of its own{% if with_it %}, and what is on this page also for {{ with_it|join(', ') }}{% endif %}.{% else %}What happens to a request at this site.{% endif %}</p>
+  {{ does(effect) }}
+  <p class="flush-p">The mode is <strong>{{ mode or 'not set' }}</strong>. <a href="/sites">Change it in the list of sites</a></p>
+</section>
 {% if p.web_mode %}<div class="note warn">The policy file sets the mode of the engine for this site by itself (<code>override-mode</code>), so the mode in the list of sites does not count for it.</div>{% endif %}
 
 <section id="rules">
-<h2>Rules and confidence</h2>
+<h2>Attacks and known bad paths</h2>
 <form method="post" action="/sites/protection/rules">
   {{ hidden() }}
   <div class="form-stack beside">
-  {{ choice('base', 'Base rules', rule_modes, p.base) }}
-  <p class="muted">They find what no site offers its visitors, such as <code>/.env</code>, <code>/.git/config</code> and dumps of databases, and need no learning. With “Block” they block also while the site only detects.</p>
-  {{ choice('confidence', 'Block from this confidence on', confidences, p.confidence) }}
-  <p class="muted">For what the engine finds. Less sure findings are only reported.</p>
+  {{ choice('base', 'Known bad paths (base rules)', rule_modes, p.base, attacks) }}
+  <p class="muted">What no site offers its visitors, such as <code>/.env</code>, <code>/.git/config</code> and dumps of databases. Nothing has to be learned for this. With “Block” it is blocked also while the mode is Detect.</p>
+  {{ choice('confidence', 'Block an attack from this confidence on', confidences, p.confidence) }}
+  <p class="muted">While the mode is Prevent. What is less sure is only reported.</p>
   </div>
   {% if p.other_rules %}<p>The policy file says more about single rules and groups, and that goes first: {% for rule, value in p.other_rules.items() %}<code>{{ rule }}</code> {{ rule_modes.get(value, value)|lower }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
   <div class="actions"><button type="submit">Save</button></div>
@@ -30,17 +37,17 @@
 
 <section id="limits">
 <h2>Limits for requests</h2>
-<p class="muted">How many requests one address may send. More get the answer 429. The path can have <code>*</code> for any text; <code>/*</code> is every page. Of several, the longest path counts. For failed logins, answers with 401 and 403 count: name only the path of a login there.{% if 'access' in p.inherited %} These come from the default rule.{% endif %}</p>
+<p class="muted">How many requests one address may send. More get the answer 429. The path can have <code>*</code> for any text; <code>/*</code> is every page. Of several, the longest path counts. For failed logins, answers with 401 and 403 count: name only the path of a login there.{% if 'access' in p.inherited %} These come from the default.{% endif %}</p>
 <form method="post" action="/sites/protection/limits">
   {{ hidden() }}
-  <div class="row">{{ choice('mode', 'If a limit is reached', block_modes, p.limits_mode) }}</div>
+  <div class="row">{{ choice('mode', 'If a limit is reached', block_modes, p.limits_mode, site_mode) }}</div>
   <div class="list scroll">
   <table class="tb">
     <thead><tr><th>Path</th><th>At most</th><th>What</th><th>In a</th><th>Comment</th></tr></thead>
     <tbody>
     {% for l in rows %}
     <tr>
-      <td class="wide" data-l="Path"><input name="uri" value="{{ l.uri }}" class="mono" size="24" aria-label="Path"{% if loop.first and not l.uri %} placeholder="/login"{% endif %}></td>
+      <td class="wide" data-l="Path"><input name="uri" value="{{ l.uri }}" class="mono" size="24" aria-label="Path"{% if loop.first and not l.uri %} placeholder="e.g. /login"{% endif %}></td>
       <td data-l="At most"><input name="limit" value="{{ l.limit or '' }}" inputmode="numeric" size="5" aria-label="At most"></td>
       <td data-l="What"><select name="count" aria-label="What is counted">{% for value, text in counts.items() %}<option value="{{ value }}"{% if value == l.count %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></td>
       <td data-l="In a"><select name="unit" aria-label="In a">{% for u in units %}<option{% if u == l.unit %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></td>
@@ -57,12 +64,12 @@
 
 <section id="countries">
 <h2>Countries</h2>
-<p class="muted">Codes of two letters, such as <code>CH DE AT</code>. The agent needs a database of countries for this (<code>GEOIP_DB</code> of the agent). Without one, and for private addresses, requests pass.{% if 'access' in p.inherited %} This comes from the default rule.{% endif %}</p>
+<p class="muted">Codes of two letters, such as <code>CH DE AT</code>. The agent needs a database of countries for this (<code>GEOIP_DB</code> of the agent). Without one, and for private addresses, requests pass.{% if 'access' in p.inherited %} This comes from the default.{% endif %}</p>
 <form method="post" action="/sites/protection/countries">
   {{ hidden() }}
   <div class="form-stack">
-  {{ choice('mode', 'If a country is not allowed', block_modes, p.countries_mode) }}
-  <label>Only from these countries <input name="allow" value="{{ p.allow|join(' ') }}" class="mono" size="40" autocomplete="off" placeholder="empty: from everywhere"></label>
+  {{ choice('mode', 'If a country is not allowed', block_modes, p.countries_mode, site_mode) }}
+  <label>Only from these countries (empty: from everywhere) <input name="allow" value="{{ p.allow|join(' ') }}" class="mono" size="40" autocomplete="off" ></label>
   <label>Never from these <input name="deny" value="{{ p.deny|join(' ') }}" class="mono" size="40" autocomplete="off"></label>
   </div>
   <div class="actions"><button type="submit">Save</button></div>
@@ -71,11 +78,11 @@
 
 <section id="sources">
 <h2>Addresses that teach the agent</h2>
-<p class="muted">The agent learns from ordinary visitors by itself. What these addresses send counts as ordinary at once, also if it was blocked, as soon as so many of them have sent it. Attacks from there are still found: to let an address through, trust it on the <a href="/exceptions">Exceptions</a> page.{% if 'sources' in p.inherited %} These come from the default rule.{% endif %}</p>
+<p class="muted">The agent learns from ordinary visitors by itself. What these addresses send counts as ordinary at once, also if it was blocked, as soon as so many of them have sent it. Attacks from there are still found: to let an address through, trust it on the <a href="/exceptions">Exceptions</a> page.{% if 'sources' in p.inherited %} These come from the default.{% endif %}</p>
 <form method="post" action="/sites/protection/sources">
   {{ hidden() }}
   <div class="form-stack">
-  <label>Addresses or networks, one per line <textarea name="sources" class="mono" rows="3" spellcheck="false" placeholder="192.0.2.10">{{ p.sources|join('\n') }}</textarea></label>
+  <label>Addresses or networks, one per line <textarea name="sources" class="mono" rows="3" spellcheck="false" placeholder="e.g. 192.0.2.10">{{ p.sources|join('\n') }}</textarea></label>
   <label>How many of them have to send the same <input name="min_sources" value="{{ p.min_sources if p.sources else 1 }}" inputmode="numeric" size="4"></label>
   </div>
   <div class="actions"><button type="submit">Save</button></div>
