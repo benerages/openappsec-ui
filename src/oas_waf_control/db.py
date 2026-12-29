@@ -670,6 +670,18 @@ class Store:
         with self._small_lock:
             return self._small.execute(sql, params).fetchall()
 
+    def read_apart(self, *questions: tuple[str, tuple]) -> list[list[tuple]]:
+        """The answers to long questions, all about the same moment. On a connection of its own, so that nobody waits
+        for them: with WAL, writing goes on meanwhile."""
+        db = sqlite3.connect(
+            f"file:{pathname2url(os.path.abspath(self._path))}?mode=ro", uri=True, isolation_level=None
+        )
+        try:
+            db.execute("BEGIN")
+            return [db.execute(sql, params).fetchall() for sql, params in questions]
+        finally:
+            db.close()
+
     @contextmanager
     def _excluding(self, exclude: list[tuple[str, str, str, str]] | None):
         """Hold the lock with the group keys to leave out in temp.excluded_groups (see _keep)."""
@@ -1326,6 +1338,10 @@ class Store:
     def get_state(self, key: str) -> str | None:
         rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))
         return rows[0][0] if rows else None
+
+    def states(self, prefix: str) -> dict[str, str]:
+        """All values whose key begins with this."""
+        return dict(self._q_small("SELECT key, value FROM state WHERE substr(key, 1, ?) = ?", (len(prefix), prefix)))
 
     def dashboard_events(self, since: datetime) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
