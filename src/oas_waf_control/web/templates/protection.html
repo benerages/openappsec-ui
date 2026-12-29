@@ -18,8 +18,8 @@
 <section class="panel" aria-label="What happens now">
   <p class="muted">{% if is_default %}The default: for every site without settings of its own{% if with_it %}, and what is on this page also for {{ with_it|join(', ') }}{% endif %}.{% else %}What happens to a request at this site.{% endif %}</p>
   {{ does(effect) }}
-  {% if not is_default %}<form class="inline push" method="post" action="/rules/remove">{{ hidden() }}<button type="submit" class="link">Use the default for this site</button></form>{% endif %}
   <p class="flush-p">The mode is <strong>{{ mode or 'not set' }}</strong>. <a href="/sites">Change it in the list of sites</a></p>
+  {% if not is_default %}<form class="inline" method="post" action="/rules/remove">{{ hidden() }}<button type="submit" class="link">Use the default for this site</button></form>{% endif %}
 </section>
 {% if p.web_mode %}<div class="note warn">The policy file sets the mode of the engine for this site by itself (<code>override-mode</code>), so the mode in the list of sites does not count for it.</div>{% endif %}
 
