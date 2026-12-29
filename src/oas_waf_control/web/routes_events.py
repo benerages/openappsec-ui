@@ -6,7 +6,7 @@ import asyncio
 import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -14,7 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
 from .. import open_groups
-from ..db import EventFilter, Hide, Store
+from ..db import REFERENCE_LEAST, EventFilter, EventGroup, Hide, Store, StoredEvent
 from ..open_groups import (
     cached_scan,
     count_unchecked,
@@ -56,6 +56,7 @@ DETAIL_FIELDS = [
     ("query", "Query"),
     ("source_ip", "Source IP"),
     ("incident_type", "Attack type"),
+    ("details", "Details"),
     ("severity", "Severity"),
     ("action", "Action"),
     ("confidence", "Confidence"),
@@ -78,19 +79,43 @@ def _day(value: str, fallback: date) -> date:
     return min(max(day, FIRST_DAY), LAST_DAY)
 
 
-def action_label(action: str) -> str:
-    return "blocked" if action == "Prevent" else "detected"
+class Verdict(NamedTuple):
+    css: str
+    short: str
+    long: str
+
+
+def verdict(e: StoredEvent | EventGroup) -> Verdict:
+    """What happened to a request, or to the newest one of a group."""
+    action, override, harmless = (
+        (e.last_action, e.last_override, False) if isinstance(e, EventGroup) else (e.action, e.override, e.harmless)
+    )
+    if action == "Prevent":
+        by = "blocked by an exception" if override == "Drop" else "blocked"
+        return Verdict("blocked", by, by)
+    if override == "Accept":
+        short = "let through by an exception"
+        return Verdict("exception", short, f"{short}, not examined")
+    if override == "Ignore" and not e.incident_type:
+        return Verdict(
+            "exception", "let through by an exception", "not blocked: an exception leaves out what was found"
+        )
+    if harmless:
+        return Verdict("detected", "detected", "nothing found, not blocked")
+    return Verdict("detected", "detected", "detected, not blocked")
 
 
 @router.get("/events")
 async def events_page(request: Request, page: int = 1) -> Response:
     q = request.query_params
     settings = request.app.state.settings
-    reference = q.get("ref", "").strip()
+    reference, matching = q.get("ref", "").strip(), []
     if reference:  # whatever the dates and other filters are: somebody who was blocked knows only this number
-        found = await in_thread(request.app.state.store.event_by_reference, reference)
-        if found is not None:
-            return RedirectResponse(f"/events/{found}", status_code=303)
+        matching = await in_thread(request.app.state.store.events_by_reference, reference, PER_PAGE)
+        if len(matching) == 1:
+            rest = urlencode([(k, v) for k, v in q.multi_items() if k != "ref" and v]) or "open=1"
+            back = back_param(safe_back(f"/events?{rest}"))
+            return RedirectResponse(f"/events/{matching[0]}?back={back}", status_code=303)
     tz = ZoneInfo(settings.tz)
     today = datetime.now(tz).date()
     default_from = today - timedelta(days=DEFAULT_DAYS)
@@ -112,7 +137,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     }
     if q.get("harmless") == "1":
         filters["harmless"] = "1"  # also the requests in which the agent found nothing
-    view = "list" if q.get("view") == "list" else "groups"
+    view = "list" if q.get("view") == "list" or matching else "groups"
     if q.get("open") in SEGMENT_OF:
         filters["open"] = q["open"]  # kept in every link, so the grouped view gets it back
     # which groups: "open" without an exception, "covered" with one, "hidden" by a hide, "all"
@@ -169,6 +194,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
         split = split_hidden(scan, hide_index)
     if view == "list":
         list_hides = await load_hides(store)  # for the marks on the rows
+    if matching:
+        found = await in_thread(store.get_events, matching)
+        events, total, page = [found[i] for i in matching if i in found], len(matching), 1
+    elif view == "list":
         events, total = await in_thread(store.query_events, event_filter, page, per_page)
         if not events and total:  # past the end, for example after old events were removed
             page = -(-total // per_page)
@@ -210,12 +239,15 @@ async def events_page(request: Request, page: int = 1) -> Response:
         scan_sources = await in_thread(store.scan_sources, bounded, keys, SCAN_SOURCES + 1)
     hidden = await in_thread(_just_hidden, store, event_filter, q.get("hidden", ""))
 
-    harmless = await in_thread(store.count_harmless, event_filter) if event_filter.flagged_only else 0
+    left_out = event_filter.flagged_only and not matching
+    harmless = await in_thread(store.count_harmless, event_filter) if left_out else 0
 
     # older events are one click away: from the day of the oldest one that matches the filters
     pages = max(1, -(-total // per_page))
     older_from = None
-    if page >= pages and not (segment in ("covered", "hidden") and scan_capped):  # that check ends before them
+    if (
+        not matching and page >= pages and not (segment in ("covered", "hidden") and scan_capped)
+    ):  # that check ends before them
         oldest = parse_agent_time(await in_thread(store.oldest_event, event_filter, since) or "")
         if oldest is not None and oldest < since:
             older_from = oldest.astimezone(tz).date().isoformat()
@@ -254,10 +286,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
     site = [("site", sites)] if sites is not None else []
 
-    def host_events_url(host: str) -> str:
-        """Single events of one host (rule), with the other filters kept."""
-        others = [(k, v) for k, v in base if k != "host"]
-        return url([("view", "list"), *others, ("host", host) if host else ("asset", ""), *site])
+    def site_events_url(name: str) -> str:
+        """Single events of one site, with the other filters kept."""
+        return url([("view", "list"), *base, ("site", name)])
 
     def source_url(ip: str) -> str:
         """Single events from one source address, with the other filters kept."""
@@ -265,19 +296,15 @@ async def events_page(request: Request, page: int = 1) -> Response:
         return url([("view", "list"), *others, ("ip", ip), *site])
 
     def group_url(g) -> str:
-        """Single events of exactly this group: its host, path, attack type and parameter."""
-        others = [(k, v) for k, v in base if k != "host"]
-        # an empty host filter means "any host", so a group without one is matched exactly
-        host = ("host", g.host) if g.host else ("asset", "")
+        """Single events of exactly this group: its site, path, attack type and parameter."""
         return url(
             [
                 ("view", "list"),
-                *others,
-                host,
+                *base,
+                ("site", g.site),
                 ("path", g.path),
                 ("param", g.matched_parameter),
                 ("itype", g.incident_type),
-                *site,
             ]
         )
 
@@ -286,16 +313,16 @@ async def events_page(request: Request, page: int = 1) -> Response:
         if totals is None:
             totals = await in_thread(store.host_totals, event_filter)
         for g in groups:
-            if not sections or sections[-1]["host"] != g.host:
-                group_count, event_count = totals.get(g.host, (0, 0))
+            if not sections or sections[-1]["host"] != g.site:
+                group_count, event_count = totals.get(g.site, (0, 0))
                 sections.append(
                     {
-                        "host": g.host,
+                        "host": g.site,
                         "groups": [],
                         "group_count": group_count,
                         "event_count": event_count,
-                        "label": host_label(g.host),
-                        "events_url": host_events_url(g.host),
+                        "label": site_label(g.site),
+                        "events_url": site_events_url(g.site),
                     }
                 )
             sections[-1]["groups"].append(g)
@@ -397,14 +424,16 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "prev_url": page_url(page - 1) if page > 1 else "",
             "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
             "filters": filters,
-            "reference": reference,  # of no event, else the page would be the one of the event
+            "reference": reference,  # of no event or several, else the page would be the one of the event
+            "matching": len(matching),
+            "reference_least": REFERENCE_LEAST,
             "hosts": hosts,
             "severities": SEVERITIES,
             "gaps": gaps,
             "show_bans": crowdsec.configured and view == "list",
             "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
             "bans": bans,
-            "action_label": action_label,
+            "verdict": verdict,
         },
     )
 
@@ -417,10 +446,8 @@ def _just_hidden(store: Store, event_filter: EventFilter, hide_id: str) -> tuple
     return hide, store.count_by_source(event_filter, [hide.source_ip]).get(hide.source_ip, 0)
 
 
-def host_label(host: str) -> str:
-    if host == DEFAULT_HOST:
-        return "Default rule (Any)"
-    return host or "No rule"
+def site_label(site: str) -> str:
+    return "No name" if site in ("", DEFAULT_HOST) else site
 
 
 @router.get("/events/{event_id}/pane")
@@ -429,9 +456,7 @@ def event_pane(request: Request, event_id: int, back: str = "", n: int = 0) -> R
     event = stored_event(request, event_id)
     pane = quick_form(request, event, n, safe_back(back))
     pane["source_hide"] = source_hide(current_hides(request.app.state.store), event.source_ip)
-    return render(
-        request, "_event_pane.html", {"pane": pane, "action_label": action_label, "reason_labels": REASON_LABELS}
-    )
+    return render(request, "_event_pane.html", {"pane": pane, "verdict": verdict, "reason_labels": REASON_LABELS})
 
 
 @router.get("/events/{event_id}")
@@ -448,7 +473,7 @@ def event_detail(request: Request, event_id: int, back: str = "", n: int = 0) ->
             "event": event,
             "fields": fields,
             "raw": raw,
-            "action_label": action_label,
+            "verdict": verdict,
             "pane": pane,
             "reason_labels": REASON_LABELS,
             "back": safe_back(back),

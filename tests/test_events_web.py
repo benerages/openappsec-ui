@@ -321,11 +321,10 @@ def test_group_link_for_events_without_host(client):
     html = client.get("/events").text
     links = [html_unescape(m) for m in re.findall(r'href="(/events\?view=list[^"]*path=[^"]*)"', html)]
     assert len(links) == 2
-    hostless = next(link for link in links if "asset=" in link)
-    assert "host=" not in hostless
+    hostless = next(link for link in links if "site=&" in link or link.endswith("site="))
     listed = client.get(hostless).text
     assert rows(listed) == 1
-    assert '<input type="hidden" name="asset" value="">' in listed
+    assert '<input type="hidden" name="site" value="">' in listed
 
 
 # --- grouped layout (v0.5) -------------------------------------------------------------------
@@ -347,9 +346,9 @@ def test_grouped_view_has_host_sections_with_totals(client):
 def test_host_section_links_single_events(client):
     add(client, ev(minutes_ago=2), ev(minutes_ago=1, host="shop.example.com", http_host="shop.example.com"))
     html = client.get("/events?type=sql").text
-    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this rule</a>', html)]
+    links = [html_unescape(m) for m in re.findall(r'<a href="([^"]*)">All events of this site</a>', html)]
     assert len(links) == 2
-    shop = next(link for link in links if "host=shop.example.com" in link)
+    shop = next(link for link in links if "site=shop.example.com" in link)
     assert "view=list" in shop and "type=sql" in shop and "path=" not in shop
     assert rows(client.get(shop).text) == 1
 
@@ -454,7 +453,7 @@ def test_requests_without_a_finding_do_not_count_as_open(client, policy):
 
 
 def test_the_pane_says_when_nothing_was_found(client, policy):
-    ids = add(client, ev(path="/fine", **HARMLESS), ev(path="/attack"))
+    ids = add(client, ev(path="/fine", **{**HARMLESS, "override": "None"}), ev(path="/attack"))
     by_path = {client.app.state.store.get_event(i).path: i for i in ids}
     for address in (f"/events/{by_path['/fine']}/pane", f"/events/{by_path['/fine']}"):
         html = client.get(address).text
@@ -595,3 +594,49 @@ def test_a_number_of_no_event(client):
     r = client.get("/events", params={"ref": "<b>0f8b3c1e"})
     assert r.status_code == 200 and "No event has the reference number <code>&lt;b&gt;0f8b3c1e</code>" in r.text
     assert "No event has the reference number" not in client.get("/events?ref=").text
+
+
+@pytest.mark.parametrize("written", ["0f8b3c", "0F8B3C1E12", "0f8b3c1e-1234-8abc-9d", "0f8b3c1e12348abc9def0011"])
+def test_the_beginning_of_the_number_is_enough(client, written):
+    """Somebody reads it out on the phone."""
+    add(
+        client,
+        ev(ref_id="0f8b3d00-1234-8abc-9def-001122334455"),
+        ev(ref_id=REFERENCE, path="/blocked", minutes_ago=30000),
+    )
+    r = client.get("/events", params={"ref": written, "open": "1"}, follow_redirects=False)
+    assert r.status_code == 303
+    page = client.get(r.headers["location"]).text
+    assert "/blocked" in page
+    assert re.search(r'class="back" href="/events\?open=1"', page)  # back to the list that the search was in
+
+
+def test_several_events_with_this_beginning_are_listed(client):
+    add(
+        client,
+        ev(ref_id=REFERENCE, path="/blocked", minutes_ago=30000),
+        ev(ref_id="0f8b3c99-1234-8abc-9def-0011", path="/b"),
+        ev(),
+    )
+    html = client.get("/events?ref=0f8b3c").text
+    assert "/blocked" in html and "/b<" in html and rows(html) == 2
+    assert "2 events" in html and "Enter more of it" in html
+
+
+def test_too_little_of_the_number_or_something_else(client):
+    add(client, ev(ref_id=REFERENCE, path="/blocked"))
+    for written in ("0f8b3", "blocked", "0f8b3c%"):
+        html = client.get("/events", params={"ref": written}).text
+        assert "No event has the reference number" in html and "at least the first 6 characters" in html
+
+
+def test_the_comment_of_an_exception_has_the_time_of_the_page(client, policy):
+    from conftest import csrf_post
+
+    e = ev()
+    e.event_time = "2026-12-29T18:20:37.383"
+    (i,) = add(client, e)
+    sha = re.search(r'name="sha256" value="([^"]+)"', client.get(f"/events/{i}").text).group(1)
+    data = {"event": i, "sha256": sha, "fields": ["hostName", "url", "paramName"], "action": "auto", "auto": "1"}
+    csrf_post(client, "/exceptions", data)
+    assert "From event 29.12.2026 19:20:37" in policy.read_text()  # Europe/Zurich

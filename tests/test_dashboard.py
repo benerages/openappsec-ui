@@ -228,7 +228,7 @@ def test_empty_sites_do_not_claim_zero_requests_when_counts_are_missing(make_cli
 
 
 def test_hero_counts_what_waits_for_a_decision(client, policy):
-    add(client, event(), event(ip="192.0.2.8"), event(override="Accept", site="b.example.com", rule="Any"))
+    add(client, event(), event(ip="192.0.2.8"), event(site="b.example.com", rule="Any"))
     html = client.get("/dashboard").text
     assert "2 things to look at" in text(html)  # no exception in the policy covers any
     assert "Nothing was blocked" in text(html)
@@ -310,7 +310,7 @@ def test_every_site_only_detects_needs_a_detecting_mode(client, policy):
 
 
 def test_hero_counts_covered_requests_among_all_flagged_ones(client, policy):
-    """One is covered now; one let through earlier is not covered any more. Both were flagged."""
+    """One is covered now. One was let through by an exception that is not there any more: it needs nothing either."""
     cover(policy)
     add(
         client,
@@ -319,4 +319,4 @@ def test_hero_counts_covered_requests_among_all_flagged_ones(client, policy):
         event(site="b.example.com", rule="Any", override="Accept"),
     )
     t = text(client.get("/dashboard").text)
-    assert "1 thing to look at" in t and "1 let through by an exception" in t
+    assert "Nothing needs you" in t and "1 let through by an exception" in t

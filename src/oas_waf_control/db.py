@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -13,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
-from .events import Event, country_of, rule_id
+from .events import Event, country_of, exception_ids, rule_id
 from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
@@ -42,6 +44,8 @@ _EVENT_COLUMNS = (
     "override",
     "signature",
     "country",
+    "details",
+    "exceptions",
 )
 
 # What 0.1 to 0.14 created with CREATE ... IF NOT EXISTS; 0.6 added the override column by hand.
@@ -189,6 +193,40 @@ def _rules_countries_references(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS events_ref ON events(ref_id)")
 
 
+def _sites_details_exceptions(db: sqlite3.Connection) -> None:
+    """Version 8: events belong to the site that was asked for, not to the rule, which several sites can share; what
+    a limit was about; and which exceptions matched. A hidden group stays hidden for each site that it was about."""
+    present = {r[1] for r in db.execute("PRAGMA table_xinfo(events)")}
+    for column in ("details", "exceptions"):
+        if column not in present:
+            db.execute(f"ALTER TABLE events ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    if "site" not in present:
+        db.execute(
+            "ALTER TABLE events ADD COLUMN site TEXT GENERATED ALWAYS AS (coalesce(nullif(http_host, ''), host)) VIRTUAL"
+        )
+    db.create_function(
+        "exception_ids", 1, lambda text: exception_ids(json.loads(text)) if text else "", deterministic=True
+    )
+    db.execute(
+        "UPDATE events SET details = coalesce(json_extract(raw, '$.eventData.waapIncidentDetails'), ''), "
+        "exceptions = exception_ids(json_extract(raw, '$.eventSource.exceptionIdList')) "
+        "WHERE (raw LIKE '%waapIncidentDetails%' OR raw LIKE '%exceptionIdList%') AND json_valid(raw)"
+    )
+    db.execute("DROP INDEX IF EXISTS events_group")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS events_site ON events(site, path, incident_type, matched_parameter, event_time)"
+    )
+    same = "e.host = h.host AND e.path = h.path AND e.incident_type = h.incident_type"
+    db.execute(
+        f"""INSERT OR IGNORE INTO hides (kind, host, path, incident_type, matched_parameter, source_ip, reason,
+                created_by, created_at, upto_id, expired_at, expired_event_id)
+            SELECT DISTINCT h.kind, e.site, h.path, h.incident_type, h.matched_parameter, h.source_ip, h.reason,
+                h.created_by, h.created_at, h.upto_id, h.expired_at, h.expired_event_id
+            FROM hides h JOIN events e ON {same} AND e.matched_parameter = h.matched_parameter
+            WHERE h.kind = 'group' AND e.site != h.host"""
+    )
+
+
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
@@ -199,6 +237,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _hides,
     _service_profiles,
     _rules_countries_references,
+    _sites_details_exceptions,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -234,9 +273,9 @@ class EventFilter:
 
 @dataclass
 class EventGroup:
-    """Events with the same host, path, attack type and matched parameter."""
+    """Events with the same site, path, attack type and matched parameter."""
 
-    host: str
+    host: str  # the rule of the newest one
     http_host: str
     path: str
     incident_type: str
@@ -249,6 +288,12 @@ class EventGroup:
     latest_id: int
     latest_source: str  # source address of the newest event
     signature: str = ""  # the rule that found the newest one
+    last_override: str = ""  # what an exception did to the newest one, see Event.override
+    settled: int = 0  # whether an exception decided about each of them, see Event.settled
+
+    @property
+    def site(self) -> str:
+        return self.http_host or self.host
 
     @property
     def is_scan(self) -> bool:
@@ -281,7 +326,7 @@ class Hide:
 
     id: int
     kind: str
-    host: str
+    host: str  # the site
     path: str
     incident_type: str
     matched_parameter: str
@@ -349,19 +394,21 @@ _HIDE_COLUMNS = (
 )
 _AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
 
-_GROUP_KEY = "host, path, incident_type, matched_parameter"
+_GROUP_KEY = "site, path, incident_type, matched_parameter"
 # From m (id, group key, event_time, source_ip of the matching events): g, one row per group, and
 # newest, the id of each group's newest event (latest time, then highest id)
 _GROUPS_OF_M = f"""
     g AS (
         SELECT {_GROUP_KEY}, count(*) AS n, min(event_time) AS first_seen, max(event_time) AS last_seen,
-               count(DISTINCT source_ip) AS source_ips, min(id) AS first_id
+               count(DISTINCT source_ip) AS source_ips, min(id) AS first_id, min(settled) AS settled
         FROM m GROUP BY {_GROUP_KEY}),
     newest AS (
         SELECT {_GROUP_KEY}, max(m.id) AS id FROM m JOIN g USING ({_GROUP_KEY})
         WHERE m.event_time = g.last_seen GROUP BY {_GROUP_KEY})"""
 
 
+# Event.settled in SQL
+_SETTLED = "(override IN ('Accept', 'Drop') OR (override = 'Ignore' AND incident_type = ''))"
 # Event.harmless in SQL
 _HARMLESS = (
     "(incident_type = '' AND matched_location = '' AND matched_parameter = '' AND matched_sample = '' "
@@ -401,7 +448,7 @@ def _where(f: EventFilter) -> tuple[str, list]:
             where.append(f"{col} = ?")
             params.append(exact)
     if f.sites is not None:
-        where.append(f"coalesce(nullif(http_host, ''), host) IN ({', '.join('?' * len(f.sites))})")
+        where.append(f"site IN ({', '.join('?' * len(f.sites))})")
         params.extend(f.sites)
     if f.flagged_only:
         where.append(f"NOT {_HARMLESS}")
@@ -428,6 +475,7 @@ class DashboardEvents:
 
 PURGE_BATCH = 5000
 MASK_BATCH = 2000
+REFERENCE_LEAST = 6  # characters of a reference number that are enough to look for it
 SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
 
 
@@ -701,11 +749,11 @@ class Store:
         one host together: the host with the newest event first, within a host the most recently
         seen group first. order "recent": the most recently seen group first, whatever its host.
         offset, if given, replaces the page: skip that many groups, then return per_page.
-        exclude: group keys (host, path, attack type, parameter) left out, also from the count."""
+        exclude: group keys (site, path, attack type, parameter) left out, also from the count."""
         if order not in ("host", "recent"):
             raise ValueError(f"unknown order: {order}")
         order_by = (
-            "host_last DESC, r.host, r.last_seen DESC, r.id DESC" if order == "host" else "r.last_seen DESC, r.id DESC"
+            "host_last DESC, r.site, r.last_seen DESC, r.id DESC" if order == "host" else "r.last_seen DESC, r.id DESC"
         )
         clause, params = _where(f)
         keep = _keep(exclude)
@@ -718,13 +766,13 @@ class Store:
         # for the groups of the page only.
         rows_sql = f"""
             WITH m AS MATERIALIZED (
-                SELECT id, {_GROUP_KEY}, event_time, source_ip FROM events {clause}),
+                SELECT id, {_GROUP_KEY}, event_time, source_ip, {_SETTLED} AS settled FROM events {clause}),
             {_GROUPS_OF_M},
             ranked AS (
-                SELECT g.*, newest.id, max(g.last_seen) OVER (PARTITION BY g.host) AS host_last
+                SELECT g.*, newest.id, max(g.last_seen) OVER (PARTITION BY g.site) AS host_last
                 FROM g JOIN newest USING ({_GROUP_KEY}))
-            SELECT r.host, e.http_host, r.path, r.incident_type, r.matched_parameter, r.n, r.first_seen,
-                   r.last_seen, r.source_ips, e.action, r.id, e.source_ip, e.signature
+            SELECT e.host, e.http_host, r.path, r.incident_type, r.matched_parameter, r.n, r.first_seen,
+                   r.last_seen, r.source_ips, e.action, r.id, e.source_ip, e.signature, e.override, r.settled
             FROM ranked r JOIN events e ON e.id = r.id
             WHERE 1 {keep.format(t="r")}
             ORDER BY {order_by}
@@ -745,8 +793,8 @@ class Store:
                 f"""
                 WITH k(h, p, i, m) AS (VALUES {", ".join(["(?, ?, ?, ?)"] * len(part))})
                 SELECT count(*) FROM k WHERE EXISTS (
-                    SELECT 1 FROM events INDEXED BY events_group {clause or "WHERE 1"}
-                    AND host = h AND path = p AND incident_type = i AND matched_parameter = m)""",
+                    SELECT 1 FROM events INDEXED BY events_site {clause or "WHERE 1"}
+                    AND site = h AND path = p AND incident_type = i AND matched_parameter = m)""",
                 [*[v for key in part for v in key], *params],
             )
             count += rows[0][0]
@@ -755,7 +803,7 @@ class Store:
     def group_sources(
         self, f: EventFilter, keys: list[tuple[str, str, str, str]]
     ) -> dict[tuple[str, str, str, str], set[str]]:
-        """For the given groups (host, path, attack type, parameter): the source addresses of their events."""
+        """For the given groups (site, path, attack type, parameter): the source addresses of their events."""
         clause, params = _where(f)
         result: dict[tuple[str, str, str, str], set[str]] = {}
         for start in range(0, len(keys), 500):
@@ -766,8 +814,8 @@ class Store:
                 SELECT DISTINCT {_GROUP_KEY}, source_ip FROM events JOIN k USING ({_GROUP_KEY}) {clause}""",
                 [*[v for key in part for v in key], *params],
             )
-            for host, path, itype, param, source in rows:
-                result.setdefault((host, path, itype, param), set()).add(source)
+            for site, path, itype, param, source in rows:
+                result.setdefault((site, path, itype, param), set()).add(source)
         return result
 
     def scan_sources(self, f: EventFilter, keys: list[tuple[str, str, str, str]], limit: int) -> list[ScanSource]:
@@ -779,7 +827,7 @@ class Store:
             rows = self._db.execute(
                 f"""
                 SELECT source_ip, count(*) AS n, count(DISTINCT path),
-                       count(DISTINCT coalesce(nullif(http_host, ''), host)), sum(action = 'Prevent'), max(event_time)
+                       count(DISTINCT site), sum(action = 'Prevent'), max(event_time)
                 FROM temp.excluded_groups CROSS JOIN events USING ({_GROUP_KEY}) {clause}
                 GROUP BY source_ip ORDER BY n DESC, source_ip LIMIT ?""",
                 [*params, limit],
@@ -796,10 +844,10 @@ class Store:
         sql = f"""
             WITH k AS MATERIALIZED (SELECT DISTINCT {_GROUP_KEY} FROM events NOT INDEXED {newer}),
             m AS MATERIALIZED (
-                SELECT id, {_GROUP_KEY}, event_time, source_ip FROM k JOIN events USING ({_GROUP_KEY}) {clause}),
+                SELECT id, {_GROUP_KEY}, event_time, source_ip, {_SETTLED} AS settled FROM k JOIN events USING ({_GROUP_KEY}) {clause}),
             {_GROUPS_OF_M}
-            SELECT g.host, e.http_host, g.path, g.incident_type, g.matched_parameter, g.n, g.first_seen,
-                   g.last_seen, g.source_ips, e.action, newest.id, e.source_ip, e.signature, g.first_id > ?
+            SELECT e.host, e.http_host, g.path, g.incident_type, g.matched_parameter, g.n, g.first_seen,
+                   g.last_seen, g.source_ips, e.action, newest.id, e.source_ip, e.signature, e.override, g.settled, g.first_id > ?
             FROM g JOIN newest USING ({_GROUP_KEY}) JOIN events e ON e.id = newest.id
             ORDER BY g.last_seen DESC, newest.id DESC"""
         rows = self._q(sql, [*params, after_id, *params, after_id])
@@ -808,48 +856,48 @@ class Store:
     def group_variants(
         self, f: EventFilter, limit: int, keys: list[tuple[str, str, str, str]]
     ) -> dict[tuple[str, str, str, str], tuple[list[int], int]]:
-        """For the given groups (host, path, attack type, parameter): the ids of the newest event
+        """For the given groups (site, path, attack type, parameter): the ids of the newest event
         of each variant, newest first, at most `limit`, and the number of variants. A variant is
-        what an exception can tell apart within a group: the site, the source address and the
+        what an exception can tell apart within a group: the source address and the
         value. Only events of these groups are read."""
         if not keys:
             return {}
         clause, params = _where(f)
-        variant = f"{_GROUP_KEY}, http_host, source_ip, matched_sample"
+        variant = f"{_GROUP_KEY}, source_ip, matched_sample"
         values = ", ".join(["(?, ?, ?, ?)"] * len(keys))
         rows = self._q(
             f"""
-            WITH k(host, path, incident_type, matched_parameter) AS (VALUES {values}),
+            WITH k({_GROUP_KEY}) AS (VALUES {values}),
             v AS (
-                SELECT id, host, path, incident_type, matched_parameter, event_time,
+                SELECT id, {_GROUP_KEY}, event_time,
                        row_number() OVER (PARTITION BY {variant} ORDER BY event_time DESC, id DESC) AS vn
                 FROM events JOIN k USING ({_GROUP_KEY}) {clause}),
             w AS (
-                SELECT id, host, path, incident_type, matched_parameter,
+                SELECT id, {_GROUP_KEY},
                        row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS gn,
                        count(*) OVER (PARTITION BY {_GROUP_KEY}) AS nv
                 FROM v WHERE vn = 1)
-            SELECT host, path, incident_type, matched_parameter, id, nv FROM w WHERE gn <= ?
+            SELECT {_GROUP_KEY}, id, nv FROM w WHERE gn <= ?
             ORDER BY gn""",
             [*[v for key in keys for v in key], *params, limit],
         )
         result: dict[tuple[str, str, str, str], tuple[list[int], int]] = {}
-        for host, path, itype, param, event_id, count in rows:
-            ids, _count = result.setdefault((host, path, itype, param), ([], count))
+        for site, path, itype, param, event_id, count in rows:
+            ids, _count = result.setdefault((site, path, itype, param), ([], count))
             ids.append(event_id)
         return result
 
     def host_totals(
         self, f: EventFilter, exclude: list[tuple[str, str, str, str]] | None = None
     ) -> dict[str, tuple[int, int]]:
-        """Host -> (groups, events) of the events matching the filter.
-        exclude: group keys (host, path, attack type, parameter) left out."""
+        """Site -> (groups, events) of the events matching the filter.
+        exclude: group keys (site, path, attack type, parameter) left out."""
         clause, params = _where(f)
         sql = f"""
-            SELECT host, count(*), sum(n) FROM
+            SELECT site, count(*), sum(n) FROM
                 (SELECT {_GROUP_KEY}, count(*) AS n FROM events {clause} GROUP BY {_GROUP_KEY}) g
             WHERE 1 {_keep(exclude).format(t="g")}
-            GROUP BY host"""
+            GROUP BY site"""
         with self._excluding(exclude):
             rows = self._db.execute(sql, params).fetchall()
         return {r[0]: (r[1], r[2]) for r in rows}
@@ -858,15 +906,23 @@ class Store:
         rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
         return self._row(rows[0]) if rows else None
 
-    def event_by_reference(self, reference: str) -> int | None:
-        """The id of the newest event with this number, as the agent shows it to a client that it blocks. With
-        or without its hyphens."""
-        digits = reference.strip().lower().replace("-", "")
-        forms = [reference.strip(), digits]
-        if len(digits) == 32:
-            forms.append("-".join((digits[:8], digits[8:12], digits[12:16], digits[16:20], digits[20:])))
-        rows = self._q("SELECT max(id) FROM events WHERE ref_id != '' AND ref_id IN (?, ?, ?)", [*forms, ""][:3])
-        return rows[0][0]
+    def events_by_reference(self, reference: str, limit: int) -> list[int]:
+        """The ids of the events with this number, as the agent shows it to a client that it blocks, newest first.
+        Its first REFERENCE_LEAST characters or more are enough, with or without its hyphens."""
+        digits = re.sub(r"[\s-]", "", reference).lower()
+        if not re.fullmatch(f"[0-9a-f]{{{REFERENCE_LEAST},32}}", digits):
+            rows = self._q(
+                "SELECT id FROM events WHERE ref_id != '' AND ref_id = ? LIMIT ?", [reference.strip(), limit]
+            )
+            return [r[0] for r in rows]
+        parts = (digits[:8], digits[8:12], digits[12:16], digits[16:20], digits[20:])
+        ranges = [bound for form in ("-".join(filter(None, parts)), digits) for bound in (form, form + "g")]
+        rows = self._q(
+            "SELECT id FROM events WHERE (ref_id >= ? AND ref_id < ?) OR (ref_id >= ? AND ref_id < ?) "
+            "ORDER BY id DESC LIMIT ?",
+            [*ranges, limit],
+        )
+        return [r[0] for r in rows]
 
     def get_events(self, ids: list[int]) -> dict[int, StoredEvent]:
         if not ids:
@@ -929,7 +985,7 @@ class Store:
         """Distinct paths seen since SIMILAR_DAYS before the event (at event_time) on the same rule/site with the same parameter
         (or, without one, the same attack type), newest first, with their event counts."""
         site = http_host or host
-        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path != ''", "event_time >= ?"]
+        where = ["host = ?", "site = ?", "path != ''", "event_time >= ?"]
         params: list[object] = [host, site, self._similar_since(event_time)]
         if matched_parameter:
             where.append("matched_parameter = ?")
@@ -956,7 +1012,7 @@ class Store:
         site = http_host or host
         where = [
             "host = ?",
-            "coalesce(nullif(http_host, ''), host) = ?",
+            "site = ?",
             "path = ?",
             "matched_parameter != ''",
             "event_time >= ?",
@@ -976,7 +1032,7 @@ class Store:
         """Whether similar_paths or similar_parameters would find more than this event's own path or
         parameter: a quick look for the hint in the event pane, which stops at the first one."""
         site = e.http_host or e.host
-        common = "host = ? AND coalesce(nullif(http_host, ''), host) = ? AND event_time >= ?"
+        common = "host = ? AND site = ? AND event_time >= ?"
         params: list[object] = [e.host, site, self._similar_since(e.event_time)]
         checks = []
         if e.path.startswith("/") and (e.matched_parameter or e.incident_type):
@@ -1061,11 +1117,11 @@ class Store:
         flagged, no exception changed and not prevented. The event is stored with the hide, so the
         end outlives the event's retention. Returns how many ended now."""
         # One query per kind, each with plain equalities, so the events are found by address
-        # (events_source) or by group (events_group); a CASE between them read every newer event.
+        # (events_source) or by group (events_site); a CASE between them read every newer event.
         # "+e.id": the id only filters, it must not be the way to the rows.
         breaking = f"+e.id > h.upto_id AND e.override IN ('', 'None') AND e.action != 'Prevent' AND NOT {_HARMLESS}"
         active = "h.reason = 'bad_actor' AND h.expired_at = ''"
-        group = " AND ".join(f"e.{c} = h.{c}" for c in _GROUP_KEY.split(", "))
+        group = " AND ".join(f"e.{c} = h.{'host' if c == 'site' else c}" for c in _GROUP_KEY.split(", "))
         with self._lock:
             found = self._db.execute(
                 f"""SELECT h.id, (SELECT min(e.id) FROM events e WHERE e.source_ip = h.source_ip AND {breaking})
@@ -1280,7 +1336,7 @@ class Store:
         rows = self._q(
             f"""
             WITH m AS MATERIALIZED (
-                SELECT coalesce(nullif(http_host, ''), host) AS site, host, source_ip,
+                SELECT site, host, source_ip,
                        substr(event_time, 1, 13) AS hour,
                        CASE WHEN action = 'Prevent' THEN 'blocked'
                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'

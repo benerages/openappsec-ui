@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -13,7 +15,16 @@ POLICY_REFUSED = "Web AppSec Policy Not Loaded"
 MAX_PROBLEMS = 100  # of a policy that are kept
 # Types of events that are not about what is in the request
 GEO_FILTER = "Geo Filter"
-_NOT_AN_ATTACK = frozenset({GEO_FILTER, "Request Rate Limit", "Inspection limit"})
+_NOT_AN_ATTACK = frozenset(
+    {
+        GEO_FILTER,
+        "Request Rate Limit",
+        "Inspection limit",
+        "Http limit violation",
+        "Illegal http method violation",
+        "Schema Validation",
+    }
+)
 
 
 @dataclass
@@ -34,9 +45,23 @@ class Event:
     matched_parameter: str
     matched_sample: str
     raw: str
-    override: str = ""  # waapOverride: Accept or Ignore when an exception changed the verdict
+    override: str = ""  # waapOverride: Accept, Drop or Ignore when an exception changed the verdict
     signature: str = ""  # the id of the rule that was the reason, such as base-env
     country: str = ""  # its code, if the country was the reason
+    details: str = ""  # which limit, method or part of an API document was the reason
+    exceptions: str = ""  # the ids of the exceptions that matched, see exception_id
+
+    @property
+    def site(self) -> str:
+        """The name that the client asked for, else the rule. The column `site` in db.py is the same in SQL."""
+        return self.http_host or self.host
+
+    @property
+    def settled(self) -> bool:
+        """An exception decided about this request, so there is nothing left to decide. With Ignore only if nothing
+        else was found: the finding that the exception leaves out is not in the event. _SETTLED in db.py is the same
+        in SQL."""
+        return self.override in ("Accept", "Drop") or (self.override == "Ignore" and not self.incident_type)
 
     @property
     def harmless(self) -> bool:
@@ -128,6 +153,18 @@ def rule_id(value: Any) -> str:
     return value if isinstance(value, str) and _RULE.fullmatch(value) else ""
 
 
+def exception_id(name: str) -> str:
+    """The id of an exception in the events of the agent: a UUID of version 8 from its name."""
+    raw = bytearray(hashlib.sha256(b"exception\0" + name.encode()).digest()[:16])
+    raw[6], raw[8] = raw[6] & 0x0F | 0x80, raw[8] & 0x3F | 0x80
+    return str(uuid.UUID(bytes=bytes(raw)))
+
+
+def exception_ids(value: Any) -> str:
+    """The ids in an event, with a blank between them."""
+    return " ".join(one for one in value if isinstance(one, str)) if isinstance(value, list) else ""
+
+
 def country_of(incident_type: Any, details: Any) -> str:
     """The country that was the reason of an event."""
     known = incident_type == GEO_FILTER and isinstance(details, str) and re.fullmatch("[A-Z]{2}", details)
@@ -152,6 +189,9 @@ def _event(doc: Any, line: str) -> Line:
     data = doc.get("eventData")
     if not isinstance(data, dict):
         data = {}
+    source = doc.get("eventSource")
+    if not isinstance(source, dict):
+        source = {}
     http_host = _s(data.get("httpHostName"))
     return Event(
         ref_id=_s(data.get("eventReferenceId")),
@@ -173,6 +213,8 @@ def _event(doc: Any, line: str) -> Line:
         override=_s(data.get("waapOverride")),
         signature=rule_id(data.get("matchedSignature")),
         country=country_of(data.get("waapIncidentType"), data.get("waapIncidentDetails")),
+        details=_s(data.get("waapIncidentDetails")),
+        exceptions=_s(exception_ids(source.get("exceptionIdList"))),
     )
 
 

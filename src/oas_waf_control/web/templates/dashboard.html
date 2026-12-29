@@ -64,7 +64,7 @@
         <span class="count">{{ g.count }}×</span>
         <span class="meta">{{ g.http_host or g.host }}{% if g.matched_parameter %}, parameter {{ g.matched_parameter }}{% endif %}</span>
         <span class="when">{{ g.last_seen|agenttime }}</span>
-        <span class="state muted">{{ g.incident_type or 'attack type unknown' }}</span>
+        <span class="state muted">{{ g.incident_type or ("an exception matched" if g.settled else "attack type unknown") }}</span>
       </div>
       {% endfor %}
     </div>

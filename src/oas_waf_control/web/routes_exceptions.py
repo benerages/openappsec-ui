@@ -44,6 +44,7 @@ from ..policy import (
     rules_left_out,
 )
 from ..policy_changes import exception_title
+from ..timefmt import fmt_agent_time
 from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_networks
 from .common import known_sites, policy_file, render, ui_host
 from .display import readable
@@ -198,7 +199,8 @@ def _build(
     """The exception for the form input; raises ValueError for invalid input. With
     expected_sha256, raises PolicyConflict when the policy read here is another version, so
     that the checks made here hold for the version that is written."""
-    comment = comment.strip() or f"From event {event.event_time} ({event.incident_type or 'unknown type'})"
+    when = fmt_agent_time(event.event_time, state(request).settings.tz)
+    comment = comment.strip() or f"From event {when} ({event.incident_type or 'unknown type'})"
     snapshot = _read(request)
     if expected_sha256 is not None and snapshot.sha256 != expected_sha256:
         raise PolicyConflict("the policy changed since the form was loaded")

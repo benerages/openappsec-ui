@@ -107,7 +107,7 @@ def _glob(pieces: tuple[str, ...], text: str) -> bool:
     return len(text) - len(last) > at and text.endswith(last)
 
 
-type GroupKey = tuple[str, str, str, str]  # host, path, attack type, parameter
+type GroupKey = tuple[str, str, str, str]  # site, path, attack type, parameter
 
 
 @dataclass
@@ -454,7 +454,7 @@ def _fields(
     seen = sources([group for _, groups in offers for group in groups])
     rows = []
     for offer, groups in offers:
-        keys = [(g.host, g.path, g.incident_type, g.matched_parameter) for g in groups]
+        keys = [(g.site, g.path, g.incident_type, g.matched_parameter) for g in groups]
         ips = sorted(set().union(*(seen.get(key, set()) for key in keys)), key=lambda ip: (not is_public(ip), ip))
         rows.append(
             {

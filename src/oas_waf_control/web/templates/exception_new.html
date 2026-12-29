@@ -7,7 +7,7 @@
 {{ 'Without a site in it, it counts for every site' if target == 'Any' else 'It counts only for ' ~ target }}.</p>
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
-{% if event.harmless %}<div class="note warn" role="status">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well.</div>{% endif %}
+{% if event.settled %}<div class="note warn" role="status">An exception decided about this request already, so it needs no other one.</div>{% elif event.harmless %}<div class="note warn" role="status">The agent found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well.</div>{% endif %}
 {% if existing %}<div class="note warn" role="status">This event already matches an exception in the saved policy:
 <ul>
 {% for x in existing %}<li><a href="/exceptions/edit?name={{ x.name|urlencode }}"><code>{{ x.name }}</code></a>: {{ x.label }}, {{ x.effect }}. Attached to {{ x.scope }}.</li>{% endfor %}

@@ -46,7 +46,7 @@ def test_scans_are_one_closed_row_and_do_not_count_as_open(client, policy):
     assert "4" in first and "3 files" in first and "2 sites" in first and "1 blocked" in first
     assert "open" not in found[0].split(">")[0]  # closed
     # the paths stay reachable, for a rule that finds something ordinary
-    assert found[0].count('data-pane="/events/') == 3
+    assert found[0].count('data-pane="/events/') == 4
     listed = html.replace(found[0], "")
     assert listed.count('class="path"') == 1 and "1 group" in words(listed)
     assert 'data-count="1"' in client.get("/_status/open-count").text

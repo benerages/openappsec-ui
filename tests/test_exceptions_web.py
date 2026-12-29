@@ -823,7 +823,7 @@ def test_open_filter_says_when_policy_unreadable(client, policy):
 def test_grouped_row_names_site_when_rule_differs(client, policy):
     add_event(client, host="Any", http_host="blog.example.org")
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert "Default rule (Any)" in html and '<span class="site">blog.example.org</span>' in html
+    assert '<h2 class="host-head">blog.example.org ' in html
 
 
 def test_new_form_defaults_skip_for_value_only(client, policy):
