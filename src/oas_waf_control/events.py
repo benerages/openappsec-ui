@@ -15,7 +15,7 @@ POLICY_REFUSED = "Web AppSec Policy Not Loaded"
 MAX_PROBLEMS = 100  # of a policy that are kept
 # Types of events that are not about what is in the request
 GEO_FILTER = "Geo Filter"
-_NOT_AN_ATTACK = frozenset(
+NOT_AN_ATTACK = frozenset(
     {
         GEO_FILTER,
         "Request Rate Limit",
@@ -81,7 +81,7 @@ class Event:
         """The country or a limit was the reason, not an attack. The usual exception, for the site and
         the path, would let everybody through there uninspected."""
         types = {part.strip() for part in self.incident_type.split(",") if part.strip()}
-        return bool(types) and types <= _NOT_AN_ATTACK
+        return bool(types) and types <= NOT_AN_ATTACK
 
 
 class Problem(NamedTuple):
