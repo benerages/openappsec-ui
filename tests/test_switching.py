@@ -300,3 +300,13 @@ def test_what_can_be_a_false_alarm_comes_before_the_noise_of_scanners(client, po
     )
     r = csrf_post(client, "/rules/mode", {"host": "Any", "mode": "prevent-learn", "sha256": sha(client)})
     assert words(r.text).index("/notes") < words(r.text).index(".sql")
+
+
+@pytest.mark.parametrize("url", ["/rules/mode", "/rules/modes", "/rules/remove"])
+def test_nothing_is_switched_without_the_token_of_the_page(client, make_client, policy, url):
+    policy.write_text(POLICY)
+    data = {"host": SHOP, "mode": "prevent-learn", "confirmed": "1", "sha256": sha(client)}
+    assert client.post(url, data=data).status_code == 403
+    signed_out = make_client(signed_in=False)
+    assert signed_out.post(url, data=data, follow_redirects=False).status_code in (303, 401, 403)
+    assert policy.read_text() == POLICY
