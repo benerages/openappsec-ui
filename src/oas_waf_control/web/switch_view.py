@@ -75,7 +75,8 @@ def _would_have_been_blocked(request: Request, plan: Plan, file: PolicyFile) -> 
             if severities not in reported:
                 reported[severities] = store.only_reported(since, severities)
             found += [one for one in reported[severities] if _decides(plan.after, host, one)]
-    return sorted(found, key=lambda one: -one.count)
+    # what the engine finds can be ordinary; what the base rules find hardly ever is
+    return sorted(found, key=lambda one: (bool(one.signature), -one.count))
 
 
 def _decides(rules: Collection[str], host: str, one: Reported) -> bool:

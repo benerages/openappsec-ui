@@ -177,11 +177,17 @@ def test_attack_link_and_site_links_cover_the_dashboard_period(client, policy):
     assert "whole days" in html
 
 
-def test_site_mode_comes_from_the_rule_its_events_matched(client, policy):
-    add(client, event(site="www.example.com", rule="shop.example.com"))
+def test_the_protection_of_a_site_is_the_one_of_now(client, policy):
+    """The events of the last day may name another rule: the site has got settings of its own since."""
+    add(client, event(site="shop.example.com", rule="Any"))
+    policy.write_text(
+        policy.read_text().replace(
+            '"shop.example.com"\n      mode: detect-learn', '"shop.example.com"\n      mode: prevent', 1
+        )
+    )
     html = client.get("/dashboard").text
-    row = re.search(r'<tr data-site="www.example.com">(.*?)</tr>', html, re.S).group(1)
-    assert "reported only" in row and "the default" not in row
+    row = re.search(r'<tr data-site="shop.example.com">(.*?)</tr>', html, re.S).group(1)
+    assert 'class="v blocked"' in row and "reported only" not in row and "the default" not in row
 
 
 def test_counting_error_from_the_follower_is_shown(make_client, tmp_path, policy):
