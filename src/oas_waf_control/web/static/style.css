@@ -204,6 +204,7 @@ legend { padding: 0 0.35rem; font-weight: 650; }
 textarea.conf-editor { width: 100%; line-height: 1.5; tab-size: 4; resize: vertical; }
 details.advanced, details.more { margin: 0 0 1.2rem; padding: 0.8rem 1.15rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 details.advanced > summary, details.more > summary { font-weight: 600; }
+.agent-log { margin-top: 1.6rem; } .agent-log > summary { min-height: 2.75rem; } .agent-log > summary h2 { display: inline; } .agent-log > .head { margin-top: 0.8rem; }
 .advanced-body { display: grid; gap: 0.9rem; margin-top: 0.8rem; }
 .advanced-body > * { margin: 0; }
 .filters { margin-bottom: 1rem; }

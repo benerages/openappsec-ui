@@ -121,7 +121,7 @@ def test_trust_for_all_sites(client, policy, tmp_path):
     assert (exc.action, exc.conditions, exc.hosts) == ("accept", {"sourceIp": ["192.0.2.7"]}, ["Any"])
     assert exc.comment == "Admin at home"
     html = client.get(response.headers["location"]).text
-    assert "are no longer blocked, only logged" in html
+    assert "is let through now, without being examined" in html
     section = html.split('<section id="trusted">')[1].split("</section>")[0]
     assert "192.0.2.7" in section and "every site" in section and "Admin at home" in section
     assert exc.name not in html.split("</section>")[1]  # not listed twice
@@ -153,7 +153,7 @@ def test_refused_input_stays_in_the_form(client, policy):
     before = policy.read_bytes()
     for address, site, why in (
         ("0.0.0.0/0", "", "too large to trust"),
-        ("nonsense", "app.example.com", "not an IP address or network"),
+        ("nonsense", "app.example.com", "nonsense is not an address"),
         ("192.0.2.7", "other.example.com", "unknown site"),
     ):
         response = trust(client, policy, address, site, comment="kept")
@@ -171,14 +171,14 @@ def test_several_at_once(client, policy, tmp_path):
     assert [e.conditions["sourceIp"] for e in found] == [[a] for a in ADDRESSES]
     assert all(e.hosts == ["app.example.com"] and e.comment == "Admins" for e in found)
     assert len({e.name for e in found}) == 4
-    note = client.get(response.headers["location"]).text.split("are no longer blocked")[0]
+    note = client.get(response.headers["location"]).text.split("is let through now")[0]
     assert all(f"<code>{a}</code>" in note for a in ADDRESSES)
 
 
 def test_one_bad_address_saves_none(client, policy):
     before = policy.read_bytes()
     response = trust(client, policy, "192.0.2.7\nnonsense")
-    assert response.status_code == 400 and "network: nonsense" in response.text
+    assert response.status_code == 400 and "line 2: nonsense is not an address" in response.text
     assert "192.0.2.7\nnonsense</textarea>" in response.text
     assert policy.read_bytes() == before
 
@@ -248,3 +248,26 @@ def test_rule_names_with_blanks_and_wildcards():
     assert entry("*.example.com").hosts == ["*.example.com"] and "hostName" not in entry("*.example.com").conditions
     below = entry("new.example.com")  # the wildcard rule decides, but it stands for other sites as well
     assert below.hosts == ["Any"] and below.conditions["hostName"]
+
+
+def test_every_wrong_line_is_named():
+    text = "192.0.2.7\n203.0.113.999, 198.51.100.1\n\n1.0.0.0/8\nfe80::1%eth0"
+    with pytest.raises(ValueError) as refused:
+        read_networks(text)
+    said = str(refused.value)
+    assert "line 2: 203.0.113.999 is not an address" in said
+    assert "line 4: 1.0.0.0/8 is too large to trust" in said and "line 5: fe80::1%eth0 is not an address" in said
+    assert "192.0.2.7" not in said and "198.51.100.1" not in said
+
+
+def test_a_single_wrong_address_needs_no_line():
+    with pytest.raises(ValueError, match="^nonsense is not an address"):
+        read_networks("nonsense")
+
+
+def test_the_own_address_is_one_click_away_and_eight_fit_on_a_page(client, policy):
+    form = client.get("/exceptions").text.split('action="/exceptions/trusted"')[1].split("</form>")[0]
+    assert 'data-add-address="192.0.2.10"' in form and 'rows="8"' in form
+    trust(client, policy, " ".join(f"198.51.100.{n}" for n in range(1, 9)))
+    section = client.get("/exceptions").text.split('<section id="trusted">')[1].split("</section>")[0]
+    assert section.count("<tr data-address=") == 8 and "<article" not in section

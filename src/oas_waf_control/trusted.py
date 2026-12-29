@@ -1,4 +1,4 @@
-"""Trusted addresses: what comes from them is still inspected and logged, but not blocked.
+"""Trusted addresses: what comes from them is let through and logged, and not examined.
 
 There is no list of its own. An entry is an Allow exception with nothing but a source address and, for a
 site without a rule of its own, a host. So the policy file stays the only place that decides, and an
@@ -45,7 +45,7 @@ def read_network(text: str) -> Network:
             raise ValueError(text)
         network = ipaddress.ip_network(text, strict=False)
     except ValueError:
-        raise ValueError(f"not an IP address or network: {text}") from None
+        raise ValueError(f"{text} is not an address or network") from None
     if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
         if mapped := network.network_address.ipv4_mapped:  # the agent takes both forms for the same address
             network = ipaddress.ip_network((mapped, network.prefixlen - 96))
@@ -60,8 +60,19 @@ def read_network(text: str) -> Network:
 
 def read_networks(text: str) -> list[Network]:
     """The addresses and networks as entered, one per line or separated by commas or spaces. One that
-    another of them contains is left out. Raises ValueError as read_network does, and for too many."""
-    found = list(dict.fromkeys(read_network(part) for part in re.split(r"[\s,;]+", text) if part))
+    another of them contains is left out. Raises ValueError with every one that read_network refuses, and for
+    too many."""
+    parts = [(n, part) for n, line in enumerate(text.splitlines(), 1) for part in re.split(r"[\s,;]+", line) if part]
+    found: list[Network] = []
+    wrong: list[str] = []
+    for number, part in parts:
+        try:
+            found.append(read_network(part))
+        except ValueError as exc:
+            wrong.append(f"line {number}: {exc}" if len(parts) > 1 else str(exc))
+    if wrong:
+        raise ValueError("; ".join(wrong))
+    found = list(dict.fromkeys(found))
     if not found:
         raise ValueError("Enter an address or a network.")
     if len(found) > MAX_AT_ONCE:

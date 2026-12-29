@@ -423,3 +423,19 @@ document.addEventListener("click", function (event) {
   });
   tell();
 })();
+
+// Trusted addresses: put the own address into the box.
+document.addEventListener("DOMContentLoaded", function () {
+  document.querySelectorAll("button[data-add-address]").forEach(function (button) { button.hidden = false; });
+});
+document.addEventListener("click", function (event) {
+  var button = event.target.closest && event.target.closest("button[data-add-address]");
+  if (!button) {
+    return;
+  }
+  var box = button.form.elements.address;
+  if (box.value.split(/[\s,;]+/).indexOf(button.dataset.addAddress) < 0) {
+    box.value = (box.value.trim() ? box.value.replace(/\s+$/, "") + "\n" : "") + button.dataset.addAddress;
+  }
+  box.focus();
+});
