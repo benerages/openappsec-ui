@@ -206,7 +206,7 @@ def rules_left_out(exceptions: Collection[PolicyException]) -> dict[str, list[st
     return left_out
 
 
-def _sha256(text: str) -> str:
+def sha256_of(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -579,7 +579,7 @@ class PolicyFile:
         """What the policy says now. The file is read every time, but parsed again only when its
         content changed: most pages read it, and it rarely changes. Each caller gets its own copy."""
         text = self.text()
-        sha = _sha256(text)
+        sha = sha256_of(text)
         with _SNAPSHOTS_GUARD:
             cached = _SNAPSHOTS.get(self.path)
         if cached is None or cached.sha256 != sha:
@@ -590,11 +590,11 @@ class PolicyFile:
 
     def read_text(self, text: str) -> PolicySnapshot:
         """The same for a text that is not the file, such as a copy of it."""
-        return self._snapshot(self.load_document(text), _sha256(text))
+        return self._snapshot(self.load_document(text), sha256_of(text))
 
     # --- validation ----------------------------------------------------------------------
     def _validate(self, text: str) -> None:
-        snap = self._snapshot(self.load_document(text), _sha256(text))
+        snap = self._snapshot(self.load_document(text), sha256_of(text))
         for rule in snap.rules:
             if rule.mode and rule.mode not in MODES:
                 raise PolicyInvalid(f"unknown mode '{rule.mode}' for {rule.host}")
@@ -655,7 +655,7 @@ class PolicyFile:
             reason = exc.strerror or str(exc)
             raise PolicyWriteError(f"{reason} ({exc.filename or directory})") from exc
         self._prune_backups()
-        return _sha256(new_text)
+        return sha256_of(new_text)
 
     @classmethod
     def _own_site(cls, doc: CommentedMap) -> str:
@@ -674,7 +674,7 @@ class PolicyFile:
         with self._lock:
             try:
                 old_text = self.text()
-                if _sha256(old_text) != expected_sha256:
+                if sha256_of(old_text) != expected_sha256:
                     raise PolicyConflict("the policy file changed since it was loaded")
                 doc = self.load_document(old_text)
             except (OSError, UnicodeDecodeError, YAMLError) as exc:

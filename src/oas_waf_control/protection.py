@@ -26,6 +26,7 @@ from .policy import (
     delete_key,
     flow_seq,
     seq_append,
+    sha256_of,
 )
 from .policy_form import V2, Form
 
@@ -54,6 +55,8 @@ class Limit:
     unit: str = "minute"
     count: str = "requests"
     comment: str = ""
+    place: int | None = field(default=None, compare=False)  # in the list of the file; None for a new one
+    also: str = field(default="", compare=False)  # what the file says besides, to tell two for one path apart
 
 
 @dataclass
@@ -144,16 +147,17 @@ class ProtectionFile:
     # --- reading -------------------------------------------------------------------------
     def read(self) -> dict[str, Protection]:
         """Rule -> its protection. Parsed again only when the file has changed."""
-        sha = self.policy.sha256()
+        text = self.policy.text()  # once: what is kept has to be about this very content
+        sha = sha256_of(text)
         with _KNOWN_GUARD:
             known = _KNOWN.get(self.policy.path)
         if known is None or known[0] != sha:
-            known = sha, self.read_text()
+            known = sha, self.read_text(text)
             with _KNOWN_GUARD:
                 _KNOWN[self.policy.path] = known
         return copy.deepcopy(known[1])
 
-    def read_text(self, text: str | None = None) -> dict[str, Protection]:
+    def read_text(self, text: str) -> dict[str, Protection]:
         """The same for a text that is not the file, such as a copy of it."""
         doc = self.policy.load_document(text)
         form = self.policy.form(doc)
@@ -177,10 +181,10 @@ class ProtectionFile:
         named, own_trusted = self._entry(doc, host, form.trusted_sources)
         trusted: Mapping[str, Any] = named or {}
         limits = []
-        for one in rate.get("rules") or []:
+        for place, one in enumerate(rate.get("rules") or []):
             if isinstance(one, dict):
                 try:
-                    limits.append(_limit(one))
+                    limits.append(replace(_limit(one), place=place))
                 except ValueError:  # the agent refuses it and says so
                     continue
         minimum = str(trusted.get("minNumOfSources") or MIN_SOURCES)
@@ -300,10 +304,16 @@ class ProtectionFile:
             _set(rate, form.override_mode, "inactive")
             return
         _set(rate, form.override_mode, new.limits_mode or form.as_the_site)
-        before = [one for one in rate.get("rules") or [] if isinstance(one, dict)]
+        listed = list(rate.get("rules") or [])
+        before = [one for one in listed if isinstance(one, dict)]
+        kept = {limit.place for limit in new.limits}
+        left = [one for place, one in enumerate(listed) if isinstance(one, dict) and place not in kept]
         rules = CommentedSeq()
         for limit in new.limits:
-            same = next((one for one in before if _is_same(one, limit)), None)
+            same = listed[limit.place] if limit.place is not None and limit.place < len(listed) else None
+            if not isinstance(same, dict):  # a new one, or a change of one that is not there any more
+                same = next((one for one in left if _is_same(one, limit)), None)
+                left = [one for one in left if one is not same]
             rules.append(_limit_map(limit, same))
         if [dict(one) for one in before] != [dict(one) for one in rules]:
             rate["rules"] = rules
@@ -338,9 +348,11 @@ class ProtectionFile:
             return
         rule = self.policy.rule(doc, new.host)
         top, key = form.trusted_sources
+        if not new.sources and new.host != DEFAULT_HOST and self._read(doc, form, DEFAULT_HOST).sources:
+            # without an entry of its own the site would take those of the default rule
+            _set(self._own(doc, form, new.host, form.trusted_sources, {}), "sourcesIdentifiers", flow_seq([]))
+            return
         if not new.sources:
-            if key not in rule:
-                raise ValueError("these sources come from the default rule; change them there")
             name = as_list(rule[key])[:1]
             delete_key(rule, key)
             if not any(as_list(other.get(key))[:1] == name for _host, other in self.policy.rule_maps(doc)):
@@ -452,6 +464,9 @@ def _free_name(name: str, host: str, taken: set[str]) -> str:
 
 
 # --- limits ----------------------------------------------------------------------------------
+_SHOWN = ("uri", "limit", "unit", "count", "comment")
+
+
 def _limit(one: Mapping[str, Any]) -> Limit:
     return Limit(
         str(one.get("uri") or ""),
@@ -459,6 +474,7 @@ def _limit(one: Mapping[str, Any]) -> Limit:
         str(one.get("unit") or "minute"),
         str(one.get("count") or "requests"),
         str(one.get("comment") or ""),
+        also=", ".join(f"{key}: {value}" for key, value in one.items() if key not in _SHOWN),
     )
 
 
@@ -500,7 +516,7 @@ def checked(new: Protection, known: Sequence[str] = ()) -> Protection:
         if limit.unit not in UNITS or limit.count not in COUNTS:
             raise ValueError(f"unknown unit or kind of the limit for {uri}")
         key = (uri, limit.limit, limit.unit, limit.count)
-        if key in seen:
+        if key in seen and limit.place is None:
             raise ValueError(f"the limit for {uri} is there twice")
         seen.add(key)
         limits.append(replace(limit, uri=uri, limit=_whole(limit.limit), comment=" ".join(limit.comment.split())))

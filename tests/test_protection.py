@@ -366,3 +366,191 @@ def test_what_limits_and_countries_do_in_the_end():
     p = Protection("a", limits=[Limit("/login", 5)], has_countries=True, countries_mode="prevent")
     assert (effective("detect", p).limits, effective("detect", p).countries) == ("detect", "prevent")
     assert effective("detect", Protection("a")).limits == ""
+
+
+# --- nothing changes unseen ------------------------------------------------------------------
+def test_two_limits_for_one_path_keep_their_own_keys(pf):
+    change(pf, APP, "limits", limits=[Limit("/api/*", 20, "second"), Limit("/api/*", 300)])
+    write(
+        pf,
+        text(pf)
+        .replace("limit: 20, unit: second}", "limit: 20, unit: second, by: identifier}")
+        .replace("limit: 300, unit: minute}", "limit: 300, unit: minute, event-severity: high}"),
+    )
+    before = pf.read()[APP].limits
+    assert [one.also for one in before] == ["by: identifier", "event-severity: high"]
+    change(pf, APP, "limits", limits=[replace(before[0], limit=25), replace(before[1], uri="/api/v2/*")])
+    assert "{uri: /api/*, limit: 25, unit: second, by: identifier}" in text(pf)
+    assert "{uri: /api/v2/*, limit: 300, unit: minute, event-severity: high}" in text(pf)
+    # the first one goes, and the other one keeps what is its own
+    change(pf, APP, "limits", limits=[pf.read()[APP].limits[1]])
+    assert "by: identifier" not in text(pf) and "event-severity: high" in text(pf)
+    # two that differ only in what is not shown are no mistake
+    write(
+        pf, text(pf).replace("event-severity: high}", "event-severity: high}\n        - {uri: /api/v2/*, limit: 300}")
+    )
+    both = pf.read()[APP].limits
+    change(pf, APP, "limits", limits=[*both, Limit("/new", 1)])
+    assert len(pf.read()[APP].limits) == 3 and "event-severity: high" in text(pf)
+
+
+@pytest.mark.parametrize("form", ["v1beta1", "v1beta2"])
+def test_a_site_can_trust_nobody_while_the_default_does(pf, form):
+    if form == "v1beta2":
+        shop = (
+            "    - {host: shop.example.com, mode: detect, threatPreventionPractices: [], accessControlPractices: []}\n"
+        )
+        write(pf, V2.replace("threatPreventionPractices:\n  - name", shop + "threatPreventionPractices:\n  - name"))
+    change(pf, "Any", "sources", sources=["192.0.2.10"], min_sources=1)
+    assert pf.read()[SHOP].sources == ["192.0.2.10"] and "sources" in pf.read()[SHOP].inherited
+    change(pf, SHOP, "sources", sources=[])
+    assert pf.read()[SHOP].sources == [] and "sources" not in pf.read()[SHOP].inherited
+    assert pf.read()["Any"].sources == ["192.0.2.10"] == pf.read()[APP].sources
+    # also if the site had some of its own
+    change(pf, APP, "sources", sources=["198.51.100.1"], min_sources=1)
+    change(pf, APP, "sources", sources=[])
+    assert pf.read()[APP].sources == []
+
+
+def test_what_is_read_belongs_to_one_version_of_the_file(pf, monkeypatch):
+    """Somebody writes the file while it is read."""
+    newer = POLICY.replace("minimum-confidence: high", "minimum-confidence: medium")
+    changed = []
+
+    def then_a_change(real):
+        def read(self):
+            found = real(self)
+            if not changed:
+                changed.append(1)
+                write(pf, newer)
+            return found
+
+        return read
+
+    for name in ("text", "sha256"):
+        monkeypatch.setattr(PolicyFile, name, then_a_change(getattr(PolicyFile, name)))
+    pf.read()
+    monkeypatch.undo()
+    write(pf, POLICY)  # back to the version that was there first
+    assert pf.read()[APP].confidence == "high"
+
+
+FULL = """\
+policies:
+  default:
+    mode: detect-learn
+    practices: [web, second]
+    access-control-practices: [access]
+    triggers: [log]
+    custom-response: page
+    trusted-sources: office
+    source-identifiers: who
+    exceptions: [one]
+  specific-rules:
+    - host: app.example.com
+      mode: prevent-learn
+      asset-type: web-api
+      practices: [web]
+      access-control-practices: [access]
+      trusted-sources: office
+      source-identifiers: who
+      triggers: [log]
+      custom-response: page
+      exceptions: [one, two]
+    - host: shop.example.com/api/
+      mode: prevent-learn
+practices:
+  - name: web
+    web-attacks:
+      override-mode: prevent
+      minimum-confidence: high
+      max-body-size-kb: 2000
+      max-header-size-bytes: 9000
+      max-url-size-bytes: 4000
+      max-object-depth: 30
+      large-body: block
+      inspection-limit-kb: 4096
+      rule-modes: {base-logs: detect, OAS-1001: prevent, local-x: prevent}
+      protections: {non-valid-http-methods: true}
+    openapi-schema-validation: {override-mode: detect, files: [/etc/oas/a.yaml], base-path: /api}
+  - name: second
+    web-attacks: {minimum-confidence: medium}
+access-control-practices:
+  - name: access
+    rate-limit:
+      override-mode: prevent
+      rules:
+        - {uri: /api/*, limit: 20, unit: second, by: identifier, comment: fast}
+        - {uri: /api/*, limit: 300, unit: minute, event-severity: high}
+    geo-filter: {override-mode: detect, deny: [AQ], unknown-country: block, no-database: block, event-severity: high}
+trusted-sources:
+  - {name: office, sourcesIdentifiers: [192.0.2.1, 192.0.2.2], minNumOfSources: 2}
+source-identifiers:
+  - {name: who, identifiers: [{sourceIdentifier: x-forwarded-for, value: [10.0.0.0/8]}, {sourceIdentifier: sourceip}]}
+exceptions:
+  - {name: one, action: skip, url: [^/a$], countryName: [Switzerland], sourceIdentifier: [office]}
+  - {name: two, action: drop, sourceIp: [192.0.2.9], comment: why}
+custom-responses:
+  - {name: page, mode: response-code-only, http-response-code: 418}
+log-triggers:
+  - {name: log, appsec-logging: {detect-events: true}, extended-logging: {url-path: true}}
+rules:
+  - {id: local-x, title: X, severity: medium, attack-type: General, when: {all: []}}
+rule-pack-version: "7"
+"""
+
+
+def resolved(content):
+    """Rule -> everything that counts for it, with the entries in place of their names."""
+    from ruamel.yaml import YAML
+
+    doc = YAML(typ="safe").load(content)
+    lists = ("practices", "access-control-practices", "trusted-sources", "source-identifiers", "exceptions")
+    entries = {top: {e["name"]: {k: v for k, v in e.items() if k != "name"} for e in doc.get(top, [])} for top in lists}
+    rules = {"Any": doc["policies"]["default"], **{r["host"]: r for r in doc["policies"].get("specific-rules", [])}}
+    found = {}
+    for host, rule in rules.items():
+        found[host] = dict(rule)
+        for top in lists:
+            names = rule.get(top) or []
+            found[host][top] = [entries[top][n] for n in ([names] if isinstance(names, str) else names)]
+    rest = {k: v for k, v in doc.items() if k not in (*lists, "policies")}
+    return found, rest
+
+
+@pytest.mark.parametrize("host", ["Any", "app.example.com", "shop.example.com/api/"])
+@pytest.mark.parametrize(
+    ("section", "values", "touched"),
+    [
+        ("rules", {"base": "prevent"}, ("web-attacks", "rule-modes", "base")),
+        ("rules", {"confidence": "medium"}, ("web-attacks", "minimum-confidence")),
+        ("limits", {"limits_mode": "detect"}, ("rate-limit", "override-mode")),
+        ("countries", {"deny": ["AQ", "BV"]}, ("geo-filter", "deny")),
+        ("sources", {"min_sources": 1}, ("minNumOfSources",)),
+    ],
+)
+def test_a_change_leaves_every_other_key_as_it_is(pf, host, section, values, touched):
+    write(pf, FULL)
+    before, rest = resolved(FULL)
+    inherits = {h for h in before if not before[h]["practices"]}  # these follow the default
+    change(pf, host, section, **values)
+    after, rest_after = resolved(text(pf))
+    assert rest_after == rest
+    top = {"rules": "practices", "sources": "trusted-sources"}.get(section, "access-control-practices")
+
+    def without(entry, path):
+        head, *more = path
+        return {k: without(v, more) if k == head and more else v for k, v in entry.items() if k != head or more}
+
+    for rule in before:
+        old, new = dict(before[rule]), dict(after[rule])
+        if rule != host:
+            assert new == old, rule
+            continue
+        source = old[top] or before["Any"][top][:1]  # the first one counts
+        assert [without(e, touched) for e in new[top]] == [without(e, touched) for e in source]
+        assert new[top] != source
+        for key in ("source-identifiers", top):  # an entry of its own names who the sender is too
+            old.pop(key, None), new.pop(key, None)
+        assert new == old
+    assert inherits == {"shop.example.com/api/"}
