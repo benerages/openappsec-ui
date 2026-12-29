@@ -19,10 +19,10 @@ Name and attachment stay as they are.</p>
 
   <fieldset>
     <legend>All filled-in fields must match</legend>
-    <p class="muted">Host, URL, parameter, value and rule are regular expressions matched against the whole value;
+    <p class="muted">Site, path, parameter, value and rule are regular expressions matched against the whole value;
     the UI writes them escaped and anchored, for example <code>^/search\.php$</code>. To cover a pattern, write
-    one yourself, for example <code>^/api/containers/[0-9a-f]+/logs/stream$</code>. Source IP takes an address
-    or a network, and Country a code of two letters. One value per line; any line may match. Leave a field empty to drop it.</p>
+    one yourself, for example <code>^/api/containers/[0-9a-f]+/logs/stream$</code>. Source address takes an address
+    or a network, and country a code of two letters. One value per line; any line may match. Leave a field empty to drop it.</p>
     <div class="conditions">
     {% for r in rows %}
       <div class="cond-row">

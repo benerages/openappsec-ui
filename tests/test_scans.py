@@ -119,3 +119,15 @@ def test_what_the_engine_finds_in_the_path_of_a_scanner_is_noise_too(client, pol
 def test_two_files_do_not_make_a_scanner_of_an_address(client, policy):
     add(client, scan("/.env"), scan("/dump.sql"), scan("/a/../b", signature="", incident_type="Path Traversal"))
     assert 'data-count="1"' in client.get("/_status/open-count").text
+
+
+def test_a_hidden_scanner_leaves_the_row_also_if_another_one_asked_for_the_same_files(client, policy):
+    names = (".env", ".git/config", "dump.sql")
+    add(client, *[scan(f"/{name}", ip) for name in names for ip in ("192.0.2.66", "192.0.2.67")])
+    r = csrf_post(
+        client, "/events/hides/source", {"source_ip": "192.0.2.66", "reason": "noise", "back": "/events?open=1"}
+    )
+    page = client.get(r.headers["location"]).text
+    found = section(page)
+    assert re.findall(r'<tr data-source="([^"]+)"', found[0]) == ["192.0.2.67"]
+    assert "3 requests from 1 address" in words(found[0])

@@ -1697,3 +1697,9 @@ def hashlib_sha(path):
     import hashlib
 
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_the_edit_form_names_its_fields_as_they_are_labelled(client, policy):
+    said = client.get(f"/exceptions/edit?name={created(client, policy)}").text
+    assert "Site, path, parameter, value and rule are regular expressions" in said
+    assert "Source address takes an address" in said and "Source IP" not in said and "Host, URL" not in said

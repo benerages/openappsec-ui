@@ -236,10 +236,15 @@ async def events_page(request: Request, page: int = 1) -> Response:
             groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
 
     scans, scan_sources = split.scans if split is not None and only_open and page == 1 else [], []
+    scan_hidden = 0
     if scans:
         keys = [open_groups.group_key(g) for g in scans]
         bounded = replace(event_filter, upto_id=scan.upto if scan else None)
         scan_sources = await in_thread(store.scan_sources, bounded, keys, SCAN_SOURCES + 1)
+        # an address that is hidden leaves the list, also while another one asked for the same files
+        gone = [s for s in scan_sources if hide_index is not None and s.source_ip in hide_index.sources]
+        scan_sources = [s for s in scan_sources if s not in gone]
+        scan_hidden = sum(s.requests for s in gone)
     hidden = await in_thread(_just_hidden, store, event_filter, q.get("hidden", ""))
 
     left_out = event_filter.flagged_only and not matching
@@ -368,7 +373,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "saved": q.get("saved", ""),
             "just_hidden": hidden,
             "scans": scans,
-            "scan_events": sum(g.count for g in scans),
+            "scan_events": sum(g.count for g in scans) - scan_hidden,
             "scan_paths": len({g.path for g in scans}),
             "scan_sources": scan_sources[:SCAN_SOURCES],
             "more_scan_sources": len(scan_sources) > SCAN_SOURCES,
