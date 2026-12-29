@@ -455,3 +455,23 @@ def test_the_event_list_uses_the_check_of_the_menu(client, policy, monkeypatch):
     monkeypatch.setattr(open_groups, "scan_groups", scan_groups)
     assert count(client) == "1"
     assert client.get("/events?open=1").status_code == 200 and len(calls) == 1
+
+
+def test_each_row_says_whether_the_site_is_examined(sclient, tmp_path):
+    from datetime import UTC, datetime
+
+    from test_protection_state import working
+
+    working(sclient.app.state.store, datetime.now(UTC))
+    extra = tmp_path / "extra"
+    on = (extra / "app.conf").read_text().replace("    location", "    waf on;\n    location")
+    (extra / "app.conf").write_text(on)
+    (extra / "git.conf").write_text(on.replace("waf on", "waf off").replace("app.example.com", "git.example.org"))
+    html = sclient.get("/sites").text
+    assert "xamined" not in row(html, 'data-manual="app.conf"')  # nothing to say about what is as it should be
+    assert "Not examined: switched off in nginx" in row(html, 'data-manual="git.conf"')
+    assert "Not known whether examined: its nginx file" in row(html, 'data-manual="wild.conf"')
+    sclient.app.state.store.set_state("agent_running", "stopped")
+    html = sclient.get("/sites").text
+    assert "Not examined: OAS WAF is stopped" in row(html, 'data-manual="app.conf"')
+    assert "Not examined: switched off in nginx" in row(html, 'data-manual="git.conf"')

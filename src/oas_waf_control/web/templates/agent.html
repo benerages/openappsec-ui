@@ -89,6 +89,8 @@
       <span class="dot bad" aria-hidden="true"></span>Unreadable
       {% elif status.policy_state == 'refused' %}
       <span class="dot bad" aria-hidden="true"></span>Refused
+      {% elif info.not_found or (not info.running and not info.error) %}
+      <span class="dot" aria-hidden="true"></span>Not in force
       {% elif status.policy_state == 'unconfirmed' %}
       <span class="dot warn" aria-hidden="true"></span>Not confirmed
       {% elif status.policy_state == 'waiting' %}

@@ -27,6 +27,7 @@ from .config import Settings
 from .db import AgentLogSummary, Store
 from .ingest import docker_base_url
 from .policy import DEFAULT_HOST, MODES, PolicyFile, PolicyInvalid
+from .protection_state import EXAMINED, NOT_EXAMINED, Inspection
 from .threads import in_thread
 from .timefmt import normalize_ts, parse_agent_time
 from .tuning import TuningClient
@@ -217,7 +218,7 @@ def format_ago(ts: str, now: datetime | None = None) -> str:
     if dt is None:
         return ""
     seconds = int(((now or datetime.now(UTC)) - dt).total_seconds())
-    if seconds < 45:
+    if seconds < 60:
         return "just now"
     minutes = seconds // 60
     if minutes < 60:
@@ -696,6 +697,26 @@ def _assess_own_state(output: str, checks: list[HealthCheck], issues: list[tuple
         issues.extend(("warn", _WHY.get(word, f"The agent reports: {word}.")) for word in why)
 
 
+def _assess_requests(found: Inspection, away: bool, checks: list[HealthCheck], issues: list[tuple[str, str]]) -> None:
+    if away:  # the container says so itself, and maybe earlier
+        checks.append(HealthCheck("Requests", "bad", "Not examined", "OAS WAF does not run"))
+        return
+    if found.state != EXAMINED or found.numbers is None:
+        summary = "Not examined" if found.state == NOT_EXAMINED else "Not known whether they are examined"
+        checks.append(HealthCheck("Requests", found.level, summary, found.why))
+        issues.extend((a.level, f"{a.title}. {a.text}") for a in found.alarms[:1] if a.level != "info")
+        return
+    n = found.numbers
+    details = [f"{n.connections} connection{'' if n.connections == 1 else 's'} of nginx"]
+    details += [f"{n.not_judged} not to their end"] if n.not_judged else []
+    details += [f"{n.events_lost} events lost"] if n.events_lost else []
+    checks.append(
+        HealthCheck(
+            "Requests", "ok", f"{n.requests} examined since the start, {n.blocked} blocked", " · ".join(details)
+        )
+    )
+
+
 def _assess_container(
     info: ContainerInfo, now: datetime, checks: list[HealthCheck], issues: list[tuple[str, str]]
 ) -> None:
@@ -813,14 +834,18 @@ def assess_health(
     recent_gaps_count: int,
     siblings_error: str = "",
     now: datetime | None = None,
+    requests: Inspection | None = None,
 ) -> tuple[HealthVerdict, list[HealthCheck]]:
     """Produce a plain-English overall verdict and structured component checks. `tuning` is None if no
-    learning service is set up."""
+    learning service is set up. `requests`: whether they are examined, as every page says it."""
     now = now or datetime.now(UTC)
     issues: list[tuple[str, str]] = []
     checks: list[HealthCheck] = []
 
-    # 1. The container, what the agent says about itself, and the reading of its log
+    # 1. Whether requests are examined, the container, what the agent says about itself, and the reading of its log
+    away = info.not_found or (not info.running and not info.error)
+    if requests is not None:
+        _assess_requests(requests, away, checks, issues)
     _assess_container(info, now, checks, issues)
     if info.running and info.health == "healthy":
         _assess_own_state(info.health_output, checks, issues)
@@ -844,6 +869,13 @@ def assess_health(
         issues.append(("warn", "The last policy change has not been confirmed by the agent yet."))
     elif pstate == "waiting":
         checks.append(HealthCheck("Policy", "warn", "Reloading policy…", "Usually confirmed within 10 seconds"))
+    elif away:
+        loaded_ago = format_ago(policy_state.get("loaded_at", ""), now)
+        checks.append(
+            HealthCheck(
+                "Policy", "warn", "Not in force: the agent does not run", f"loaded {loaded_ago}" if loaded_ago else ""
+            )
+        )
     else:
         loaded_ago = format_ago(policy_state.get("loaded_at", ""), now)
         detail_parts = [f"Default: {policy_summary.default_mode_label}"]

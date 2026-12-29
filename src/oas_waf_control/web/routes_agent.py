@@ -29,6 +29,7 @@ from ..app_state import state
 from ..config import Settings
 from ..db import AgentLine, AgentLogSummary, Store
 from ..events import Report
+from ..protection_state import Inspection, inspection
 from ..threads import in_thread
 from ..timefmt import to_agent_ts
 from .common import policy_status, render_async
@@ -68,6 +69,7 @@ class _DbSnapshot:
     refused_at: str  # "" if the agent has loaded a policy since
     report: Report  # about the policy it loaded or refused last
     stats: tuple[str, str] | None
+    requests: Inspection
 
 
 def _summary(raw: str) -> dict[str, str]:
@@ -119,6 +121,7 @@ def _db_snapshot(store: Store, settings: Settings, kind: str, page: int, now: da
         refused_at=refused_at if refused else "",
         report=agent.report("refused" if refused else "loaded"),
         stats=agent.stats(),
+        requests=inspection(store, now),
     )
 
 
@@ -193,6 +196,7 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
         recent_gaps_count=db.recent_gaps_count,
         siblings_error=live.siblings_error,
         now=now,
+        requests=db.requests,
     )
 
     status = {

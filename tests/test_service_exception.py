@@ -265,7 +265,7 @@ def test_prefixes_count_for_other_routes_too():
         (["*.example.com", SITE], ["*.example.com"], SITE),
         (["*.example.com"], ["Any"], "*.example.com"),
         (["*.com", "*.example.com"], ["*.example.com"], "*.example.com"),
-        (["*.com", "*.example.com"], ["Any"], None),
+        (["*.com", "*.example.com"], ["Any"], "*.example.com"),  # the longer one decides in the agent
         ([SITE, SITE + "/api"], [], None),
         (["*.example.com/api"], [], None),
         (["*/api"], [], None),

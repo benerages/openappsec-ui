@@ -40,6 +40,13 @@ class AgentState:
         except (ValueError, TypeError, AttributeError):
             return Report()
 
+    @property
+    def refused_at(self) -> str:
+        """When it refused the policy that the file has now, "" if it did not."""
+        refused = self.get("policy_refused_at") or ""
+        later = max(self.get("policy_written_at") or "", self.get("policy_loaded_at") or "")
+        return refused if refused and refused >= later else ""
+
     def stats(self) -> tuple[str, str] | None:
         """When it wrote its last numbers, and the line."""
         at, sep, line = (self.get(STATS) or "").partition(" ")

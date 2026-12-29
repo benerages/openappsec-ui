@@ -1,0 +1,12 @@
+<div id="protection-bar" hx-get="/_status/protection?known={{ inspection_key }}" hx-trigger="every 30s" hx-swap="outerHTML">
+{%- for a in inspection.alarms %}
+<div class="alarm {{ a.level }}" role="{{ 'alert' if a.level == 'bad' else 'status' }}">
+  <span class="dot {{ a.level }}" aria-hidden="true"></span>
+  <div><strong>{{ a.title }}.</strong> {{ a.text }}
+  {%- if loop.first and inspection.state == 'not examined' %}
+  {% if answered_with_503 %}Visitors of {{ answered_with_503|join(', ') }} get an error page (503). Every other site stays reachable, and attacks get through.{% else %}Your sites stay reachable, and attacks get through. Only a site with <code>waf_agent_down block;</code> in nginx answers with 503 instead.{% endif %}
+  {%- endif %} <a href="{{ a.link[0] }}">{{ a.link[1] }}</a></div>
+</div>
+{%- endfor %}
+</div>
+{% if alone %}{% include "_inspection.html" %}{% endif %}
