@@ -134,6 +134,7 @@ main { width: 100%; max-width: 82rem; padding: 1.7rem 1.9rem 3rem; min-width: 0;
 .scans > :not(summary) { border-top: 1px solid var(--line); }
 .scans > p { margin: 0; padding: 0.75rem 1rem 0.5rem; }
 .scans .grp.short { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 1rem; border-top: 0; }
+.row + .list { margin-top: 0.8rem; }
 /* what happens at a site, a line for each kind of request */
 .does { display: grid; grid-template-columns: max-content max-content; gap: 0 0.7rem; margin-top: 0.25rem; font-size: 0.9rem; }
 

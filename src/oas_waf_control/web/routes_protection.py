@@ -22,6 +22,7 @@ from ..protection import (
     Limit,
     Protection,
     ProtectionFile,
+    effective,
 )
 from .common import policy_file, render
 from .own_rule import own_hosts, write_own_site
@@ -32,7 +33,7 @@ router = APIRouter()
 PAGE = "/sites/protection"
 BLANK_ROWS = 2  # for new limits
 SAVED = {
-    "rules": "Base rules and confidence saved.",
+    "rules": "Known bad paths and confidence saved.",
     "limits": "Limits saved.",
     "countries": "Countries saved.",
     "sources": "Sources saved.",
@@ -59,6 +60,7 @@ def _page(
     if host not in found:
         raise HTTPException(404, "The policy has no such rule.")
     p = shown or found[host]
+    mode = next((rule.mode for rule in snapshot.rules if rule.host == host), "")
     return render(
         request,
         "protection.html",
@@ -66,8 +68,11 @@ def _page(
             "host": host,
             "label": "All other sites" if host == DEFAULT_HOST else host,
             "is_default": host == DEFAULT_HOST,
-            "mode": next((MODES.get(rule.mode, rule.mode) for rule in snapshot.rules if rule.host == host), ""),
+            "mode": MODES.get(mode, mode),
             "p": p,
+            "effect": effective(mode, found[host]),
+            "site_mode": mode.removesuffix("-learn") or "detect",
+            "attacks": p.web_mode or mode.removesuffix("-learn") or "detect",
             "sha256": sha256 or snapshot.sha256,
             # they go with a change of the default rule
             "with_it": [name for name, one in found.items() if "rules" in one.inherited]
