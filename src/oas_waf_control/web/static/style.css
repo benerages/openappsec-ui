@@ -50,6 +50,7 @@ code, .mono { font-family: var(--mono); font-size: 0.94em; overflow-wrap: anywhe
 main:focus { outline: none; }
 .muted { color: var(--muted); }
 .small-text { font-size: 0.88rem; }
+.nowrap { white-space: nowrap; }
 .pre-line { white-space: pre-line; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ic { width: 1.35rem; height: 1.35rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
