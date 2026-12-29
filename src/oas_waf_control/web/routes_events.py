@@ -50,8 +50,8 @@ ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
 
 DETAIL_FIELDS = [
     ("event_time", "Time"),
-    ("host", "Settings of"),
     ("http_host", "Site"),
+    ("host", "Settings of"),
     ("method", "Method"),
     ("path", "Path"),
     ("query", "Query"),
@@ -472,7 +472,10 @@ def event_detail(
     """`saved`: the exception that was just made from this event; `deleted`: "1" if it was just taken back."""
     event = stored_event(request, event_id)
     raw = pretty_json(event.raw)
-    fields = [(label, getattr(event, key)) for key, label in DETAIL_FIELDS]
+    fields = [(label, value) for key, label in DETAIL_FIELDS if (value := getattr(event, key))]
+    fields = [
+        (label, "the default" if (label, value) == ("Settings of", DEFAULT_HOST) else value) for label, value in fields
+    ]
     pane = quick_form(request, event, n, safe_back(back))
     pane["source_hide"] = source_hide(current_hides(request.app.state.store), event.source_ip)
     return render(
