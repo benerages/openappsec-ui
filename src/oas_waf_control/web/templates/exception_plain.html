@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}New exception{% endblock %}
+{% block content %}
+<a class="back" href="/exceptions">{{ icon('back') }}Exceptions</a>
+<h1>New exception</h1>
+<p>For something that you know before it happens. If OAS WAF has found it already, open the <a href="/events?open=1">event</a> instead: it fills everything in.</p>
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+<form method="post" action="/exceptions/plain">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="sha256" value="{{ sha256 }}">
+  <fieldset>
+    <legend>Which requests</legend>
+    <p class="muted">Everything that you fill in has to match. <code>*</code> stands for any text.</p>
+    <div class="form-stack">
+    <label>Site <select name="site"><option value="">All sites</option>{% for s in sites %}<option value="{{ s }}"{% if s == form.site %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <label>Path <input name="path" value="{{ form.path }}" class="mono" size="40" autocomplete="off" spellcheck="false" placeholder="e.g. /notes/save or /files/*"></label>
+    <label>Parameter or field <input name="parameter" value="{{ form.parameter }}" class="mono" size="30" autocomplete="off" spellcheck="false" placeholder="e.g. body"></label>
+    <label>Source addresses or networks <textarea name="address" class="mono" rows="2" autocomplete="off" spellcheck="false" placeholder="e.g. 192.0.2.10">{{ form.address }}</textarea></label>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Effect</legend>
+    {% for value, text in choices.items() %}<label class="check"><input type="radio" name="action" value="{{ value }}"{% if value == form.action %} checked{% endif %}> {{ text }}</label>
+    {% endfor %}
+  </fieldset>
+  <label class="comment">Comment <input name="comment" value="{{ form.comment }}" size="50"></label>
+  <div class="actions"><button type="submit">Save exception</button></div>
+</form>
+{% endblock %}

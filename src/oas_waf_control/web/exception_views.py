@@ -16,11 +16,12 @@ from ..exception_builder import (
     PARAM_KEYS,
     MatchBudget,
     Matcher,
+    blocks_ui,
     default_condition_text,
 )
 from ..policy import DEFAULT_HOST, PolicyException, rules_left_out
 from ..policy_changes import exception_title
-from .common import policy_file
+from .common import known_sites, policy_file, ui_host
 from .display import readable
 
 PRESELECTED = ("hostName", "url", "paramName", "protectionName")
@@ -162,3 +163,31 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         "full_url": "/exceptions/new?" + urlencode(params),
         "page_url": f"/events/{event.id}?" + urlencode(params[1:]),
     }
+
+
+ACTION_CHOICES = {
+    "skip": "Skip inspection: what is found in the named parameter, or by the named rule, is ignored; the rest of "
+    "the request still counts. Without either of them, everything that is found is ignored, but not rules, countries "
+    "and limits. Still logged.",
+    "accept": "Allow: the whole request passes, even an attack in another parameter. Still logged.",
+    "suppressLog": "Stop logging only: the request is no longer logged; whether it is blocked does not change",
+    "drop": "Drop: matching requests are always blocked, also harmless ones",
+}
+
+
+def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[str] | None = None) -> None:
+    """Refuse a Drop that could also block this UI, and with it the way to undo it. `rule_names`: the
+    rules of the policy, read here if not given."""
+    host = ui_host(request)
+    if rule_names is None and exc.action == "drop" and host:
+        rule_names = [rule.host for rule in policy_file(request).read().rules]
+    if blocks_ui(exc, host, rule_names):
+        raise ValueError(f"a Drop exception here would also block this UI ({host}). Give it a site that is not {host}.")
+
+
+def site_choices(request: Request, rule_names: list[str]) -> list[str]:
+    """What an address can be trusted for: the rules, and the sites that have none of their own. This interface is
+    not one of them, as the agent never blocks it."""
+    rules = [name for name in rule_names if name != DEFAULT_HOST]
+    have = {name.strip().lower().rstrip(".") for name in rules} | {ui_host(request)}
+    return rules + [site for site in known_sites(request) if site not in have]
