@@ -64,7 +64,7 @@
 {% endfor %}
 </div>
 {% endif %}
-{% if quiet %}<p>Nothing was reported in the last 30 days for {{ quiet|join(', ') }}.</p>{% endif %}
+{% if quiet %}<p>Nothing was reported in the last 30 days for {% for name in quiet %}<span id="site-{{ name }}">{{ name }}</span>{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
 {% if not sites and not quiet %}<p class="panel">Control knows no site yet. As soon as nginx or the policy has one, you see here what was reported there.</p>{% endif %}
 </section>
 

@@ -80,6 +80,17 @@ def test_the_list_of_sites_leads_to_it(client):
     assert f'href="/workshop#site-{BLOG}"' in client.get("/sites").text
 
 
+@pytest.mark.parametrize("known", [True, False])
+def test_every_link_from_the_list_of_sites_has_its_place(client, store, monkeypatch, known):
+    """Also for all other sites, and for a site where nothing was reported."""
+    state = Inspection(EXAMINED) if known else Inspection("unknown", "no log")
+    monkeypatch.setattr(workshop_view, "inspection", lambda _store: state)
+    again(store)
+    leads = re.findall(r'href="/workshop#([^"]+)"', client.get("/sites").text)
+    places = re.findall(r' id="([^"]+)"', client.get("/workshop").text)
+    assert len(leads) == 3 and set(leads) <= set(places)
+
+
 def test_a_policy_that_cannot_be_read_is_said(client, tmp_path):
     (tmp_path / "policy" / "local_policy.yaml").write_text("policies: [")
     page = client.get("/workshop")

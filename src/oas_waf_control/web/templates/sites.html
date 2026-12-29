@@ -120,7 +120,7 @@
       {% if s.kind and s.rule not in s.names %}<div class="under">rule {{ s.rule }}</div>{% endif %}
       {% if s.does %}{{ does(s.does) }}{% endif %}
       <div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">Rules, limits, countries</a></div>
-      {% if has_workshop and s.does %}<div class="under"><a href="/workshop#site-{{ s.name }}">What was reported</a></div>{% endif %}
+      {% if has_workshop and s.does %}<div class="under"><a href="/workshop#{{ 'site-' ~ s.name if s.kind or s.rule != default else 'sites' }}">What was reported</a></div>{% endif %}
       {% if s.exceptions %}<div class="under"><a href="/exceptions?host={{ s.rule|urlencode }}">{{ s.exceptions }} exception{{ '' if s.exceptions == 1 else 's' }}</a></div>{% endif %}
       {% elif s.rule %}{% if s.does %}{{ does(s.does) }}{% endif %}<div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">same as the default</a>{% if s.name != '_' and '~' not in s.name %} <form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ s.name }}"><button type="submit" class="link" title="So that it can have a mode, limits and exceptions of its own">Own settings</button></form>{% endif %}</div>
       {% else %}<span class="muted">–</span>{% endif %}
