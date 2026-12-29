@@ -37,6 +37,9 @@ def test_ordinary_use_is_probably_a_false_alarm(store, suggestions):
     assert found.probable and not found.warnings
 
 
+KINDS = ["SQL Injection", "Path Traversal", "Remote Code Execution", "LDAP Injection", "XML External Entity"]
+
+
 # --- one attacker is one sender ---------------------------------------------------------------------
 @pytest.mark.parametrize(
     "addresses",
@@ -121,11 +124,24 @@ def test_the_answers_to_blocked_requests_are_no_missing_pages(store, suggestions
 
 def test_who_tries_many_kinds_of_attacks_does_not_count(store, suggestions):
     ordinary_use(store)
-    kinds = ["SQL Injection", "Path Traversal", "Remote Code Execution", "LDAP Injection", "XML External Entity"]
     for ip in VISITORS[:2]:
-        for n, kind in enumerate(kinds):
+        for n, kind in enumerate([*KINDS, "Vulnerability Scanning"]):
             flag(store, ip, 4, incident_type=kind, minutes=n)
     assert suggestions() == []
+
+
+def test_fewer_kinds_are_enough_in_several_fields(store, suggestions):
+    ordinary_use(store)
+    for ip in VISITORS[:2]:
+        for n, kind in enumerate(KINDS):
+            flag(store, ip, 4, field=("title", "body")[n % 2], incident_type=kind, minutes=n)
+    assert suggestions() == []
+
+
+def test_who_writes_about_programs_is_no_scanner(store, suggestions):
+    """One text with code in it has several kinds at once."""
+    ordinary_use(store, incident_type=", ".join(["Cross Site Scripting", *KINDS[:3], "Vulnerability Scanning"]))
+    assert [s.probable for s in suggestions()] == [True]
 
 
 def test_who_tries_many_fields_does_not_count(store, suggestions):
@@ -287,6 +303,31 @@ def test_the_exception_is_for_the_site_the_path_and_the_field(store, suggestions
     [host] = found.conditions["hostName"]
     assert re.fullmatch(host, BLOG) and not re.fullmatch(host, "blogXexample.com")
     assert set(found.conditions) == {"hostName", "url", "paramName"}
+
+
+def test_parts_of_a_divided_value_are_the_same_field(store, suggestions):
+    """The agent divides a text at | and ; and gives the parts a name of their own. An exception for `body` does not
+    count for `body.pipe`."""
+    for ip in VISITORS:
+        for n, day in enumerate((1, 2, 3)):
+            visit(store, ip, day)
+            flag(store, ip, day, field=("body", "body.pipe", "body.sem")[n])
+    [found] = suggestions()
+    assert found.field == "body" and found.requests == 12 and found.probable
+    assert found.conditions["paramName"] == ["^body$", r"^body\.pipe$", r"^body\.sem$"]
+
+
+def test_the_only_field_of_a_form_has_its_name_in_the_value(store, suggestions):
+    """The agent examines such a form as one text without a name, in small letters."""
+    ordinary_use(store, field="", matched_sample="note=<b>a=b</b>")
+    [found] = suggestions()
+    assert found.field == "note" and found.conditions["paramName"] == ["(?i)^note$"]
+
+
+@pytest.mark.parametrize("sample", ["<a href=x>", "=x", "no field at all", "a b=c", "x" * 70 + "=1", ".*=1"])
+def test_a_body_that_is_no_form_has_no_field(store, suggestions, sample):
+    ordinary_use(store, field="", matched_sample=sample)
+    assert suggestions() == []
 
 
 def test_signs_of_a_pattern_in_a_name_stand_for_themselves(store, suggestions):

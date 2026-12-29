@@ -30,13 +30,21 @@ _NEVER = " OR ".join(["instr(replace(lower(matched_sample), ' ', ''), ?) > 0"] *
 # without the requests in which nothing was found, and those that an exception decided about
 _EVENTS = f"""
     SELECT substr(event_time, 1, 13) AS hour, host, http_host, path, matched_parameter, matched_location, incident_type,
-           severity, action, signature, country, source_ip, max({_NEVER}), count(*), max(id)
+           severity, action, signature, country, source_ip,
+           CASE WHEN matched_parameter = '' AND matched_location = 'body' AND signature = ''
+                THEN substr(matched_sample, 1, max(0, min(instr(matched_sample, '='), 62) - 1)) ELSE '' END,
+           max({_NEVER}), count(*), max(id)
     FROM events
     WHERE event_time >= ? AND event_time <= ? AND incident_type != '' AND override NOT IN ('Accept', 'Drop')
-    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 ORDER BY 15 DESC LIMIT ?"""
+    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 ORDER BY 16 DESC LIMIT ?"""
 _TRAFFIC = """
     SELECT site, ip, substr(hour, 1, 10) AS day, sum(requests), sum(c4xx), sum(c5xx) FROM traffic
     WHERE hour >= ? AND hour <= ? GROUP BY 1, 2, 3"""
+
+
+_FIELD = re.compile(r"[a-z0-9_.\[\]-]{1,60}")
+# the names of the parts of a value that the agent divides, see docs/behaviour/deep.md there
+_PARTS = re.compile(r"(?:\.(?:pipe|sem|asterisk|comma|amp))+$")
 
 
 @dataclass(slots=True)
@@ -55,9 +63,21 @@ class Record:
     signature: str
     country: str
     source: str
+    only_field: str  # what stands before the first = of a body without fields
     never_ordinary: int
     count: int
     latest_id: int
+
+    def __post_init__(self) -> None:
+        # A form with one field is examined as one text. An exception with the name of the field works all the same.
+        if self.only_field and not _FIELD.fullmatch(self.only_field):
+            self.only_field = ""
+        self.field = self.field or self.only_field
+
+    @property
+    def base_field(self) -> str:
+        """The field whose value the agent has divided, if this is a part of one."""
+        return _PARTS.sub("", self.field) or self.field
 
     @property
     def day(self) -> str:

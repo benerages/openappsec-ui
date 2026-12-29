@@ -100,7 +100,7 @@
     </details>
     {% elif site.requests %}<p>In the last 30 days nothing would have been blocked.</p>{% endif %}
   </div>
-  {% if a.ready %}<div class="actions"><a class="button quiet" href="/sites">Change the mode</a></div>{% endif %}
+  {% if a.ready %}<div class="actions">{% if site.host == site.name %}<form method="post" action="/rules/mode"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="host" value="{{ site.host }}"><input type="hidden" name="mode" value="prevent-learn"><input type="hidden" name="sha256" value="{{ sha256 }}"><button type="submit">Let it block</button></form>{% else %}<a class="button quiet" href="/sites">Change the mode</a>{% endif %}</div>{% endif %}
 </article>
 {% endfor %}
 </div>

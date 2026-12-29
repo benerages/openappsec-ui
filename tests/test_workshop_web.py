@@ -10,6 +10,7 @@ import workshop_support
 from conftest import BASE_URL
 from oas_waf_control.csrf import COOKIE as CSRF_COOKIE
 from oas_waf_control.policy import PolicyFile
+from oas_waf_control.protection_state import EXAMINED, Inspection
 from oas_waf_control.web import workshop_view
 from workshop_support import BLOG, POLICY, flag, ordinary_use, visit, write_policy
 
@@ -224,3 +225,16 @@ def test_the_result_is_kept_for_a_while(client, store, monkeypatch):
     for _ in range(3):
         client.get("/workshop")
     assert len(calls) == 1
+
+
+def test_a_site_that_can_block_has_a_button_that_asks_first(client, store, settings, monkeypatch):
+    monkeypatch.setattr(workshop_view, "inspection", lambda store: Inspection(EXAMINED))
+    for day in range(9):
+        for n in range(20):
+            visit(store, f"100.64.0.{n}", day)
+    page = client.get("/workshop").text
+    assert "Can block" in page
+    answer = send(client, "/rules/mode", values(page, "/rules/mode"))
+    assert answer.status_code == 200 and "Set blog.example.com to Prevent?" in answer.text
+    assert 'href="/workshop#sites"' in answer.text
+    assert {r.host: r.mode for r in policy_of(settings).rules}[BLOG] == "detect-learn"

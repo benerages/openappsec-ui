@@ -88,6 +88,11 @@ def _parts(path: str) -> Parts | None:
     return tuple(_part(segment) for segment in path[1:].split("/"))
 
 
+def _name(r: Record) -> str:
+    """The pattern for the name of a field. The agent shows the only field of a form in small letters."""
+    return ("(?i)" if r.only_field else "") + f"^{regex_literal(r.field)}$"
+
+
 def _part(segment: str) -> tuple[str, str]:
     for shape, pattern, shown in _TOKENS:
         if shape.fullmatch(segment):
@@ -118,7 +123,7 @@ def suggest(
             continue
         parts = _parts(r.path)
         if parts is not None:
-            of_field = places.setdefault((r.host, r.site, r.field), {})
+            of_field = places.setdefault((r.host, r.site, r.base_field), {})
             of_field.setdefault(parts, _Place(parts)).records.append(r)
     found = []
     for (host, site, name), by_path in places.items():
@@ -225,7 +230,7 @@ class _Judge:
             conditions={
                 "hostName": [every_spelling(self.site)],
                 "url": [f"^/{pattern}$"],
-                "paramName": [f"^{regex_literal(self.name)}$"],
+                "paramName": sorted({_name(r) for r in counted}),
             },
             examples=_examples(place.records, counted),
             paths=paths,

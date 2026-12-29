@@ -20,7 +20,8 @@ _PRIVATE = [
     ipaddress.ip_network(n)
     for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "fc00::/7", "fe80::/10")
 ]
-MANY_KINDS = 5  # of attacks from one sender
+MANY_KINDS = 5  # of attacks from one sender in several fields
+MANY_KINDS_IN_ONE = 6  # in one field: a text about programs has several at once
 MANY_FIELDS = 5  # with findings
 FEW_REFUSED = 10  # pages that are not there, as any browser asks for some
 REFUSED_SHARE = 4  # beyond that, there have to be so many times as many answers
@@ -86,7 +87,7 @@ class Sender:
         return (
             self.rules
             or self.never_ordinary
-            or len(self.kinds) >= MANY_KINDS
+            or len(self.kinds) >= (MANY_KINDS if len(self.fields) > 1 else MANY_KINDS_IN_ONE)
             or len(self.fields) >= MANY_FIELDS
             or (missing > FEW_REFUSED and missing * REFUSED_SHARE > self.answered)
         )
@@ -134,7 +135,7 @@ class Senders:
             sender.kinds.update(attack_types(r.types))
             if r.action != "Prevent" and (used := self._visits.get((logs.get(r.site, ""), key))):
                 used.flagged += r.count
-            place = (r.field, "" if r.field else r.path)
+            place = (r.base_field, "" if r.field else r.path)
             sender.fields.add(place)
             self._fields.setdefault((r.site, key), set()).add(place)
         self._bad = {network_of(key) for key, sender in self._all.items() if sender.is_scanner} | set(attackers)
