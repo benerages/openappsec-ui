@@ -13,12 +13,14 @@ from datetime import UTC, datetime, timedelta
 
 from .config import Settings
 from .db import Store
+from .site_health import PREFIX, Answers, read_answers
 from .threads import in_thread
 
 log = logging.getLogger(__name__)
 
 CHUNK_BYTES = 4 * 1024 * 1024  # per file and poll, so a large first read does not block for long
 POLL_SECONDS = 15
+TAIL_BYTES = 64 * 1024  # what tells how a site is whose lines were counted before
 HEAD_BYTES = 256  # the start of a file, to notice one that was truncated and grew again
 
 LOG_SUFFIX = ".access.log"
@@ -118,6 +120,9 @@ class AccessLogFollower:
             prefix = _start(fh, offset)
             if inode != st.st_ino or st.st_size < offset or (offset and head and _fingerprint(prefix) != head):
                 offset, prefix = 0, b""
+            noted = self.store.get_state(PREFIX + site)
+            if offset and not noted:  # counted by a version that did not note the answers
+                self.store.set_state(PREFIX + site, self._from_the_end(fh, offset).dump())
             if st.st_size == offset:
                 return False
             fh.seek(offset)
@@ -131,16 +136,27 @@ class AccessLogFollower:
                 return True  # replaced while reading: count nothing, the next poll starts it over
             new_head = _fingerprint((prefix + data[:end])[:HEAD_BYTES])  # what the next poll compares
         counts: dict[tuple[str, str, str], tuple[int, int, int]] = {}
+        answers: list[tuple[datetime, int]] = []
         for text in data[:end].decode("utf-8", "replace").splitlines():
             parsed = parse_access_line(text)
             if parsed is None or parsed[1] < cutoff:
                 continue
             ip, when, status = parsed
+            answers.append((when, status))
             bucket = (when.strftime("%Y-%m-%dT%H"), site, ip)
             n, n4, n5 = counts.get(bucket, (0, 0, 0))
             counts[bucket] = (n + 1, n4 + (400 <= status < 500), n5 + (status >= 500))
-        self.store.add_traffic(counts, {key: f"{st.st_ino}:{offset + end}:{new_head}"})
+        kept = read_answers(answers, Answers.load(self.store.get_state(PREFIX + site)), self._now()).dump()
+        # with the position in one step, so that no line is noted twice
+        self.store.add_traffic(counts, {key: f"{st.st_ino}:{offset + end}:{new_head}", PREFIX + site: kept})
         return offset + end < st.st_size
+
+    def _from_the_end(self, fh, offset: int) -> Answers:
+        """What the last lines before the read position say."""
+        fh.seek(max(0, offset - TAIL_BYTES))
+        lines = fh.read(min(offset, TAIL_BYTES)).decode("utf-8", "replace").splitlines()
+        parsed = [found for text in lines if (found := parse_access_line(text)) is not None]
+        return read_answers([(when, status) for _ip, when, status in parsed], Answers(), self._now())
 
     async def run(self) -> None:
         while True:

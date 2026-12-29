@@ -1377,6 +1377,11 @@ class Store:
         rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))
         return rows[0][0] if rows else None
 
+    def states(self, prefix: str) -> dict[str, str]:
+        """Every value whose key begins like this."""
+        rows = self._q("SELECT key, value FROM state WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+        return {row[0]: row[1] for row in rows}
+
     def dashboard_events(self, since: datetime) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
         Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
@@ -1488,6 +1493,10 @@ class Store:
             by_hour = self._db.execute(self._TRAFFIC_BY_HOUR, params).fetchall()
             by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
         return ((requests, addresses), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
+
+    def traffic_by_site(self, since: datetime) -> dict[str, int]:
+        """Requests per site from the hour of `since` on."""
+        return {r[0]: r[1] for r in self._q(self._TRAFFIC_BY_SITE, (self._hour(since),))}
 
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
         """Rows per address removed; the sums per site and hour go with them."""

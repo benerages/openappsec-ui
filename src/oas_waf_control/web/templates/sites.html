@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import does, learn %}
+{% from "_macros.html" import does, learn, state_marks, state_word %}
 {# further parts of a list with more site names than fit in one address #}
 {% macro more(links) %}{% for link in links[1:] %}{% if loop.first %}, continued:{% endif %} <a href="{{ link }}">part {{ loop.index + 1 }}</a>{% endfor %}{% endmacro %}
 {% block title %}Sites{% endblock %}
@@ -81,14 +81,14 @@
 {% if rows|length > 5 %}<p class="filters"><label>Search <input type="search" data-filter="#site-table" placeholder="Name, upstream or certificate" autocomplete="off"></label></p>{% endif %}
 <div class="list scroll">
 <table class="tb sites" id="site-table">
-  <thead><tr><th>Site</th><th>Protection</th>{% if has_learning %}<th>Learning</th>{% endif %}{% if enabled %}<th>Access</th>{% endif %}<th>Events</th>{% if enabled %}<th></th>{% endif %}</tr></thead>
+  <thead><tr><th>Site</th><th>State</th><th>Protection</th>{% if has_learning %}<th>Learning</th>{% endif %}{% if enabled %}<th>Access</th>{% endif %}<th>Events</th>{% if enabled %}<th></th>{% endif %}</tr></thead>
   <tbody>
   {% for s in rows %}
   {% set r = s.entry %}
   {% set label = 'All other sites' if s.rule == default and not s.kind else s.name %}
   {% set scope = label if s.rule == default or (s.rule in s.names and '*' not in s.rule) or not s.kind else 'every site of the rule ' ~ s.rule %}
   <tr class="host"{% if s.kind != 'file' %} data-host="{{ s.name }}"{% else %} data-manual="{{ r.filename }}"{% endif %}>
-    <td class="wide">
+    <td class="wide" id="site-{{ s.name }}">
       {% set chosen = s.rule if s.own_rule or (s.rule == default and not s.kind) else s.name %}
       {% if sha256 and s.rule and not s.own and chosen != '_' and '~' not in chosen %}<input type="checkbox" class="choose" name="host" value="{{ chosen }}" form="several" aria-label="Choose {{ label }}">{% endif %}
       {% if s.kind == 'file' %}
@@ -103,6 +103,11 @@
       {% elif s.own %}<div class="under">OAS WAF Control itself</div>
       {% elif enabled %}<div class="under">only in the policy; nginx has no site of this name here</div>{% endif %}
       {% endif %}
+    </td>
+    <td data-l="State">
+      {% if s.health %}{{ state_word(s.health) }}{{ state_marks(s.health) }}
+      {% if s.health.level != 'ok' %}<details class="why"><summary>Why</summary><p>{{ s.health.why }}{% if s.health.todo %} {{ s.health.todo }}{% endif %}</p></details>{% endif %}
+      {% else %}<span class="muted" title="No site of this name is known here">–</span>{% endif %}
     </td>
     <td data-l="Protection">
       {% if s.own %}<span class="v off">never examined</span>

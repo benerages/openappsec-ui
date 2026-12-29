@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import chart, country_code, does, learn %}
+{% from "_macros.html" import chart, country_code, does, dot, learn %}
 {% block title %}Overview{% endblock %}
 {% block content %}
 <div class="head">
@@ -97,15 +97,19 @@
 </div>
 
 <section aria-labelledby="sites">
-  <div class="section-head"><h2 id="sites">Sites</h2><a href="/sites">Manage sites</a></div>
+  <div class="section-head"><h2 id="sites">Are the sites running?</h2><a href="/sites">Manage sites</a></div>
+  {% if tiles %}{% include "_site_tiles.html" %}{% endif %}
   {% if sites %}
+  <details class="chart-table"{% if not tiles %} open{% endif %}>
+  <summary>Show as table</summary>
   <div class="list scroll">
   <table class="tb sites">
-    <thead><tr><th>Site</th><th>Protection</th>{% if has_learning %}<th>Learning</th>{% endif %}{% if traffic_counts %}<th class="num">Requests</th>{% endif %}<th class="num">Blocked</th><th class="num">Reported</th><th class="num">To look at</th></tr></thead>
+    <thead><tr><th>Site</th><th>State</th><th>Protection</th>{% if has_learning %}<th>Learning</th>{% endif %}{% if traffic_counts %}<th class="num">Requests</th>{% endif %}<th class="num">Blocked</th><th class="num">Reported</th><th class="num">To look at</th></tr></thead>
     <tbody>
     {% for s in sites %}
     <tr data-site="{{ s.name }}">
       <td class="wide"><span class="cell-title">{{ s.name }}</span></td>
+      <td data-l="State">{% if s.health %}<span class="runs">{{ dot(s.health.level) }}{{ s.health.label }}</span>{% else %}<span class="muted" title="nginx has no site of this name here">–</span>{% endif %}</td>
       <td data-l="Protection">{% if s.own %}<span class="v off">never examined</span>{% elif s.does %}{{ does(s.does) }}{% if s.default_rule %}<div class="under">same as the default</div>{% endif %}{% if inspection.state == 'not examined' %}<div class="under danger-text">not in force now: {{ inspection.why }}</div>{% endif %}{% else %}–{% endif %}</td>
       {% if has_learning %}<td data-l="Learning">{% if s.learning_error %}<span title="Learning service unreachable">–</span>{% elif policy_error %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}{% endif %}</td>{% endif %}
       {% if traffic_counts %}<td class="num" data-l="Requests">{{ compact(s.requests) }}</td>{% endif %}
@@ -118,7 +122,8 @@
   </table>
   </div>
   <p class="muted small-text">The links open the events, which are listed for whole days, so there can be a few more than counted here.</p>
-  {% else %}<p class="muted">{{ 'No requests' if traffic_counts else 'Nothing was blocked or reported' }} in this period.</p>{% endif %}
+  </details>
+  {% elif not tiles %}<p class="muted">{{ 'No requests' if traffic_counts else 'Nothing was blocked or reported' }} in this period.</p>{% endif %}
 </section>
 
 <div class="two charts">

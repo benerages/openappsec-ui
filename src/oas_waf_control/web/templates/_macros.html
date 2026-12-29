@@ -45,3 +45,8 @@
 {% macro country_name(ip) -%}
 {% set c = country(ip) %}{% if c %} <span class="cc">{{ c.name }}</span>{% endif %}
 {%- endmacro %}
+
+{# whether a site runs, see site_health.py: a shape and a word, then nginx, the service and the examination by themselves #}
+{% macro dot(level) %}<span class="dot{{ {'ok': ' ok', 'warn': ' warn', 'bad': ' bad', 'off': ' off'}.get(level, '') }}" aria-hidden="true"></span>{% endmacro %}
+{% macro state_word(h) %}<span class="runs">{{ dot(h.level) }}<strong>{{ h.label }}</strong></span>{% if h.since %} <div class="under">since {{ (h.since|localtime)[:16] }}</div>{% endif %}{% endmacro %}
+{% macro state_marks(h) %}<ul class="marks">{% for m in h.marks %}<li title="{{ m.text }}">{{ dot(m.state) }}{{ m.name }}<span class="sr-only">: {{ m.text }}</span></li>{% endfor %}</ul>{% endmacro %}

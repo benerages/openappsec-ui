@@ -231,6 +231,27 @@ details.settings { margin: 0 0 1.2rem; } details.settings > summary { padding: 0
 .older { margin: 1.1rem 0 0; }
 .pager { margin-top: 1.1rem; gap: 1rem; }
 
+/* ---------- the state of the sites: a shape and a word, never the color alone ---------- */
+.runs { display: inline-flex; flex-wrap: wrap; align-items: baseline; }
+.runs .since { margin-left: 0.6rem; }
+.dot.off { background: none; border: 2px solid var(--control); }
+.sites-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); gap: 0.6rem; margin: 0 0 0.9rem; padding: 0; list-style: none; }
+.site { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; padding: 0.6rem 0.8rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.site .cell-title { color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .site .cell-title:hover { text-decoration: underline; }
+.site .counts { font-size: 0.9rem; color: var(--muted); }
+.site p { margin: 0.2rem 0; font-size: 0.94rem; }
+.site.bad, .site.warn { grid-column: 1 / -1; }
+.site.bad { border-color: var(--block); background: color-mix(in srgb, var(--block) 14%, var(--surface)); }
+.site.warn { border-color: var(--detect); background: color-mix(in srgb, var(--detect) 12%, var(--surface)); }
+.site.bad .counts, .site.warn .counts, .site.bad .muted, .site.warn .muted { color: var(--ink); }
+.marks { display: flex; flex-wrap: wrap; gap: 0 0.7rem; margin: 0.3rem 0 0; padding: 0; list-style: none; font-size: 0.9rem; color: var(--muted); white-space: nowrap; }
+.marks .dot { width: 0.5rem; height: 0.5rem; }
+.sites td[data-l="State"] { min-width: 13.5rem; } .sites td[data-l="State"] .runs { flex-wrap: nowrap; }
+.why { margin-top: 0.2rem; font-size: 0.9rem; } .why summary { color: var(--accent); } .why p { min-width: 14rem; margin: 0.2rem 0 0; }
+
+section:has(> .chart-table) { margin-bottom: 1.9rem; }
+@media (max-width: 48rem) { .sites-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .site:not(.bad, .warn) .counts { white-space: normal; } .site .cell-title { white-space: normal; overflow-wrap: anywhere; } }
+
 /* ---------- tables; below 48rem each row becomes a block, data-l names the cell ---------- */
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 0.7rem 0.9rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }

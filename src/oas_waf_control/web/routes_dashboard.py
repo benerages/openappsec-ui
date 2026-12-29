@@ -8,9 +8,10 @@ import ipaddress
 import logging
 import math
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -19,7 +20,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
 from ..csrf import verify_csrf
-from ..policy import DEFAULT_HOST, PolicySnapshot, rule_for_host
+from ..policy import DEFAULT_HOST, HostRule, PolicySnapshot, rule_for_host
 from ..protection import Effective
 from ..threads import in_thread
 from ..traffic import NO_LOGS, READING
@@ -28,7 +29,9 @@ from ..tuning import stats_by_rule
 from .common import policy_file, render_async
 from .display import compact, learning
 from .first_steps import close, first_steps
-from .open_events import open_summary
+from .open_events import OpenSummary, open_summary
+from .site_rows import SITES_MAX
+from .site_states import Tile, tiles, traffic_status
 from .sites_view import effects
 
 log = logging.getLogger(__name__)
@@ -228,6 +231,69 @@ def close_steps(request: Request, csrf: str | None = Form(None)) -> Response:
     return RedirectResponse("/dashboard", status_code=303)
 
 
+def _events_url(bs: Buckets, now: datetime, tz: str) -> Callable[..., str]:
+    """Links to the events of the period; they are listed for whole days."""
+    zone = ZoneInfo(tz)
+    period = [
+        ("from", bs.since.astimezone(zone).date().isoformat()),
+        ("to", now.astimezone(zone).date().isoformat()),
+    ]
+    return lambda *params: "/events?" + urlencode([*params, *period])
+
+
+def _open_groups(waiting: OpenSummary) -> dict[str, int]:
+    """Site -> groups that wait for a decision."""
+    found: dict[str, int] = {}
+    for (site, _rule), groups in waiting.sites.items():
+        found[site] = found.get(site, 0) + len(groups)
+    return found
+
+
+def _tile_context(found: list[Tile], range_key: str, traffic_counts: bool, url: Callable[..., str]) -> dict[str, Any]:
+    """What _site_tiles.html needs."""
+
+    def events_of(tile: Tile) -> str:
+        return url(("view", "list"), *(("site", name) for name in sorted(tile.counted)[:SITES_MAX]))
+
+    return {
+        "tiles": found,
+        "range_key": range_key,
+        "traffic_counts": traffic_counts,
+        "events_of": events_of,
+        "compact": compact,
+        "plural": plural,
+    }
+
+
+@router.get("/_status/sites")
+async def site_tiles(request: Request) -> Response:
+    """The states of the sites, for an overview that stays open."""
+    settings, store = state(request).settings, state(request).store
+    range_key = request.query_params.get("range", DEFAULT_RANGE)
+    if range_key not in RANGES:
+        range_key = DEFAULT_RANGE
+    now = datetime.now(UTC)
+    bs = buckets(now, range_key, settings.tz)
+    ev = await in_thread(store.dashboard_events, bs.since)
+    by_site: dict[str, int] = {}
+    traffic_counts = bool(settings.nginx_log_dir)
+    if traffic_counts:
+        try:
+            by_site = await in_thread(store.traffic_by_site, bs.since)
+        except sqlite3.Error:  # the page itself says why
+            traffic_counts = False
+    rules: list[HostRule] = []
+    does: dict[str, Effective] = {}
+    try:
+        rules = (await in_thread(policy_file(request).read)).rules
+        does = await in_thread(effects, request, rules)
+    except Exception as exc:  # noqa: BLE001 - the page itself says why
+        log.debug("the policy could not be read: %s", exc)
+    found = await in_thread(tiles, request, rules, does, by_site, ev.sites)
+    context = _tile_context(found, range_key, traffic_counts, _events_url(bs, now, settings.tz))
+    return await render_async(request, "_site_tiles.html", context)
+
+
 @router.get("/")
 @router.get("/dashboard")
 async def dashboard(request: Request) -> Response:
@@ -240,11 +306,7 @@ async def dashboard(request: Request) -> Response:
     bs = buckets(now, range_key, settings.tz)
     ev = await in_thread(store.dashboard_events, bs.since)
     traffic_on = bool(settings.nginx_log_dir)
-    traffic_status = None
-    if traffic_on:
-        # the running follower knows its last status even when the database refused to store it
-        follower = getattr(request.app.state, "access_log_follower", None)
-        traffic_status = getattr(follower, "status", None) or await in_thread(store.get_state, "traffic_status")
+    follower_says = await in_thread(traffic_status, request) if traffic_on else ""
     requests, addresses, by_hour, by_site = 0, 0, {}, {}
     traffic_read = True
     if traffic_on:
@@ -253,7 +315,7 @@ async def dashboard(request: Request) -> Response:
         except sqlite3.Error as exc:  # the events do not depend on the traffic counts
             log.warning("cannot read the traffic counts: %s", exc)
             requests, addresses, by_hour, by_site = 0, 0, {}, {}
-            traffic_status = f"cannot read the traffic counts: {exc}"
+            follower_says = f"cannot read the traffic counts: {exc}"
             traffic_read = False
 
     n = len(bs.starts)
@@ -287,18 +349,11 @@ async def dashboard(request: Request) -> Response:
     judged = [e for host, e in does.items() if host not in own]
     waiting = await open_summary(request, bs.since)
 
-    local_now = now.astimezone(ZoneInfo(settings.tz))
-    period = [
-        ("from", bs.since.astimezone(ZoneInfo(settings.tz)).date().isoformat()),
-        ("to", local_now.date().isoformat()),
-    ]
-
-    def events_url(*params: tuple[str, str]) -> str:
-        return "/events?" + urlencode([*params, *period])
-
-    open_groups: dict[str, int] = {}
-    for (site, _rule), groups in waiting.sites.items():
-        open_groups[site] = open_groups.get(site, 0) + len(groups)
+    events_url = _events_url(bs, now, settings.tz)
+    open_groups = _open_groups(waiting)
+    counts_by_site = {site: numbers[0] for site, numbers in by_site.items()}
+    shown = await in_thread(tiles, request, policy.rules if policy else [], does, counts_by_site, ev.sites)
+    tile_of = {name: tile for tile in shown for name in (tile.name, *tile.counted)}
     sites = []
     for name in set(ev.sites) | set(by_site):
         counts = ev.sites.get(name, {})
@@ -307,6 +362,7 @@ async def dashboard(request: Request) -> Response:
         sites.append(
             {
                 "name": name,
+                "health": tile_of[name].health if name in tile_of else None,
                 "rule": rule,
                 "does": does.get(rule),
                 "own": rule in own,
@@ -345,10 +401,8 @@ async def dashboard(request: Request) -> Response:
         {
             "has_learning": state(request).tuning.configured,
             "ranges": [(key, label) for key, (label, _l, _u) in RANGES.items()],
-            "range_key": range_key,
             "traffic_on": traffic_on,
-            "traffic_counts": traffic_on and traffic_read,  # unavailable counts are left out, not shown as 0
-            "traffic_error": traffic_status if traffic_status not in (None, "", READING, NO_LOGS) else "",
+            "traffic_error": follower_says if follower_says not in ("", READING, NO_LOGS) else "",
             "requests": requests,
             "addresses": addresses,
             "totals": ev.totals,
@@ -386,7 +440,7 @@ async def dashboard(request: Request) -> Response:
             "flagged_chart": bar_chart(flagged_values, tuple(label for _k, label, _c in VERDICTS), bs.labels, "in all"),
             "table": table,
             "policy_error": policy_error,
-            "compact": compact,
-            "plural": plural,
+            # unavailable counts are left out, not shown as 0
+            **_tile_context(shown, range_key, traffic_on and traffic_read, events_url),
         },
     )
