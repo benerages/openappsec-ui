@@ -29,7 +29,7 @@
 {% endif %}
 
 {% if inspection.state == 'examined' and not no_site %}
-<p class="examined"><span class="dot ok" aria-hidden="true"></span><strong>{{ inspection.label }}.</strong> <span class="muted">nginx is connected, and the agent has examined {{ compact(inspection.numbers.requests) }} {{ plural(inspection.numbers.requests, 'request', 'requests') }} since it started.</span></p>
+<p class="examined"><span class="dot ok" aria-hidden="true"></span><strong>{{ inspection.label }}.</strong> <span class="muted">nginx is connected. {% if inspection.numbers.requests %}{{ compact(inspection.numbers.requests) }} {{ plural(inspection.numbers.requests, 'request', 'requests') }} since the agent started{% else %}No request has come since the agent started{% endif %}, at {{ (inspection.numbers.at|agenttime)[11:16] }}.</span></p>
 {% endif %}
 <section class="hero" aria-labelledby="hero">
   {% set undecided = totals.detected + totals.blocked %}
