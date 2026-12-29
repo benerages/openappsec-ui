@@ -194,6 +194,17 @@ def test_an_old_name_of_a_variable_stops_the_start_and_names_the_new_one():
     assert Settings.from_env({**env, "GEOIP_DB": " ", "PATH": "/bin", "TZ": "UTC"}).geoip_db == ""
 
 
+def test_a_name_of_the_release_candidate_stops_the_start_too():
+    with pytest.raises(ValueError) as stopped:
+        Settings.from_env({"OAS_UI_BASE_URL": "https://a.example.com", "OAS_UI_OIDC_CLIENT_SECRET_FILE": "/run/s"})
+    assert "OAS_UI_BASE_URL is now OAS_CONTROL_BASE_URL" in str(stopped.value)
+    assert "OAS_UI_OIDC_CLIENT_SECRET_FILE is now OAS_CONTROL_OIDC_CLIENT_SECRET_FILE" in str(stopped.value)
+    # one that no version had is as wrong, and an empty one says nothing
+    with pytest.raises(ValueError, match="OAS_UI_BASEURL is now OAS_CONTROL_BASEURL"):
+        Settings.from_env({"OAS_CONTROL_BASE_URL": "https://a.example.com", "OAS_UI_BASEURL": "x"})
+    assert Settings.from_env({"OAS_CONTROL_BASE_URL": "https://a.example.com", "OAS_UI_GEOIP_DB": " "})
+
+
 def test_every_variable_has_a_check_for_its_old_name():
     from oas_waf_control.config import OLD_NAMES
 

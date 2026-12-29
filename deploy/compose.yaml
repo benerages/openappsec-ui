@@ -73,6 +73,7 @@ services:
     networks: [docker-api]
 
   oas-waf-control:
+    container_name: oas-waf-control
     image: ghcr.io/oas-waf/oas-waf-control:${OAS_VERSION:?set OAS_VERSION in .env}
     restart: unless-stopped
     # a running nginx change may wait on the watcher; uvicorn stops waiting for requests after 20 s

@@ -88,7 +88,8 @@ def secure_url(value: object, *, loopback: bool = True) -> bool:
     return parts.scheme == "https" or (parts.scheme == "http" and local)
 
 
-# The variables of versions before 1.0.0, which had no prefix.
+# The variables of versions before 1.0.0, which had no prefix. In a release candidate the prefix was another one.
+_OLD_PREFIX = "OAS_UI_"
 OLD_NAMES = """
     BASE_URL RETENTION_DAYS AGENT_LOG_RETENTION_DAYS POLICY_PATH AGENT_CONTAINER DOCKER_HOST TUNING_URL
     TUNING_TENANT DATA_DIR BACKUP_KEEP_DAYS AUTH_FILE PASSWORD_LOGIN OIDC_ISSUER OIDC_CLIENT_ID
@@ -103,8 +104,9 @@ OLD_NAMES = """
 def _refuse_old_names(env: Mapping[str, str]) -> None:
     """A setting under a name that is not read any more would silently be missing."""
     old = [name + end for name in OLD_NAMES for end in ("", "_FILE") if env.get(name + end, "").strip()]
+    old += sorted(name for name, value in env.items() if name.startswith(_OLD_PREFIX) and value.strip())
     if old:
-        raise ValueError("; ".join(f"{name} is now OAS_CONTROL_{name}" for name in old))
+        raise ValueError("; ".join(f"{name} is now OAS_CONTROL_{name.removeprefix(_OLD_PREFIX)}" for name in old))
 
 
 def _secret(env: Mapping[str, str], name: str) -> str:
