@@ -68,11 +68,17 @@ def _is_literal(pattern: str) -> bool:
     return readable(pattern) != pattern
 
 
+_ANY = {"a parameter like": "any parameter", "paths like": "any path", "sites like": "any site"}
+
+
 def _listed(patterns: Iterable[str], like: str) -> list[str | Quoted]:
     """a or b; `like` stands before a pattern that is for more than one text."""
     out: list[str | Quoted] = []
     for pattern in patterns:
         out += [" or "] if out else []
+        if pattern == "^.*$" and like in _ANY:
+            out.append(_ANY[like])
+            continue
         out += [_shown(readable(pattern))] if _is_literal(pattern) else [f"{like} ", _shown(pattern)]
     return out
 
@@ -111,13 +117,16 @@ def _names_paths(pattern: str, exc: PolicyException) -> bool:
         return True  # cannot tell
 
 
-def _is_body(pattern: str, exc: PolicyException) -> bool:
+NAMELESS = "a body without names"
+
+
+def is_body(pattern: str, exc: PolicyException) -> bool:
     """Whether it is the name of a body without names: the agent calls that, and the path, by the path."""
     return pattern.startswith("^/") and _is_literal(pattern) and _names_paths(pattern, exc)
 
 
 def _numbers(patterns: Iterable[str], exc: PolicyException) -> bool:
-    return any(stands_for_numbers(p.replace("\\", "")) and not _is_body(p, exc) for p in patterns)
+    return any(stands_for_numbers(p.replace("\\", "")) and not is_body(p, exc) for p in patterns)
 
 
 _NOT_ANY_MORE = " is not examined any more"
@@ -128,13 +137,15 @@ _NUMBERS_TOO: Words = ("_num in the name stands for every number there.",)
 def _skipped(exc: PolicyException) -> Words:
     names, values, rules = (exc.conditions.get(key, []) for key in ("paramName", "paramValue", "protectionName"))
     place = _place(exc)
-    bodies = [name for name in names if _is_body(name, exc)]
+    bodies = [name for name in names if is_body(name, exc)]
     named = _listed([name for name in names if name not in bodies], "a parameter like")
     where = [*(["as ", *named] if named else []), *([" or "] if named and bodies else [])]
-    where += ["in a body without parameter names"] if bodies else []
+    body = "in a body without parameter names"
+    if bodies:
+        where += [f"{body}, as the path or as a parameter named like it" if values else body]
     if rules:
         into = [" in ", *(named or []), *([" or "] if named and bodies else [])] if names else []
-        into += ["a body without parameter names"] if bodies else []
+        into += ["a body without parameter names, the path or a parameter named like it"] if bodies else []
         texts = [" in the text ", *_listed(values, "like")] if values else []
         return (
             *("What the rule ", *_listed(rules, "like"), " finds", *into, *texts),
@@ -144,7 +155,7 @@ def _skipped(exc: PolicyException) -> Words:
         text = ("The text ", *_listed(values, "like"), _NOT_ANY_MORE)
         return (*text, *([" when it is sent ", *where] if names else [", wherever it is sent"]), *place, ".")
     if names:
-        path_too = " Neither is this path itself." if bodies else ""
+        path_too = " Neither is this path itself, nor a parameter named like it." if bodies else ""
         return ("Whatever is sent ", *where, *place, _NOT_ANY_MORE, ", attacks included.", path_too)
     return (
         *("Nothing that is sent", *place, " is examined for attacks any more. "),
@@ -188,7 +199,8 @@ def _who(exc: PolicyException) -> Words:
 def _exact(exc: PolicyException) -> tuple[tuple[str, tuple[str, ...]], ...]:
     labels = {key: label for key, label, _getter in FIELDS}
     found = [(labels.get(key, key), tuple(values)) for key, values in exc.conditions.items()]
-    if exc.action in ("skip", "accept") and "paramName" in exc.conditions:
+    names = exc.conditions.get("paramName", []) if exc.action in ("skip", "accept") else []
+    if not all(is_body(name, exc) for name in names):  # that one is a place itself
         found.append(("Place", ("address, body, headers and cookies, with every method",)))
     return tuple(found)
 

@@ -33,7 +33,7 @@ from ..exception_builder import (
     suggest_url_patterns,
     validate_conditions,
 )
-from ..exception_width import Width, open_doubts, width
+from ..exception_width import NAMELESS, Width, is_body, open_doubts, width
 from ..policy import (
     DEFAULT_HOST,
     UNREADABLE,
@@ -62,6 +62,7 @@ from .exception_views import (
     meaning_of,
     preselected,
     safe_back,
+    similar_paths,
     site_choices,
     stored_event,
     without_name,
@@ -110,6 +111,7 @@ def sentence(exc: PolicyException) -> dict:
         "found_by": _quoted(cond.get("protectionName", [])),
         "countries": _quoted(cond.get("countryCode", [])),
         "params": _quoted(cond.get("paramName", [])),
+        "body": NAMELESS if "paramName" in cond and all(is_body(name, exc) for name in cond["paramName"]) else "",
         "param_values": _quoted(cond.get("paramValue", [])),
         "paths": _quoted(cond.get("url", [])),
         "sites": sites,
@@ -162,10 +164,7 @@ def _suggestions(request: Request, event: Event) -> list[ConditionSuggestion]:
     if event.by_country_or_limit:  # they are for the path
         return []
     store = state(request).store
-    paths = store.similar_paths(
-        event.host, event.http_host, event.matched_parameter, event.incident_type, event_time=event.event_time
-    )
-    suggestions = suggest_url_patterns(event, paths)
+    suggestions = suggest_url_patterns(event, similar_paths(request, event))
     if event.matched_parameter and event.path:
         params = store.similar_parameters(
             event.host, event.http_host, event.path, event.incident_type, event_time=event.event_time

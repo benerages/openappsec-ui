@@ -183,6 +183,7 @@ def test_known_bad_paths_that_block_say_for_which_sites_in_detect(client, policy
     data = {"host": "Any", "base": "prevent", "confidence": "high", "sha256": sha(client)}
     before = policy.read_text()
     r = csrf_post(client, "/sites/protection/rules", data)
+    assert "No trusted address is entered" in r.text and "/exceptions?trust=192.0.2.10" in r.text
     said = words(r.text)
     assert r.status_code == 200 and policy.read_text() == before
     assert "although" in said and "Detect" in said and "/backup.sql" in said and "base-sql-dumps" in said

@@ -3,6 +3,7 @@ changes by hand, and nothing about a change has to be kept beside the copies."""
 
 from __future__ import annotations
 
+from .exception_width import NAMELESS, is_body
 from .policy import DEFAULT_HOST, MODES, PolicyException, PolicyFile, PolicySnapshot
 from .protection import Protection, ProtectionFile
 from .trusted import is_trusted
@@ -27,7 +28,8 @@ def exception_title(exc: PolicyException) -> str:
     if exc.action == "skip" and "protectionName" in exc.conditions:
         words.append(f"rule {values('protectionName')}")
     if "paramName" in exc.conditions:
-        words.append(f"parameter {values('paramName')}")
+        names = exc.conditions["paramName"]
+        words.append(NAMELESS if all(is_body(name, exc) for name in names) else f"parameter {values('paramName')}")
     if "url" in exc.conditions:
         words.append(values("url") if len(words) == 1 else f"on {values('url')}")
     if "sourceIp" in exc.conditions:

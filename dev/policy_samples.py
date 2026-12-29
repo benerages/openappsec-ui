@@ -62,6 +62,12 @@ def samples(new: Callable[[str], PolicyFile]) -> None:
             exc = build_exception(EVENT, set(fields), action, "a: comment # with signs", NOW)
             file = new(f"exception-{action}-{'all' if fields == keys else '-'.join(sorted(fields))}")
             file.add_exception(HOST, exc, sha(file))
+    body = replace(EVENT, http_host=HOST, path="/a/12/b", matched_parameter="", matched_sample="a line")
+    semicolon = replace(EVENT, http_host=HOST, path="/a%3Bb/c")
+    for name, event in (("body", body), ("semicolon", semicolon)):
+        file = new(f"exception-of-a-{name}")
+        exc = build_exception(event, {"hostName", "url", "paramName"}, "skip", "", NOW)
+        file.add_exception(HOST, exc, sha(file))
     file = new("exception-edited")
     file.add_exception("Any", PolicyException("x", "accept", "", {"url": ["^/a$"]}), sha(file))
     patterns = [r"[\w-.]+", r"(?i)^/\p{L}+$", "/x/.*", r"[a&&b]", "a++", r"\x41{2,3}", "[^[]"]

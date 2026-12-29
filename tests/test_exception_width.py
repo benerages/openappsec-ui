@@ -183,9 +183,23 @@ def test_events_that_an_exception_covers(pattern, event, covered):
             "attacks included.",
         ),
         (
+            exc(paramName="^.*$", url="^.*$"),
+            "Whatever is sent as any parameter to any path on every site is not examined any more, attacks included.",
+        ),
+        (
             note(paramName="^/notes/save$"),
             "Whatever is sent in a body without parameter names to /notes/save on blog.example.com is not examined any "
-            "more, attacks included. Neither is this path itself.",
+            "more, attacks included. Neither is this path itself, nor a parameter named like it.",
+        ),
+        (
+            note(paramName="^/notes/save$", paramValue="^1' or 1$"),
+            "The text 1' or 1 is not examined any more when it is sent in a body without parameter names, as the path or "
+            "as a parameter named like it to /notes/save on blog.example.com.",
+        ),
+        (
+            note(paramName="^/notes/save$", protectionName="^base-env$"),
+            "What the rule base-env finds in a body without parameter names, the path or a parameter named like it in "
+            "requests to /notes/save on blog.example.com is ignored.",
         ),
         (
             note(paramName="^q$", paramValue="^1' or 1$"),
@@ -258,6 +272,7 @@ def test_the_exact_conditions():
         "Place": ("address, body, headers and cookies, with every method",),
     }
     assert "Place" not in dict(width(note()).exact)
+    assert "Place" not in dict(width(note(paramName="^/notes/save$")).exact)  # it is a place
 
 
 # --- what has to be confirmed -------------------------------------------------------------------

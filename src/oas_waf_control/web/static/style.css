@@ -348,8 +348,6 @@ dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: any
 .hide-source { margin-top: 1rem; padding-top: 0.7rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; font-size: 0.92rem; } .hide-source label { flex-direction: row; align-items: center; gap: 0.5rem; }
 .cond .plain { overflow-wrap: anywhere; }
 .quick:has(.as-patterns input:checked) .plain, .quick:not(:has(.as-patterns input:checked)) .cond > input.mono { display: none; }
-.quick:has(:is([value="paramName"], [value="protectionName"]):checked) .whole-request, .quick:not(:has(:is([value="paramName"], [value="protectionName"]):checked)) .only-parameter,
-.quick:has(input[value="hostName"]:checked) .every-site { display: none; }
 .detail { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1.4rem; align-items: start; }
 details.clip summary { list-style: none; } details.clip summary::-webkit-details-marker { display: none; }
 details.clip .short { white-space: nowrap; border-bottom: 1px dotted var(--control); }
@@ -363,6 +361,9 @@ details.clip .full, details.clip[open] .short { display: none; } details.clip[op
 .exc details { margin-top: 0.35rem; font-size: 0.9rem; } .exc details summary { color: var(--muted); }
 .conditions { display: grid; } .conditions textarea, textarea.cond-input { width: 100%; resize: vertical; field-sizing: content; }
 label.comment { max-width: 38rem; }
+.meaning { margin-top: 1.1rem; } #exception-meaning > * { margin: 0 0 0.5rem; } #exception-meaning { max-width: 46rem; overflow-wrap: anywhere; }
+.exact dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.2rem 1rem; margin: 0.4rem 0; } .exact dt { color: var(--muted); } .exact dd { margin: 0; }
+.doubts { padding: 0.3rem 0.8rem; border-left: 3px solid var(--detect); border-radius: 3px; background: color-mix(in srgb, var(--detect) 9%, transparent); }
 .cond-row { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 0.3rem 1rem; padding: 0.6rem 0; border-top: 1px solid var(--line); }
 .event-val { margin-top: 0.2rem; font-size: 0.9rem; }
 .suggestion-list { display: grid; gap: 0.9rem; margin: 0.6rem 0 0; padding: 0; list-style: none; }

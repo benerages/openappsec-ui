@@ -93,7 +93,8 @@
   <div>
     <h2>{{ x.verb }}
       {%- if x.found_by %} {{ 'what is found by' if x.skips_rule else 'with a finding of' }} the {{ 'rule' if x.found_by|length == 1 else 'rules' }} {{ texts(x.found_by) }}{{ ' in' if x.skips_parameter }}{% endif %}
-      {%- if x.skips_parameter and x.params %} parameter {{ texts(x.params) }}
+      {%- if x.skips_parameter and x.body %} {{ x.body }}
+      {%- elif x.skips_parameter and x.params %} parameter {{ texts(x.params) }}
       {%- elif x.params %} with parameter {{ texts(x.params) }}{% endif %}
       {%- if x.param_values %} {{ 'if the value is' if x.params or not x.skips_parameter else 'parameters with the value' }} {{ texts(x.param_values) }}{% endif %}
       {%- if x.paths %} on {{ texts(x.paths) }}{% endif %}

@@ -23,11 +23,13 @@ from ..exception_builder import (
     default_action,
     default_condition_text,
     has_whole_value,
+    name_of_body,
     path_readings,
     rules_of_event,
+    suggest_url_patterns,
 )
-from ..exception_width import Seen, Width, plain, width
-from ..field_names import why_not_offered
+from ..exception_width import NAMELESS, Seen, Width, plain, width
+from ..field_names import normalised_path, why_not_offered
 from ..policy import DEFAULT_HOST, PolicyException, asset_of, rules_left_out
 from ..policy_changes import exception_title
 from .common import known_sites, policy_file, ui_host
@@ -126,13 +128,31 @@ DOTS = (
     "The path of this event has a segment “.” or “..”. It stands for another place than the text says, so the agent "
     "never applies an exception with a path to it, except a block."
 )
-NAMELESS = "a body without names"
 NOT_CONFIRMED = "Not saved yet: tick what stands above the button, or change the exception."
 
 
 def meaning_of(request: Request, exc: PolicyException, event: Event | None = None) -> Width:
     """How far an exception that is not saved yet reaches. `event`: the one that it is made from."""
     return width(exc, event, Seen(*state(request).store.seen_elsewhere(event)) if event else None)
+
+
+def similar_paths(request: Request, event: Event) -> list[tuple[str, int]]:
+    """Paths of events like this one, that the rest of the conditions fits too."""
+    if (
+        not (event.matched_parameter or event.signature) and event.matched_location == "url"
+    ):  # it was found in the path itself
+        return []
+    paths = state(request).store.similar_paths(
+        event.host, event.http_host, event.matched_parameter, event.incident_type, event_time=event.event_time
+    )
+    name = name_of_body(event)
+    return [(path, count) for path, count in paths if not name or normalised_path(path) == name]
+
+
+def _has_similar(request: Request, event: Event) -> bool:
+    if not event.matched_parameter and event.matched_location in ("url", "body"):
+        return bool(suggest_url_patterns(event, similar_paths(request, event)))
+    return state(request).store.has_similar(event)
 
 
 def without_name(event: Event) -> str:
@@ -191,7 +211,7 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         "incomplete": incomplete,
         "policy_error": policy_error,
         # only whether to hint at the full form, which works the patterns out
-        "patterns": state(request).store.has_similar(event),
+        "patterns": _has_similar(request, event),
         "default_rule": rule == DEFAULT_HOST,
         "protection_url": "/sites/protection?" + urlencode({"host": rule}, safe="*"),
         "wildcard_rule": rule if "*" in rule else "",

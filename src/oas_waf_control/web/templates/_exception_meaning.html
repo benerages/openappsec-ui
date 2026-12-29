@@ -4,7 +4,7 @@
 {% if meaning %}
 <p class="passes">{{ said(meaning.passes) }} {{ said(meaning.who) }}</p>
 <details class="exact small-text"><summary>Exact conditions</summary>
-  <dl>{% for label, values in meaning.exact %}<dt>{{ label }}</dt><dd>{% for v in values %}<code>{{ v|visible }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endfor %}</dl>
+  <dl>{% for label, values in meaning.exact %}<dt>{{ label }}</dt><dd>{% for v in values %}{% if label == 'Place' %}{{ v }}{% else %}<code>{{ v|visible }}</code>{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endfor %}</dl>
 </details>
 {% if meaning.doubts %}
 <div class="doubts" role="group" aria-label="To confirm">

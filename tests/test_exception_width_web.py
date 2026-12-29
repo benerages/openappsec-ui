@@ -226,3 +226,21 @@ def test_a_body_without_names_does_not_need_the_whole_request(client, policy):
     assert "paramName:\n      - ^/notes/save$" in policy.read_text() and "action: skip" in policy.read_text()
     after = words(client.get(f"/events/{event}").text)
     assert "Covered by" in after and said in after
+    assert "skip a body without names on /notes/save: Whatever" in after
+    assert "Skip a body without names on /notes/save app.example.com" in words(client.get("/exceptions").text)
+
+
+@pytest.mark.parametrize(
+    ("event", "paths", "suggested"),
+    [
+        (dict(matched_parameter=""), ["/notes/12/save", "/notes/13/save"], True),  # the name of both is the same
+        (dict(matched_parameter=""), ["/notes/ab/save", "/notes/cd/save"], False),
+        (dict(matched_parameter="", matched_location="url"), ["/notes/12/save", "/notes/13/save"], False),
+        (dict(matched_parameter="", matched_location="url", signature="base-env"), ["/a/x/.env", "/a/y/.env"], True),
+        ({}, ["/notes/ab/save", "/notes/cd/save"], True),
+    ],
+)
+def test_paths_are_only_put_together_if_the_rest_fits_them(client, policy, event, paths, suggested):
+    newest = add(client, *(ev(**{**NOTE, **event, "path": path, "ref_id": path}) for path in paths))[0]
+    assert ("Similar events found" in client.get(f"/exceptions/new?event={newest}").text) is suggested
+    assert ("Cover them together" in client.get(f"/events/{newest}/pane").text) is suggested
