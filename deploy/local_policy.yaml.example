@@ -11,19 +11,20 @@ policies:
     accessControlPractices: []
     triggers: [log]
     customResponse: blocked
-  specificRules:
-    - host: app.example.com
-      mode: detect-learn         # later `prevent-learn`, which blocks
-      threatPreventionPractices: []   # empty: as the default rule
-      accessControlPractices: []
+  # A site with settings of its own. OAS WAF Control adds these, and one for itself, which is never examined:
+  # specificRules:
+  #   - host: app.example.com
+  #     mode: prevent-learn
+  #     threatPreventionPractices: []   # empty: as the default
+  #     accessControlPractices: []
 
 threatPreventionPractices:
   - name: web
     webAttacks:
+      # With `ruleModes: {base: prevent}` the rules for files that no site offers, such as /.env, block although the
+      # site only observes.
       overrideMode: inherited    # as the site
       minimumConfidence: high    # blocks from this confidence on
-      # The rules for files that no site offers, such as /.env, then block although the site only observes:
-      # ruleModes: {base: prevent}
     snortSignatures: {overrideMode: inactive}
     intrusionPrevention: {overrideMode: inactive}
     fileSecurity: {overrideMode: inactive}
