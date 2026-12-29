@@ -15,16 +15,32 @@ from ..protection import Protection
 from .decisions import ATTACK, LATER, Decision, decide, decisions, take_back
 from .records import DAYS, Record, read
 from .senders import Senders
+from .sites import Advice, Affected, Site, advice, survey
 from .suggestions import Suggestion, suggest
 
 MATCHING = 2.0  # seconds for the comparison with the exceptions that are there
 
-__all__ = ["ATTACK", "LATER", "Decision", "Findings", "Suggestion", "decide", "decisions", "look", "take_back"]
+__all__ = [
+    "ATTACK",
+    "LATER",
+    "Advice",
+    "Affected",
+    "Decision",
+    "Findings",
+    "Site",
+    "Suggestion",
+    "advice",
+    "decide",
+    "decisions",
+    "look",
+    "take_back",
+]
 
 
 @dataclass
 class Findings:
     suggestions: list[Suggestion]
+    sites: dict[str, Site]
     decided: dict[str, Decision]
     cut_off: bool  # there were more events than are read
 
@@ -46,4 +62,9 @@ def look(
     def covered(r: Record) -> bool:
         return bool(matcher.covering(r.event()))
 
-    return Findings(suggest(records, senders, protection, sites, decided, covered), decided, cut_off)
+    suggestions = suggest(records, senders, protection, sites, decided, covered)
+    surveyed = survey(records, traffic, senders, policy.rules, protection, sites, covered, now)
+    for suggestion in suggestions:
+        if suggestion.site in surveyed:
+            surveyed[suggestion.site].suggestions += 1
+    return Findings(suggestions, surveyed, decided, cut_off)

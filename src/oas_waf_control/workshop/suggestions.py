@@ -54,7 +54,7 @@ class Suggestion:
     conditions: dict[str, list[str]]
     examples: list[int]  # ids of events
     paths: list[str]
-    let_through: int = 0  # reported requests that would have passed with the exception
+    let_through: int  # reported requests that would have passed with the exception, whoever sent them
 
     @property
     def probable(self) -> bool:
@@ -227,6 +227,7 @@ class _Judge:
             },
             examples=_examples(place.records, counted),
             paths=paths,
+            let_through=sum(r.count for r in blocking),
         )
 
     @staticmethod
