@@ -5,8 +5,8 @@ import time
 import pytest
 import regex
 
-from openappsec_ui.policy import PolicyException
-from openappsec_ui.service_exception import (
+from oas_waf_ui.policy import PolicyException
+from oas_waf_ui.service_exception import (
     active,
     conditions,
     deciding_rule,

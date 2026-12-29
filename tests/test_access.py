@@ -2,9 +2,9 @@ import ipaddress
 
 import pytest
 
-from openappsec_ui.access import client_ip, effective_allow, is_allowed, normalize_network
-from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
-from openappsec_ui.db import Store
+from oas_waf_ui.access import client_ip, effective_allow, is_allowed, normalize_network
+from oas_waf_ui.csrf import COOKIE as CSRF_COOKIE
+from oas_waf_ui.db import Store
 
 
 def test_untrusted_peer_ignores_header():
@@ -78,7 +78,7 @@ def test_seed_from_env_once(settings, tmp_path):
     store = Store(str(tmp_path / "s.db"))
     try:
         assert effective_allow(settings, store) == (["192.0.2.0/24"], False)
-        assert store.admin_list() == [("192.0.2.0/24", "from ADMIN_ALLOW")]
+        assert store.admin_list() == [("192.0.2.0/24", "from OAS_UI_ADMIN_ALLOW")]
         store.replace_admin_list([("198.51.100.0/24", "office")])
         assert effective_allow(settings, store) == (["198.51.100.0/24"], False)
     finally:
@@ -126,10 +126,10 @@ def test_the_forbidden_page_does_not_suggest_to_admit_a_proxy(make_client, caplo
     """The proxy's address on the admin list would let in everyone who comes through it."""
     c = make_client("203.0.113.1")
     r = c.get("/", headers={"X-Real-IP": "192.0.2.10"})
-    assert r.status_code == 403 and "TRUSTED_PROXIES" in r.text and "Ask an administrator" not in r.text
-    assert "TRUSTED_PROXIES" in caplog.text
+    assert r.status_code == 403 and "OAS_UI_TRUSTED_PROXIES" in r.text and "Ask an administrator" not in r.text
+    assert "OAS_UI_TRUSTED_PROXIES" in caplog.text
     c.get("/", headers={"X-Real-IP": "192.0.2.10"})
-    assert caplog.text.count("TRUSTED_PROXIES") == 1  # not for every request
+    assert caplog.text.count("OAS_UI_TRUSTED_PROXIES") == 1  # not for every request
 
     c = make_client("203.0.113.1", trusted_proxies=("203.0.113.1/32",))
     for headers in ({}, {"X-Real-IP": "nonsense"}):
@@ -165,7 +165,7 @@ def test_an_empty_list_an_older_version_marked_as_seeded_is_seeded(settings, tmp
 def test_an_ipv4_mapped_entry_is_the_ipv4_address(entry, stored):
     assert normalize_network(entry) == stored
     if stored != "::/64":
-        assert is_allowed(ipaddress.ip_address("192.0.2.10"), [entry])  # also as written in TRUSTED_PROXIES
+        assert is_allowed(ipaddress.ip_address("192.0.2.10"), [entry])  # also as written in OAS_UI_TRUSTED_PROXIES
 
 
 CROSS_SITE = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}

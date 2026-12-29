@@ -5,8 +5,8 @@ import httpx
 import pytest
 
 from conftest import csrf_post
-from openappsec_ui.config import LOCAL_TENANT, Settings
-from openappsec_ui.tuning import TuningClient, TuningUnavailable
+from oas_waf_ui.config import LOCAL_TENANT, Settings
+from oas_waf_ui.tuning import TuningClient, TuningUnavailable
 
 STATS = {
     "status": "Ready",
@@ -73,9 +73,9 @@ def test_tenant_header(settings):
 
 def test_empty_tenant_is_the_local_one():
     """compose.yaml passes an empty value when .env has none; decisions would then not reach the agent."""
-    for env in ({}, {"TUNING_TENANT": ""}, {"TUNING_TENANT": " "}):
-        assert Settings.from_env({"BASE_URL": "https://appsec.example.com", **env}).tuning_tenant == LOCAL_TENANT
-    own = Settings.from_env({"BASE_URL": "https://appsec.example.com", "TUNING_TENANT": "t-1"})
+    for env in ({}, {"OAS_UI_TUNING_TENANT": ""}, {"OAS_UI_TUNING_TENANT": " "}):
+        assert Settings.from_env({"OAS_UI_BASE_URL": "https://appsec.example.com", **env}).tuning_tenant == LOCAL_TENANT
+    own = Settings.from_env({"OAS_UI_BASE_URL": "https://appsec.example.com", "OAS_UI_TUNING_TENANT": "t-1"})
     assert own.tuning_tenant == "t-1"
 
 
@@ -200,7 +200,7 @@ def test_logs_csv(settings):
 
 
 def test_logs_are_cut_after_max_rows_and_bytes(settings, monkeypatch):
-    from openappsec_ui import tuning
+    from oas_waf_ui import tuning
 
     many = "time,url\r\n" + "".join(f"t{i},/p{i}\r\n" for i in range(tuning.MAX_LOG_ROWS + 5))
     logs = run(client_for(settings, lambda r: httpx.Response(200, text=many)).logs("Any", "a"))
@@ -268,7 +268,7 @@ def test_tuning_page_empty(client, policy):
     with_tuning(client, lambda r: httpx.Response(404))
     r = client.get("/tuning?host=app.example.com")
     assert r.status_code == 200
-    assert "No suggestions yet. The tuning service evaluates traffic once a day." in r.text
+    assert "No suggestions yet. The learning service evaluates traffic once a day." in r.text
 
 
 def test_tuning_page_service_down(client, policy):
@@ -278,7 +278,7 @@ def test_tuning_page_service_down(client, policy):
     with_tuning(client, handler)
     r = client.get("/tuning?host=app.example.com")
     assert r.status_code == 200
-    assert "Tuning service unreachable" in r.text
+    assert "Learning service unreachable" in r.text
 
 
 def test_tuning_page_unknown_host_falls_back(client, policy):
@@ -297,7 +297,7 @@ def test_tuning_logs_page(client, policy):
 
 
 def test_tuning_logs_page_says_when_the_list_was_cut(client, policy):
-    from openappsec_ui import tuning
+    from oas_waf_ui import tuning
 
     many = "url\r\n" + "".join(f"/p{i}\r\n" for i in range(tuning.MAX_LOG_ROWS + 1))
     with_tuning(client, lambda r: httpx.Response(200, text=many))
@@ -378,7 +378,7 @@ def test_tuning_overview_survives_one_failing_host(client, policy):
     assert "Not every host could be checked." in html
     assert "/login.php" in html
     html = client.get("/tuning?host=intern.example.com").text
-    assert "Tuning service unreachable" in html
+    assert "Learning service unreachable" in html
 
 
 def test_tuning_overview_stays_when_selected_host_fails(client, policy):
@@ -391,7 +391,7 @@ def test_tuning_overview_stays_when_selected_host_fails(client, policy):
 
     with_tuning(client, handler)
     html = client.get("/tuning?host=intern.example.com").text
-    assert "Tuning service unreachable" in html
+    assert "Learning service unreachable" in html
     overview = html.split('<ul class="overview">')[1].split("</ul>")[0]
     assert "app.example.com" in overview
 
@@ -407,7 +407,7 @@ def test_tuning_overview_stays_when_selected_host_details_fail(client, policy):
 
     with_tuning(client, handler)
     html = client.get("/tuning?host=app.example.com").text
-    assert "Tuning service unreachable" in html
+    assert "Learning service unreachable" in html
     assert '<ul class="overview">' in html
 
 
@@ -419,7 +419,7 @@ def test_tuning_empty_overview_says_not_every_host_checked(client, policy):
 
     with_tuning(client, handler)
     html = client.get("/tuning?host=intern.example.com").text
-    assert "Tuning service unreachable" in html
+    assert "Learning service unreachable" in html
     assert "No open suggestions on any rule that could be checked." in html
 
 
@@ -442,7 +442,7 @@ def slow_shop(delay):
 def test_slow_host_does_not_delay_selected_host(client, policy, monkeypatch):
     import time
 
-    from openappsec_ui.web import routes_tuning
+    from oas_waf_ui.web import routes_tuning
 
     monkeypatch.setattr(routes_tuning, "OVERVIEW_SECONDS", 0.3)
     with_tuning(client, slow_shop(3))
@@ -456,7 +456,7 @@ def test_slow_host_does_not_delay_selected_host(client, policy, monkeypatch):
 def test_overview_wait_is_bounded_without_selected_host(client, policy, monkeypatch):
     import time
 
-    from openappsec_ui.web import routes_tuning
+    from oas_waf_ui.web import routes_tuning
 
     monkeypatch.setattr(routes_tuning, "OVERVIEW_SECONDS", 0.3)
     with_tuning(client, slow_shop(3))
@@ -478,7 +478,7 @@ def test_selected_host_keeps_suggestions_when_details_fail(client, policy):
 
     with_tuning(client, handler)
     html = client.get("/tuning?host=app.example.com").text
-    assert "Tuning service unreachable" in html
+    assert "Learning service unreachable" in html
     assert "/login.php" in html
     overview = html.split('<ul class="overview">')[1].split("</ul>")[0]
     assert "app.example.com" in overview
@@ -503,7 +503,7 @@ def test_overview_suggestions_are_not_fetched_twice(client, policy):
 
 
 def test_overview_limits_parallel_requests(client, policy, monkeypatch):
-    from openappsec_ui.web import routes_tuning
+    from oas_waf_ui.web import routes_tuning
 
     monkeypatch.setattr(routes_tuning, "OVERVIEW_PARALLEL", 2)
     running, peak = 0, 0
@@ -673,7 +673,7 @@ def test_change_when_the_service_fails(client, policy, fail):
     posted = []
     with_tuning(client, reviewed_service([suggestion("b", "benign")], posted, fail))
     r = change(client, "malicious")
-    assert r.status_code == 502 and "Tuning service unreachable" in r.text
+    assert r.status_code == 502 and "Learning service unreachable" in r.text
     assert posted == []
 
 

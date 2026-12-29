@@ -2,7 +2,7 @@
 # Used to verify agent behaviour (exceptions, policy reload) and to run the UI against real logs.
 #   docker compose -f dev/compose.yaml up -d
 #   curl -H 'Host: app.example.com' "http://127.0.0.1:18080/?id=1'%20OR%201=1--"
-name: openappsec-ui-dev
+name: oas-waf-ui-dev
 
 services:
   agent:

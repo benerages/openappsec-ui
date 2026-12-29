@@ -5,8 +5,8 @@ from datetime import datetime
 
 import pytest
 
-from openappsec_ui.events import Event
-from openappsec_ui.exception_builder import (
+from oas_waf_ui.events import Event
+from oas_waf_ui.exception_builder import (
     FIELDS,
     REGEX_KEYS,
     allows_whole_request,
@@ -17,7 +17,7 @@ from openappsec_ui.exception_builder import (
     regex_literal,
     validate_conditions,
 )
-from openappsec_ui.policy import PolicyException
+from oas_waf_ui.policy import PolicyException
 
 NOW = datetime(2026, 12, 14, 9, 12, 0)
 
@@ -190,7 +190,7 @@ def test_validate_keeps_regex_whitespace_and_trims_addresses():
 
 
 def _exc(conditions, hosts=("app.example.com",)):
-    from openappsec_ui.policy import PolicyException
+    from oas_waf_ui.policy import PolicyException
 
     return PolicyException("x", "accept", "", conditions, list(hosts))
 
@@ -237,7 +237,7 @@ def test_matching_time_is_bounded(ev):
 def test_budget_bounds_total_matching(ev):
     import time
 
-    from openappsec_ui.exception_builder import MatchBudget
+    from oas_waf_ui.exception_builder import MatchBudget
 
     slow = replace(ev, path="/" + "a" * 60 + "!")
     costly = [_exc({"url": [f"^/(a|aa{'a' * i})+$" for i in range(10)]})]
@@ -253,8 +253,8 @@ def test_budget_bounds_total_matching(ev):
 
 
 def test_budget_expiring_mid_loop_stops_compiling(ev, monkeypatch):
-    from openappsec_ui import exception_builder
-    from openappsec_ui.exception_builder import MatchBudget
+    from oas_waf_ui import exception_builder
+    from oas_waf_ui.exception_builder import MatchBudget
 
     class TwoChecks(MatchBudget):
         """Has time for two checks, then none."""
@@ -277,7 +277,7 @@ def test_budget_expiring_mid_loop_stops_compiling(ev, monkeypatch):
 
 
 def test_single_pattern_timeout_marks_check_incomplete(ev):
-    from openappsec_ui.exception_builder import MatchBudget
+    from oas_waf_ui.exception_builder import MatchBudget
 
     slow = replace(ev, path="/" + "a" * 60 + "!")
     budget = MatchBudget(10)
@@ -287,7 +287,7 @@ def test_single_pattern_timeout_marks_check_incomplete(ev):
 
 
 def test_clean_check_is_complete(ev):
-    from openappsec_ui.exception_builder import MatchBudget
+    from oas_waf_ui.exception_builder import MatchBudget
 
     budget = MatchBudget(10)
     covering(ev, [_exc({"url": ["^/nothing$"]})], budget)
@@ -310,7 +310,7 @@ def test_build_exception_accepts_skip_and_drop(ev, action):
 
 
 def test_allows_whole_request():
-    from openappsec_ui.policy import PolicyException
+    from oas_waf_ui.policy import PolicyException
 
     def exc(action, **conditions):
         return PolicyException("x", action, "", conditions, ["Any"])
@@ -322,8 +322,8 @@ def test_allows_whole_request():
 
 
 def test_drop_that_would_block_the_ui():
-    from openappsec_ui.exception_builder import blocks_ui
-    from openappsec_ui.policy import PolicyException
+    from oas_waf_ui.exception_builder import blocks_ui
+    from oas_waf_ui.policy import PolicyException
 
     def exc(action, hosts, **conditions):
         return PolicyException("x", action, "", conditions, hosts)
@@ -338,7 +338,7 @@ def test_drop_that_would_block_the_ui():
 
 
 def test_default_condition_text(ev):
-    from openappsec_ui.exception_builder import default_condition_text
+    from oas_waf_ui.exception_builder import default_condition_text
 
     assert default_condition_text(ev, "url") == r"^/search\.php$"
     assert default_condition_text(ev, "sourceIp") == "192.0.2.7"
@@ -373,7 +373,7 @@ def test_build_exception_rejects_empty_or_invalid_override(ev):
 
 
 def test_suggest_url_patterns_none_for_single_or_root_path(ev):
-    from openappsec_ui.exception_builder import suggest_url_patterns
+    from oas_waf_ui.exception_builder import suggest_url_patterns
 
     assert suggest_url_patterns(ev, [(ev.path, 3)]) == []
     assert suggest_url_patterns(replace(ev, path="/"), [("/", 2), ("/other", 1)]) == []
@@ -381,7 +381,7 @@ def test_suggest_url_patterns_none_for_single_or_root_path(ev):
 
 
 def test_suggest_url_patterns_segment_wildcards(ev):
-    from openappsec_ui.exception_builder import suggest_url_patterns
+    from oas_waf_ui.exception_builder import suggest_url_patterns
 
     # Hex container IDs
     e_hex = replace(ev, path="/api/containers/0123456789abcdef/logs/stream")
@@ -417,7 +417,7 @@ def test_suggest_url_patterns_segment_wildcards(ev):
 
 
 def test_regex_literal_escapes_line_breaks(ev):
-    from openappsec_ui.exception_builder import default_condition_text, suggest_param_patterns
+    from oas_waf_ui.exception_builder import default_condition_text, suggest_param_patterns
 
     assert regex_literal("first\nsecond\rthird\x0bfourth") == r"first\nsecond\rthird\x0bfourth"
     sample_ev = replace(ev, matched_sample="first\nsecond")
@@ -434,7 +434,7 @@ def test_regex_literal_escapes_line_breaks(ev):
 
 def test_a_masked_path_gives_a_pattern(ev):
     """The agent writes *** where a path has a credential, and compares the exception with the path as it came."""
-    from openappsec_ui.exception_builder import default_condition_text, suggest_url_patterns
+    from oas_waf_ui.exception_builder import default_condition_text, suggest_url_patterns
 
     masked = replace(ev, path="/a.b/x;token=***/list")
     text = default_condition_text(masked, "url")
@@ -454,7 +454,7 @@ def test_a_masked_path_gives_a_pattern(ev):
 
 
 def test_suggest_url_patterns_variable_depth_prefixes(ev):
-    from openappsec_ui.exception_builder import suggest_url_patterns
+    from oas_waf_ui.exception_builder import suggest_url_patterns
 
     e_git = replace(
         ev,
@@ -482,7 +482,7 @@ def test_suggest_url_patterns_variable_depth_prefixes(ev):
 
 
 def test_suggest_url_patterns_never_suggests_root_wildcard_and_flags_broad(ev):
-    from openappsec_ui.exception_builder import suggest_url_patterns
+    from oas_waf_ui.exception_builder import suggest_url_patterns
 
     e1 = replace(ev, path="/a/one")
     sugs = suggest_url_patterns(e1, [("/a/one", 1), ("/b/two", 1)])
@@ -495,7 +495,7 @@ def test_suggest_url_patterns_never_suggests_root_wildcard_and_flags_broad(ev):
 
 
 def test_suggest_param_patterns(ev):
-    from openappsec_ui.exception_builder import suggest_param_patterns
+    from oas_waf_ui.exception_builder import suggest_param_patterns
 
     e_tree = replace(ev, path="/org/repo/tree-view/branch/main/", matched_parameter="sub_path")
     assert suggest_param_patterns(e_tree, [("sub_path", 2)]) == []
@@ -511,7 +511,7 @@ def test_suggest_param_patterns(ev):
 
 def test_suggestions_for_very_deep_paths_are_quick(ev):
     """The short form asks for them whenever an event is opened; the paths come from outside."""
-    from openappsec_ui.exception_builder import suggest_url_patterns
+    from oas_waf_ui.exception_builder import suggest_url_patterns
 
     deep = "/" + "a/" * 2000
     started = time.monotonic()
@@ -539,7 +539,7 @@ def test_suggestions_for_very_deep_paths_are_quick(ev):
 )
 def test_a_block_matches_every_way_to_write_the_host_name(pattern):
     """Tested with the agent: nginx serves all of these as app.example.com, and the rule matches."""
-    from openappsec_ui.exception_builder import any_spelling
+    from oas_waf_ui.exception_builder import any_spelling
 
     found = re.compile(any_spelling(pattern))
     assert any_spelling(any_spelling(pattern)) == any_spelling(pattern)
@@ -570,13 +570,13 @@ def test_a_block_matches_every_way_to_write_the_host_name(pattern):
     ],
 )  # a wildcard, not a dot
 def test_own_host_patterns_stay_as_entered(pattern):
-    from openappsec_ui.exception_builder import any_spelling
+    from oas_waf_ui.exception_builder import any_spelling
 
     assert any_spelling(pattern) == pattern
 
 
 def test_only_a_block_gets_the_wider_host_condition(ev):
-    from openappsec_ui.exception_builder import avoidable
+    from oas_waf_ui.exception_builder import avoidable
 
     now = datetime(2026, 12, 14, 9, 30, 0)
     fields = {"hostName", "url"}
@@ -623,14 +623,14 @@ def test_only_a_block_gets_the_wider_host_condition(ev):
     ],
 )
 def test_which_blocks_can_be_avoided(pattern, expected):
-    from openappsec_ui.exception_builder import avoidable
+    from oas_waf_ui.exception_builder import avoidable
 
     assert avoidable(PolicyException("x", "drop", "", {"hostName": [pattern]}, ["Any"])) is expected
     assert not avoidable(PolicyException("x", "accept", "", {"hostName": [pattern]}, ["Any"]))
 
 
 def test_a_block_that_becomes_an_allow_gets_the_exact_name_back():
-    from openappsec_ui.exception_builder import for_action
+    from oas_waf_ui.exception_builder import for_action
 
     wide, exact = r"(?i)^app\.example\.com\.?(:[0-9]*)?$", r"^app\.example\.com$"
     own = r"(?i)^(a|b)\.?(:[0-9]*)?$"
@@ -668,7 +668,7 @@ def test_more_than_two_values_are_refused(ev, action):
 
 
 def test_what_the_agent_overlooks():
-    from openappsec_ui.exception_builder import as_applied, overlooked_fields, overlooked_values
+    from oas_waf_ui.exception_builder import as_applied, overlooked_fields, overlooked_values
 
     exc = PolicyException(name="x", action="accept", comment="", conditions=THREE, hosts=["Any"])
     assert overlooked_fields(exc) == ["url"]  # it takes them in its own order, not in the file's
@@ -682,7 +682,7 @@ def test_what_the_agent_overlooks():
 
 
 def test_coverage_follows_what_is_written_and_what_the_agent_reads(ev):
-    from openappsec_ui.exception_builder import reaching
+    from oas_waf_ui.exception_builder import reaching
 
     wide = PolicyException(name="wide", action="accept", comment="", conditions=THREE, hosts=["app.example.com"])
     other = replace(ev, path="/other")
@@ -695,7 +695,7 @@ def test_coverage_follows_what_is_written_and_what_the_agent_reads(ev):
 
 
 def test_a_block_whose_host_condition_is_overlooked_could_hit_this_ui():
-    from openappsec_ui.exception_builder import blocks_ui
+    from oas_waf_ui.exception_builder import blocks_ui
 
     exc = PolicyException(
         name="x",
@@ -715,7 +715,7 @@ def test_default_action_with_three_fields_is_skip(ev):
 
 
 def test_reaching_reports_only_what_is_certain(ev):
-    from openappsec_ui.exception_builder import MatchBudget, reaching
+    from oas_waf_ui.exception_builder import MatchBudget, reaching
 
     wide = PolicyException(name="wide", action="accept", comment="", conditions=THREE, hosts=["app.example.com"])
     slow = replace(ev, path="/" + "a" * 60 + "!")
@@ -739,8 +739,8 @@ def test_the_advice_fits_the_field(ev):
 
 def test_patterns_are_checked_by_the_module_that_matches_them():
     """A pattern is accepted exactly when the engine that marks covered events can read it."""
-    from openappsec_ui import exception_builder
-    from openappsec_ui.exception_builder import validate_conditions
+    from oas_waf_ui import exception_builder
+    from oas_waf_ui.exception_builder import validate_conditions
 
     assert validate_conditions({"url": [r"^/\p{L}+$"]}) == {"url": [r"^/\p{L}+$"]}  # Python's re refuses \p
     assert exception_builder._compiled(r"^/\p{L}+$") is not None
@@ -749,8 +749,8 @@ def test_patterns_are_checked_by_the_module_that_matches_them():
 
 
 def test_a_drop_on_the_wildcard_rule_that_decides_for_the_ui_blocks_it():
-    from openappsec_ui.exception_builder import blocks_ui
-    from openappsec_ui.policy import PolicyException
+    from oas_waf_ui.exception_builder import blocks_ui
+    from oas_waf_ui.policy import PolicyException
 
     def exc(hosts, **conditions):
         return PolicyException("x", "drop", "", conditions or {"url": ["^/a$"]}, hosts)
@@ -767,7 +767,7 @@ def test_a_drop_on_the_wildcard_rule_that_decides_for_the_ui_blocks_it():
 
 
 def test_the_rule_that_decides_for_a_host():
-    from openappsec_ui.policy import rule_for_host, rules_for_host
+    from oas_waf_ui.policy import rule_for_host, rules_for_host
 
     rules = ["Any", "*.example.com", ".example.com", "app.example.com", "shop.*"]
     assert rule_for_host(rules, "app.example.com") == "app.example.com"
@@ -780,7 +780,7 @@ def test_the_rule_that_decides_for_a_host():
 def test_many_patterns_are_compiled_once(ev):
     """Every event is compared with the same patterns in the same order, so a cache that is too small
     would never hold the next one."""
-    from openappsec_ui.exception_builder import MatchBudget, _compiled
+    from oas_waf_ui.exception_builder import MatchBudget, _compiled
 
     many = [_exc({"url": [f"^/many/{n}$"]}, hosts=["Any"]) for n in range(3000)]
     before = _compiled.cache_info().misses

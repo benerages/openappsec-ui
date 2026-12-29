@@ -1,4 +1,4 @@
-from openappsec_ui.timefmt import fmt_agent_time
+from oas_waf_ui.timefmt import fmt_agent_time
 
 
 def test_agent_time_utc_to_zurich():
@@ -15,7 +15,7 @@ def test_invalid_time_returned_unchanged():
 
 
 def test_normalize_ts_variants():
-    from openappsec_ui.timefmt import normalize_ts
+    from oas_waf_ui.timefmt import normalize_ts
 
     assert normalize_ts("2026-12-13T22:44:07.123456789+01:00") == "2026-12-13T21:44:07.123"
     assert normalize_ts("2026-12-13T21:44:07Z") == "2026-12-13T21:44:07.000"
@@ -26,6 +26,6 @@ def test_normalize_ts_variants():
 def test_to_agent_ts():
     from datetime import UTC, datetime
 
-    from openappsec_ui.timefmt import to_agent_ts
+    from oas_waf_ui.timefmt import to_agent_ts
 
     assert to_agent_ts(datetime(2026, 12, 13, 21, 44, 7, 5000, tzinfo=UTC)) == "2026-12-13T21:44:07.005"

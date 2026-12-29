@@ -8,9 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import ADMIN_IP, BASE_URL
-from openappsec_ui.web.security import CONTENT_SECURITY_POLICY
+from oas_waf_ui.web.security import CONTENT_SECURITY_POLICY
 
-WEB = Path(__file__).parent.parent / "src" / "openappsec_ui" / "web"
+WEB = Path(__file__).parent.parent / "src" / "oas_waf_ui" / "web"
 
 
 @pytest.mark.parametrize("path", ["/dashboard", "/settings", "/static/style.css", "/login"])
@@ -90,7 +90,7 @@ def test_incomplete_form_gets_a_page_not_json(client):
 
 
 def test_unexpected_error_gets_a_page(client, monkeypatch):
-    from openappsec_ui.web import routes_settings
+    from oas_waf_ui.web import routes_settings
 
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
@@ -122,7 +122,7 @@ def test_part_of_a_page_after_the_session_ended_gets_a_short_text(make_client):
 
 
 def test_access_checks_do_not_run_on_the_event_loop(client, monkeypatch):
-    from openappsec_ui import access
+    from oas_waf_ui import access
 
     seen = []
     real = access.effective_allow
@@ -154,7 +154,7 @@ def test_the_note_about_a_failed_request_goes_when_the_next_one_succeeds():
 
 
 def test_static_files_named_by_their_content_are_kept_by_the_browser(client):
-    from openappsec_ui.web.common import asset
+    from oas_waf_ui.web.common import asset
 
     kept = "public, max-age=31536000, immutable"
     r = client.get(asset("style.css"))

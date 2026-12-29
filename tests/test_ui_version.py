@@ -9,17 +9,17 @@ from html import unescape
 import httpx
 import pytest
 
-import openappsec_ui
-from openappsec_ui.config import Settings
-from openappsec_ui.ui_version import LATEST, STATE, UiUpdateCheck
+import oas_waf_ui
+from oas_waf_ui.config import Settings
+from oas_waf_ui.ui_version import LATEST, STATE, UiUpdateCheck
 
-RELEASES = "https://github.com/benerages/openappsec-ui/releases/tag/"
+RELEASES = "https://github.com/benerages/oas-waf-ui/releases/tag/"
 
 
 @pytest.fixture
 def ui(make_client, monkeypatch):
     """The app as version 0.20.0; .answer is what GitHub says."""
-    monkeypatch.setattr(openappsec_ui, "__version__", "0.20.0")
+    monkeypatch.setattr(oas_waf_ui, "__version__", "0.20.0")
 
     class Ui:
         answer = httpx.Response(200, json={"tag_name": "v0.21.0", "html_url": "https://evil.example.com/"})
@@ -55,9 +55,9 @@ def test_the_menu_shows_the_version(ui):
 def test_the_version_is_the_one_of_the_package():
     from pathlib import Path
 
-    assert re.fullmatch(r"\d+\.\d+\.\d+", openappsec_ui.__version__)
+    assert re.fullmatch(r"\d+\.\d+\.\d+", oas_waf_ui.__version__)
     project = (Path(__file__).parent.parent / "pyproject.toml").read_text()
-    assert 'version = { attr = "openappsec_ui.__version__" }' in project
+    assert 'version = { attr = "oas_waf_ui.__version__" }' in project
 
 
 def test_a_newer_release_is_announced(ui):
@@ -69,7 +69,7 @@ def test_a_newer_release_is_announced(ui):
     assert "0.21.0 is available" in ui.page("/settings") and "Last checked" in ui.page("/settings")
     assert not ui.check.due(ui.store)
     assert str(ui.requests[0].url) == LATEST
-    assert ui.requests[0].headers["user-agent"] == "openappsec-ui"  # nothing about this installation
+    assert ui.requests[0].headers["user-agent"] == "oas-waf-ui"  # nothing about this installation
 
 
 @pytest.mark.parametrize("tag", ["v0.20.0", "v0.19.9", "v0.9.0"])
@@ -81,7 +81,7 @@ def test_no_notice_without_a_newer_release(ui, tag):
 
 def test_the_notice_goes_with_the_update(ui, monkeypatch):
     ui.fetch()
-    monkeypatch.setattr(openappsec_ui, "__version__", "0.21.0")
+    monkeypatch.setattr(oas_waf_ui, "__version__", "0.21.0")
     assert "is available" not in ui.page()
 
 
@@ -115,18 +115,18 @@ def test_a_broken_stored_answer_does_no_harm(ui):
 
 
 def test_the_check_can_be_switched_off(make_client):
-    assert Settings.from_env({"BASE_URL": "https://a.example.com"}).update_check
-    assert not Settings.from_env({"BASE_URL": "https://a.example.com", "UPDATE_CHECK": "0"}).update_check
+    assert Settings.from_env({"OAS_UI_BASE_URL": "https://a.example.com"}).update_check
+    assert not Settings.from_env({"OAS_UI_BASE_URL": "https://a.example.com", "OAS_UI_UPDATE_CHECK": "0"}).update_check
     c = make_client(update_check=False)
     check = c.app.state.ui_updates
     assert not check.enabled and not check.due(c.app.state.store)
     html = c.get("/settings").text
-    assert "Version" in html and "UPDATE_CHECK" in html
+    assert "Version" in html and "OAS_UI_UPDATE_CHECK" in html
 
 
 def test_strangers_do_not_see_the_version(make_client):
     c = make_client(signed_in=False)
-    assert "Version" not in c.get("/login").text and openappsec_ui.__version__ not in c.get("/login").text
+    assert "Version" not in c.get("/login").text and oas_waf_ui.__version__ not in c.get("/login").text
 
 
 def test_the_menu_links_to_buy_me_a_coffee(client):

@@ -12,11 +12,11 @@ from contextlib import contextmanager
 
 import pytest
 
-from openappsec_ui import db
-from openappsec_ui.config import Settings
-from openappsec_ui.db import Store
-from openappsec_ui.ingest import LogFollower
-from openappsec_ui.log_secrets import header_for_log, line_for_storage, query_for_log, url_for_log
+from oas_waf_ui import db
+from oas_waf_ui.config import Settings
+from oas_waf_ui.db import Store
+from oas_waf_ui.ingest import LogFollower
+from oas_waf_ui.log_secrets import header_for_log, line_for_storage, query_for_log, url_for_log
 from support import ev, insert_agent_line, insert_event
 
 SECRET = "Zm9yLXRoZS10ZXN0"

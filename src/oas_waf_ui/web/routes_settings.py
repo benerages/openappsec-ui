@@ -1,0 +1,168 @@
+"""Settings page: the admin allow list."""
+
+from __future__ import annotations
+
+import threading
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import RedirectResponse, Response
+from starlette.background import BackgroundTask
+
+from ..access import effective_allow, is_allowed, normalize_network
+from ..access_changes import behind
+from ..access_lists import read_lists
+from ..admin_followers import admin_entries, sync_followers
+from ..app_state import state
+from ..csrf import verify_csrf
+from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyInvalid, PolicyWriteError
+from .common import policy_file, render, serialized
+from .policy_writes import CONFLICT, mark_written, write_error
+
+router = APIRouter()
+
+# Read, check and save of the admin list form one step; the routes run in a thread pool.
+_ADMIN_LOCK = threading.Lock()
+
+LOCKOUT = "This would lock you out: your address {ip} would no longer be allowed."
+OVERRIDE = "OAS_UI_ADMIN_ALLOW_OVERRIDE is active; the stored list cannot be changed here."
+
+
+def _page(request: Request, message: str = "", status_code: int = 200, **form: str) -> Response:
+    """The page; `form` gives back what a refused change entered: network and add_label for a new
+    entry, edit (the entry being edited), new_network and label for a change."""
+    store = state(request).store
+    allowed, override = effective_allow(state(request).settings, store)
+    return render(
+        request,
+        "settings.html",
+        {
+            "stored": store.admin_list(),
+            "override": override,
+            "override_list": allowed if override else [],
+            "message": message,
+            "geoip": state(request).geoip.status(),
+            "backup_error": state(request).backup_error,
+            "form": {"network": "", "add_label": "", "edit": "", "new_network": "", "label": "", **form},
+            "followers": [a.name for a, _t in read_lists(state(request).settings.proxy_access_dir) if a.follows_admins],
+            "behind": [
+                a.name for a, _t in behind(state(request).settings.proxy_access_dir, admin_entries(request.app))
+            ],
+        },
+        status_code=status_code,
+    )
+
+
+def _save(request: Request, items: list[tuple[str, str]], **form: str) -> Response:
+    """Store `items` unless the current client would lose access."""
+    if effective_allow(state(request).settings, state(request).store)[1]:
+        return _page(request, OVERRIDE, 409)
+    ip = request.state.client_ip
+    if not is_allowed(ip, [network for network, _label in items]):
+        return _page(request, LOCKOUT.format(ip=ip), 400, **form)
+    state(request).store.replace_admin_list(items)
+    # after the answer: nginx access lists that follow this list (see admin_followers.py)
+    return RedirectResponse("/settings", status_code=303, background=BackgroundTask(sync_followers, request.app))
+
+
+def _checked(request: Request, csrf: str | None) -> tuple[list[tuple[str, str]], Response | None]:
+    verify_csrf(request, csrf)
+    if effective_allow(state(request).settings, state(request).store)[1]:
+        return [], _page(request, OVERRIDE, 409)
+    return state(request).store.admin_list(), None
+
+
+@router.get("/settings")
+def settings_page(request: Request) -> Response:
+    return _page(request)
+
+
+@router.post("/settings/admin")
+@serialized(lambda: _ADMIN_LOCK)
+def add_entry(
+    request: Request, network: str = Form(""), label: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    entered = {"network": network, "add_label": label}
+    try:
+        network = normalize_network(network)
+    except ValueError:
+        return _page(request, f"Invalid address or network: {network}", 400, **entered)
+    if any(n == network for n, _l in items):
+        return _page(request, f"{network} is already in the list.", 400, **entered)
+    return _save(request, [*items, (network, label.strip())], **entered)
+
+
+@router.post("/settings/admin/update")
+@serialized(lambda: _ADMIN_LOCK)
+def update_entry(
+    request: Request,
+    network: str = Form(""),
+    new_network: str = Form(""),
+    label: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    if not any(n == network for n, _l in items):
+        return _page(request, f"{network} is not in the list.", 404)
+    entered = {"edit": network, "new_network": new_network, "label": label}
+    try:
+        new = normalize_network(new_network)
+    except ValueError:
+        return _page(request, f"Invalid address or network: {new_network}", 400, **entered)
+    if new != network and any(n == new for n, _l in items):
+        return _page(request, f"{new} is already in the list.", 400, **entered)
+    updated = [(new, label.strip()) if n == network else (n, lab) for n, lab in items]
+    return _save(request, updated, **entered)
+
+
+@router.post("/settings/admin/delete")
+@serialized(lambda: _ADMIN_LOCK)
+def delete_entry(request: Request, network: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    items, refused = _checked(request, csrf)
+    if refused:
+        return refused
+    if not any(n == network for n, _l in items):
+        return _page(request, f"{network} is not in the list.", 404)
+    return _save(request, [(n, lab) for n, lab in items if n != network])
+
+
+def _backups_page(request: Request, message: str = "", status_code: int = 200) -> Response:
+    pf = policy_file(request)
+    try:
+        sha256 = pf.sha256()
+    except OSError as exc:  # also a file that is gone: a copy can still be restored
+        sha256, message = "", message or f"Policy file could not be read: {exc}"
+    backups = [(name, pf.backup_time(name)) for name in pf.backups()]
+    return render(
+        request,
+        "backups.html",
+        {"backups": backups, "keep": KEEP_BACKUPS, "sha256": sha256, "message": message},
+        status_code=status_code,
+    )
+
+
+@router.get("/settings/backups")
+def backups_page(request: Request) -> Response:
+    return _backups_page(request)
+
+
+@router.post("/settings/backups/restore")
+def restore_backup(
+    request: Request, name: str = Form(""), sha256: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
+    verify_csrf(request, csrf)
+    try:
+        new_sha256 = policy_file(request).restore(name, sha256)
+    except PolicyConflict:
+        return _backups_page(request, CONFLICT, 409)
+    except PolicyInvalid as exc:
+        return _backups_page(request, f"Not restored: {exc}", 400)
+    except PolicyWriteError as exc:
+        return _backups_page(request, write_error(exc), 500)
+    if new_sha256 != sha256:  # identical content: the agent will not reload, keep the status
+        mark_written(request)
+    return RedirectResponse("/settings/backups", status_code=303)

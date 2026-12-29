@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Tuning requests{% endblock %}
+{% block content %}
+<a class="back" href="/tuning?host={{ host|urlencode }}">{{ icon('back') }}Learning for {{ 'the default rule' if host == 'Any' else host }}</a>
+<h1>Requests behind a suggestion</h1>
+
+{% if error %}
+<div class="note error" role="alert">{{ error }}</div>
+{% elif rows %}
+{% if cut %}<div class="note warn">The learning service has more requests for this suggestion; the first {{ rows|length }} are shown.</div>{% endif %}
+<div class="list scroll">
+<table class="tb">
+  <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for r in rows %}<tr>{% for c in columns %}<td class="mono{{ ' wide' if r[c]|string|length > 16 }}" data-l="{{ c }}">{{ r[c] }}</td>{% endfor %}</tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">The learning service has no requests stored for this suggestion.</p>
+{% endif %}
+{% endblock %}

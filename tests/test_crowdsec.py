@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import httpx
 
-from openappsec_ui.crowdsec import CrowdSecClient
+from oas_waf_ui.crowdsec import CrowdSecClient
 
 
 def configured(settings):
@@ -71,10 +71,10 @@ def test_crowdsec_says_why_it_failed_and_logs_it_once(settings, caplog):
     async def go():
         return [await c.is_banned("192.0.2.7"), await c.is_banned("192.0.2.8")]
 
-    with caplog.at_level(logging.WARNING, logger="openappsec_ui.crowdsec"):
+    with caplog.at_level(logging.WARNING, logger="oas_waf_ui.crowdsec"):
         assert asyncio.run(go()) == [None, None]
-    assert "CROWDSEC_BOUNCER_KEY" in c.last_error and "403" in c.last_error
-    assert len([r for r in caplog.records if r.name == "openappsec_ui.crowdsec"]) == 1
+    assert "OAS_UI_CROWDSEC_BOUNCER_KEY" in c.last_error and "403" in c.last_error
+    assert len([r for r in caplog.records if r.name == "oas_waf_ui.crowdsec"]) == 1
 
 
 def test_crowdsec_error_clears_after_an_answer(settings):
@@ -87,7 +87,7 @@ def test_crowdsec_error_clears_after_an_answer(settings):
 
 
 def test_crowdsec_cache_is_bounded(settings, monkeypatch):
-    from openappsec_ui import crowdsec
+    from oas_waf_ui import crowdsec
 
     monkeypatch.setattr(crowdsec, "CACHE_SIZE", 3)
     c = CrowdSecClient(configured(settings), transport=httpx.MockTransport(lambda r: httpx.Response(200, text="[]")))
@@ -102,7 +102,7 @@ def test_crowdsec_cache_is_bounded(settings, monkeypatch):
 
 def test_crowdsec_that_does_not_answer_is_left_alone_for_a_while(settings, monkeypatch):
     """A page asks for many addresses: it must not wait for the time limit again and again."""
-    from openappsec_ui import crowdsec
+    from oas_waf_ui import crowdsec
 
     calls, clock = [], [1000.0]
     monkeypatch.setattr(crowdsec.time, "monotonic", lambda: clock[0])

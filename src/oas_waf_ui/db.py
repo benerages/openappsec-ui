@@ -1,0 +1,1456 @@
+"""SQLite storage for events, ingest state, gaps and the admin allow list."""
+
+from __future__ import annotations
+
+import logging
+import os
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from urllib.request import pathname2url
+
+from .events import Event
+from .log_secrets import line_for_storage, path_for_storage, query_for_storage
+from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
+
+log = logging.getLogger(__name__)
+
+# The columns of the events table that hold an Event, in the order of its fields. Written out, not
+# derived from the dataclass: a new field needs a migration step (see _MIGRATIONS), and a test
+# checks that both agree.
+_EVENT_COLUMNS = (
+    "ref_id",
+    "event_time",
+    "host",
+    "http_host",
+    "method",
+    "path",
+    "query",
+    "source_ip",
+    "incident_type",
+    "severity",
+    "action",
+    "confidence",
+    "matched_location",
+    "matched_parameter",
+    "matched_sample",
+    "raw",
+    "override",
+)
+
+# What 0.1 to 0.14 created with CREATE ... IF NOT EXISTS; 0.6 added the override column by hand.
+_BASELINE = (
+    f"""CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        docker_ts TEXT NOT NULL,
+        line_hash TEXT NOT NULL UNIQUE,
+        {", ".join(f"{c} TEXT NOT NULL DEFAULT ''" for c in _EVENT_COLUMNS)})""",
+    "CREATE INDEX IF NOT EXISTS events_time ON events(event_time)",
+    "CREATE INDEX IF NOT EXISTS events_host ON events(host, event_time)",
+    "CREATE INDEX IF NOT EXISTS events_group ON events(host, path, incident_type, matched_parameter, event_time)",
+    "CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, start TEXT NOT NULL, end TEXT NOT NULL)",
+    """CREATE TABLE IF NOT EXISTS agent_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        docker_ts TEXT NOT NULL,
+        line_hash TEXT NOT NULL UNIQUE,
+        log_time TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        severity TEXT NOT NULL DEFAULT '',
+        raw TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS agent_log_time ON agent_log(log_time)",
+    """CREATE TABLE IF NOT EXISTS traffic (
+        hour TEXT NOT NULL,
+        site TEXT NOT NULL,
+        ip TEXT NOT NULL,
+        requests INTEGER NOT NULL,
+        c4xx INTEGER NOT NULL,
+        c5xx INTEGER NOT NULL,
+        PRIMARY KEY (hour, site, ip)
+    ) WITHOUT ROWID""",
+    "CREATE TABLE IF NOT EXISTS admin_allow (pos INTEGER PRIMARY KEY, network TEXT NOT NULL, label TEXT NOT NULL)",
+)
+
+# an event time in the agent's format, as the retention compares it
+_AGENT_TIME_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*"
+
+
+def _baseline(db: sqlite3.Connection) -> None:
+    """Version 1: the schema of 0.14, for a new database and for one an earlier version created."""
+    for statement in _BASELINE:
+        db.execute(statement)
+    if "override" not in {r[1] for r in db.execute("PRAGMA table_info(events)")}:
+        db.execute("ALTER TABLE events ADD COLUMN override TEXT NOT NULL DEFAULT ''")
+
+
+def _indexes_and_unique_admin_list(db: sqlite3.Connection) -> None:
+    """Version 2: indexes for the source address filter, the agent log's kind filter and the
+    search for similar requests; an address is in the admin list once (the first entry of a
+    duplicate stays)."""
+    db.execute("CREATE INDEX IF NOT EXISTS events_source ON events(source_ip, event_time)")
+    db.execute("CREATE INDEX IF NOT EXISTS agent_log_kind ON agent_log(kind, log_time)")
+    db.execute("CREATE INDEX IF NOT EXISTS events_similar ON events(host, matched_parameter, path, event_time)")
+    db.execute("DELETE FROM admin_allow WHERE pos NOT IN (SELECT min(pos) FROM admin_allow GROUP BY network)")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS admin_allow_network ON admin_allow(network)")
+
+
+def _normalize_event_times(db: sqlite3.Connection) -> None:
+    """Version 3: event times the agent wrote in another format, or not at all, take the time
+    Docker logged the line at, so the retention removes them in time."""
+    db.create_function("normalize_ts", 1, normalize_ts, deterministic=True)
+    db.execute(
+        f"UPDATE events SET event_time = normalize_ts(docker_ts) "
+        f"WHERE event_time NOT GLOB '{_AGENT_TIME_GLOB}' AND normalize_ts(docker_ts) != ''"
+    )
+
+
+def _traffic_per_site_and_hour(db: sqlite3.Connection) -> None:
+    """Version 4: requests per hour and site, without the client address, for the charts and the
+    sums of the overview. The table per address stays for the number of different addresses."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS traffic_site_hour (
+            hour TEXT NOT NULL,
+            site TEXT NOT NULL,
+            requests INTEGER NOT NULL,
+            c4xx INTEGER NOT NULL,
+            c5xx INTEGER NOT NULL,
+            PRIMARY KEY (hour, site)
+        ) WITHOUT ROWID"""
+    )
+    db.execute(
+        "INSERT INTO traffic_site_hour (hour, site, requests, c4xx, c5xx) "
+        "SELECT hour, site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic GROUP BY hour, site"
+    )
+
+
+def _hides(db: sqlite3.Connection) -> None:
+    """Version 5: event groups and source addresses hidden from the open list without an exception."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS hides (
+            id INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL,
+            host TEXT NOT NULL DEFAULT '',
+            path TEXT NOT NULL DEFAULT '',
+            incident_type TEXT NOT NULL DEFAULT '',
+            matched_parameter TEXT NOT NULL DEFAULT '',
+            source_ip TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            upto_id INTEGER NOT NULL,
+            expired_at TEXT NOT NULL DEFAULT '',
+            expired_event_id INTEGER NOT NULL DEFAULT 0
+        )"""
+    )
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS hides_key "
+        "ON hides(kind, host, path, incident_type, matched_parameter, source_ip)"
+    )
+
+
+def _service_profiles(db: sqlite3.Connection) -> None:
+    """Version 6: per site the source of its service, the profile an AI wrote and its last report."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS service_profiles (
+            site TEXT PRIMARY KEY,
+            repos TEXT NOT NULL,
+            ref TEXT NOT NULL,
+            prefix TEXT NOT NULL,
+            answer BLOB NOT NULL DEFAULT x'',
+            answered_by TEXT NOT NULL DEFAULT '',
+            answered_at TEXT NOT NULL DEFAULT '',
+            report TEXT NOT NULL DEFAULT '',
+            reported_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+
+
+# Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
+# changed; a new one is appended.
+_MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
+    _baseline,
+    _indexes_and_unique_admin_list,
+    _normalize_event_times,
+    _traffic_per_site_and_hour,
+    _hides,
+    _service_profiles,
+)
+SCHEMA_VERSION = len(_MIGRATIONS)
+HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
+
+
+class NewerDatabase(RuntimeError):
+    """The database was written by a newer version, which may store things this one does not know."""
+
+
+@dataclass
+class StoredEvent(Event):
+    id: int = 0
+    docker_ts: str = ""
+
+
+@dataclass(frozen=True)
+class EventFilter:
+    since: datetime | None
+    until: datetime | None
+    host: str = ""
+    source_ip: str = ""
+    incident: str = ""
+    severity: str = ""
+    action: str = ""
+    path: str | None = None  # None: no filter; "" matches only events without a path
+    param: str | None = None  # matched parameter, same rule
+    incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
+    host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
+    flagged_only: bool = False  # without the requests in which the agent found nothing (Event.harmless)
+    sites: tuple[str, ...] | None = None  # any of these request host names, exact; for events without one, their rule
+    upto_id: int | None = None  # only events stored up to this id: what was there at one moment
+
+
+@dataclass
+class EventGroup:
+    """Events with the same host, path, attack type and matched parameter."""
+
+    host: str
+    http_host: str
+    path: str
+    incident_type: str
+    matched_parameter: str
+    count: int
+    first_seen: str
+    last_seen: str
+    source_ips: int
+    last_action: str
+    latest_id: int
+    latest_source: str  # source address of the newest event
+
+
+REASONS = ("bad_actor", "noise")
+HIDE_KINDS = ("group", "source")
+
+
+@dataclass
+class Hide:
+    """An event group (kind "group") or a source address (kind "source") hidden from the open list.
+    A hide ends (`expired_at` set) when an attack from it was not blocked after `upto_id`; only
+    Bad actor hides do."""
+
+    id: int
+    kind: str
+    host: str
+    path: str
+    incident_type: str
+    matched_parameter: str
+    source_ip: str
+    reason: str
+    created_by: str
+    created_at: str
+    upto_id: int
+    expired_at: str
+    expired_event_id: int
+
+    @property
+    def key(self) -> tuple[str, str, str, str]:
+        return (self.host, self.path, self.incident_type, self.matched_parameter)
+
+    @property
+    def expired(self) -> bool:
+        return self.expired_at != ""
+
+
+@dataclass
+class ServiceProfile:
+    """What is stored for the service behind a site; the times are in the agent's format."""
+
+    site: str
+    repos: str  # one per line
+    ref: str
+    prefix: str
+    answer: bytes  # as the AI wrote it, b"" if there is none yet
+    answered_by: str
+    answered_at: str
+    report: str  # JSON, "" if there is none
+    reported_at: str
+
+
+@dataclass
+class AgentLine:
+    """One line of the agent's log output; log_time is the Docker timestamp in agent format."""
+
+    id: int
+    log_time: str
+    kind: str
+    name: str
+    severity: str
+    raw: str
+
+
+@dataclass
+class AgentLogSummary:
+    """Counts and recent non-security errors/warnings from agent_log over a time window."""
+
+    lines_24h: int = 0
+    security_24h: int = 0
+    system_24h: int = 0
+    text_24h: int = 0
+    errors_24h: int = 0
+    warnings_24h: int = 0
+    last_line_time: str = ""
+    recent_issues: list[AgentLine] = field(default_factory=list)
+
+
+_HIDE_COLUMNS = (
+    "id, kind, host, path, incident_type, matched_parameter, source_ip, reason, created_by, created_at, "
+    "upto_id, expired_at, expired_event_id"
+)
+_AGENT_COLUMNS = "id, log_time, kind, name, severity, raw"
+
+_GROUP_KEY = "host, path, incident_type, matched_parameter"
+# From m (id, group key, event_time, source_ip of the matching events): g, one row per group, and
+# newest, the id of each group's newest event (latest time, then highest id)
+_GROUPS_OF_M = f"""
+    g AS (
+        SELECT {_GROUP_KEY}, count(*) AS n, min(event_time) AS first_seen, max(event_time) AS last_seen,
+               count(DISTINCT source_ip) AS source_ips, min(id) AS first_id
+        FROM m GROUP BY {_GROUP_KEY}),
+    newest AS (
+        SELECT {_GROUP_KEY}, max(m.id) AS id FROM m JOIN g USING ({_GROUP_KEY})
+        WHERE m.event_time = g.last_seen GROUP BY {_GROUP_KEY})"""
+
+
+# Event.harmless in SQL
+_HARMLESS = (
+    "(incident_type = '' AND matched_location = '' AND matched_parameter = '' AND matched_sample = '' "
+    "AND action = 'Detect' AND severity = 'Info' AND override IN ('Accept', 'None'))"
+)
+
+
+def _keep(exclude) -> str:
+    """SQL leaving out the groups in temp.excluded_groups; {t} names the table with the key."""
+    if not exclude:
+        return ""
+    # excluded keys go to a temporary table with a primary key, so each group is one lookup
+    x_cols = " AND ".join(f"x.{c} = {{t}}.{c}" for c in _GROUP_KEY.split(", "))
+    return f"AND NOT EXISTS (SELECT 1 FROM temp.excluded_groups x WHERE {x_cols})"
+
+
+def _where(f: EventFilter) -> tuple[str, list]:
+    where: list[str] = []
+    params: list[str | int] = []
+    if f.since:
+        where.append("event_time >= ?")
+        params.append(to_agent_ts(f.since))
+    if f.until:
+        where.append("event_time <= ?")
+        params.append(to_agent_ts(f.until))
+    for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity), ("action", f.action)):
+        if value:
+            where.append(f"{col} = ?")
+            params.append(value)
+    for col, exact in (
+        ("path", f.path),
+        ("matched_parameter", f.param),
+        ("incident_type", f.incident_exact),
+        ("host", f.host_exact),
+    ):
+        if exact is not None:
+            where.append(f"{col} = ?")
+            params.append(exact)
+    if f.sites is not None:
+        where.append(f"coalesce(nullif(http_host, ''), host) IN ({', '.join('?' * len(f.sites))})")
+        params.extend(f.sites)
+    if f.flagged_only:
+        where.append(f"NOT {_HARMLESS}")
+    if f.incident:
+        where.append("instr(lower(incident_type), lower(?)) > 0")
+        params.append(f.incident)
+    if f.upto_id is not None:
+        where.append("+id <= ?")  # "+": a filter on the rows read, never the way to find them
+        params.append(f.upto_id)
+    return (f"WHERE {' AND '.join(where)}" if where else ""), params
+
+
+@dataclass
+class DashboardEvents:
+    """Event aggregates for the dashboard. A site is the request's host name, else the rule."""
+
+    totals: dict[str, int]
+    by_hour: dict[tuple[str, str], int]  # (UTC hour "YYYY-MM-DDTHH", "by_exception" | "detected" | "blocked")
+    top_ips: list[tuple[str, int]]
+    sites: dict[str, dict[str, int]]
+    rules: dict[str, str]  # site -> the rule most of its events matched
+    by_rule: dict[tuple[str, str], dict[str, int]]  # (site, rule) -> the same numbers as in sites
+
+
+PURGE_BATCH = 5000
+MASK_BATCH = 2000
+SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
+
+
+class Store:
+    def __init__(self, path: str) -> None:
+        self._lock = threading.Lock()
+        self._path = path
+        self._health_written = float("-inf")  # time.monotonic() of the last write by check_health
+        self._removals = 0  # times events were removed; see events_stamp
+        # Before anything is written. Only here: closing the file later would drop SQLite's lock on it, and another
+        # process would then delete the write-ahead log of the running UI.
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
+        self._make_private()
+        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL")
+        try:
+            self._migrate()
+            self._fill_override()
+            self._cleaned = self._mask_credentials()
+            self._make_private()  # the files beside a database of somebody else are ours
+            # Every request reads the admin list and the state. On a connection of its own that does not
+            # wait for a long query: with WAL it sees what was committed last.
+            self._small_lock = threading.Lock()
+            self._small = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+            try:
+                self._small.execute("PRAGMA query_only=ON")
+            except BaseException:
+                self._small.close()
+                raise
+        except BaseException:
+            self._db.close()
+            raise
+
+    def _make_private(self) -> None:
+        """Only the UI's user may read the database: it holds addresses and requests. SQLite gives its other files the
+        mode of the database."""
+        for path in (self._path, f"{self._path}-wal", f"{self._path}-shm"):
+            try:
+                os.chmod(path, 0o600)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:  # it belongs to somebody else
+                log.warning("could not make %s private: %s", path, exc)
+
+    def _migrate(self) -> None:
+        """Run the steps the database has not had yet, each in its own transaction with the version
+        it reaches, so an interrupted start continues where it stopped."""
+        while True:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                version = self._db.execute("PRAGMA user_version").fetchone()[0]
+                if version > SCHEMA_VERSION:
+                    raise NewerDatabase(
+                        f"The database {self._path} has schema version {version}; this version of oas-waf-ui "
+                        f"knows versions up to {SCHEMA_VERSION}. A newer version wrote it: run that one again, "
+                        "or restore a copy of the database from before the update (see README, Backups)."
+                    )
+                if version == SCHEMA_VERSION:
+                    self._db.execute("COMMIT")
+                    return
+                _MIGRATIONS[version](self._db)
+                self._db.execute(f"PRAGMA user_version = {version + 1}")
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
+            log.info("database schema is now at version %d", version + 1)
+
+    def _fill_override(self) -> None:
+        """The override column (0.6) is filled from the stored lines. Rows written without it (an
+        older version run on this database) are filled at the next start."""
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            row = self._db.execute("SELECT value FROM state WHERE key = 'override_checked_id'").fetchone()
+            checked = int(row[0]) if row and row[0].isdigit() else 0
+            self._db.execute(
+                "UPDATE events SET override = coalesce(json_extract(raw, '$.eventData.waapOverride'), '') "
+                "WHERE id > ? AND override = '' AND raw LIKE '%waapOverride%' AND json_valid(raw)",
+                (checked,),
+            )
+            self._db.execute(
+                "INSERT INTO state (key, value) SELECT 'override_checked_id', CAST(coalesce(max(id), 0) AS TEXT) "
+                "FROM events WHERE true ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            )
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._rollback()
+            raise
+
+    def _mask_credentials(self) -> bool:
+        """Versions before 0.27.1 stored the headers with sessions and tokens. Rows are looked at once; those an older
+        version writes later on this database, at the next start. Whether it got through."""
+        secure = self._db.execute("PRAGMA secure_delete").fetchone()[0]
+        self._db.execute("PRAGMA secure_delete = ON")  # overwrite what is replaced, do not only release it
+        try:
+            changed = self._mask_table(
+                "events", "raw, query, path", (line_for_storage, query_for_storage, path_for_storage)
+            )
+            changed += self._mask_table("agent_log", "raw", (line_for_storage,))
+            self._mask_hides()
+            if changed:
+                log.info("took credentials out of %d stored lines", changed)
+            # The old text is in the write-ahead log and the file until the log is written back completely.
+            if self._db.execute("SELECT 1 FROM state WHERE key = 'mask_checkpoint_due'").fetchone():
+                if self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                    log.warning("the database is in use; old credentials leave its files at the next start")
+                else:
+                    self._db.execute("DELETE FROM state WHERE key = 'mask_checkpoint_due'")
+            return True
+        except sqlite3.DatabaseError as exc:  # a full disk, a damaged page: the UI is of more use with the old rows
+            log.warning(
+                "could not take the credentials out of all stored lines, trying again at the next start: %s", exc
+            )
+            return False
+        finally:
+            self._db.execute(f"PRAGMA secure_delete = {secure}")
+
+    def _mask_hides(self) -> None:
+        """The key of a hidden group must stay the one of its events."""
+        updates, removed, keys = [], [], set()
+        for id, path, *key in self._db.execute(
+            "SELECT id, path, kind, host, incident_type, matched_parameter, source_ip FROM hides "
+            "ORDER BY upto_id DESC, id DESC"
+        ):
+            masked = path_for_storage(path)
+            if (masked, *key) in keys:  # of several that are the same now, the latest stays
+                removed.append((id,))
+            elif masked != path:
+                updates.append((masked, id))
+            keys.add((masked, *key))
+        if not updates and not removed:
+            return
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            self._db.executemany("DELETE FROM hides WHERE id = ?", removed)
+            self._db.executemany("UPDATE hides SET path = ? WHERE id = ?", updates)
+            self._db.execute("INSERT OR REPLACE INTO state (key, value) VALUES ('mask_checkpoint_due', '1')")
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._rollback()
+            raise
+
+    def _mask_table(self, table: str, columns: str, masks: tuple[Callable[[str], str], ...]) -> int:
+        key = f"{table}_masked_id"
+        row = self._db.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
+        last = int(row[0]) if row and row[0].isdigit() else 0
+        assignments = ", ".join(f"{column} = ?" for column in columns.split(", "))
+        changed = 0
+        while rows := self._db.execute(
+            f"SELECT id, {columns} FROM {table} WHERE id > ? ORDER BY id LIMIT ?", (last, MASK_BATCH)
+        ).fetchall():
+            updates = []
+            for id, *old in rows:
+                new = [mask(text) for mask, text in zip(masks, old, strict=True)]
+                if new != old:
+                    updates.append((*new, id))
+            last = rows[-1][0]
+            state = [(key, str(last))] + ([("mask_checkpoint_due", "1")] if updates else [])
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.executemany(f"UPDATE {table} SET {assignments} WHERE id = ?", updates)
+                self._db.executemany(
+                    "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    state,
+                )
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
+            changed += len(updates)
+        return changed
+
+    def _rollback(self) -> None:
+        """Roll back, unless SQLite already did (it does on some errors, such as a full disk);
+        a second rollback would replace the original error."""
+        if self._db.in_transaction:
+            self._db.execute("ROLLBACK")
+
+    def close(self) -> None:
+        with self._small_lock:
+            self._small.close()
+        with self._lock:
+            self._db.close()
+
+    def _q(self, sql: str, params: tuple | list = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._db.execute(sql, params).fetchall()
+
+    def _q_small(self, sql: str, params: tuple = ()) -> list[tuple]:
+        """A short read of what is committed, see __init__."""
+        with self._small_lock:
+            return self._small.execute(sql, params).fetchall()
+
+    @contextmanager
+    def _excluding(self, exclude: list[tuple[str, str, str, str]] | None):
+        """Hold the lock with the group keys to leave out in temp.excluded_groups (see _keep)."""
+        with self._lock:
+            self._set_excluded(exclude)
+            try:
+                yield
+            finally:
+                if exclude:
+                    self._db.execute("DELETE FROM temp.excluded_groups")
+
+    def _set_excluded(self, exclude: list[tuple[str, str, str, str]] | None) -> None:
+        """Put these keys in temp.excluded_groups; the caller holds the lock."""
+        if exclude:
+            self._db.execute(
+                f"CREATE TEMP TABLE IF NOT EXISTS excluded_groups ({_GROUP_KEY}, "
+                f"PRIMARY KEY ({_GROUP_KEY})) WITHOUT ROWID"
+            )
+            self._db.execute("DELETE FROM temp.excluded_groups")
+            self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
+
+    # events
+    @staticmethod
+    def _row(row: sqlite3.Row) -> StoredEvent:
+        return StoredEvent(**{c: row[c] for c in _EVENT_COLUMNS}, id=row["id"], docker_ts=row["docker_ts"])
+
+    def query_events(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[StoredEvent], int]:
+        clause, params = _where(f)
+        total = self._q(f"SELECT count(*) FROM events {clause}", params)[0][0]
+        page = max(page, 1)
+        rows = self._q(
+            f"SELECT * FROM events {clause} ORDER BY event_time DESC, id DESC LIMIT ? OFFSET ?",
+            [*params, per_page, (page - 1) * per_page],
+        )
+        return [self._row(r) for r in rows], total
+
+    def count_by_source(self, f: EventFilter, ips: list[str]) -> dict[str, int]:
+        """Events per source address within the filter; addresses without events are missing."""
+        if not ips:
+            return {}
+        clause, params = _where(f)
+        result = {}
+        for start in range(0, len(ips), 900):  # stay below SQLite's limit on bound parameters
+            chunk = ips[start : start + 900]
+            rows = self._q(
+                f"SELECT source_ip, count(*) FROM events {clause or 'WHERE 1'} "
+                f"AND source_ip IN ({', '.join('?' * len(chunk))}) GROUP BY source_ip",
+                [*params, *chunk],
+            )
+            result.update({r[0]: r[1] for r in rows})
+        return result
+
+    def count_harmless(self, f: EventFilter) -> int:
+        """How many of the matching events are requests in which the agent found nothing."""
+        clause, params = _where(replace(f, flagged_only=False))
+        return self._q(f"SELECT count(*) FROM events {clause or 'WHERE 1'} AND {_HARMLESS}", params)[0][0]
+
+    def oldest_event(self, f: EventFilter, before: datetime) -> str | None:
+        """The time of the oldest matching event before this one. Events without a valid time do not count."""
+        clause, params = _where(replace(f, since=None))
+        return self._q(
+            f"""SELECT min(event_time) FROM events {clause or "WHERE 1"} AND event_time > '1' AND event_time < ?
+                           AND event_time GLOB '[1-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'""",
+            [*params, to_agent_ts(before)],
+        )[0][0]
+
+    def query_groups(
+        self,
+        f: EventFilter,
+        page: int = 1,
+        per_page: int = 50,
+        order: str = "host",
+        offset: int | None = None,
+        exclude: list[tuple[str, str, str, str]] | None = None,
+    ) -> tuple[list[EventGroup], int]:
+        """Groups of matching events and the number of groups. order "host" keeps the groups of
+        one host together: the host with the newest event first, within a host the most recently
+        seen group first. order "recent": the most recently seen group first, whatever its host.
+        offset, if given, replaces the page: skip that many groups, then return per_page.
+        exclude: group keys (host, path, attack type, parameter) left out, also from the count."""
+        if order not in ("host", "recent"):
+            raise ValueError(f"unknown order: {order}")
+        order_by = (
+            "host_last DESC, r.host, r.last_seen DESC, r.id DESC" if order == "host" else "r.last_seen DESC, r.id DESC"
+        )
+        clause, params = _where(f)
+        keep = _keep(exclude)
+        count_sql = f"""
+            WITH g AS (SELECT {_GROUP_KEY} FROM events {clause} GROUP BY {_GROUP_KEY})
+            SELECT count(*) FROM g WHERE 1 {keep.format(t="g")}"""
+        page = max(page, 1)
+        # Only the columns a group needs go through grouping and sorting, never the stored line
+        # (raw); the newest event of each group (latest time, then highest id) is read by its id
+        # for the groups of the page only.
+        rows_sql = f"""
+            WITH m AS MATERIALIZED (
+                SELECT id, {_GROUP_KEY}, event_time, source_ip FROM events {clause}),
+            {_GROUPS_OF_M},
+            ranked AS (
+                SELECT g.*, newest.id, max(g.last_seen) OVER (PARTITION BY g.host) AS host_last
+                FROM g JOIN newest USING ({_GROUP_KEY}))
+            SELECT r.host, e.http_host, r.path, r.incident_type, r.matched_parameter, r.n, r.first_seen,
+                   r.last_seen, r.source_ips, e.action, r.id, e.source_ip
+            FROM ranked r JOIN events e ON e.id = r.id
+            WHERE 1 {keep.format(t="r")}
+            ORDER BY {order_by}
+            LIMIT ? OFFSET ?"""
+        rows_params = [*params, per_page, (page - 1) * per_page if offset is None else offset]
+        with self._excluding(exclude):
+            total = self._db.execute(count_sql, params).fetchone()[0]
+            rows = self._db.execute(rows_sql, rows_params).fetchall()
+        return [EventGroup(*r) for r in rows], total
+
+    def count_existing(self, f: EventFilter, keys: list[tuple[str, str, str, str]]) -> int:
+        """How many of these groups have matching events."""
+        clause, params = _where(f)
+        count = 0
+        for start in range(0, len(keys), 500):  # stay below SQLite's limit on terms in VALUES
+            part = keys[start : start + 500]
+            rows = self._q(
+                f"""
+                WITH k(h, p, i, m) AS (VALUES {", ".join(["(?, ?, ?, ?)"] * len(part))})
+                SELECT count(*) FROM k WHERE EXISTS (
+                    SELECT 1 FROM events INDEXED BY events_group {clause or "WHERE 1"}
+                    AND host = h AND path = p AND incident_type = i AND matched_parameter = m)""",
+                [*[v for key in part for v in key], *params],
+            )
+            count += rows[0][0]
+        return count
+
+    def group_sources(
+        self, f: EventFilter, keys: list[tuple[str, str, str, str]]
+    ) -> dict[tuple[str, str, str, str], set[str]]:
+        """For the given groups (host, path, attack type, parameter): the source addresses of their events."""
+        clause, params = _where(f)
+        result: dict[tuple[str, str, str, str], set[str]] = {}
+        for start in range(0, len(keys), 500):
+            part = keys[start : start + 500]
+            rows = self._q(
+                f"""
+                WITH k({_GROUP_KEY}) AS (VALUES {", ".join(["(?, ?, ?, ?)"] * len(part))})
+                SELECT DISTINCT {_GROUP_KEY}, source_ip FROM events JOIN k USING ({_GROUP_KEY}) {clause}""",
+                [*[v for key in part for v in key], *params],
+            )
+            for host, path, itype, param, source in rows:
+                result.setdefault((host, path, itype, param), set()).add(source)
+        return result
+
+    def changed_groups(self, f: EventFilter, after_id: int) -> tuple[list[EventGroup], int]:
+        """The groups that matching events with an id above after_id belong to, as query_groups
+        gives them (with all of their matching events), most recently seen first; and how many of
+        them had no matching event up to after_id. Only the newer events and the events of these
+        groups are read."""
+        clause, params = _where(f)
+        newer = f"{clause} AND id > ?" if clause else "WHERE id > ?"
+        sql = f"""
+            WITH k AS MATERIALIZED (SELECT DISTINCT {_GROUP_KEY} FROM events NOT INDEXED {newer}),
+            m AS MATERIALIZED (
+                SELECT id, {_GROUP_KEY}, event_time, source_ip FROM k JOIN events USING ({_GROUP_KEY}) {clause}),
+            {_GROUPS_OF_M}
+            SELECT g.host, e.http_host, g.path, g.incident_type, g.matched_parameter, g.n, g.first_seen,
+                   g.last_seen, g.source_ips, e.action, newest.id, e.source_ip, g.first_id > ?
+            FROM g JOIN newest USING ({_GROUP_KEY}) JOIN events e ON e.id = newest.id
+            ORDER BY g.last_seen DESC, newest.id DESC"""
+        rows = self._q(sql, [*params, after_id, *params, after_id])
+        return [EventGroup(*r[:-1]) for r in rows], sum(r[-1] for r in rows)
+
+    def group_variants(
+        self, f: EventFilter, limit: int, keys: list[tuple[str, str, str, str]]
+    ) -> dict[tuple[str, str, str, str], tuple[list[int], int]]:
+        """For the given groups (host, path, attack type, parameter): the ids of the newest event
+        of each variant, newest first, at most `limit`, and the number of variants. A variant is
+        what an exception can tell apart within a group: the site, the source address and the
+        value. Only events of these groups are read."""
+        if not keys:
+            return {}
+        clause, params = _where(f)
+        variant = f"{_GROUP_KEY}, http_host, source_ip, matched_sample"
+        values = ", ".join(["(?, ?, ?, ?)"] * len(keys))
+        rows = self._q(
+            f"""
+            WITH k(host, path, incident_type, matched_parameter) AS (VALUES {values}),
+            v AS (
+                SELECT id, host, path, incident_type, matched_parameter, event_time,
+                       row_number() OVER (PARTITION BY {variant} ORDER BY event_time DESC, id DESC) AS vn
+                FROM events JOIN k USING ({_GROUP_KEY}) {clause}),
+            w AS (
+                SELECT id, host, path, incident_type, matched_parameter,
+                       row_number() OVER (PARTITION BY {_GROUP_KEY} ORDER BY event_time DESC, id DESC) AS gn,
+                       count(*) OVER (PARTITION BY {_GROUP_KEY}) AS nv
+                FROM v WHERE vn = 1)
+            SELECT host, path, incident_type, matched_parameter, id, nv FROM w WHERE gn <= ?
+            ORDER BY gn""",
+            [*[v for key in keys for v in key], *params, limit],
+        )
+        result: dict[tuple[str, str, str, str], tuple[list[int], int]] = {}
+        for host, path, itype, param, event_id, count in rows:
+            ids, _count = result.setdefault((host, path, itype, param), ([], count))
+            ids.append(event_id)
+        return result
+
+    def host_totals(
+        self, f: EventFilter, exclude: list[tuple[str, str, str, str]] | None = None
+    ) -> dict[str, tuple[int, int]]:
+        """Host -> (groups, events) of the events matching the filter.
+        exclude: group keys (host, path, attack type, parameter) left out."""
+        clause, params = _where(f)
+        sql = f"""
+            SELECT host, count(*), sum(n) FROM
+                (SELECT {_GROUP_KEY}, count(*) AS n FROM events {clause} GROUP BY {_GROUP_KEY}) g
+            WHERE 1 {_keep(exclude).format(t="g")}
+            GROUP BY host"""
+        with self._excluding(exclude):
+            rows = self._db.execute(sql, params).fetchall()
+        return {r[0]: (r[1], r[2]) for r in rows}
+
+    def get_event(self, event_id: int) -> StoredEvent | None:
+        rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
+        return self._row(rows[0]) if rows else None
+
+    def get_events(self, ids: list[int]) -> dict[int, StoredEvent]:
+        if not ids:
+            return {}
+        result = {}
+        for start in range(0, len(ids), 900):  # stay below SQLite's limit on bound parameters
+            chunk = ids[start : start + 900]
+            rows = self._q(f"SELECT * FROM events WHERE id IN ({', '.join('?' * len(chunk))})", chunk)
+            result.update({r["id"]: self._row(r) for r in rows})
+        return result
+
+    def events_for_matching(self, ids: list[int]) -> dict[int, StoredEvent]:
+        """Like get_events, without the stored line (raw is ""): what matching against exceptions
+        reads, for many events at a time."""
+        if not ids:
+            return {}
+        columns = ", ".join(c for c in _EVENT_COLUMNS if c != "raw")
+        result = {}
+        for start in range(0, len(ids), 900):  # stay below SQLite's limit on bound parameters
+            chunk = ids[start : start + 900]
+            rows = self._q(
+                f"SELECT id, docker_ts, {columns} FROM events WHERE id IN ({', '.join('?' * len(chunk))})", chunk
+            )
+            result.update(
+                {
+                    r["id"]: StoredEvent(
+                        **{c: r[c] for c in r.keys() if c not in ("id", "docker_ts")},
+                        raw="",
+                        id=r["id"],
+                        docker_ts=r["docker_ts"],
+                    )
+                    for r in rows
+                }
+            )
+        return result
+
+    def events_stamp(self) -> tuple[int, int]:
+        """The highest event id and how often events were removed: the events with an id up to the
+        first are the same as long as the second is. Events are only added (with a higher id)
+        and removed by purge_older_than. Read from the index, not by counting the events."""
+        with self._lock:  # both at once: a purge counts each batch under the lock
+            newest = self._db.execute("SELECT coalesce(max(id), 0) FROM events").fetchone()[0]
+            return newest, self._removals
+
+    @staticmethod
+    def _similar_since(event_time: str) -> str:
+        """SIMILAR_DAYS before the event, or before now for an event without a time."""
+        now = datetime.now(UTC)
+        return to_agent_ts(min(parse_agent_time(event_time) or now, now) - timedelta(days=SIMILAR_DAYS))
+
+    def similar_paths(
+        self,
+        host: str,
+        http_host: str,
+        matched_parameter: str,
+        incident_type: str,
+        limit: int = 200,
+        event_time: str = "",
+    ) -> list[tuple[str, int]]:
+        """Distinct paths seen since SIMILAR_DAYS before the event (at event_time) on the same rule/site with the same parameter
+        (or, without one, the same attack type), newest first, with their event counts."""
+        site = http_host or host
+        where = ["host = ?", "coalesce(nullif(http_host, ''), host) = ?", "path != ''", "event_time >= ?"]
+        params: list[object] = [host, site, self._similar_since(event_time)]
+        if matched_parameter:
+            where.append("matched_parameter = ?")
+            params.append(matched_parameter)
+        elif incident_type:
+            where.append("incident_type = ?")
+            params.append(incident_type)
+        else:
+            return []
+        rows = self._q(
+            f"SELECT path, count(*) AS n FROM events WHERE {' AND '.join(where)} "
+            "GROUP BY path ORDER BY max(event_time) DESC, n DESC LIMIT ?",
+            [*params, limit],
+        )
+        return [(r[0], r[1]) for r in rows]
+
+    def similar_parameters(
+        self, host: str, http_host: str, path: str, incident_type: str, limit: int = 10, event_time: str = ""
+    ) -> list[tuple[str, int]]:
+        """Distinct matched parameters seen since SIMILAR_DAYS before the event on the same rule/site
+        and exact path, newest first."""
+        if not path:
+            return []
+        site = http_host or host
+        where = [
+            "host = ?",
+            "coalesce(nullif(http_host, ''), host) = ?",
+            "path = ?",
+            "matched_parameter != ''",
+            "event_time >= ?",
+        ]
+        params: list[object] = [host, site, path, self._similar_since(event_time)]
+        if incident_type:
+            where.append("incident_type = ?")
+            params.append(incident_type)
+        rows = self._q(
+            f"SELECT matched_parameter, count(*) AS n FROM events WHERE {' AND '.join(where)} "
+            "GROUP BY matched_parameter ORDER BY max(event_time) DESC, n DESC LIMIT ?",
+            [*params, limit],
+        )
+        return [(r[0], r[1]) for r in rows]
+
+    def has_similar(self, e: Event) -> bool:
+        """Whether similar_paths or similar_parameters would find more than this event's own path or
+        parameter: a quick look for the hint in the event pane, which stops at the first one."""
+        site = e.http_host or e.host
+        common = "host = ? AND coalesce(nullif(http_host, ''), host) = ? AND event_time >= ?"
+        params: list[object] = [e.host, site, self._similar_since(e.event_time)]
+        checks = []
+        if e.path.startswith("/") and (e.matched_parameter or e.incident_type):
+            same = "matched_parameter = ?" if e.matched_parameter else "incident_type = ?"
+            checks.append(
+                (f"{same} AND path != ? AND path LIKE '/%'", [e.matched_parameter or e.incident_type, e.path])
+            )
+        if e.matched_parameter and e.path:
+            params_check = "path = ? AND matched_parameter NOT IN ('', ?)"
+            if e.incident_type:
+                params_check += " AND incident_type = ?"
+            checks.append(
+                (params_check, [e.path, e.matched_parameter, *([e.incident_type] if e.incident_type else [])])
+            )
+        return any(
+            self._q(f"SELECT EXISTS (SELECT 1 FROM events WHERE {common} AND {check})", [*params, *more])[0][0]
+            for check, more in checks
+        )
+
+    def last_docker_ts(self) -> str | None:
+        rows = self._q("SELECT max(docker_ts) FROM events")
+        return rows[0][0]
+
+    def _purge(self, sql: str, cutoff: str, events: bool = False) -> int:
+        """Delete in batches of PURGE_BATCH rows (sql deletes at most that many), releasing the
+        lock between them, so a large purge never holds up reading or the log follower for long.
+        With `events`, each batch that removed any counts as a removal (events_stamp) in the same step."""
+        removed = 0
+        while True:
+            with self._lock:
+                count = self._db.execute(sql, (cutoff, PURGE_BATCH)).rowcount
+                if events and count:
+                    self._removals += 1
+            removed += count
+            if count < PURGE_BATCH:
+                return removed
+
+    def add_hide(self, kind: str, key: tuple[str, str, str, str] | None, source_ip: str, reason: str, user: str) -> int:
+        """Hide a group (by key) or a source address; on the same target, replace the reason and start
+        over (also "Hide again"): events up to now do not end it, and an earlier end is cleared."""
+        if kind not in HIDE_KINDS:
+            raise ValueError(f"unknown kind {kind!r}")
+        if reason not in REASONS:
+            raise ValueError(f"unknown reason {reason!r}")
+        # a source hide of "" would match the events _check could not load
+        if kind == "source" and not source_ip:
+            raise ValueError("a source hide needs an address")
+        if kind == "group" and key is None:
+            raise ValueError("a group hide needs a key")
+        host, path, incident_type, param = key if kind == "group" and key else ("", "", "", "")
+        ip = source_ip if kind == "source" else ""
+        with self._lock:
+            upto = self._db.execute("SELECT coalesce(max(id), 0) FROM events").fetchone()[0]
+            self._db.execute(
+                "INSERT INTO hides (kind, host, path, incident_type, matched_parameter, source_ip, reason, "
+                "created_by, created_at, upto_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(kind, host, path, incident_type, matched_parameter, source_ip) DO UPDATE SET "
+                "reason = excluded.reason, created_by = excluded.created_by, created_at = excluded.created_at, "
+                "upto_id = excluded.upto_id, expired_at = '', expired_event_id = 0",
+                (kind, host, path, incident_type, param, ip, reason, user, to_agent_ts(datetime.now(UTC)), upto),
+            )
+            return self._db.execute(
+                "SELECT id FROM hides WHERE kind = ? AND host = ? AND path = ? AND incident_type = ? "
+                "AND matched_parameter = ? AND source_ip = ?",
+                (kind, host, path, incident_type, param, ip),
+            ).fetchone()[0]
+
+    def remove_hide(self, hide_id: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM hides WHERE id = ?", (hide_id,))
+
+    def get_hide(self, hide_id: int) -> Hide | None:
+        rows = self._q(f"SELECT {_HIDE_COLUMNS} FROM hides WHERE id = ?", (hide_id,))
+        return Hide(*rows[0]) if rows else None
+
+    def hides(self) -> list[Hide]:
+        rows = self._q(f"SELECT {_HIDE_COLUMNS} FROM hides ORDER BY created_at DESC, id DESC")
+        return [Hide(*r) for r in rows]
+
+    def expire_hides(self) -> int:
+        """End the Bad actor hides that an attack after them was not blocked in: an event the agent
+        flagged, no exception changed and not prevented. The event is stored with the hide, so the
+        end outlives the event's retention. Returns how many ended now."""
+        # One query per kind, each with plain equalities, so the events are found by address
+        # (events_source) or by group (events_group); a CASE between them read every newer event.
+        # "+e.id": the id only filters, it must not be the way to the rows.
+        breaking = f"+e.id > h.upto_id AND e.override IN ('', 'None') AND e.action != 'Prevent' AND NOT {_HARMLESS}"
+        active = "h.reason = 'bad_actor' AND h.expired_at = ''"
+        group = " AND ".join(f"e.{c} = h.{c}" for c in _GROUP_KEY.split(", "))
+        with self._lock:
+            found = self._db.execute(
+                f"""SELECT h.id, (SELECT min(e.id) FROM events e WHERE e.source_ip = h.source_ip AND {breaking})
+                    FROM hides h WHERE h.kind = 'source' AND {active}
+                    UNION ALL
+                    SELECT h.id, (SELECT min(e.id) FROM events e WHERE {group} AND {breaking})
+                    FROM hides h WHERE h.kind = 'group' AND {active}"""
+            ).fetchall()
+            ended = [(r[0], r[1]) for r in found if r[1] is not None]
+            if ended:
+                now = to_agent_ts(datetime.now(UTC))
+                self._db.executemany(
+                    "UPDATE hides SET expired_at = ?, expired_event_id = ? WHERE id = ?",
+                    [(now, event_id, hide_id) for hide_id, event_id in ended],
+                )
+            return len(ended)
+
+    def purge_older_than(self, days: int, now: datetime | None = None) -> int:
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        return self._purge(
+            "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE event_time < ? LIMIT ?)", cutoff, events=True
+        )
+
+    def ingest(
+        self,
+        agent_lines: list[tuple[str, str, str, str, str, str, str]],
+        events: list[tuple[str, str, Event]],
+        state: dict[str, str],
+    ) -> None:
+        """Store what the log follower read from one chunk in one transaction: agent lines (docker_ts,
+        line_hash, log_time, kind, name, severity, raw), events (docker_ts, line_hash, event) and its
+        read position in `state`. Either all of it is stored or nothing, so the position never moves
+        past lines that were not stored. Lines stored before are ignored by their hash."""
+        cols = ["docker_ts", "line_hash", *_EVENT_COLUMNS]
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.executemany(
+                    "INSERT OR IGNORE INTO agent_log (docker_ts, line_hash, log_time, kind, name, severity, raw) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    agent_lines,
+                )
+                self._db.executemany(
+                    f"INSERT OR IGNORE INTO events ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                    [
+                        (docker_ts, line_hash, *(getattr(e, c) for c in _EVENT_COLUMNS))
+                        for docker_ts, line_hash, e in events
+                    ],
+                )
+                self._db.executemany(
+                    "INSERT INTO state (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    list(state.items()),
+                )
+                # these lines have no credentials, see _mask_credentials
+                for table in ("events", "agent_log") if self._cleaned else ():
+                    self._db.execute(
+                        "INSERT INTO state (key, value) "
+                        f"SELECT '{table}_masked_id', CAST(coalesce(max(id), 0) AS TEXT) FROM {table} WHERE true "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                    )
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
+
+    # agent log: exclude Security-audience system events, common negations ("0 errors", "no error", ...)
+    _ISSUE_ERROR_SQL = (
+        "(kind = 'system' AND lower(severity) IN ('error', 'critical', 'fatal', 'high') "
+        "AND NOT (json_valid(raw) AND json_extract(raw, '$.eventAudience') = 'Security')) OR "
+        "(kind = 'text' AND ("
+        "lower(raw) LIKE '%error%' OR lower(raw) LIKE '%failed%' OR lower(raw) LIKE '%fatal%' "
+        "OR lower(raw) LIKE '%panic%' OR lower(raw) LIKE '%timed out%' OR lower(raw) LIKE '%cannot %' "
+        "OR lower(raw) LIKE '%unable to %' OR lower(raw) LIKE '%refused%')"
+        " AND lower(raw) NOT LIKE '%0 error%' AND lower(raw) NOT LIKE '%no error%'"
+        " AND lower(raw) NOT LIKE '%without error%' AND lower(raw) NOT LIKE '%0 failed%'"
+        " AND lower(raw) NOT LIKE '%no failed%')"
+    )
+    _ISSUE_WARN_SQL = (
+        "(kind = 'system' AND lower(severity) IN ('warning', 'warn', 'medium') "
+        "AND NOT (json_valid(raw) AND json_extract(raw, '$.eventAudience') = 'Security')) OR "
+        "(kind = 'text' AND (lower(raw) LIKE '%warn%' OR lower(raw) LIKE '%timeout%')"
+        " AND lower(raw) NOT LIKE '%0 warning%' AND lower(raw) NOT LIKE '%no warning%')"
+    )
+
+    def query_agent_log(self, kind: str = "", page: int = 1, per_page: int = 100) -> tuple[list[AgentLine], int]:
+        if kind == "issues":
+            clause, params = (
+                f"WHERE kind IN ('system', 'text') AND (({self._ISSUE_ERROR_SQL}) OR ({self._ISSUE_WARN_SQL}))",
+                [],
+            )
+        elif kind:
+            clause, params = "WHERE kind = ?", [kind]
+        else:
+            clause, params = "", []
+        total = self._q(f"SELECT count(*) FROM agent_log {clause}", params)[0][0]
+        rows = self._q(
+            f"SELECT {_AGENT_COLUMNS} FROM agent_log {clause} ORDER BY log_time DESC, id DESC LIMIT ? OFFSET ?",
+            [*params, per_page, (max(page, 1) - 1) * per_page],
+        )
+        return [AgentLine(*r) for r in rows], total
+
+    def last_agent_line(self) -> AgentLine | None:
+        rows = self._q(f"SELECT {_AGENT_COLUMNS} FROM agent_log ORDER BY log_time DESC, id DESC LIMIT 1")
+        return AgentLine(*rows[0]) if rows else None
+
+    def count_agent_lines_since(self, since: datetime) -> int:
+        return self._q("SELECT count(*) FROM agent_log WHERE log_time >= ?", (to_agent_ts(since),))[0][0]
+
+    def agent_log_summary(self, since: datetime, recent_limit: int = 5) -> AgentLogSummary:
+        """Counts by kind and non-security error/warning counts since `since`, plus the newest issues."""
+        cutoff = to_agent_ts(since)
+        with self._lock:
+            row = self._db.execute(
+                f"""SELECT count(*),
+                           coalesce(sum(CASE WHEN kind = 'security' THEN 1 ELSE 0 END), 0),
+                           coalesce(sum(CASE WHEN kind = 'system' THEN 1 ELSE 0 END), 0),
+                           coalesce(sum(CASE WHEN kind = 'text' THEN 1 ELSE 0 END), 0),
+                           coalesce(sum(CASE WHEN ({self._ISSUE_ERROR_SQL}) THEN 1 ELSE 0 END), 0),
+                           coalesce(sum(CASE WHEN NOT ({self._ISSUE_ERROR_SQL})
+                                             AND ({self._ISSUE_WARN_SQL}) THEN 1 ELSE 0 END), 0)
+                    FROM agent_log WHERE log_time >= ?""",
+                (cutoff,),
+            ).fetchone()
+            last_row = self._db.execute(
+                "SELECT log_time FROM agent_log ORDER BY log_time DESC, id DESC LIMIT 1"
+            ).fetchone()
+            issue_rows = self._db.execute(
+                f"SELECT {_AGENT_COLUMNS} FROM agent_log "
+                f"WHERE log_time >= ? AND kind IN ('system', 'text') "
+                f"AND (({self._ISSUE_ERROR_SQL}) OR ({self._ISSUE_WARN_SQL})) "
+                "ORDER BY log_time DESC, id DESC LIMIT ?",
+                (cutoff, recent_limit),
+            ).fetchall()
+        return AgentLogSummary(
+            lines_24h=row[0],
+            security_24h=row[1],
+            system_24h=row[2],
+            text_24h=row[3],
+            errors_24h=row[4],
+            warnings_24h=row[5],
+            last_line_time=last_row[0] if last_row else "",
+            recent_issues=[AgentLine(*r) for r in issue_rows],
+        )
+
+    def traffic_requests_since(self, since: datetime) -> int:
+        """Total nginx requests recorded from the hour of `since` onward."""
+        return self._q(self._TRAFFIC_REQUESTS, (self._hour(since),))[0][0]
+
+    def purge_agent_log_older_than(self, days: int, now: datetime | None = None) -> int:
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        return self._purge(
+            "DELETE FROM agent_log WHERE id IN (SELECT id FROM agent_log WHERE log_time < ? LIMIT ?)", cutoff
+        )
+
+    # state
+    def set_state(self, key: str, value: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
+    def check_health(self, timeout: float = 3.0) -> None:
+        """Read and write the database file once; raises if it cannot. A connection of its own does
+        it, so a long query holding the lock does not make the UI look broken, while a missing,
+        full or locked database does."""
+        db = sqlite3.connect(
+            f"file:{pathname2url(os.path.abspath(self._path))}?mode=rw", uri=True, timeout=timeout, isolation_level=None
+        )
+        try:
+            db.execute("SELECT count(*) FROM state").fetchone()
+            # /healthz needs no sign-in: write at most every HEALTH_WRITE_SECONDS, so a flood of
+            # requests cannot turn into a flood of writes
+            now = time.monotonic()
+            if now - self._health_written >= HEALTH_WRITE_SECONDS:
+                db.execute(
+                    "INSERT INTO state (key, value) VALUES ('health_checked_at', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (to_agent_ts(datetime.now(UTC)),),
+                )
+                self._health_written = now
+        finally:
+            db.close()
+
+    def size(self) -> int:
+        """Bytes a copy of the database takes: its pages without the free ones."""
+        return self._q(
+            "SELECT (page_count - freelist_count) * page_size FROM pragma_page_count, pragma_freelist_count, "
+            "pragma_page_size"
+        )[0][0]
+
+    def snapshot(self, target: str) -> None:
+        """Write a consistent copy of the database to `target` (which must not exist). A connection
+        of its own reads it, so the copy does not hold the lock: with WAL, writing goes on meanwhile."""
+        source = sqlite3.connect(self._path, isolation_level=None)
+        try:
+            source.execute("VACUUM INTO ?", (target,))
+        finally:
+            source.close()
+
+    def get_state(self, key: str) -> str | None:
+        rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))
+        return rows[0][0] if rows else None
+
+    def dashboard_events(self, since: datetime) -> DashboardEvents:
+        """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
+        Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
+
+        Every number comes out of SQL in one statement, which reads the events once: per hour and
+        kind, per site, rule and kind, the five busiest addresses and the number of addresses. Nothing grows with the number of addresses on the way to Python."""
+        rows = self._q(
+            f"""
+            WITH m AS MATERIALIZED (
+                SELECT coalesce(nullif(http_host, ''), host) AS site, host, source_ip,
+                       substr(event_time, 1, 13) AS hour,
+                       CASE WHEN action = 'Prevent' THEN 'blocked'
+                            WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
+                            ELSE 'detected' END AS kind
+                FROM events WHERE event_time >= ? AND NOT {_HARMLESS})
+            SELECT 'hour', hour, '', kind, count(*) FROM m GROUP BY hour, kind
+            UNION ALL
+            SELECT 'site', site, host, kind, count(*) FROM m GROUP BY site, host, kind
+            UNION ALL
+            SELECT * FROM (SELECT 'ip', source_ip, '', '', count(*) AS n FROM m GROUP BY source_ip
+                           ORDER BY n DESC, source_ip LIMIT 5)
+            UNION ALL
+            SELECT 'ips', '', '', '', count(DISTINCT source_ip) FROM m""",
+            (to_agent_ts(since),),
+        )
+        totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
+        by_hour: dict[tuple[str, str], int] = {}
+        top_ips: list[tuple[str, int]] = []
+        sites: dict[str, dict[str, int]] = {}
+        by_rule: dict[tuple[str, str], dict[str, int]] = {}
+        for tag, a, rule, kind, n in rows:
+            if tag == "hour":
+                by_hour[(a, kind)] = n
+                totals["events"] += n
+                totals[kind] += n
+            elif tag == "site":
+                none = {"events": 0, "blocked": 0, "detected": 0, "by_exception": 0}
+                for row in (sites.setdefault(a, dict(none)), by_rule.setdefault((a, rule), none)):
+                    row["events"] += n
+                    row[kind] += n
+            elif tag == "ip":
+                top_ips.append((a, n))
+            else:
+                totals["ips"] = n
+        totals["sites"] = len(sites)
+        top_ips.sort(key=lambda item: (-item[1], item[0]))  # the order of a part of UNION ALL is not kept
+        rules: dict[str, str] = {}
+        for site, rule in sorted(by_rule, key=lambda key: (-by_rule[key]["events"], key[1])):
+            rules.setdefault(site, rule)
+        return DashboardEvents(totals, by_hour, top_ips, sites, rules, by_rule)
+
+    # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
+    def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
+        """Add (requests, 4xx, 5xx) per (hour, site, address) and write the read positions in
+        the same transaction, so a restart neither loses nor repeats lines."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.executemany(
+                    "INSERT INTO traffic (hour, site, ip, requests, c4xx, c5xx) VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour, site, ip) DO UPDATE SET requests = requests + excluded.requests, "
+                    "c4xx = c4xx + excluded.c4xx, c5xx = c5xx + excluded.c5xx",
+                    [(*key, *value) for key, value in counts.items()],
+                )
+                per_site: dict[tuple[str, str], list[int]] = {}
+                for (hour, site, _ip), value in counts.items():
+                    sums = per_site.setdefault((hour, site), [0, 0, 0])
+                    for i, n in enumerate(value):
+                        sums[i] += n
+                self._db.executemany(
+                    "INSERT INTO traffic_site_hour (hour, site, requests, c4xx, c5xx) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour, site) DO UPDATE SET requests = requests + excluded.requests, "
+                    "c4xx = c4xx + excluded.c4xx, c5xx = c5xx + excluded.c5xx",
+                    [(*key, *value) for key, value in per_site.items()],
+                )
+                self._db.executemany(
+                    "INSERT INTO state (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    list(state.items()),
+                )
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()  # also after a failed COMMIT: never leave the shared connection inside it
+                raise
+
+    @staticmethod
+    def _hour(since: datetime) -> str:
+        return since.astimezone(UTC).strftime("%Y-%m-%dT%H")
+
+    # sums come from the table per site and hour; only the number of addresses needs the one per address
+    _TRAFFIC_REQUESTS = "SELECT coalesce(sum(requests), 0) FROM traffic_site_hour WHERE hour >= ?"
+    # not count(DISTINCT ip), which takes three times as long
+    _TRAFFIC_ADDRESSES = "SELECT count(*) FROM (SELECT ip FROM traffic WHERE hour >= ? GROUP BY ip)"
+    _TRAFFIC_BY_HOUR = "SELECT hour, sum(requests) FROM traffic_site_hour WHERE hour >= ? GROUP BY hour"
+    _TRAFFIC_BY_SITE = (
+        "SELECT site, sum(requests), sum(c4xx), sum(c5xx) FROM traffic_site_hour WHERE hour >= ? GROUP BY site"
+    )
+
+    def traffic_summary(
+        self, since: datetime
+    ) -> tuple[tuple[int, int], dict[str, int], dict[str, tuple[int, int, int]]]:
+        """From the hour of `since` on: (requests, distinct source addresses), requests per hour,
+        and (requests, 4xx, 5xx) per site. Read under one lock, so the headline and its breakdown
+        never see different states of the table."""
+        params = (self._hour(since),)
+        with self._lock:
+            requests = self._db.execute(self._TRAFFIC_REQUESTS, params).fetchone()[0]
+            addresses = self._db.execute(self._TRAFFIC_ADDRESSES, params).fetchone()[0]
+            by_hour = self._db.execute(self._TRAFFIC_BY_HOUR, params).fetchall()
+            by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
+        return ((requests, addresses), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
+
+    def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
+        """Rows per address removed; the sums per site and hour go with them."""
+        cutoff = self._hour((now or datetime.now(UTC)) - timedelta(days=days))
+        removed = self._purge(
+            "DELETE FROM traffic WHERE (hour, site, ip) IN (SELECT hour, site, ip FROM traffic WHERE hour < ? LIMIT ?)",
+            cutoff,
+        )
+        self._purge(
+            "DELETE FROM traffic_site_hour WHERE (hour, site) IN "
+            "(SELECT hour, site FROM traffic_site_hour WHERE hour < ? LIMIT ?)",
+            cutoff,
+        )
+        return removed
+
+    # service profiles
+    def service_profiles(self) -> list[ServiceProfile]:
+        """All of them, sorted by site, without the answers."""
+        return [
+            ServiceProfile(*r)
+            for r in self._q(
+                "SELECT site, repos, ref, prefix, x'', answered_by, answered_at, report, reported_at "
+                "FROM service_profiles ORDER BY site"
+            )
+        ]
+
+    def service_profile(self, site: str) -> ServiceProfile | None:
+        rows = self._q("SELECT * FROM service_profiles WHERE site = ?", (site,))
+        return ServiceProfile(*rows[0]) if rows else None
+
+    def add_service(self, site: str, repos: str, ref: str, prefix: str) -> bool:
+        """False if the site is there already."""
+        with self._lock:
+            return (
+                self._db.execute(
+                    "INSERT INTO service_profiles (site, repos, ref, prefix) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    (site, repos, ref, prefix),
+                ).rowcount
+                > 0
+            )
+
+    def set_service_source(self, site: str, repos: str, ref: str, prefix: str) -> bool:
+        """An answer already there stays; the page says if it is for another source. Its report goes
+        with the old prefix. False if the site was removed."""
+        with self._lock:
+            return (
+                self._db.execute(
+                    "UPDATE service_profiles SET report = CASE prefix WHEN ?4 THEN report ELSE '' END, "
+                    "reported_at = CASE prefix WHEN ?4 THEN reported_at ELSE '' END, "
+                    "repos = ?2, ref = ?3, prefix = ?4 WHERE site = ?1",
+                    (site, repos, ref, prefix),
+                ).rowcount
+                > 0
+            )
+
+    def set_service_answer(self, site: str, answer: bytes, user: str) -> None:
+        """Replace the answer; the report was about the old one."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE service_profiles SET answer = ?, answered_by = ?, answered_at = ?, report = '', "
+                "reported_at = '' WHERE site = ?",
+                (answer, user, to_agent_ts(datetime.now(UTC)), site),
+            )
+
+    def set_service_report(self, site: str, report: str, about: ServiceProfile) -> bool:
+        """Store a report, unless the answer or the prefix it is about was replaced meanwhile."""
+        with self._lock:
+            return (
+                self._db.execute(
+                    "UPDATE service_profiles SET report = ?, reported_at = ? "
+                    "WHERE site = ? AND answer = ? AND prefix = ?",
+                    (report, to_agent_ts(datetime.now(UTC)), site, about.answer, about.prefix),
+                ).rowcount
+                > 0
+            )
+
+    def remove_service_profile(self, site: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM service_profiles WHERE site = ?", (site,))
+
+    def purge_service_reports_older_than(self, days: int, now: datetime | None = None) -> int:
+        """Reports hold addresses and paths of visitors, so they go when the events would."""
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        with self._lock:
+            return self._db.execute(
+                "UPDATE service_profiles SET report = '', reported_at = '' WHERE report != '' AND reported_at < ?",
+                (cutoff,),
+            ).rowcount
+
+    def replace_states(self, removed: list[str], state: dict[str, str], gaps: list[tuple[str, str]]) -> None:
+        """Take out the keys that match one of the GLOB patterns, then set `state` and add `gaps`, all or nothing."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.executemany("DELETE FROM state WHERE key GLOB ?", [(pattern,) for pattern in removed])
+                self._db.executemany(
+                    "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    list(state.items()),
+                )
+                self._db.executemany("INSERT INTO gaps (start, end) VALUES (?, ?)", gaps)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
+
+    # gaps
+    def add_gap(self, start: str, end: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO gaps (start, end) VALUES (?, ?)", (start, end))
+
+    def gaps(self, since: datetime) -> list[tuple[str, str]]:
+        rows = self._q("SELECT start, end FROM gaps WHERE end >= ? ORDER BY start DESC", (to_agent_ts(since),))
+        return [(r[0], r[1]) for r in rows]
+
+    # admin allow list
+    def admin_list(self) -> list[tuple[str, str]]:
+        return [(r[0], r[1]) for r in self._q_small("SELECT network, label FROM admin_allow ORDER BY pos")]
+
+    def replace_admin_list(self, items: list[tuple[str, str]], only_if_empty: bool = False) -> None:
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                if only_if_empty and self._db.execute("SELECT 1 FROM admin_allow LIMIT 1").fetchone():
+                    self._db.execute("COMMIT")
+                    return
+                self._db.execute("DELETE FROM admin_allow")
+                unique: dict[str, str] = {}
+                for network, label in items:
+                    unique.setdefault(network, label)  # an address is listed once; the first entry wins
+                self._db.executemany(
+                    "INSERT INTO admin_allow (pos, network, label) VALUES (?, ?, ?)",
+                    [(i, n, label) for i, (n, label) in enumerate(unique.items())],
+                )
+                self._db.execute("COMMIT")
+            except Exception:
+                self._rollback()
+                raise

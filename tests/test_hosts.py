@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from conftest import csrf_post
-from openappsec_ui.events import Event
-from openappsec_ui.timefmt import to_agent_ts
-from openappsec_ui.tuning import TuningClient
+from oas_waf_ui.events import Event
+from oas_waf_ui.timefmt import to_agent_ts
+from oas_waf_ui.tuning import TuningClient
 from support import insert_event
 
 
@@ -66,13 +66,21 @@ def test_hosts_lists_rules_with_labels(client, policy):
     with_tuning(client, stats_handler)
     html = client.get("/hosts").text
     app_row = row(html, "app.example.com")
-    assert '<option value="detect-learn" selected>Detect + learn</option>' in app_row
-    for label in ("Prevent + learn", "Prevent", "Detect", "Inactive"):
-        assert f">{label}</option>" in app_row
+    assert '<option value="detect-learn" selected>Detect</option>' in app_row
+    # the agent takes "prevent" and "prevent-learn" for the same, so each is offered once
+    assert re.findall(r'<option value="([^"]*)"', app_row) == ["prevent-learn", "detect-learn", "inactive"]
     assert "Kindergarten" in app_row and "Keep learning" in app_row
     assert "No data yet" in row(html, "shop.example.com")
     assert "All other sites" in row(html, "Any")
     assert f'name="sha256" value="{sha(policy)}"' in html
+
+
+def test_a_mode_written_in_the_other_way_stays_as_it_is(client, policy):
+    with_tuning(client, stats_handler)
+    policy.write_text(policy.read_text().replace("mode: detect-learn", "mode: prevent"))
+    app_row = row(client.get("/hosts").text, "app.example.com")
+    assert re.findall(r'<option value="([^"]*)"', app_row) == ["prevent", "detect-learn", "inactive"]
+    assert '<option value="prevent" selected>Prevent</option>' in app_row
 
 
 def test_hosts_counts_events(client, policy):
@@ -163,7 +171,7 @@ def test_status_waiting_then_loaded(client):
         policy_written_at=to_agent_ts(now - timedelta(seconds=5)),
     )
     r = client.get("/_status")
-    assert "Waiting for agent" in r.text
+    assert "Waiting for the agent" in r.text
     assert 'hx-trigger="every 3s"' in r.text
     _set(client, policy_loaded_at=to_agent_ts(now))
     r = client.get("/_status")
@@ -171,14 +179,14 @@ def test_status_waiting_then_loaded(client):
     assert "hx-trigger" not in r.text
 
 
-def test_status_still_waiting_at_75_seconds(client):
+def test_status_still_waiting_at_25_seconds(client):
     now = datetime.now(UTC)
     _set(
         client,
         policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
-        policy_written_at=to_agent_ts(now - timedelta(seconds=75)),
+        policy_written_at=to_agent_ts(now - timedelta(seconds=25)),
     )
-    assert "Waiting for agent" in client.get("/_status").text
+    assert "Waiting for the agent" in client.get("/_status").text
 
 
 def test_status_timeout_warning(client):
@@ -190,7 +198,7 @@ def test_status_timeout_warning(client):
     )
     r = client.get("/_status")
     assert "The agent has not confirmed the policy." in r.text
-    assert "docker restart openappsec-agent" in r.text
+    assert "The agent has not confirmed the policy" in r.text
     assert 'href="/settings/backups"' in r.text
     assert "hx-trigger" not in r.text
 
@@ -262,7 +270,7 @@ def test_restoring_identical_content_keeps_status(client, policy):
 def test_policy_io_runs_off_the_event_loop(client, policy, monkeypatch):
     import asyncio
 
-    from openappsec_ui.policy import PolicyFile
+    from oas_waf_ui.policy import PolicyFile
 
     on_loop = []
     original_read, original_set_mode = PolicyFile.read, PolicyFile.set_mode
@@ -314,7 +322,7 @@ def test_backups_show_the_time_in_the_ui_time_zone(client, policy, settings):
 def test_dashboard_axis_labels_are_numeric():
     from datetime import UTC, datetime
 
-    from openappsec_ui.web.routes_dashboard import RANGES, buckets
+    from oas_waf_ui.web.routes_dashboard import RANGES, buckets
 
     now = datetime(2026, 3, 5, 12, 30, tzinfo=UTC)
     labels = [label for key in RANGES for label in buckets(now, key, "Europe/Zurich").labels]

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from conftest import BASE_URL, TEST_PASSWORD, TEST_USER, csrf_post
-from openappsec_ui.users import UserFile
+from oas_waf_ui.users import UserFile
 from support import login, write_htpasswd
 
 NEW_PASSWORD = "another-pass-2?"
@@ -125,7 +125,7 @@ def test_auth_file_blocks_changes(make_client, tmp_path):
     login(c)
     before = path.read_bytes()
     page = c.get("/account")
-    assert page.status_code == 200 and "AUTH_FILE" in page.text
+    assert page.status_code == 200 and "OAS_UI_AUTH_FILE" in page.text
     r = csrf_post(c, "/account/password", {"current": "secret-pw", "new": NEW_PASSWORD, "confirm": NEW_PASSWORD})
     assert r.status_code == 409
     assert path.read_bytes() == before
@@ -194,8 +194,8 @@ def test_remove_with_current_version(client, settings):
 
 
 def test_change_refused_when_account_replaced_after_sign_in_check(client, settings, monkeypatch):
-    from openappsec_ui.users import hash_password
-    from openappsec_ui.web import routes_account
+    from oas_waf_ui.users import hash_password
+    from oas_waf_ui.web import routes_account
 
     path = Path(settings.data_dir) / "htpasswd"
 
@@ -226,7 +226,7 @@ def test_forms_name_the_account_they_were_opened_for(client):
 
 
 def test_page_says_when_a_saved_change_may_not_survive_a_crash(client, monkeypatch):
-    from openappsec_ui import users as users_module
+    from oas_waf_ui import users as users_module
 
     def broken(_path):
         raise OSError(5, "Input/output error")

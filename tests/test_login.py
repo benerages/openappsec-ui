@@ -6,8 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import BASE_URL
-from openappsec_ui.auth import SESSION_COOKIE, AuthError
-from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
+from oas_waf_ui.auth import SESSION_COOKIE, AuthError
+from oas_waf_ui.csrf import COOKIE as CSRF_COOKIE
 from support import login, write_htpasswd
 
 
@@ -161,7 +161,7 @@ def test_login_requires_csrf(auth_client):
 def test_broken_auth_file_refuses_start(settings, tmp_path):
     from dataclasses import replace
 
-    from openappsec_ui.web.app import create_app
+    from oas_waf_ui.web.app import create_app
 
     empty = tmp_path / "empty"
     empty.write_text("")

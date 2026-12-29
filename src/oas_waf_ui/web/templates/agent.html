@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+{% block title %}Agent{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Agent</h1>
+  <div class="head-actions push">
+    <a class="button quiet small" href="{{ refresh_url }}">Refresh</a>
+  </div>
+</div>
+
+<section class="verdict-banner {{ verdict.level }}" aria-labelledby="agent-verdict">
+  <div class="verdict-head">
+    <span class="dot lg {{ verdict.level }}" aria-hidden="true"></span>
+    <div>
+      <h2 id="agent-verdict"><span class="sr-only">{{ 'OK: ' if verdict.level == 'ok' else 'Warning: ' if verdict.level == 'warn' else 'Problem: ' }}</span>{{ verdict.headline }}</h2>
+      <p class="muted">{{ verdict.summary }}</p>
+    </div>
+  </div>
+  {% if verdict.issues %}
+  <ul class="verdict-issues">
+    {% for lvl, msg in verdict.issues %}
+    <li><span class="dot {{ lvl }}" aria-hidden="true"></span><span class="sr-only">{{ 'Problem: ' if lvl == 'bad' else 'Warning: ' }}</span><span>{{ msg }}</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<div class="metric-grid" role="group" aria-label="Agent metrics">
+  <section class="metric-card">
+    <h2 class="metric-label">Container</h2>
+    <div class="metric-value">
+      <span class="dot {{ container_state.level }}" aria-hidden="true"></span>
+      <span>{{ container_state.label }}</span>
+      {% if info.running and not info.restarting and info.status not in ('restarting', 'paused', 'dead') and info.health == 'healthy' %}<span class="pill ok">healthy</span>{% endif %}
+    </div>
+    <div class="metric-sub">
+      {% if info.running and uptime and not info.restarting and info.status not in ('restarting', 'paused', 'dead') %}Up {{ uptime }} · {% endif %}
+      {% if info.not_found %}
+        <span class="danger-text">Not found in Docker</span>
+      {% elif info.error %}
+        <span>Docker API unreachable</span>
+      {% elif info.restart_count %}
+        <span class="{{ 'warn-text' if container_state.level != 'ok' else '' }}">{{ info.restart_count }} restart{{ '' if info.restart_count == 1 else 's' }}</span>
+      {% else %}
+        0 restarts
+      {% endif %}
+    </div>
+    <div class="metric-meta">
+      {% if info.image %}<span title="{{ info.image }}"><code>{{ short_image(info.image) }}</code></span>{% endif %}
+      {% if info.short_id %}{% if info.image %} · {% endif %}<code>{{ info.short_id }}</code>{% endif %}
+      {% if not info.image and not info.short_id %}<span class="muted">–</span>{% endif %}
+    </div>
+    {% if info.version %}<div class="metric-meta">Version {{ info.version }}</div>{% endif %}
+    {% if info.health_output %}<div class="metric-meta">Health check: <code>{{ info.health_output }}</code></div>{% endif %}
+  </section>
+
+  <section class="metric-card">
+    <h2 class="metric-label">Resources</h2>
+    {% if resources.available %}
+    <div class="meter-block">
+      <div class="meter-row">
+        <span>CPU{% if resources.online_cpus > 1 %} <span class="muted small-text">({{ resources.online_cpus }} cores)</span>{% endif %}</span>
+        <strong>{% if resources.cpu_pct is not none %}{{ '%.1f'|format(resources.cpu_pct) }}%{% else %}–{% endif %}</strong>
+      </div>
+      {% if resources.cpu_pct is not none %}
+      <svg class="meter" aria-hidden="true" focusable="false"><rect class="fill {{ resources.cpu_level }}" width="{{ '%.1f'|format([resources.cpu_bar, 1.0]|max) }}%" height="100%"></rect></svg>
+      {% endif %}
+      <div class="meter-row">
+        <span>Memory</span>
+        <strong>{{ resources.mem_used }}{% if resources.mem_limit %} <span class="muted small-text">/ {{ resources.mem_limit }}</span>{% endif %}{% if resources.mem_pct is not none %} ({{ '%.0f'|format(resources.mem_pct) }}%){% endif %}</strong>
+      </div>
+      {% if resources.mem_pct is not none %}
+      <svg class="meter" aria-hidden="true" focusable="false"><rect class="fill {{ resources.mem_level }}" width="{{ '%.1f'|format([resources.mem_bar, 1.0]|max) }}%" height="100%"></rect></svg>
+      {% endif %}
+    </div>
+    {% if resources.pids is not none %}<div class="metric-meta">{{ resources.pids }} processes and threads</div>{% endif %}
+    {% elif resources.error %}
+    <div class="metric-value muted">Could not read</div>
+    <div class="metric-sub">{{ resources.error }}</div>
+    {% else %}
+    <div class="metric-value muted">Unavailable</div>
+    <div class="metric-sub">Live CPU &amp; memory appear while the agent container is running and Docker is reachable.</div>
+    {% endif %}
+  </section>
+
+  <section class="metric-card">
+    <h2 class="metric-label">Policy</h2>
+    <div class="metric-value">
+      {% if not policy_summary.readable %}
+      <span class="dot bad" aria-hidden="true"></span>Unreadable
+      {% elif status.policy_state == 'refused' %}
+      <span class="dot bad" aria-hidden="true"></span>Refused
+      {% elif status.policy_state == 'unconfirmed' %}
+      <span class="dot warn" aria-hidden="true"></span>Not confirmed
+      {% elif status.policy_state == 'waiting' %}
+      <span class="dot warn" aria-hidden="true"></span>Reloading…
+      {% elif status.policy_state == 'loaded' %}
+      <span class="dot ok" aria-hidden="true"></span>Loaded
+      {% else %}
+      <span class="dot ok" aria-hidden="true"></span>Readable
+      {% endif %}
+    </div>
+    <div class="metric-sub">
+      Last policy load: {% if status.policy_loaded_at %}{{ status.policy_loaded_at|agenttime }}{% if status.policy_loaded_ago %} ({{ status.policy_loaded_ago }}){% endif %}{% else %}–{% endif %}
+    </div>
+    <div class="metric-meta">
+      {% if policy_summary.readable %}
+      Default: {{ policy_summary.default_mode_label }}{% if policy_summary.total_rules %} · {{ policy_summary.prevent_rules }} prevent, {{ policy_summary.detect_rules }} detect{% if policy_summary.inactive_rules %}, {{ policy_summary.inactive_rules }} inactive{% endif %}{% endif %}
+      {% else %}
+      <span class="danger-text">{{ policy_summary.error }}</span>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="metric-card">
+    <h2 class="metric-label">Activity (last 24 hours)</h2>
+    <div class="metric-value">
+      {% if events_24h.events %}{{ compact(events_24h.events) }} flagged{% else %}Quiet{% endif %}
+    </div>
+    <div class="metric-sub">
+      {% if events_24h.events %}
+      <span class="v blocked">{{ compact(events_24h.blocked) }} blocked</span>
+      <span class="v detected">{{ compact(events_24h.detected) }} detected</span>
+      {% if events_24h.by_exception %}<span class="v exception">{{ compact(events_24h.by_exception) }} by exception</span>{% endif %}
+      {% else %}
+      No flagged requests in 24h
+      {% endif %}
+    </div>
+    <div class="metric-meta">
+      Lines in the last 24 hours: <strong>{{ status.last_24h }}</strong>{% if traffic_24h is not none %} · {{ compact(traffic_24h) }} nginx requests{% endif %}
+    </div>
+    {% if status.last_line %}
+    <div class="metric-meta">Last line: {{ status.last_line|agenttime }}{% if status.last_line_ago %} ({{ status.last_line_ago }}){% endif %}</div>
+    {% endif %}
+  </section>
+</div>
+
+<div class="two">
+  <div>
+    <section aria-labelledby="health-checks">
+      <div class="section-head"><h2 id="health-checks">Health checks</h2></div>
+      <div class="list">
+        {% for chk in checks %}
+        <div class="check-row">
+          <div class="check-main">
+            <span class="dot {{ chk.level }}" aria-hidden="true"></span>
+            <span class="sr-only">{{ 'OK: ' if chk.level == 'ok' else 'Warning: ' if chk.level == 'warn' else 'Problem: ' }}</span>
+            <span class="check-name">{{ chk.name }}</span>
+          </div>
+          <div class="check-state">{{ chk.summary }}</div>
+          {% if chk.detail %}<div class="check-detail muted small-text">{{ chk.detail }}</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+
+    {%- if report.problems or report.left_out %}
+    <section id="policy-problems" aria-label="Problems in the policy">
+      <div class="section-head"><h2>Problems in the policy</h2></div>
+      <p class="muted small-text">{% if refused_at %}The agent refused the policy {{ refused_at|agenttime }}. The one before it stays in force.{% else %}The agent loaded the policy {{ status.policy_loaded_at|agenttime }} and says this about it.{% endif %}</p>
+      <div class="list">
+        {% for p in report.problems %}
+        <div class="check-row">
+          <div class="check-main">
+            <span class="dot {{ 'bad' if p.weight == 'error' else 'warn' }}" aria-hidden="true"></span>
+            <span class="sr-only">{{ 'Error: ' if p.weight == 'error' else 'Warning: ' }}</span>
+            <code class="check-name">{{ p.at or 'the whole file' }}</code>
+          </div>
+          <div class="check-detail small-text">{{ p.text }}</div>
+        </div>
+        {% endfor %}
+        {% if report.left_out %}<div class="check-row"><div class="check-detail muted small-text">{{ report.left_out }} more</div></div>{% endif %}
+      </div>
+    </section>
+    {%- endif %}
+    {%- if stats %}
+    <section aria-label="Numbers">
+      <div class="section-head"><h2>Numbers</h2></div>
+      <details class="agent-line"><summary>As the agent wrote them {{ stats[0]|agenttime }}</summary><pre class="raw">{{ stats[1] }}</pre></details>
+    </section>
+    {%- endif %}
+
+    {% if siblings or siblings_error %}
+    <section aria-labelledby="stack-services">
+      <div class="section-head">
+        <h2 id="stack-services">Stack services</h2>
+        {% if info.compose_project %}<span class="tag">{{ info.compose_project }}</span>{% endif %}
+      </div>
+      {% if siblings_error %}
+      <div class="note warn">Could not list companion containers: {{ siblings_error }}.</div>
+      {% else %}
+      <div class="list">
+        {% for s in siblings %}
+        <div class="check-row">
+          <div class="check-main">
+            <span class="dot {{ s.level }}" aria-hidden="true"></span>
+            <span class="sr-only">{{ 'OK: ' if s.level == 'ok' else 'Warning: ' if s.level == 'warn' else 'Problem: ' }}</span>
+            <span class="check-name">{{ s.service }}</span>
+          </div>
+          <div class="check-state">{{ s.status_text }}</div>
+          {% if s.image %}<div class="check-detail muted small-text" title="{{ s.image }}"><code>{{ short_image(s.image) }}</code></div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+
+  <div>
+    <section aria-labelledby="recent-issues">
+      <div class="section-head">
+        <h2 id="recent-issues">Problems in log (24h)</h2>
+        {% if log_summary.errors_24h or log_summary.warnings_24h %}<a href="/agent?kind=issues#log">All issues in log ({{ request.app.state.settings.agent_log_retention_days }}d)</a>{% endif %}
+      </div>
+      {% if recent_issues %}
+      <p class="muted small-text">
+        {% if log_summary.errors_24h %}<span class="danger-text">{{ log_summary.errors_24h }} error{{ '' if log_summary.errors_24h == 1 else 's' }}</span>{% endif %}
+        {% if log_summary.errors_24h and log_summary.warnings_24h %} · {% endif %}
+        {% if log_summary.warnings_24h %}<span class="warn-text">{{ log_summary.warnings_24h }} warning{{ '' if log_summary.warnings_24h == 1 else 's' }}</span>{% endif %}
+        in system and text output (security events are shown under <a href="/events">Events</a>).
+      </p>
+      <div class="list">
+        {% for l, pretty, about in recent_issues %}
+        <div class="issue-row">
+          <div class="issue-top">
+            <span class="muted small-text">{{ l.log_time|agenttime }}</span>
+            {% if l.severity %}<span class="tag">{{ l.severity }}</span>{% endif %}
+          </div>
+          <details class="agent-line">
+            <summary>{% if l.name %}{{ l.name }}{% else %}<code>{{ l.raw|truncate(100) }}</code>{% endif %}</summary>
+            <pre class="raw">{{ pretty }}</pre>
+          </details>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="panel">
+        <p class="flush-p"><span class="dot ok" aria-hidden="true"></span><strong>No errors or warnings in the last 24 hours</strong></p>
+        <p class="muted small-text">System events and stdout output look clean. Blocked or detected web requests are listed separately under <a href="/events">Events</a>.</p>
+      </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+{% for start, end in gaps %}
+<div class="note warn">Gap in reading the agent's log {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>
+{% endfor %}
+
+<div class="head">
+  <h2 id="log" class="flush">Log</h2>
+  <nav class="seg push" aria-label="Kind of line">
+    <a href="/agent#log"{% if not kind %} aria-current="page"{% endif %}>All</a>
+    {% for key, label in short_kinds.items() %}<a href="/agent?kind={{ key }}#log"{% if key == kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+</div>
+<p class="muted">{{ total }} line{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}.
+Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} days{% if gaps %}; the periods the UI could not read are listed above{% endif %}.</p>
+
+{% if lines %}
+<div class="list scroll">
+<table class="tb">
+  <thead><tr><th>Time</th><th>Kind</th><th>Line</th><th>Severity</th></tr></thead>
+  <tbody>
+  {% for l, pretty, about in lines %}
+  <tr class="agent-line k-{{ l.kind }}">
+    <td data-l="Time">{{ l.log_time|agenttime }}</td>
+    <td data-l="Kind">{{ kinds.get(l.kind, l.kind) }}</td>
+    <td class="wide">
+      <details>
+        <summary>{% if l.name %}{{ l.name }}{% if about.path %}: <code>{{ about.path|short_path }}</code>{% endif %}{% else %}<code>{{ l.raw|truncate(120) }}</code>{% endif %}</summary>
+        <pre class="raw">{{ pretty }}</pre>
+      </details>
+      {% if about.site or about.type %}<div class="muted small-text">{{ [about.site, about.type]|select|join(', ') }}</div>{% endif %}
+    </td>
+    <td data-l="Severity">{{ l.severity or '–' }}{% if about.action %}<div><span class="v {{ 'blocked' if about.action == 'Prevent' else 'detected' }}">{{ 'blocked' if about.action == 'Prevent' else 'detected' }}</span></div>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif kind %}
+<p class="panel">No lines of this kind in the last {{ request.app.state.settings.agent_log_retention_days }} days. <a href="/agent">Show all lines</a></p>
+{% elif status.ingest == 'connected' %}
+<p class="panel">The log stream is connected; the agent has not written a line in the last {{ request.app.state.settings.agent_log_retention_days }} days.</p>
+{% else %}
+<p class="panel">No lines from the agent yet. They appear here once the log stream is connected.</p>
+{% endif %}
+
+{% if prev_url or next_url %}
+<nav class="row pager" aria-label="Pages">
+  {% if prev_url %}<a href="{{ prev_url }}">Newer</a>{% endif %}
+  {% if next_url %}<a href="{{ next_url }}">Older</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

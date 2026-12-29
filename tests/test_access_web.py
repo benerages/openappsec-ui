@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 
 from conftest import csrf_post
-from openappsec_ui.access_changes import follow_admins
-from openappsec_ui.access_lists import parse
-from openappsec_ui.admin_followers import sync_followers
-from openappsec_ui.proxy_hosts import FileChange, file_version, parse_host_file
+from oas_waf_ui.access_changes import follow_admins
+from oas_waf_ui.access_lists import parse
+from oas_waf_ui.admin_followers import sync_followers
+from oas_waf_ui.proxy_hosts import FileChange, file_version, parse_host_file
 from support import FakeReloader
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
@@ -70,7 +70,7 @@ OFFICE = [("allow", "192.0.2.0/24", "office"), ("allow", "", "")]
 
 
 def test_setup_note_without_a_directory(client):
-    assert "PROXY_ACCESS_DIR" in client.get("/nginx/access").text
+    assert "OAS_UI_PROXY_ACCESS_DIR" in client.get("/nginx/access").text
     assert client.get("/nginx/access/edit?name=lan").status_code == 404
 
 
@@ -288,7 +288,7 @@ def test_a_directory_that_cannot_be_listed_may_hold_a_lost_record(c, monkeypatch
     def refused(_path):
         raise PermissionError
 
-    monkeypatch.setattr("openappsec_ui.proxy_hosts.files.os.listdir", refused)
+    monkeypatch.setattr("oas_waf_ui.proxy_hosts.files.os.listdir", refused)
     assert c.app.state.proxy_files.has_invalid_pending()
 
 
@@ -376,7 +376,7 @@ def test_options_for_a_moved_site(make_client, dirs):
     path = dirs / "proxy" / "git.example.com.conf"
     html = c.get("/nginx/edit?host=git.example.com").text
     assert "As written: max-age=9 (in /etc/nginx/snippets/security.conf)" in html and '<option value="off">Off' in html
-    assert 'name="sign_in"' in html and "PROXY_CLIENT_CA" in html and "PROXY_SIGN_IN" not in html
+    assert 'name="sign_in"' in html and "OAS_UI_PROXY_CLIENT_CA" in html and "OAS_UI_PROXY_SIGN_IN" not in html
     assert 'name="redirect_http"' not in html and 'name="websockets"' not in html
     h = parse_host_file(path.read_text())
     form = {
@@ -499,7 +499,7 @@ def test_a_protection_for_the_moved_site_of_this_ui_is_asked_about(make_client, 
     assert csrf_post(c, "/nginx/edit", {**form, "confirmed": "1"}).status_code == 303
     text = path.read_text()
     for line in (
-        "auth_request /.openappsec-ui/auth;",
+        "auth_request /.oas-waf-ui/auth;",
         "ssl_verify_client on;",
         "max-age=63072000",
         "proxy_request_buffering off;",
@@ -681,7 +681,7 @@ def test_multi_access_lists_validation_and_proxy_access_alias(make_client, dirs)
     r_ext = csrf_post(c, "/nginx", {**base, "access": ["external", "file:spare"]})
     assert r_ext.status_code == 400 and "cannot be combined" in r_ext.text
 
-    # PROXY_ACCESS pointing into PROXY_ACCESS_DIR (lan-only) IS combinable, blocks delete, and syncs on edit
+    # OAS_UI_PROXY_ACCESS pointing into OAS_UI_PROXY_ACCESS_DIR (lan-only) IS combinable, blocks delete, and syncs on edit
     assert csrf_post(c, "/nginx", {**base, "access": ["lan-only", "file:spare"]}).status_code == 303
     assert "LAN only, spare" in c.get("/sites").text
     lan_text = (dirs / "snippets" / "lan.conf").read_bytes().decode("utf-8")

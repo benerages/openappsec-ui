@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from openappsec_ui import backup
-from openappsec_ui.db import EventFilter, Store
-from openappsec_ui.events import Event
-from openappsec_ui.web.app import run_backup
+from oas_waf_ui import backup
+from oas_waf_ui.db import EventFilter, Store
+from oas_waf_ui.events import Event
+from oas_waf_ui.web.app import run_backup
 from support import insert_event
 
 
@@ -36,7 +36,7 @@ def ev():
 
 @pytest.fixture
 def store(tmp_path):
-    s = Store(str(tmp_path / "openappsec-ui.db"))
+    s = Store(str(tmp_path / "oas-waf-ui.db"))
     yield s
     s.close()
 
@@ -50,17 +50,17 @@ def test_backup_copies_database_and_users_and_keeps_the_newest(store, tmp_path):
     paths = [backup.make_backup(store, str(users), directory, keep=3, now=start + timedelta(days=i)) for i in range(5)]
     assert backup.backups(directory) == [os.path.basename(p) for p in paths[2:]]
     newest = paths[-1]
-    assert sorted(os.listdir(newest)) == ["htpasswd", "openappsec-ui.db"]
+    assert sorted(os.listdir(newest)) == ["htpasswd", "oas-waf-ui.db"]
     assert open(os.path.join(newest, "htpasswd")).read() == "admin:$2b$04$x\n"
-    assert os.stat(os.path.join(newest, "openappsec-ui.db")).st_mode & 0o777 == 0o600
-    copy = Store(os.path.join(newest, "openappsec-ui.db"))
+    assert os.stat(os.path.join(newest, "oas-waf-ui.db")).st_mode & 0o777 == 0o600
+    copy = Store(os.path.join(newest, "oas-waf-ui.db"))
     assert copy.query_events(EventFilter(None, None))[1] == 1
     copy.close()
 
 
 def test_backup_without_own_users(store, tmp_path):
     path = backup.make_backup(store, None, str(tmp_path / "backups"), keep=3)
-    assert os.listdir(path) == ["openappsec-ui.db"]
+    assert os.listdir(path) == ["oas-waf-ui.db"]
 
 
 def test_due(tmp_path, store):
@@ -88,7 +88,7 @@ def test_what_an_interrupted_backup_left_is_removed(store, tmp_path):
     directory = tmp_path / "backups"
     left = directory / ".2026-12-01T000000Z.partial"
     left.mkdir(parents=True)
-    (left / "openappsec-ui.db").write_text("half")
+    (left / "oas-waf-ui.db").write_text("half")
     (directory / "mine.partial").mkdir()
     (directory / ".2026-12-02T000000Z").mkdir()
     backup.make_backup(store, None, str(directory), keep=3, now=datetime(2026, 12, 14, 3, tzinfo=UTC))
@@ -101,7 +101,7 @@ def test_old_copies_make_room_for_a_new_one(store, tmp_path, monkeypatch):
     start = datetime(2026, 12, 14, 3, tzinfo=UTC)
     size = store.size()
     first = backup.make_backup(store, None, directory, keep=3, now=start - timedelta(days=1))
-    assert os.path.getsize(os.path.join(first, "openappsec-ui.db")) <= size
+    assert os.path.getsize(os.path.join(first, "oas-waf-ui.db")) <= size
 
     def free(path):
         return SimpleNamespace(free=size * (3 - len(backup.backups(directory))) + size // 2)

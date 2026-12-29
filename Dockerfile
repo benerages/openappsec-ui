@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    DATA_DIR=/data
+    OAS_UI_DATA_DIR=/data
 
 WORKDIR /app
 # Only the versions and hashes in the lock files are installed, then the app itself without dependencies,
@@ -26,5 +26,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 # Exactly one process: nginx changes, the login limit and the background jobs live in it. --workers 1 also
 # keeps WEB_CONCURRENCY from starting more. Requests still running at shutdown get 20 s (compose gives 30 s).
-CMD ["uvicorn", "openappsec_ui.web.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8090", \
+CMD ["uvicorn", "oas_waf_ui.web.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8090", \
      "--workers", "1", "--timeout-graceful-shutdown", "20", "--no-server-header", "--no-proxy-headers"]

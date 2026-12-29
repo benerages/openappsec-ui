@@ -5,34 +5,20 @@ import html
 import json
 import re
 import time
-from dataclasses import replace
 
 import httpx
 import pytest
 
 from conftest import csrf_post
-from openappsec_ui.agent_status import AgentMonitor, parse_container_inspect
-from openappsec_ui.policy import PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
-from openappsec_ui.service_exception import conditions, url_pattern
-from openappsec_ui.tuning import TuningClient
+from oas_waf_ui.policy import PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
+from oas_waf_ui.service_exception import conditions, url_pattern
+from oas_waf_ui.tuning import TuningClient
 from support import REPO, add, answer, ev, route, text_field
 
 SITE = "app.example.com"
 EDIT = "/{owner}/{repo}/_edit/{path*}"
 WARNING = "The agent will not inspect this field on this path. An attack in it is not detected."
-FORK = "https://github.com/benerages/openappsec-agent"
 ROW = {"site": SITE, "route": EDIT, "param": "content"}
-
-
-def labels(version, source=FORK):
-    return {"org.opencontainers.image.source": source, "org.opencontainers.image.version": version}
-
-
-def with_agent(client, version="v1.1.38-6", source=FORK, status=200):
-    data = {"Id": "1", "Config": {"Labels": labels(version, source)}, "State": {"Running": True}}
-    client.app.state.agent_monitor = AgentMonitor(
-        client.app.state.settings, transport=httpx.MockTransport(lambda _r: httpx.Response(status, json=data))
-    )
 
 
 def with_decisions(client, *decisions):
@@ -62,7 +48,6 @@ def site(make_client, tmp_path, policy):
     (logs / f"{SITE}.access.log").write_text(entry)
     client = make_client(nginx_log_dir=str(logs))
     csrf_post(client, "/services", {"site": SITE, "repos": REPO, "ref": "v1", "prefix": ""})
-    with_agent(client)
     with_decisions(client)
     add(client, edited())
     assert store_answer(client).status_code == 303
@@ -168,38 +153,6 @@ def test_refused_if_a_part_of_the_site_has_its_own_rule(site, policy):
 def test_refused_if_it_is_there_already(site):
     allow(site)
     refused(site, "already")
-
-
-@pytest.mark.parametrize("version", ["v1.1.38-6", "1.1.39-1", "v1.2.0-1", "v1.1.38-10"])
-def test_agent_that_does_not_learn_from_skipped_fields(site, version):
-    with_agent(site, version)
-    assert allow(site).status_code == 303
-
-
-@pytest.mark.parametrize(
-    "agent",
-    [
-        {"version": "v1.1.38-5"},
-        {"version": "dev"},
-        {"version": ""},
-        {"version": "v1.1.38"},
-        {"source": "https://github.com/openappsec/openappsec"},
-    ],
-)
-def test_other_agents(site, agent):
-    with_agent(site, **agent)
-    refused(site, "from version 1.1.38-6 on")
-
-
-def test_unknown_agent(site):
-    with_agent(site, status=500)
-    refused(site, "could not be read")
-
-
-def test_version_is_read_from_the_labels():
-    info = parse_container_inspect({"Config": {"Labels": labels("v1.1.38-6")}})
-    assert info.fork_version == (1, 1, 38, 6)
-    assert parse_container_inspect({}).fork_version is None
 
 
 def test_nothing_unseen_is_written(site, policy):
@@ -330,7 +283,7 @@ def test_table_with_an_unreadable_policy(site, policy):
 
 
 def test_notice_only_for_an_exception_that_exists(site):
-    notice = "The agent takes the new policy"
+    notice = "The agent usually takes the new policy"
     assert notice not in site.get("/services/site", params={"site": SITE, "allowed": "no-such-exception"}).text
     allow(site)
     name = exceptions(site)[0].name
@@ -338,7 +291,7 @@ def test_notice_only_for_an_exception_that_exists(site):
 
 
 def test_a_row_without_a_check_links_to_the_review(site, monkeypatch):
-    monkeypatch.setattr("openappsec_ui.service_report.REPORT_SECONDS", 0)
+    monkeypatch.setattr("oas_waf_ui.service_report.REPORT_SECONDS", 0)
     store_answer(site)
     assert ">Review" in page_text(site) and "Compare again to review" not in page_text(site)
 
@@ -373,7 +326,7 @@ def test_a_slow_or_wrong_tuning_service_does_not_stop_the_page(site, monkeypatch
     async def slow(_request):
         await asyncio.sleep(5)
 
-    monkeypatch.setattr("openappsec_ui.web.routes_service_fields.TUNING_SECONDS", 0.01)
+    monkeypatch.setattr("oas_waf_ui.web.routes_service_fields.TUNING_SECONDS", 0.01)
     site.app.state.tuning = TuningClient(site.app.state.settings, transport=httpx.MockTransport(slow))
     assert "could not be checked" in review(site).text
 
@@ -386,34 +339,10 @@ def test_a_slow_or_wrong_tuning_service_does_not_stop_the_page(site, monkeypatch
 
 def test_a_huge_profile_does_not_hold_the_page_up(site, monkeypatch):
     allow(site)
-    monkeypatch.setattr("openappsec_ui.web.routes_services.CHECK_SECONDS", 0.2)
+    monkeypatch.setattr("oas_waf_ui.web.routes_services.CHECK_SECONDS", 0.2)
     prefixes = [f"/{c}" for c in "abcdefghij"]
     routes = [route("/a" * 240 + f"/r{i}", ["POST"]) for i in range(100)]
     assert store_answer(site, *routes, matching={"case_sensitive": True, "prefixes": prefixes}).status_code == 303
     start = time.monotonic()
     page = page_text(site)
     assert time.monotonic() - start < 1.5 and "No longer in the profile" not in page
-
-
-def test_a_profile_needs_every_agent(site):
-    """Each running agent decides for some site, so none of them may learn from a skipped field."""
-    old, new = labels("v1.1.38-5"), labels("v1.1.38-6")
-    oas = labels("0.4.0", "https://github.com/oas-waf/openappsec-rust")
-    both = replace(site.app.state.settings, agent_containers=("openappsec-agent", "oas-agent"))
-
-    def agents(cpp, other, running=True):
-        def docker(request):
-            found, runs = (cpp, True) if "openappsec-agent" in request.url.path else (other, running)
-            if found is None:
-                return httpx.Response(404)
-            if found == "error":
-                return httpx.Response(500)
-            return httpx.Response(200, json={"Id": "1", "Config": {"Labels": found}, "State": {"Running": runs}})
-
-        site.app.state.agent_monitor = AgentMonitor(both, transport=httpx.MockTransport(docker))
-        page = html.unescape(review(site).text)
-        return "allowed" if 'id="allow"' in page else page
-
-    assert agents(new, oas) == agents(new, None) == agents(new, old, running=False) == "allowed"
-    assert "from version 1.1.38-6 on" in agents(old, oas) and "from version 1.1.38-6 on" in agents(new, old)
-    assert "could not be read" in agents(new, "error") and "could not be read" in agents(None, None)

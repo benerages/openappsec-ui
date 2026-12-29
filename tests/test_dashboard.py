@@ -5,10 +5,10 @@ from html import unescape as html_unescape
 
 import httpx
 
-from openappsec_ui.crowdsec import CrowdSecClient
-from openappsec_ui.events import Event
-from openappsec_ui.timefmt import to_agent_ts
-from openappsec_ui.web.routes_dashboard import buckets
+from oas_waf_ui.crowdsec import CrowdSecClient
+from oas_waf_ui.events import Event
+from oas_waf_ui.timefmt import to_agent_ts
+from oas_waf_ui.web.routes_dashboard import buckets
 from support import insert_event
 
 
@@ -59,7 +59,7 @@ def test_root_is_the_dashboard(client, policy):
 
 def test_without_logs_explains_how_to_enable_traffic(client, policy):
     html = client.get("/dashboard").text
-    assert "NGINX_LOG_DIR" in html
+    assert "OAS_UI_NGINX_LOG_DIR" in html
 
 
 def test_numbers(make_client, policy, tmp_path):
@@ -90,7 +90,7 @@ def test_sites_table_and_links(make_client, policy, tmp_path):
     html = client.get("/dashboard").text
     rows = {m.group(1): m.group(2) for m in re.finditer(r'<tr data-site="([^"]+)">(.*?)</tr>', html, re.S)}
     assert set(rows) == {"app.example.com", "www.example.org", "quiet.example.org"}
-    assert "Detect + learn" in rows["app.example.com"]  # its own rule
+    assert "Detect" in rows["app.example.com"]  # its own rule
     assert "site=www.example.org" in html_unescape(rows["www.example.org"])
     assert "ip=192.0.2.7" in html_unescape(html)
 
@@ -180,7 +180,7 @@ def test_site_mode_comes_from_the_rule_its_events_matched(client, policy):
     add(client, event(site="www.example.com", rule="shop.example.com"))
     html = client.get("/dashboard").text
     row = re.search(r'<tr data-site="www.example.com">(.*?)</tr>', html, re.S).group(1)
-    assert "Detect + learn" in row and "default rule" not in row
+    assert "Detect" in row and "default rule" not in row
 
 
 def test_counting_error_from_the_follower_is_shown(make_client, tmp_path, policy):
@@ -253,7 +253,7 @@ def test_hero_says_when_everything_is_covered(client, policy):
 
 
 def drop_scan_limit(monkeypatch, n=1):
-    from openappsec_ui import open_groups
+    from oas_waf_ui import open_groups
 
     monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", n)
 
@@ -267,7 +267,7 @@ COVERS_THE_NEW_ONE = """exceptions:
 
 def cover(policy, name="exc-new", tail=COVERS_THE_NEW_ONE):
     """Attach an exception to the default rule, so it applies to every site."""
-    from openappsec_ui.policy import PolicyFile
+    from oas_waf_ui.policy import PolicyFile
 
     text_before = policy.read_text()
     policy.write_text(re.sub(r"(  default:\n)", rf"\1    exceptions: [{name}]\n", text_before, count=1) + tail)
@@ -294,7 +294,7 @@ def test_hero_says_at_least_when_older_groups_were_not_checked(client, policy, m
 def test_learning_without_the_tuning_service_is_not_no_data(client, policy):
     add(client, event())
     html = client.get("/dashboard").text  # the test client's tuning service cannot be reached
-    assert 'title="Tuning service unreachable"' in html and "No data yet" not in html
+    assert 'title="Learning service unreachable"' in html and "No data yet" not in html
     policy.write_text("policies: [unclosed\n")
     assert "No data yet" not in client.get("/dashboard").text
 

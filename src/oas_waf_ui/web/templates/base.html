@@ -1,0 +1,64 @@
+{% from "_icons.html" import icon, logo %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{% include "_head.html" %}
+<meta name="csrf" content="{{ csrf }}">
+<meta name="htmx-config" content='{"allowEval": false, "allowScriptTags": false, "includeIndicatorStyles": false}'>
+<title>{% block title %}OAS WAF{% endblock %} · OAS WAF</title>
+<script src="{{ asset('htmx.min.js') }}" defer></script>
+<script src="{{ asset('app.js') }}" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="side" id="menu">
+  <a class="brand" href="/">{{ logo(24) }}OAS WAF</a>
+  <nav aria-label="Main">
+    {% for item in nav %}
+    <a href="{{ item.href }}"{% if item == current %} aria-current="page"{% endif %}>{{ icon(item.icon) }}{{ item.label }}{% if item.icon == 'events' %}<span class="badge" data-open-count></span>{% endif %}</a>
+    {% endfor %}
+  </nav>
+  <a class="close" href="#main">Close menu</a>
+  <div class="sys">
+    {% include "_policy_status.html" %}
+    <span title="{{ ingest_status }}"><span class="dot {{ 'ok' if ingest_ok else 'bad' }}"></span>{{ ingest_label }}</span>
+    {% if user %}
+    <form class="who" method="post" action="/logout">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <a href="/account" title="Account">{{ user }}</a> <button type="submit" class="link">Sign out</button>
+    </form>
+    {% endif %}
+    <div class="seg theme" role="group" aria-label="Colors" hidden>
+      <button type="button" data-theme-choice="light">Light</button>
+      <button type="button" data-theme-choice="dark">Dark</button>
+      <button type="button" data-theme-choice="" title="Follow this device">Auto</button>
+    </div>
+    <div class="about">
+      <a href="{{ ui.notes }}" target="_blank" rel="noopener noreferrer" title="What is new in this version">Version {{ ui.running }}</a>
+      {% if ui.newest %}<a class="update" href="{{ ui.newest_notes }}" target="_blank" rel="noopener noreferrer">{{ ui.newest }} is available</a>{% endif %}
+    </div>
+    {% if nginx_release %}
+    <div class="about">
+      <a href="/sites#nginx-version">{{ nginx_release.name }}</a>
+      {% if nginx_release.updates %}<a class="update" href="/sites">{{ nginx_release.updates[-1].version }} is available</a>
+      {% elif nginx_release.is_stable %}<span class="muted">newest stable</span>
+      {% elif nginx_release.stable %}<span class="muted">stable is {{ nginx_release.stable }}</span>{% endif %}
+    </div>
+    {% endif %}
+    <a class="coffee" href="https://buymeacoffee.com/benerages" target="_blank" rel="noopener noreferrer">{{ icon('coffee') }}Buy me a coffee</a>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+{% block content %}{% endblock %}
+</main>
+<nav class="bar" aria-label="Main, short">
+  {% for item in bar %}
+  <a href="{{ item.href }}"{% if item == current %} aria-current="page"{% endif %}>{{ icon(item.icon) }}{{ item.label }}{% if item.icon == 'events' %}<span class="badge" data-open-count></span>{% endif %}</a>
+  {% endfor %}
+  <a href="#menu"{% if current not in bar %} aria-current="true"{% endif %}>{{ icon('more') }}More</a>
+</nav>
+</div>
+<div hidden hx-get="/_status/open-count" hx-trigger="load" id="open-count"></div>
+</body>
+</html>

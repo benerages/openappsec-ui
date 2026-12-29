@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-WEB = Path(__file__).parent.parent / "src" / "openappsec_ui" / "web"
+WEB = Path(__file__).parent.parent / "src" / "oas_waf_ui" / "web"
 
 
 def test_route_modules_do_not_import_each_other():
@@ -13,6 +13,6 @@ def test_route_modules_do_not_import_each_other():
         f"{path.name}: {line.strip()}"
         for path in sorted(WEB.glob("routes_*.py"))
         for line in path.read_text(encoding="utf-8").splitlines()
-        if re.match(r"\s*(from \.routes_|from \. import routes_|from openappsec_ui\.web\.routes_)", line)
+        if re.match(r"\s*(from \.routes_|from \. import routes_|from oas_waf_ui\.web\.routes_)", line)
     ]
     assert not found

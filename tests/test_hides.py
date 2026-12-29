@@ -9,9 +9,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from openappsec_ui import open_groups
-from openappsec_ui.db import SCHEMA_VERSION, EventFilter, Store
-from openappsec_ui.open_groups import (
+from oas_waf_ui import open_groups
+from oas_waf_ui.db import SCHEMA_VERSION, EventFilter, Store
+from oas_waf_ui.open_groups import (
     HideIndex,
     count_unchecked,
     load_hides,
@@ -20,7 +20,7 @@ from openappsec_ui.open_groups import (
     split_hidden,
     summarize,
 )
-from openappsec_ui.policy import PolicyException
+from oas_waf_ui.policy import PolicyException
 from support import insert_event
 from test_db import ev
 

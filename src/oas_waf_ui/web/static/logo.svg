@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="OAS WAF">
+<style>path{fill:#0a6b6e}circle{fill:#d9962a}
+@media (prefers-color-scheme:dark){path{fill:#6fd0c8}circle{fill:#f0b94d}}</style>
+<path d="M6 58V32a26 26 0 0 1 52 0v26H44V33a12 12 0 0 0-24 0v25Z"/><circle cx="32" cy="50" r="6"/>
+</svg>

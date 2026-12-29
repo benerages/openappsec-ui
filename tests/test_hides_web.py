@@ -6,7 +6,7 @@ import re
 import pytest
 
 from conftest import TEST_USER, csrf_post
-from openappsec_ui import open_groups
+from oas_waf_ui import open_groups
 from support import add, ev
 
 
@@ -315,7 +315,7 @@ def test_the_all_tab_marks_groups_hidden_by_their_source(client, policy):
 
 def test_the_all_tab_checks_no_groups_when_nothing_is_hidden(client, policy, monkeypatch):
     """The check against the exceptions only serves the marks there: with no active hide, none."""
-    from openappsec_ui.web import routes_events
+    from oas_waf_ui.web import routes_events
 
     e = ev(path="/a")
     add(client, e, ev(path="/b", ref_id="r-2", action="Detect"))

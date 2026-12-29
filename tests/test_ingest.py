@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from openappsec_ui.agents import agent_states, register
-from openappsec_ui.config import Settings
-from openappsec_ui.db import EventFilter, Store
-from openappsec_ui.ingest import LogFollower, StreamDecoder, since_param, split_ts
+from oas_waf_ui.agents import AgentState
+from oas_waf_ui.config import Settings
+from oas_waf_ui.db import EventFilter, Store
+from oas_waf_ui.ingest import LogFollower, StreamDecoder, since_param, split_ts
 from support import insert_event
 
 WEB = json.dumps(
@@ -57,7 +57,7 @@ class FakeDocker:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if request.url.path == "/containers/openappsec-agent/json":
+        if request.url.path == "/containers/oas-agent/json":
             return httpx.Response(
                 200, json={"Id": self.container_id, "Created": self.created, "Config": {"Tty": self.tty}}
             )
@@ -171,7 +171,7 @@ def test_missing_container_sets_status(store):
 
 
 def test_docker_host_tcp_to_http():
-    from openappsec_ui.ingest import docker_base_url
+    from oas_waf_ui.ingest import docker_base_url
 
     assert docker_base_url("tcp://socket-proxy:2375") == "http://socket-proxy:2375"
     assert docker_base_url("http://h:1") == "http://h:1"
@@ -225,7 +225,7 @@ def fixed_clock(monkeypatch):
     """Event times in these tests are from December 2026; keep them inside the retention period."""
     from datetime import UTC, datetime
 
-    from openappsec_ui import ingest
+    from oas_waf_ui import ingest
 
     monkeypatch.setattr(ingest, "_utcnow", lambda: datetime(2026, 12, 14, tzinfo=UTC))
 
@@ -239,7 +239,7 @@ def test_inspect_has_read_timeout_but_log_stream_not(store):
         return docker(request)
 
     asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once())
-    assert timeouts["/containers/openappsec-agent/json"] is not None
+    assert timeouts["/containers/oas-agent/json"] is not None
     assert timeouts["/containers/cid1/logs"] is None
 
 
@@ -259,7 +259,7 @@ def test_replay_resumes_after_retention_emptied_the_table(store):
 def test_expired_events_are_not_ingested(store, monkeypatch):
     from datetime import UTC, datetime
 
-    from openappsec_ui import ingest
+    from oas_waf_ui import ingest
 
     monkeypatch.setattr(ingest, "_utcnow", lambda: datetime(2027, 6, 1, tzinfo=UTC))
     docker = FakeDocker(body=log_body(f"2026-12-13T21:44:34.800000000Z {WEB}"))
@@ -497,7 +497,7 @@ def _quiet_docker(ids):
 
 
 def test_a_replaced_agent_ends_a_quiet_stream(store, monkeypatch):
-    from openappsec_ui import ingest
+    from oas_waf_ui import ingest
 
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, _ = _quiet_docker(["cid1", "cid1", "cid2"])
@@ -507,7 +507,7 @@ def test_a_replaced_agent_ends_a_quiet_stream(store, monkeypatch):
 
 
 def test_a_failed_check_ends_a_quiet_stream(store, monkeypatch):
-    from openappsec_ui import ingest
+    from oas_waf_ui import ingest
 
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, _ = _quiet_docker(["cid1", None])
@@ -521,7 +521,7 @@ def test_the_agent_counts_as_seen_only_after_a_check(store, monkeypatch):
     the checks."""
     import sqlite3
 
-    from openappsec_ui import ingest
+    from oas_waf_ui import ingest
 
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, requests = _quiet_docker(["cid1"] * 6 + ["cid2"])
@@ -545,7 +545,7 @@ def test_the_agent_counts_as_seen_only_after_a_check(store, monkeypatch):
 def test_the_docker_connection_sends_keepalives():
     import socket
 
-    from openappsec_ui.ingest import keepalive_transport
+    from oas_waf_ui.ingest import keepalive_transport
 
     transport = keepalive_transport()
     options = transport._pool._socket_options
@@ -597,83 +597,8 @@ def test_a_read_position_in_the_future_does_not_hide_new_lines(store):
     assert store.query_agent_log()[1] == 2 and store.query_events(EventFilter(None, None))[1] == 1
 
 
-BOTH = ("openappsec-agent", "oas-agent")
-
-
-def both(*names):
-    names = names or BOTH
-    return Settings(base_url="https://appsec.example.com", agent_containers=names)
-
-
-class TwoDockers:
-    """A Docker with several containers: name -> (id, log lines or None if the log cannot be read)."""
-
-    def __init__(self, **logs):
-        self.logs = {name.replace("_", "-"): lines for name, lines in logs.items()}
-        self.since: list[tuple[str, str]] = []
-
-    def __call__(self, request):
-        _, _, name, what = request.url.path.split("/")
-        name = name.removeprefix("id-")
-        if what == "json":
-            return httpx.Response(200, json={"Id": f"id-{name}", "Created": "2026-12-13T21:40:00Z", "Config": {}})
-        self.since.append((name, request.url.params["since"]))
-        lines = self.logs[name]
-        return httpx.Response(500) if lines is None else httpx.Response(200, content=log_body(*lines))
-
-    def read(self, store, names):
-        """What the UI does after a start with these names in AGENT_CONTAINER."""
-        self.since = []
-        register(store, both(*names))
-        for name in names:
-            follower = LogFollower(both(*names), store, httpx.MockTransport(self), container=name)
-            asyncio.run(follower.run_once())
-        return dict(self.since)
-
-
-def test_two_containers_have_their_own_position(store):
-    first, second = f"2026-12-13T21:44:34.800000000Z {WEB}", f"2026-12-13T21:45:00.100000000Z {WEB2}"
-    docker = TwoDockers(openappsec_agent=[first, second], oas_agent=[first])
-    cpp, oas = BOTH
-
-    def total():
-        return store.query_events(EventFilter(None, None))[1], store.query_agent_log()[1]
-
-    docker.read(store, BOTH)
-    assert total() == (3, 3)  # the equal lines of both are kept
-    states = {state.name: state for state in agent_states(store, both())}
-    assert states[cpp].get("last_docker_ts") == second.split()[0] == store.get_state("last_docker_ts")
-    assert states[oas].get("last_docker_ts") == first.split()[0]
-
-    docker.logs[oas] = None  # one breaks off
-    docker.read(store, BOTH)
-    assert states[cpp].get("ingest_status") == "disconnected: log stream ended"
-    assert states[oas].get("ingest_status") == "disconnected: logs returned HTTP 500"
-    docker.logs[oas] = [first, second]  # and goes on where it was
-    docker.read(store, BOTH)
-    assert total() == (4, 4)
-
-    # after a start with other names each one still has its own position, and no line comes twice
-    positions = {cpp: since_param(second.split()[0]), oas: since_param(second.split()[0])}
-    docker.logs["third"] = [first]
-    for names in ((oas, cpp), (oas,), (cpp, oas), (cpp,)):
-        assert docker.read(store, names) == {name: positions[name] for name in names}
-    assert total() == (4, 4)
-    assert docker.read(store, (oas, "third"))["third"] == "0"
-    assert total() == (5, 5)
-
-
-def test_an_agent_that_is_added_after_a_change_keeps_its_lines(store):
-    """The C++ agent, then only the new one, then both: the lines of the first are not stored again."""
-    line = f"2026-12-13T21:44:34.800000000Z {WEB}"
-    docker = TwoDockers(openappsec_agent=[line], oas_agent=["2026-12-13T21:50:00.000000000Z other"])
-    for names in (("openappsec-agent",), ("oas-agent",), ("oas-agent", "openappsec-agent")):
-        docker.read(store, names)
-    assert store.query_agent_log()[1] == 2 and store.query_events(EventFilter(None, None))[1] == 1
-
-
-def test_one_name_is_as_before(store):
-    """A database of the version before: its keys and its position are used, and new keys hold nothing it had."""
+def test_a_database_of_the_version_before_goes_on(store):
+    """Its position is used, and a line that is there is known by its hash."""
     before = {
         "last_docker_ts": "2026-12-13T21:44:34.800000000Z",
         "agent_log_backfilled": "1",
@@ -687,45 +612,19 @@ def test_one_name_is_as_before(store):
     store.ingest(
         [("x", hashlib.sha256(line.encode()).hexdigest(), "2026-12-13T21:44:34.800", "text", "", "", "")], [], {}
     )
-    docker = TwoDockers(openappsec_agent=[line, f"2026-12-13T21:45:00.000000000Z {LOADED}"], renamed=[])
-    since = docker.read(store, ("openappsec-agent",))
-    assert since == {"openappsec-agent": since_param(before["last_docker_ts"])}
-    assert store.query_agent_log()[1] == 2  # the line that was there is known by its hash
+    docker = FakeDocker(body=log_body(line, f"2026-12-13T21:45:00.000000000Z {LOADED}"))
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
+    since = [r.url.params["since"] for r in docker.requests if r.url.path.endswith("/logs")]
+    assert since == [since_param(before["last_docker_ts"])]
+    assert store.query_agent_log()[1] == 2
     assert store.get_state("policy_loaded_at") == "2026-12-13T21:43:40.075"
     assert store.get_state("last_docker_ts") == "2026-12-13T21:45:00.000000000Z"
-    assert store.get_state("agent_container_id") == "id-openappsec-agent"
-    assert store.gaps(datetime(2026, 12, 1, tzinfo=UTC)) == [("2026-12-13T21:30:00.000", "2026-12-13T21:40:00.000")]
-    # a container with another name goes on there, as before
-    assert docker.read(store, ("renamed",)) == {"renamed": since_param("2026-12-13T21:45:00.000000000Z")}
+    assert [start for start, _end in store.gaps(datetime(2026, 12, 1, tzinfo=UTC))] == ["2026-12-13T21:30:00.000"]
 
 
 def test_numbers_are_not_kept(store):
     lines = [f'2026-12-13T21:{n // 60:02}:{n % 60:02}.000000000Z {{"kind":"stats","n":{n}}}' for n in range(100)]
-    docker = TwoDockers(openappsec_agent=[], oas_agent=lines)
-    docker.read(store, BOTH)
+    docker = FakeDocker(body=log_body(*lines))
+    asyncio.run(LogFollower(settings(), store, transport=httpx.MockTransport(docker)).run_once())
     assert store.query_agent_log()[1] == 0
-    cpp, oas = agent_states(store, both())
-    assert cpp.stats() is None
-    assert oas.stats() == ("2026-12-13T21:01:39.000", '{"kind":"stats","n":99}')
-
-
-def test_an_agent_that_starts_again_is_noticed_soon(store, monkeypatch):
-    """While it counts as stopped, a change is loaded without it. So Docker is asked often, however long it was away."""
-
-    def waits(names):
-        register(store, both(*names))
-        found = []
-
-        async def sleep(seconds):
-            found.append(seconds)
-            if len(found) == 8:
-                raise asyncio.CancelledError
-
-        monkeypatch.setattr("openappsec_ui.ingest.asyncio.sleep", sleep)
-        gone = httpx.MockTransport(lambda _r: httpx.Response(404))
-        with pytest.raises(asyncio.CancelledError):
-            asyncio.run(LogFollower(both(*names), store, gone, container=names[-1]).run())
-        return found
-
-    assert waits(("openappsec-agent",)) == [1, 2, 4, 8, 16, 32, 60, 60]  # the only one, as before
-    assert waits(BOTH) == [1, 2, 4, 8, 10, 10, 10, 10]
+    assert AgentState(store).stats() == ("2026-12-13T21:01:39.000", '{"kind":"stats","n":99}')

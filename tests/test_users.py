@@ -5,9 +5,9 @@ import stat
 import bcrypt
 import pytest
 
-from openappsec_ui import users
-from openappsec_ui.auth import AuthError
-from openappsec_ui.users import (
+from oas_waf_ui import users
+from oas_waf_ui.auth import AuthError
+from oas_waf_ui.users import (
     UserError,
     UserFile,
     ensure_user_file,

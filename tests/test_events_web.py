@@ -6,9 +6,9 @@ from html import unescape as html_unescape
 import httpx
 import pytest
 
-from openappsec_ui.crowdsec import CrowdSecClient
-from openappsec_ui.events import Event
-from openappsec_ui.timefmt import to_agent_ts
+from oas_waf_ui.crowdsec import CrowdSecClient
+from oas_waf_ui.events import Event
+from oas_waf_ui.timefmt import to_agent_ts
 from support import add, ev
 
 
@@ -145,7 +145,7 @@ def test_ban_errors_are_explained(make_client):
     add(c, ev(path="/a", source_ip="198.51.100.9"))
     html = c.get("/events?view=list").text
     assert "CrowdSec could not say whether some addresses are banned" in html
-    assert "check CROWDSEC_BOUNCER_KEY" in html
+    assert "check OAS_UI_CROWDSEC_BOUNCER_KEY" in html
 
 
 def test_no_ban_column_without_crowdsec(client):
@@ -368,7 +368,7 @@ def test_empty_type_shows_unknown(client):
 
 
 def test_section_repeats_on_next_page(client, monkeypatch):
-    from openappsec_ui.web import routes_events
+    from oas_waf_ui.web import routes_events
 
     monkeypatch.setattr(routes_events, "PER_PAGE", 1)
     add(client, ev(minutes_ago=2), ev(minutes_ago=1, path="/other"))

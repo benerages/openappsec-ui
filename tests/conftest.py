@@ -7,12 +7,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from openappsec_ui.agent_status import AgentMonitor
-from openappsec_ui.auth import SESSION_COOKIE
-from openappsec_ui.config import Settings
-from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
-from openappsec_ui.tuning import TuningClient
-from openappsec_ui.users import hash_password
+from oas_waf_ui.agent_status import AgentMonitor
+from oas_waf_ui.auth import SESSION_COOKIE
+from oas_waf_ui.config import Settings
+from oas_waf_ui.csrf import COOKIE as CSRF_COOKIE
+from oas_waf_ui.tuning import TuningClient
+from oas_waf_ui.users import hash_password
 
 BASE_URL = "https://appsec.example.com"
 ADMIN_IP = "192.0.2.10"
@@ -24,7 +24,7 @@ TEST_PASSWORD = "test-pass-1!"
 @pytest.fixture(autouse=True)
 def fast_bcrypt(monkeypatch):
     """Cheap hashes for tests; production uses users.BCRYPT_ROUNDS = 12."""
-    monkeypatch.setattr("openappsec_ui.users.BCRYPT_ROUNDS", 4)
+    monkeypatch.setattr("oas_waf_ui.users.BCRYPT_ROUNDS", 4)
 
 
 @pytest.fixture
@@ -34,6 +34,7 @@ def settings(tmp_path):
         data_dir=str(tmp_path / "data"),
         policy_path=str(tmp_path / "policy" / "local_policy.yaml"),
         admin_allow=("192.0.2.0/24",),
+        tuning_url="http://oas-learnd",
     )
 
 
@@ -44,7 +45,7 @@ def unreachable(request):
 @pytest.fixture
 def make_client(settings):
     """Start the app for a client at `ip`; keyword arguments override settings."""
-    from openappsec_ui.web.app import create_app
+    from oas_waf_ui.web.app import create_app
 
     clients = []
 

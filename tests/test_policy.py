@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML, YAMLError
 
-from openappsec_ui.policy import MODES, PolicyConflict, PolicyException, PolicyFile, PolicyInvalid
+from oas_waf_ui.policy import MODES, PolicyConflict, PolicyException, PolicyFile, PolicyInvalid
 
 FIXTURE = Path(__file__).parent / "fixtures" / "local_policy.yaml"
 
@@ -36,8 +36,8 @@ def exc(name="ui-test", action="accept", **conditions):
 
 def test_modes_labels():
     assert MODES == {
-        "prevent-learn": "Prevent + learn",
-        "detect-learn": "Detect + learn",
+        "prevent-learn": "Prevent",
+        "detect-learn": "Detect",
         "prevent": "Prevent",
         "detect": "Detect",
         "inactive": "Inactive",
@@ -396,7 +396,7 @@ def test_read_parses_the_file_again_only_when_it_changed(tmp_path, monkeypatch):
     import shutil
     from pathlib import Path
 
-    from openappsec_ui.policy import PolicyFile
+    from oas_waf_ui.policy import PolicyFile
 
     path = tmp_path / "local_policy.yaml"
     shutil.copy(Path(__file__).parent / "fixtures" / "local_policy.yaml", path)
@@ -587,7 +587,7 @@ practices:
     openapi-schema-validation:
       override-mode: detect
       files:
-      - /ext/appsec/api.yaml
+      - /etc/oas/api.yaml
       enforcement-level: endpointOnly
       base-path: /v1
       unknown-parameters: block

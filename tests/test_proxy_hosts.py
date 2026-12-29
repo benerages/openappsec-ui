@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from openappsec_ui.config import Settings
-from openappsec_ui.proxy_hosts import (
+from oas_waf_ui.config import Settings
+from oas_waf_ui.proxy_hosts import (
     MAP_FILE,
     MAP_TEXT,
     MARKER,
@@ -181,7 +181,7 @@ def test_builtin_template(settings):
     assert "ssl_certificate_key /etc/nginx/certs/live/wild/privkey.pem;" in text
     assert "access_log /var/log/nginx/app.example.com.access.log combined;" in text
     assert "allow 10.0.0.0/8;" in text and "deny all;" in text
-    assert "proxy_set_header Connection        $openappsec_ui_connection;" in text
+    assert "proxy_set_header Connection        $oas_ui_connection;" in text
     assert "client_max_body_size 20m;" in text
     assert "return 301 https://$host$request_uri;" in text
     assert "proxy_pass http://127.0.0.1:3000;" in text
@@ -239,7 +239,7 @@ def test_apply_writes_file_and_map(settings):
     ok, output = asyncio.run(apply_change(files, FakeReloader(), "app.example.com", render(host(), settings), new=True))
     assert ok
     assert files.get("app.example.com") == host()
-    assert "map $http_upgrade $openappsec_ui_connection" in Path(settings.proxy_conf_dir, MAP_FILE).read_text()
+    assert "map $http_upgrade $oas_ui_connection" in Path(settings.proxy_conf_dir, MAP_FILE).read_text()
 
 
 def test_failed_test_restores_the_old_file(settings):
@@ -907,7 +907,7 @@ server {
 
 
 def test_parse_manual_config(settings):
-    from openappsec_ui.proxy_hosts import covers_host_config, has_default_server, parse_manual_config
+    from oas_waf_ui.proxy_hosts import covers_host_config, has_default_server, parse_manual_config
 
     s = replace(
         settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin.conf"
@@ -942,7 +942,7 @@ def test_parse_manual_config(settings):
 
 
 def test_validate_and_normalize_manual_config():
-    from openappsec_ui.proxy_hosts import normalize_manual_config, validate_manual_config
+    from oas_waf_ui.proxy_hosts import normalize_manual_config, validate_manual_config
 
     assert validate_manual_config(SAMPLE_MANUAL) == []
     # Comments with braces, quoted braces, mid-word quotes/hashes, escaped quotes, and ${var} are valid nginx
@@ -967,16 +967,16 @@ def test_validate_and_normalize_manual_config():
 
 
 def test_manual_opt_in_and_apply_with_rollback(settings, tmp_path):
-    from openappsec_ui.proxy_hosts import apply_manual_change, reload_nginx
+    from oas_waf_ui.proxy_hosts import apply_manual_change, reload_nginx
 
-    # Without PROXY_EXTRA_CONF_DIR, hand-written files in PROXY_CONF_DIR are NOT exposed (opt-in)
+    # Without OAS_UI_PROXY_EXTRA_CONF_DIR, hand-written files in OAS_UI_PROXY_CONF_DIR are NOT exposed (opt-in)
     Path(settings.proxy_conf_dir, "hand.example.com.conf").write_text(
         "server {\n    server_name hand.example.com;\n}\n"
     )
     assert ProxyHostFiles(settings).manual_entries() == []
     assert ProxyHostFiles(settings).manual_entry("hand.example.com.conf") is None
 
-    # Non-existent PROXY_EXTRA_CONF_DIR returns empty cleanly
+    # Non-existent OAS_UI_PROXY_EXTRA_CONF_DIR returns empty cleanly
     assert ProxyHostFiles(replace(settings, proxy_extra_conf_dir=str(tmp_path / "missing"))).manual_entries() == []
 
     extra = tmp_path / "conf.d"
@@ -1073,7 +1073,7 @@ def test_manual_crash_recovery_and_disallowed_pending_dir(settings, tmp_path):
     ok, _out = asyncio.run(settle(files, FakeReloader()))
     assert ok and target.read_text() == SAMPLE_MANUAL and not files.unsettled()
 
-    # If PROXY_EXTRA_CONF_DIR is later unset while a pending record points to it,
+    # If OAS_UI_PROXY_EXTRA_CONF_DIR is later unset while a pending record points to it,
     # restore() quarantines each record under a unique name instead of wedging or overwriting.
     pending_from_0_10(
         files,
@@ -1148,14 +1148,14 @@ def test_restore_propagates_permission_error_instead_of_dropping_record(settings
     def denied(_path, strict=False):
         raise PermissionError("unreadable")
 
-    monkeypatch.setattr("openappsec_ui.proxy_hosts.files.read_regular", denied)
+    monkeypatch.setattr("oas_waf_ui.proxy_hosts.files.read_regular", denied)
     with pytest.raises(PermissionError):
         files.restore()
     assert files.unsettled() == "site.example.com.conf"
 
 
 def test_apply_manual_change_enforces_safeguards_under_lock(settings, tmp_path):
-    from openappsec_ui.proxy_hosts import apply_manual_change
+    from oas_waf_ui.proxy_hosts import apply_manual_change
 
     extra = tmp_path / "conf.d"
     extra.mkdir()
@@ -1216,8 +1216,8 @@ def test_manual_symlink_listed_as_read_only_and_write_refused(settings, tmp_path
 
 
 def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
-    from openappsec_ui.proxy_hosts import MAX_CUSTOM_LEN, template_custom_support
-    from openappsec_ui.site_text import normalize_custom_config
+    from oas_waf_ui.proxy_hosts import MAX_CUSTOM_LEN, template_custom_support
+    from oas_waf_ui.site_text import normalize_custom_config
 
     assert (
         normalize_custom_config("\r\n  \r\nproxy_buffering off;\r\n    # note\r\n\r\n")
@@ -1266,7 +1266,7 @@ def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
     too_big = host(custom_server="a" * (MAX_CUSTOM_LEN + 1))
     assert any(str(MAX_CUSTOM_LEN) in e for e in validate(too_big, settings))
 
-    # Custom PROXY_TEMPLATE detection
+    # Custom OAS_UI_PROXY_TEMPLATE detection
     tpl_without = tmp_path / "plain.j2"
     tpl_without.write_text(
         "server {\n    server_name {{ host }};\n    location / { {{ access }} proxy_pass {{ upstream }}; }\n}\n"
@@ -1304,8 +1304,8 @@ def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
 def test_a_request_with_two_different_host_names_is_refused(settings):
     """nginx goes by the name in the request line, open-appsec by the Host header."""
     text = render(host(), settings)
-    assert 'set $openappsec_ui_names "$host $http_host";' in text
-    pattern = re.search(r'if \(\$openappsec_ui_names !~\* "(.+)"\) \{\n        return 400;', text).group(1)
+    assert 'set $oas_ui_names "$host $http_host";' in text
+    pattern = re.search(r'if \(\$oas_ui_names !~\* "(.+)"\) \{\n        return 400;', text).group(1)
     for header in ("app.example.com", "APP.example.com", "app.example.com:443", "app.example.com.", "app.example.com:"):
         assert re.search(pattern, f"app.example.com {header}", re.I), header
     for header in ("other.example.com", "app.example.com.evil.example", "", "app.example.com app.example.com"):
@@ -1442,8 +1442,8 @@ def test_sign_in_asks_the_service(guarded, key, check, header):
     text = render(h, guarded)
     assert parse_host_file(text) == h
     before = words(text[text.rindex("server {") :].split("location", 1)[0])
-    assert "auth_request /.openappsec-ui/auth;" in before and "error_page 401 = @openappsec_ui_sign_in;" in before
-    asked = block(text, "location = /.openappsec-ui/auth")
+    assert "auth_request /.oas-waf-ui/auth;" in before and "error_page 401 = @oas_ui_sign_in;" in before
+    asked = block(text, "location = /.oas-waf-ui/auth")
     assert f"proxy_pass {check};" in asked
     assert {
         "internal;",
@@ -1454,12 +1454,12 @@ def test_sign_in_asks_the_service(guarded, key, check, header):
         "client_max_body_size 0;",
     } <= set(asked)
     # the name of the user comes from the service, whatever the client sends
-    assert any(line.startswith(f"proxy_set_header {header} $openappsec_ui_user") for line in location(text))
+    assert any(line.startswith(f"proxy_set_header {header} $oas_ui_user") for line in location(text))
 
 
 @pytest.mark.parametrize("key", ["authelia", "sso", "google", "tiny"])
 def test_the_service_is_told_the_site_not_what_the_client_says(guarded, key):
-    asked = block(render(host(sign_in=key), guarded), "location = /.openappsec-ui/auth")
+    asked = block(render(host(sign_in=key), guarded), "location = /.oas-waf-ui/auth")
     assert "proxy_set_header X-Original-URL https://app.example.com$request_uri;" in asked
     assert "proxy_set_header X-Forwarded-Host app.example.com;" in asked
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in asked
@@ -1475,7 +1475,7 @@ def test_pages_of_the_service_keep_the_access_rule(guarded):
 
 
 def test_a_renewed_session_reaches_the_browser(guarded):
-    cookie = "add_header Set-Cookie $openappsec_ui_cookie;"
+    cookie = "add_header Set-Cookie $oas_ui_cookie;"
     text = render(host(sign_in="sso"), guarded)
     assert cookie in words(text) and cookie not in location(text)
     assert cookie in location(render(host(sign_in="sso", custom_location="add_header X-Own 1;"), guarded))
@@ -1484,9 +1484,9 @@ def test_a_renewed_session_reaches_the_browser(guarded):
 def test_a_sign_in_that_is_not_offered_any_more_is_not_dropped(settings, guarded):
     h = host(sign_in="authelia")
     assert validate(h, settings)
-    with pytest.raises(ValueError, match="PROXY_SIGN_IN"):
+    with pytest.raises(ValueError, match="OAS_UI_PROXY_SIGN_IN"):
         render(h, settings)
-    with pytest.raises(ValueError, match="PROXY_CLIENT_CA"):
+    with pytest.raises(ValueError, match="OAS_UI_PROXY_CLIENT_CA"):
         render(host(client_ca="staff"), settings)
     assert "itself" in " ".join(validate(host(sign_in="authelia", upstream="http://authelia:9091/"), guarded))
 
@@ -1527,15 +1527,15 @@ def test_client_certificate(guarded):
 @pytest.mark.parametrize("key", ["authelia", "google"])
 def test_own_directives_do_not_turn_the_sign_in_off(guarded, key):
     """nginx takes none of a kind from the server block once a location has one of its own."""
-    page = "error_page 401 = @openappsec_ui_sign_in;"
+    page = "error_page 401 = @oas_ui_sign_in;"
     plain = location(render(host(sign_in=key), guarded))
     assert page not in plain and not any(line.startswith("auth_request_set") for line in plain)
     lines = location(render(host(sign_in=key, custom_location="error_page 502 /502.html;"), guarded))
     assert page in lines and lines.index(page) < lines.index("error_page 502 /502.html;")
     assert page not in location(render(host(sign_in=key, custom_location="error_page 401 403 /no.html;"), guarded))
     text = render(host(sign_in=key, custom_location="auth_request_set $t $upstream_http_x_t;"), guarded)
-    repeated = {line for line in location(text) if line.startswith("auth_request_set $openappsec_ui")}
-    assert repeated and repeated == {line for line in words(text) if line.startswith("auth_request_set $openappsec_ui")}
+    repeated = {line for line in location(text) if line.startswith("auth_request_set $oas_waf_ui")}
+    assert repeated and repeated == {line for line in words(text) if line.startswith("auth_request_set $oas_waf_ui")}
 
 
 def test_the_sign_in_is_reachable_if_the_access_list_or_it_is_enough(guarded):
@@ -1547,11 +1547,11 @@ def test_the_sign_in_is_reachable_if_the_access_list_or_it_is_enough(guarded):
 
 def test_only_the_locations_own_directives_count(guarded):
     """A line in a block inside does not replace what the location inherits."""
-    page = "error_page 401 = @openappsec_ui_sign_in;"
+    page = "error_page 401 = @oas_ui_sign_in;"
     inner = "error_page 502 /502.html;\nlocation /api/ {\n    error_page 401 /401.json;\n}"
     assert page in location(render(host(sign_in="google", custom_location=inner), guarded))
     inner = 'if ($arg_x = "}") {\n    add_header X-Own 1;\n}'
-    assert "add_header Set-Cookie $openappsec_ui_cookie;" not in location(
+    assert "add_header Set-Cookie $oas_ui_cookie;" not in location(
         render(host(sign_in="google", custom_location=inner), guarded)
     )
 
@@ -1585,7 +1585,7 @@ def test_further_locations_get_the_headers_about_the_user_too(guarded):
     )
     in_server = [" ".join(line.split()) for line in text.splitlines() if re.match(r" {4}\S", line)]
     for line in (
-        "proxy_set_header Remote-User $openappsec_ui_user0;",
+        "proxy_set_header Remote-User $oas_ui_user0;",
         "proxy_set_header X-SSL-Client-Verify $ssl_client_verify;",
     ):
         assert line in in_server and line in location(text)
@@ -1593,7 +1593,7 @@ def test_further_locations_get_the_headers_about_the_user_too(guarded):
 
 def test_http3(settings):
     h = host(http3="on")
-    assert "PROXY_HTTP3" in " ".join(validate(h, settings))
+    assert "OAS_UI_PROXY_HTTP3" in " ".join(validate(h, settings))
     ready = replace(settings, proxy_http3=True)
     assert validate(h, ready) == [] and validate(host(http3="off"), ready) and validate(host(http3="x"), ready)
     text = render(h, ready)
@@ -1668,7 +1668,7 @@ def test_an_access_choice_that_is_gone_is_never_rendered_as_public(settings, tmp
 def test_a_server_name_python_cannot_check_counts_as_serving_the_ui(settings, tmp_path, monkeypatch):
     """nginx reads regular expressions with PCRE. One that Python cannot compile, or that takes too
     long, must not let a change through that could lock the UI out."""
-    from openappsec_ui.proxy_hosts import apply_manual_change, covers_host_config, text
+    from oas_waf_ui.proxy_hosts import apply_manual_change, covers_host_config, text
 
     bad = "server {\n    server_name ~^(?<x>ui\\.example\\.com$;\n}\n"  # does not compile
     assert covers_host_config(bad, "ui.example.com")
@@ -1744,7 +1744,7 @@ def test_without_that_function_certificates_have_no_names(settings, monkeypatch)
     ],
 )
 def test_manual_access_is_only_what_the_structure_says_for_sure(settings, location, server, expected):
-    from openappsec_ui.proxy_hosts import parse_manual_config
+    from oas_waf_ui.proxy_hosts import parse_manual_config
 
     s = replace(
         settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf; Admins=/etc/nginx/snippets/admin.conf"
@@ -1757,7 +1757,7 @@ def test_manual_access_is_only_what_the_structure_says_for_sure(settings, locati
 
 
 def test_a_list_in_one_of_two_server_blocks_that_pass_requests_on_is_not_the_access(settings):
-    from openappsec_ui.proxy_hosts import parse_manual_config
+    from oas_waf_ui.proxy_hosts import parse_manual_config
 
     s = replace(settings, proxy_access="LAN only=/etc/nginx/snippets/lan-only.conf")
     block = (
@@ -1776,7 +1776,7 @@ def test_a_list_in_one_of_two_server_blocks_that_pass_requests_on_is_not_the_acc
 
 
 def test_manual_access_reads_files_of_the_access_directory(settings, tmp_path):
-    from openappsec_ui.proxy_hosts import parse_manual_config
+    from oas_waf_ui.proxy_hosts import parse_manual_config
 
     snippets = tmp_path / "snippets"
     snippets.mkdir()
@@ -1795,7 +1795,7 @@ def test_all_waits_of_a_change_end_within_the_time_a_page_has(settings):
     ends at the deadline, and the answer says that the background finishes the job."""
     import time as clock
 
-    from openappsec_ui.proxy_hosts import CHANGE_SECONDS, Reloader, time_limit
+    from oas_waf_ui.proxy_hosts import CHANGE_SECONDS, Reloader, time_limit
 
     assert CHANGE_SECONDS < 60  # nginx's default proxy_read_timeout in front of the UI
     reloader = Reloader(settings.proxy_conf_dir, timeout=45.0, interval=0.05)
@@ -1813,7 +1813,7 @@ def test_all_waits_of_a_change_end_within_the_time_a_page_has(settings):
 def test_a_reload_request_stays_when_the_page_runs_out_of_time(settings):
     """The watcher then still loads the files as they are; only a watcher that does not answer within
     its own time gets its request taken back."""
-    from openappsec_ui.proxy_hosts import REQUEST_FILE, Reloader, time_limit
+    from oas_waf_ui.proxy_hosts import REQUEST_FILE, Reloader, time_limit
 
     request = Path(settings.proxy_conf_dir, REQUEST_FILE)
     reloader = Reloader(settings.proxy_conf_dir, timeout=0.2, interval=0.05)
@@ -1828,7 +1828,7 @@ def test_a_reload_request_stays_when_the_page_runs_out_of_time(settings):
 
 
 def test_nothing_is_written_with_too_little_time_left_to_confirm(settings):
-    from openappsec_ui.proxy_hosts import MIN_SECONDS_TO_APPLY, time_limit
+    from oas_waf_ui.proxy_hosts import MIN_SECONDS_TO_APPLY, time_limit
 
     files = ProxyHostFiles(settings)
     reloader = FakeReloader()
@@ -1889,7 +1889,7 @@ def test_multiple_access_lists_round_trip_and_single_compat(settings, tmp_path):
     assert sign_text.count("allow 192.0.2.1;") == 2 and sign_text.count("allow 198.51.100.1;") == 2
     assert sign_text.count("deny all;") == 2
 
-    # custom PROXY_TEMPLATE without {{ access }} refuses combining multiple access lists
+    # custom OAS_UI_PROXY_TEMPLATE without {{ access }} refuses combining multiple access lists
     tpl = tmp_path / "no-access.j2"
     tpl.write_text("server { server_name {{ host }}; location / { proxy_pass {{ upstream }}; } }\n", newline="\n")
     s_tpl = replace(s, proxy_template=str(tpl))
@@ -1897,14 +1897,14 @@ def test_multiple_access_lists_round_trip_and_single_compat(settings, tmp_path):
     assert any("would have no effect" in e for e in validate(single, s_tpl))
     assert validate(replace(single, access="public"), s_tpl) == []
 
-    # PROXY_ACCESS path with extra slashes or /./ does not create a duplicate file:<name> choice
+    # OAS_UI_PROXY_ACCESS path with extra slashes or /./ does not create a duplicate file:<name> choice
     s_norm = replace(s, proxy_access="A=//etc/nginx/snippets/./a.conf")
     choices_norm = access_choices(s_norm)
     assert [c.key for c in choices_norm if c.list_name == "a"] == ["a"]
 
 
 def test_custom_directives_reach_nginx_as_typed():
-    from openappsec_ui.proxy_hosts.site import indent
+    from oas_waf_ui.proxy_hosts.site import indent
 
     text = (
         'location = /robots.txt {\n    return 200 "User-agent: *\nDisallow: /\n";\n}\n\n# see\u2028ticket 5\x0cx\x85y\n'

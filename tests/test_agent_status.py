@@ -1,14 +1,12 @@
 import asyncio
 import json
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
-from openappsec_ui.agent_status import (
+from oas_waf_ui.agent_status import (
     AgentMonitor,
-    AgentView,
     ContainerInfo,
     ContainerStats,
     PolicySummary,
@@ -25,20 +23,19 @@ from openappsec_ui.agent_status import (
     parse_siblings,
     short_image,
 )
-from openappsec_ui.agents import register
-from openappsec_ui.config import Settings
-from openappsec_ui.db import AgentLogSummary, Store
-from openappsec_ui.ingest import LogFollower
-from openappsec_ui.timefmt import to_agent_ts
-from openappsec_ui.tuning import TuningClient
-from openappsec_ui.web.common import policy_status
+from oas_waf_ui.config import Settings
+from oas_waf_ui.db import AgentLogSummary, Store
+from oas_waf_ui.ingest import LogFollower
+from oas_waf_ui.timefmt import to_agent_ts
+from oas_waf_ui.tuning import TuningClient
+from oas_waf_ui.web.common import policy_status
 
 NOW = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
 
 
 def test_human_formatters():
-    assert short_image("ghcr.io/openappsec/agent:1.1.38") == "agent:1.1.38"
-    assert short_image("ghcr.io/openappsec/agent:1.1.38@sha256:abc") == "agent:1.1.38"
+    assert short_image("ghcr.io/oas-waf/oas-agent:1.0.0") == "oas-agent:1.0.0"
+    assert short_image("ghcr.io/oas-waf/oas-agent:1.0.0@sha256:abc") == "oas-agent:1.0.0"
     assert short_image("") == ""
 
     assert format_bytes(512) == "512 B"
@@ -64,10 +61,10 @@ def test_human_formatters():
 def test_parse_inspect_stats_cgroup_v1_v2_and_siblings():
     inspect = {
         "Id": "0123456789abcdef9999",
-        "Name": "/openappsec-agent",
+        "Name": "/oas-agent",
         "RestartCount": 2,
         "Config": {
-            "Image": "ghcr.io/openappsec/agent:1.1.38",
+            "Image": "ghcr.io/oas-waf/oas-agent:1.0.0",
             "Labels": {"com.docker.compose.project": "openappsec", "com.docker.compose.service": "appsec-agent"},
         },
         "State": {
@@ -138,7 +135,7 @@ def test_parse_inspect_stats_cgroup_v1_v2_and_siblings():
     # Siblings: skip agent & one-off, treat Exited (0) as ok, paused/starting as warn, Exited (1) as bad
     siblings = parse_siblings(
         [
-            {"Id": "0123456789abcdef9999", "Names": ["/openappsec-agent"], "State": "running", "Status": "Up 1d"},
+            {"Id": "0123456789abcdef9999", "Names": ["/oas-agent"], "State": "running", "Status": "Up 1d"},
             {
                 "Id": "oneoff",
                 "Names": ["/openappsec-run-1"],
@@ -169,17 +166,17 @@ def test_parse_inspect_stats_cgroup_v1_v2_and_siblings():
             },
             {
                 "Id": "bbb",
-                "Names": ["/appsec-smartsync"],
-                "Image": "ghcr.io/openappsec/smartsync:1.1.38",
+                "Names": ["/oas-learnd"],
+                "Image": "ghcr.io/oas-waf/oas-learnd:1.0.0",
                 "State": "exited",
                 "Status": "Exited (1) 2 minutes ago",
-                "Labels": {"com.docker.compose.service": "appsec-smartsync"},
+                "Labels": {"com.docker.compose.service": "oas-learnd"},
             },
         ],
         agent_id="0123456789abcdef9999",
     )
     assert [(s.service, s.level) for s in siblings] == [
-        ("appsec-smartsync", "bad"),
+        ("oas-learnd", "bad"),
         ("appsec-paused", "warn"),
         ("appsec-starting", "warn"),
         ("appsec-init", "ok"),
@@ -187,7 +184,7 @@ def test_parse_inspect_stats_cgroup_v1_v2_and_siblings():
 
 
 def test_assess_health_docker_states_and_verdicts():
-    ok_policy = PolicySummary(readable=True, default_mode="prevent-learn", default_mode_label="Prevent + learn")
+    ok_policy = PolicySummary(readable=True, default_mode="prevent-learn", default_mode_label="Prevent")
     ok_pstate = {"state": "loaded", "loaded_at": "2026-12-22T11:50:00.000", "written_at": ""}
     ok_log = AgentLogSummary(lines_24h=10, last_line_time="2026-12-22T11:58:00.000")
     ok_tuning = TuningHealth(ok=True, latency_ms=12)
@@ -266,7 +263,7 @@ def test_assess_health_docker_states_and_verdicts():
     assert any("process inside the agent container" in msg for lvl, msg in v_oomr.issues if lvl == "bad")
 
     # 404 Not Found -> bad
-    missing = ContainerInfo(not_found=True, error="Container 'openappsec-agent' was not found")
+    missing = ContainerInfo(not_found=True, error="Container 'oas-agent' was not found")
     v_404, _ = run(missing)
     assert v_404.level == "bad" and container_badge(missing, NOW) == ("bad", "Not found")
 
@@ -291,16 +288,16 @@ def test_agent_monitor_collect_cache_and_errors(settings, policy, tmp_path):
     try:
 
         def docker_handler(request: httpx.Request) -> httpx.Response:
-            if request.url.path == "/containers/openappsec-agent/json":
+            if request.url.path == "/containers/oas-agent/json":
                 calls["inspect"] += 1
                 return httpx.Response(
                     200,
                     json={
                         "Id": "abcdef0123456789",
-                        "Name": "/openappsec-agent",
+                        "Name": "/oas-agent",
                         "RestartCount": 0,
                         "Config": {
-                            "Image": "ghcr.io/openappsec/agent:1.1.38",
+                            "Image": "ghcr.io/oas-waf/oas-agent:1.0.0",
                             "Labels": {"com.docker.compose.project": "stack"},
                         },
                         "State": {
@@ -417,7 +414,6 @@ def test_store_traffic_requests_since_and_issue_filtering(tmp_path):
                 # False positives that must NOT be flagged as issues
                 ("d1", "h1", recent, "text", "", "", "Completed with 0 errors and 0 warnings"),
                 ("d2", "h2", recent, "text", "", "", "Loaded policy with no error"),
-                ("d7", "h7", recent, "text", "", "", "cp: cannot stat './scripts/strings': No such file or directory"),
                 (
                     "d3",
                     "h3",
@@ -458,7 +454,6 @@ def test_store_traffic_requests_since_and_issue_filtering(tmp_path):
         store.close()
 
 
-CPP, OAS = "openappsec-agent", "oas-agent"
 START = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 PROBLEMS = [
     {"weight": "warning", "at": "policies.default", "text": "no mode"},
@@ -468,180 +463,91 @@ PROBLEMS = [
 
 
 @pytest.fixture
-def two(settings, tmp_path):
-    """Two agents. `two.at(seconds)` moves the clock, `two.agent(name, what)` lets one do something."""
-    both = replace(settings, agent_containers=(CPP, OAS))
-    store = Store(str(tmp_path / "two.db"))
-    register(store, both)
+def agent(settings, tmp_path):
+    """`agent.at(seconds)` moves the clock, `agent.says(what)` lets the agent write about its policy."""
+    store = Store(str(tmp_path / "one.db"))
 
-    class Two:
+    class Agent:
         now = START
 
         def at(self, seconds):
             self.now = START + timedelta(seconds=seconds)
             return self
 
-        def agent(self, name, what, problems=()):
-            follower = LogFollower(both, store, container=name)
-            if what in ("load", "refuse"):
-                event = "Loaded Successfully" if what == "load" else "Not Loaded"
-                line = {
-                    "eventName": f"Web AppSec Policy {event}",
-                    "eventAudience": "Security",
-                    "eventTime": to_agent_ts(self.now),
-                    "eventData": {"policyProblems": list(problems), "policyProblemsLeftOut": 0},
-                }
-                follower._handle_lines([f"{self.now:%Y-%m-%dT%H:%M:%S.%fZ} {json.dumps(line)}"])
-                return
-            answer = {
-                "stop": httpx.Response(200, json={"Id": name, "State": {"Running": False}}),
-                "start": httpx.Response(200, json={"Id": name, "State": {"Running": True}}),
-                "remove": httpx.Response(404),
-                "no answer": httpx.Response(403),
-            }[what]
-            follower.transport = httpx.MockTransport(lambda r: answer if "/json" in r.url.path else httpx.Response(500))
-            asyncio.run(follower.run_once())
+        def says(self, what, problems=()):
+            event = "Loaded Successfully" if what == "load" else "Not Loaded"
+            line = {
+                "eventName": f"Web AppSec Policy {event}",
+                "eventAudience": "Security",
+                "eventTime": to_agent_ts(self.now),
+                "eventData": {"policyProblems": list(problems), "policyProblemsLeftOut": 0},
+            }
+            follower = LogFollower(settings, store)
+            follower._handle_lines([f"{self.now:%Y-%m-%dT%H:%M:%S.%fZ} {json.dumps(line)}"])
 
         def write(self):
             store.set_state("policy_written_at", to_agent_ts(self.now))
 
         def status(self):
-            return policy_status(store, both, self.now)
+            return policy_status(store, self.now)
 
-    yield Two()
+    yield Agent()
     store.close()
 
 
-def test_a_change_is_loaded_when_every_agent_has_it(two):
-    steps = [  # second, who, what, then the state and the names that are missing
-        (0, CPP, "load", "unknown", [OAS]),
-        (1, OAS, "load", "loaded", []),
-        (10, "", "write", "waiting", [CPP, OAS]),
-        (12, OAS, "load", "waiting", [CPP]),
-        (40, CPP, "load", "loaded", []),
-        (50, "", "write", "waiting", [CPP, OAS]),
-        (51, OAS, "refuse", "refused", [CPP]),
-        (80, CPP, "load", "refused", []),  # the answer of one does not hide that of the other
-        (100, "", "write", "waiting", [CPP, OAS]),
-        (130, CPP, "load", "waiting", [OAS]),
-        (190, "", "", "waiting", [OAS]),
-        (191, "", "", "unconfirmed", [OAS]),
-        (200, OAS, "stop", "loaded", []),
-        (210, OAS, "no answer", "loaded", []),  # the last known state counts
-        (220, OAS, "start", "unconfirmed", [OAS]),
-        (230, OAS, "load", "loaded", []),
-        (240, "", "write", "waiting", [CPP, OAS]),
-        (250, OAS, "remove", "waiting", [CPP]),
-        (260, CPP, "stop", "waiting", [CPP, OAS]),  # none is left that could confirm it
+def test_the_way_of_a_policy(agent):
+    steps = [  # second, what, then the state
+        (0, "", "unknown"),
+        (1, "load", "loaded"),
+        (10, "write", "waiting"),
+        (14, "load", "loaded"),
+        (50, "write", "waiting"),
+        (51, "refuse", "refused"),
+        (60, "write", "waiting"),
+        (90, "", "waiting"),
+        (91, "", "unconfirmed"),
+        (100, "load", "loaded"),
     ]
-    for second, name, what, state, missing in steps:
-        two.at(second)
+    for second, what, state in steps:
+        agent.at(second)
         if what == "write":
-            two.write()
+            agent.write()
         elif what:
-            two.agent(name, what)
-        status = two.status()
-        assert (status["state"], status["missing"]) == (state, missing), (second, name, what)
-    assert status["not_running"] == [(CPP, "is not running"), (OAS, "does not exist")]
+            agent.says(what)
+        assert agent.status()["state"] == state, (second, what)
 
 
-def test_a_refusal_shows_at_once(two):
-    two.write()
-    two.at(2).agent(OAS, "refuse", PROBLEMS)
-    status = two.status()
+def test_a_refusal_shows_at_once(agent):
+    agent.write()
+    agent.at(2).says("refuse", PROBLEMS)
+    status = agent.status()
     assert status["state"] == "refused"
-    assert status["refused"] == [
-        {
-            "name": OAS,
-            "at": "practices[0].web-attacks",
-            "text": "unknown key",
-            "more": 2,
-            "time": "2026-12-23T12:00:02.000",
-        }
-    ]
-    two.at(5).agent(OAS, "load", PROBLEMS[:1])
-    assert two.status()["state"] == "waiting" and two.status()["refused"] == []
-
-
-@pytest.mark.parametrize("repository", ["oas-waf/openappsec-rust", "oas-waf/oas-waf"])
-def test_the_agent_is_known_under_both_names(repository):
-    labels = {"org.opencontainers.image.source": f"https://github.com/{repository}"}
-    assert parse_container_inspect({"Config": {"Labels": labels}}).is_oas
-
-
-def test_the_status_has_both_agents(two, settings, tmp_path):
-    source = "https://github.com/oas-waf/openappsec-rust"
-    found = {
-        CPP: {
-            "Id": "c" * 64,
-            "Name": f"/{CPP}",
-            "Config": {"Image": "agent:1.1.38", "Labels": {"com.docker.compose.project": "p"}},
-            "State": {"Status": "running", "Running": True, "Health": {"Status": "healthy"}},
-        },
-        OAS: {
-            "Id": "0" * 64,
-            "Name": f"/{OAS}",
-            "Config": {
-                "Labels": {"org.opencontainers.image.source": source, "org.opencontainers.image.version": "0.4.0"}
-            },
-            "State": {
-                "Status": "running",
-                "Running": True,
-                "Health": {"Status": "unhealthy", "Log": [{"Output": '{"state":"failed"}'}]},
-            },
-        },
+    assert status["refused"] == {
+        "at": "practices[0].web-attacks",
+        "text": "unknown key",
+        "more": 2,
+        "time": "2026-12-23T12:00:02.000",
     }
+    agent.at(5).says("load", PROBLEMS[:1])
+    assert agent.status()["state"] == "loaded" and agent.status()["refused"] is None
 
-    def docker(request):
-        path = request.url.path
-        if path == "/containers/json":
-            return httpx.Response(
-                200, json=[{"Id": "0" * 64, "Names": [f"/{OAS}"], "State": "running", "Status": "Up"}]
-            )
-        if path.endswith("/stats"):
-            return httpx.Response(
-                200, json={"memory_stats": {"usage": 100, "limit": 1000}, "pids_stats": {"current": 1}}
-            )
-        info = found.get(path.split("/")[2])
-        return httpx.Response(200, json=info) if info else httpx.Response(404)
 
-    def overall():
-        both = replace(settings, agent_containers=(CPP, OAS))
-        store = Store(str(tmp_path / "status.db"))
-        monitor = AgentMonitor(both, transport=httpx.MockTransport(docker), sample_delay=0)
-        tuning = TuningClient(both, transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={})))
-        try:
-            live = asyncio.run(monitor.collect(tuning, store, both.policy_path))
-        finally:
-            store.close()
-        agents = [AgentView(name, info, "connected") for name, info in live.agents]
-        verdict, checks = assess_health(
-            live.info,
-            live.siblings,
-            TuningHealth(True),
-            PolicySummary(True),
-            two.status(),
-            "connected",
-            AgentLogSummary(),
-            0,
-            agents=agents,
-        )
-        return live, verdict, {check.name: check.level for check in checks}
-
-    live, verdict, checks = overall()
-    (_, cpp), (_, oas) = live.agents
-    assert live.info is cpp and live.siblings == []  # an agent is not a service beside it
-    assert (
-        oas.is_oas
-        and oas.version == "0.4.0"
-        and oas.health_output == '{"state":"failed"}'
-        and oas.stats.mem_used == 100
+@pytest.mark.parametrize(
+    ("output", "level", "said"),
+    [
+        ("ready: policy 1f2e3d4c of 2026-12-27 10:00 UTC, 2 prevent", "ok", []),
+        ("degraded (policy, geo): refused at x: y; policy 1f", "warn", ["refused the policy file", "countries"]),
+        ("degraded (new_word): policy 1f", "warn", ["new_word"]),
+        ("something else", None, []),
+    ],
+)
+def test_what_the_agent_says_about_itself(output, level, said):
+    info = ContainerInfo(status="running", running=True, health="healthy", health_output=output)
+    verdict, checks = assess_health(
+        info, [], None, PolicySummary(True), {"state": "loaded"}, "connected", AgentLogSummary(), 0
     )
-    assert not cpp.is_oas
-    assert checks[f"Container {CPP}"] == "ok" and checks[f"Container {OAS}"] == "bad" and verdict.level == "bad"
-    assert [message for _, message in verdict.issues if OAS in message]
-
-    del found[OAS]
-    live, verdict, checks = overall()
-    assert live.agents[1][1].not_found
-    assert checks[f"Container {CPP}"] == "ok" and checks[f"Container {OAS}"] == "bad" and verdict.level == "bad"
+    assert {c.name: c.level for c in checks}.get("What the agent says") == level
+    assert "Learning service" not in {c.name for c in checks}
+    assert len(verdict.issues) == len(said)
+    for (issue_level, text), word in zip(verdict.issues, said, strict=True):
+        assert issue_level == "warn" and word in text

@@ -2,14 +2,14 @@ import os
 
 from fastapi.testclient import TestClient
 
-from openappsec_ui.config import Settings
-from openappsec_ui.web.app import create_app
+from oas_waf_ui.config import Settings
+from oas_waf_ui.web.app import create_app
 
 
 def test_store_created_in_data_dir(settings):
     app = create_app(settings, start_background=False)
     with TestClient(app):
-        assert os.path.exists(os.path.join(settings.data_dir, "openappsec-ui.db"))
+        assert os.path.exists(os.path.join(settings.data_dir, "oas-waf-ui.db"))
         assert app.state.store.get_state("x") is None
 
 
@@ -19,7 +19,7 @@ def test_background_tasks_started_and_stopped(settings, monkeypatch):
     async def fake_run(self):
         calls.append("run")
 
-    monkeypatch.setattr("openappsec_ui.ingest.LogFollower.run", fake_run)
+    monkeypatch.setattr("oas_waf_ui.ingest.LogFollower.run", fake_run)
     app = create_app(settings, start_background=True)
     with TestClient(app):
         pass
@@ -37,8 +37,8 @@ def test_access_log_follower_only_with_a_log_dir(settings, monkeypatch, tmp_path
     async def fake_logs(self):
         calls.append("logs")
 
-    monkeypatch.setattr("openappsec_ui.ingest.LogFollower.run", fake_run)
-    monkeypatch.setattr("openappsec_ui.traffic.AccessLogFollower.run", fake_logs)
+    monkeypatch.setattr("oas_waf_ui.ingest.LogFollower.run", fake_run)
+    monkeypatch.setattr("oas_waf_ui.traffic.AccessLogFollower.run", fake_logs)
     with TestClient(create_app(settings, start_background=True)):
         pass
     assert calls == ["run"]
@@ -50,7 +50,7 @@ def test_access_log_follower_only_with_a_log_dir(settings, monkeypatch, tmp_path
 def test_settle_loop_only_with_proxy_hosts(settings, monkeypatch, tmp_path):
     from dataclasses import replace
 
-    from openappsec_ui.web import app as app_module
+    from oas_waf_ui.web import app as app_module
 
     calls = []
 
@@ -60,7 +60,7 @@ def test_settle_loop_only_with_proxy_hosts(settings, monkeypatch, tmp_path):
     async def fake_run(self):
         pass
 
-    monkeypatch.setattr("openappsec_ui.ingest.LogFollower.run", fake_run)
+    monkeypatch.setattr("oas_waf_ui.ingest.LogFollower.run", fake_run)
     monkeypatch.setattr(app_module, "_settle_loop", fake)
     with TestClient(create_app(settings, start_background=True)):
         pass
@@ -71,8 +71,8 @@ def test_settle_loop_only_with_proxy_hosts(settings, monkeypatch, tmp_path):
 
 
 def test_settings_from_environment(monkeypatch, tmp_path):
-    monkeypatch.setenv("BASE_URL", "https://appsec.example.com")
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "d"))
+    monkeypatch.setenv("OAS_UI_BASE_URL", "https://appsec.example.com")
+    monkeypatch.setenv("OAS_UI_DATA_DIR", str(tmp_path / "d"))
     app = create_app(start_background=False)
     assert app.state.settings.data_dir == str(tmp_path / "d")
 
@@ -81,7 +81,7 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
     import asyncio
     import threading
 
-    from openappsec_ui.web import app as app_module
+    from oas_waf_ui.web import app as app_module
 
     threads = []
 
@@ -125,7 +125,7 @@ def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
     import asyncio
     import sqlite3
 
-    from openappsec_ui.web import app as app_module
+    from oas_waf_ui.web import app as app_module
 
     monkeypatch.setattr(app_module, "PURGE_INTERVAL_SECONDS", 0)
     calls = []
@@ -162,7 +162,7 @@ def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
 def test_logging_is_set_up_once_with_time_level_and_logger(monkeypatch):
     import logging
 
-    from openappsec_ui.web.app import configure_logging
+    from oas_waf_ui.web.app import configure_logging
 
     root = logging.getLogger()
     monkeypatch.setattr(root, "handlers", [])

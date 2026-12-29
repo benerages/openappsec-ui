@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "openappsec-ui"
+name = "oas-waf-ui"
 dynamic = ["version"]
 description = "Unofficial web UI for locally managed open-appsec"
 readme = "README.md"
@@ -28,13 +28,13 @@ dependencies = [
 dev = ["pytest>=8", "httpx2>=2.18", "ruff>=0.15", "mypy>=2.5"]
 
 [tool.setuptools.dynamic]
-version = { attr = "openappsec_ui.__version__" }
+version = { attr = "oas_waf_ui.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-openappsec_ui = ["web/templates/*.html", "web/static/*", "web/static/fonts/*"]
+oas_waf_ui = ["web/templates/*.html", "web/static/*", "web/static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -69,6 +69,6 @@ ignorelist = ["id"]  # route and path parameter names
 # Not strict yet: unannotated functions are checked, but nothing has to be annotated.
 python_version = "3.13"
 mypy_path = "src"
-packages = ["openappsec_ui"]
+packages = ["oas_waf_ui"]
 check_untyped_defs = true
 ignore_missing_imports = true

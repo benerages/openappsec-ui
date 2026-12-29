@@ -5,12 +5,11 @@ from types import SimpleNamespace
 
 import httpx
 
-from openappsec_ui.agent_status import AgentMonitor
-from openappsec_ui.agents import agent_states
-from openappsec_ui.ingest import LogFollower
-from openappsec_ui.timefmt import to_agent_ts
-from openappsec_ui.tuning import TuningClient
-from openappsec_ui.web.policy_writes import mark_written
+from oas_waf_ui.agent_status import AgentMonitor
+from oas_waf_ui.ingest import LogFollower
+from oas_waf_ui.timefmt import to_agent_ts
+from oas_waf_ui.tuning import TuningClient
+from oas_waf_ui.web.policy_writes import mark_written
 from support import insert_agent_line
 
 
@@ -31,12 +30,12 @@ def test_agent_page_status_and_rows(client):
     store.set_state("ingest_status", "connected")
     line(client, 1, 30)
     line(client, 2, 20, kind="security", name="Web Request")
-    line(client, 3, 10, kind="text", name="", raw="Check Point Nano Agent started")
+    line(client, 3, 10, kind="text", name="", raw="the agent has started")
     html = client.get("/agent").text
     assert rows(html) == 3
     assert "0123456789ab" in html and "0123456789abc" not in html
     assert "14.12.2026 09:00:00" in html  # policy load, shown in Europe/Zurich
-    assert "Check Point Nano Agent started" in html and "Web Request" in html
+    assert "the agent has started" in html and "Web Request" in html
     assert "Lines in the last 24 hours" in html and ">3<" in html
 
 
@@ -122,15 +121,15 @@ def test_agent_page_live_metrics_and_healthy_verdict(client, policy):
     store.set_state("policy_loaded_at", to_agent_ts(datetime.now(UTC) - timedelta(minutes=5)))
 
     def docker_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/containers/openappsec-agent/json":
+        if request.url.path == "/containers/oas-agent/json":
             return httpx.Response(
                 200,
                 json={
                     "Id": "0123456789abcdef0123",
-                    "Name": "/openappsec-agent",
+                    "Name": "/oas-agent",
                     "RestartCount": 0,
                     "Config": {
-                        "Image": "ghcr.io/openappsec/agent:1.1.38",
+                        "Image": "ghcr.io/oas-waf/oas-agent:1.0.0",
                         "Labels": {"com.docker.compose.project": "openappsec"},
                     },
                     "State": {
@@ -159,14 +158,14 @@ def test_agent_page_live_metrics_and_healthy_verdict(client, policy):
             return httpx.Response(
                 200,
                 json=[
-                    {"Id": "0123456789abcdef0123", "Names": ["/openappsec-agent"], "State": "running", "Status": "Up"},
+                    {"Id": "0123456789abcdef0123", "Names": ["/oas-agent"], "State": "running", "Status": "Up"},
                     {
                         "Id": "222",
-                        "Names": ["/appsec-smartsync"],
-                        "Image": "ghcr.io/openappsec/smartsync:1.1.38",
+                        "Names": ["/oas-learnd"],
+                        "Image": "ghcr.io/oas-waf/oas-learnd:1.0.0",
                         "State": "running",
                         "Status": "Up 5 hours (healthy)",
-                        "Labels": {"com.docker.compose.service": "appsec-smartsync"},
+                        "Labels": {"com.docker.compose.service": "oas-learnd"},
                     },
                 ],
             )
@@ -183,9 +182,9 @@ def test_agent_page_live_metrics_and_healthy_verdict(client, policy):
 
     html = client.get("/agent").text
     assert "Agent is running normally" in html
-    assert "agent:1.1.38" in html and "0123456789ab" in html
+    assert "oas-agent:1.0.0" in html and "0123456789ab" in html
     assert "20.0%" in html and "312 MiB" in html and "37 processes and threads" in html
-    assert "Stack services" in html and "appsec-smartsync" in html
+    assert "Stack services" in html and "oas-learnd" in html
     assert "No errors or warnings in the last 24 hours" in html
 
     # Refresh link preserves kind and page and sets refresh=1
@@ -221,7 +220,7 @@ def test_agent_page_issues_filter_and_escaping(client):
         json.dumps({"eventAudience": "System", "eventName": "Policy Load Error", "eventSeverity": "Error"}),
     )
     insert_agent_line(store, "d3", "h3", t, "text", "", "", "Failed to register agent with the Fog")
-    insert_agent_line(store, "d4", "h4", t, "text", "", "", "Check Point Nano Agent started")
+    insert_agent_line(store, "d4", "h4", t, "text", "", "", "the agent has started")
 
     # Malicious HTML in Docker health output and container name must be escaped
     def xss_docker(request: httpx.Request) -> httpx.Response:
@@ -254,7 +253,7 @@ def test_agent_page_issues_filter_and_escaping(client):
     issues_html = client.get("/agent?kind=issues").text
     assert rows(issues_html) == 2
     assert "Policy Load Error" in issues_html and "Failed to register agent with the Fog" in issues_html
-    assert "Check Point Nano Agent started" not in issues_html
+    assert "the agent has started" not in issues_html
     assert "Health check passed with 0 errors" not in issues_html
     assert "Web Request" not in issues_html
 
@@ -267,18 +266,12 @@ def test_a_change_counts_from_when_the_file_was_written(client, policy):
     assert client.app.state.store.get_state("policy_written_at") == to_agent_ts(written)
 
 
-def test_the_pages_show_what_both_agents_say(make_client, policy):
-    client = make_client(agent_containers=("openappsec-agent", "oas-agent"))
+def test_the_pages_show_what_the_agent_says(client, policy):
     store, now = client.app.state.store, datetime.now(UTC)
-    cpp, oas = agent_states(store, client.app.state.settings)
     store.set_state("policy_written_at", to_agent_ts(now))
-    cpp.set("ingest_status", "connected")
-    oas.set("ingest_status", "disconnected: log stream ended")
-    oas.set("agent_running", "stopped")
-    header = client.get("/_status").text
-    assert "Waiting for openappsec-agent" in header and "oas-agent is not running" in header
+    assert "Waiting for the agent" in client.get("/_status").text
     store.set_state("policy_written_at", to_agent_ts(now - timedelta(minutes=3)))
-    assert "docker restart openappsec-agent<" in client.get("/_status").text
+    assert "The agent has not confirmed the policy" in client.get("/_status").text
 
     lines = [
         {"kind": "stats", "seen": 7},
@@ -295,13 +288,20 @@ def test_the_pages_show_what_both_agents_say(make_client, policy):
             },
         },
     ]
-    follower = LogFollower(client.app.state.settings, store, container="oas-agent")
+    follower = LogFollower(client.app.state.settings, store)
     follower._handle_lines([f"{now:%Y-%m-%dT%H:%M:%S.%fZ} {json.dumps(line)}" for line in lines])
-    oas.set("agent_running", "running")
     header = client.get("/_status").text
-    assert "oas-agent refused the policy" in header and "policies.default" in header and "5 more" in header
-    assert "&lt;b&gt;unknown&lt;/b&gt; mode" in header and "docker restart" not in header
+    assert "The agent refused the policy" in header and "policies.default" in header and "5 more" in header
+    assert "&lt;b&gt;unknown&lt;/b&gt; mode" in header
     page = client.get("/agent").text
-    assert "Container openappsec-agent" in page and "Container oas-agent" in page
     assert "not used" in page and "4 more" in page and "&#34;seen&#34;: 7" in page
-    assert "Event collection disconnected: oas-agent" in page
+
+
+def test_without_a_learning_service_nothing_is_missing(make_client, policy):
+    """The agent also learns alone: no page asks for a service or warns about it."""
+    client = make_client(tuning_url="")
+    assert "earning service" not in client.get("/agent").text
+    page = client.get("/tuning")
+    assert page.status_code == 200 and "The agent learns alone" in page.text and "unreachable" not in page.text
+    for path in ("/sites", "/dashboard"):
+        assert "Learning service unreachable" not in client.get(path).text

@@ -1,5 +1,5 @@
 # open-appsec, managed locally (no SaaS portal), with NGINX, the local tuning
-# service and openappsec-ui. See README.md, section "Installation".
+# service and oas-waf-ui. See README.md, section "Installation".
 #
 #   cp .env.example .env              # then edit it
 #   docker compose up -d
@@ -14,7 +14,7 @@ services:
   # --- open-appsec --------------------------------------------------------
 
   appsec-agent:
-    container_name: openappsec-agent # the UI reads this container's logs (AGENT_CONTAINER)
+    container_name: openappsec-agent # the UI reads this container's logs (OAS_UI_AGENT_CONTAINER)
     image: ghcr.io/benerages/openappsec-agent:${AGENT_VERSION:-1.1.38-8} # see README, "The agent image"
     restart: unless-stopped
     ipc: shareable # NGINX joins it for the attachment
@@ -133,7 +133,7 @@ services:
       start_period: 20s
     networks: [appsec-backend]
 
-  # --- openappsec-ui ------------------------------------------------------
+  # --- oas-waf-ui ------------------------------------------------------
 
   # Read-only access to container logs; the UI never gets the Docker socket.
   socket-proxy:
@@ -148,8 +148,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [docker-api]
 
-  openappsec-ui:
-    image: ghcr.io/benerages/openappsec-ui:${OPENAPPSEC_UI_VERSION:-latest}
+  oas-waf-ui:
+    image: ghcr.io/oas-waf/oas-waf-ui:${OPENAPPSEC_UI_VERSION:-latest}
     restart: unless-stopped
     # a running nginx change may wait on the watcher; uvicorn stops waiting for requests after 20 s
     stop_grace_period: 30s
@@ -160,48 +160,48 @@ services:
     depends_on: [socket-proxy]
     environment:
       TZ: ${TZ:-Europe/Zurich}
-      BASE_URL: ${BASE_URL:?set BASE_URL in .env}
-      ADMIN_ALLOW: ${ADMIN_ALLOW:?set ADMIN_ALLOW in .env}
-      ADMIN_ALLOW_OVERRIDE: ${ADMIN_ALLOW_OVERRIDE:-}
+      OAS_UI_BASE_URL: ${OAS_UI_BASE_URL:?set OAS_UI_BASE_URL in .env}
+      OAS_UI_ADMIN_ALLOW: ${OAS_UI_ADMIN_ALLOW:?set OAS_UI_ADMIN_ALLOW in .env}
+      OAS_UI_ADMIN_ALLOW_OVERRIDE: ${OAS_UI_ADMIN_ALLOW_OVERRIDE:-}
       # only NGINX shares this network, so its X-Real-IP header can be trusted
-      TRUSTED_PROXIES: ${UI_SUBNET:-172.30.80.0/24}
-      POLICY_PATH: /ext/appsec/local_policy.yaml
+      OAS_UI_TRUSTED_PROXIES: ${UI_SUBNET:-172.30.80.0/24}
+      OAS_UI_POLICY_PATH: /ext/appsec/local_policy.yaml
       # a second agent beside it, with commas: openappsec-agent,oas-agent (see README, "Two agents")
-      AGENT_CONTAINER: openappsec-agent
-      DOCKER_HOST: tcp://socket-proxy:2375
-      TUNING_URL: http://appsec-tuning-svc
-      TUNING_TENANT: ${TUNING_TENANT:-}
-      RETENTION_DAYS: ${RETENTION_DAYS:-90}
-      AGENT_LOG_RETENTION_DAYS: ${AGENT_LOG_RETENTION_DAYS:-30}
+      OAS_UI_AGENT_CONTAINER: openappsec-agent
+      OAS_UI_DOCKER_HOST: tcp://socket-proxy:2375
+      OAS_UI_TUNING_URL: http://appsec-tuning-svc
+      OAS_UI_TUNING_TENANT: ${OAS_UI_TUNING_TENANT:-}
+      OAS_UI_RETENTION_DAYS: ${OAS_UI_RETENTION_DAYS:-90}
+      OAS_UI_AGENT_LOG_RETENTION_DAYS: ${OAS_UI_AGENT_LOG_RETENTION_DAYS:-30}
       # Optional: sign in through Authelia, authentik or Keycloak (see README, "Sign-in with OpenID
       # Connect"). The UI also needs a network that reaches the provider.
-      OIDC_ISSUER: ${OIDC_ISSUER:-}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
-      OIDC_GROUPS: ${OIDC_GROUPS:-}
-      OIDC_USERS: ${OIDC_USERS:-}
-      OIDC_LABEL: ${OIDC_LABEL:-}
-      PASSWORD_LOGIN: ${PASSWORD_LOGIN:-1}
+      OAS_UI_OIDC_ISSUER: ${OAS_UI_OIDC_ISSUER:-}
+      OAS_UI_OIDC_CLIENT_ID: ${OAS_UI_OIDC_CLIENT_ID:-}
+      OAS_UI_OIDC_CLIENT_SECRET: ${OAS_UI_OIDC_CLIENT_SECRET:-}
+      OAS_UI_OIDC_GROUPS: ${OAS_UI_OIDC_GROUPS:-}
+      OAS_UI_OIDC_USERS: ${OAS_UI_OIDC_USERS:-}
+      OAS_UI_OIDC_LABEL: ${OAS_UI_OIDC_LABEL:-}
+      OAS_UI_PASSWORD_LOGIN: ${OAS_UI_PASSWORD_LOGIN:-1}
       # All networks of the UI are internal. For a CrowdSec LAPI outside this project, also
       # attach the UI to a network that reaches it (see README, "CrowdSec").
-      CROWDSEC_LAPI_URL: ${CROWDSEC_LAPI_URL:-}
-      CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:-}
+      OAS_UI_CROWDSEC_LAPI_URL: ${OAS_UI_CROWDSEC_LAPI_URL:-}
+      OAS_UI_CROWDSEC_BOUNCER_KEY: ${OAS_UI_CROWDSEC_BOUNCER_KEY:-}
       # a MaxMind DB file for the country of source addresses, e.g. /geoip/GeoLite2-City.mmdb
       # (see README, "Countries"); mount its directory below
-      GEOIP_DB: ${GEOIP_DB:-}
+      OAS_UI_GEOIP_DB: ${OAS_UI_GEOIP_DB:-}
       # looking for newer versions of the UI needs a network with internet access (see README, "Updating")
-      UPDATE_CHECK: ${UPDATE_CHECK:-1}
+      OAS_UI_UPDATE_CHECK: ${OAS_UI_UPDATE_CHECK:-1}
     volumes:
       - ./appsec/localconfig:/ext/appsec # the policy directory, writable for UID 10001
-      - openappsec-ui-data:/data # database, policy backups, users
-      # - /path/to/geoip:/geoip:ro # the directory with the GEOIP_DB file, not the file alone
+      - oas-waf-ui-data:/data # database, policy backups, users
+      # - /path/to/geoip:/geoip:ro # the directory with the OAS_UI_GEOIP_DB file, not the file alone
     networks: [ui, appsec-backend, docker-api]
 
 volumes:
   shm:
     driver: local
     driver_opts: {type: tmpfs, device: tmpfs}
-  openappsec-ui-data:
+  oas-waf-ui-data:
 
 networks:
   ui:

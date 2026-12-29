@@ -7,12 +7,12 @@ from datetime import UTC, datetime, timedelta
 import bcrypt
 
 from conftest import BASE_URL
-from openappsec_ui.csrf import COOKIE as CSRF_COOKIE
-from openappsec_ui.db import EventFilter, EventGroup
-from openappsec_ui.events import Event, read_line
-from openappsec_ui.proxy_hosts import file_version
-from openappsec_ui.service_profile import parse_profile
-from openappsec_ui.timefmt import to_agent_ts
+from oas_waf_ui.csrf import COOKIE as CSRF_COOKIE
+from oas_waf_ui.db import EventFilter, EventGroup
+from oas_waf_ui.events import Event, read_line
+from oas_waf_ui.proxy_hosts import file_version
+from oas_waf_ui.service_profile import parse_profile
+from oas_waf_ui.timefmt import to_agent_ts
 
 
 class ChecksPass:

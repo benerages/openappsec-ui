@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from openappsec_ui import policy as policy_mod
-from openappsec_ui.policy import PolicyException, PolicyFile, PolicyWriteError
+from oas_waf_ui import policy as policy_mod
+from oas_waf_ui.policy import PolicyException, PolicyFile, PolicyWriteError
 
 
 def changed(old: str, new: str) -> list[str]:
