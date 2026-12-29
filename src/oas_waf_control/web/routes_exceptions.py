@@ -275,6 +275,7 @@ def _form(
             "auto_action": fields is None if auto_action is None else auto_action,
             "target": target,
             "message": message,
+            "dots": "" if path_readings(event.path) else DOTS,
             "n": n,
             "existing": existing,
             "match_incomplete": match_incomplete,

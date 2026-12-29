@@ -14,6 +14,7 @@
 </ul>
 Edit that exception instead of adding another, unless you need a different one. One of the default counts for every site, so a change there affects them all. If the policy was saved a moment ago, the agent may not have loaded it yet (see the status in the menu).</div>{% endif %}
 {% if match_incomplete %}<div class="note warn" role="status">Not every exception in the policy was checked against this event: a pattern takes too long to match. The event may already be covered by one that is not listed here.</div>{% endif %}
+{% if dots %}<div class="note warn" role="status">{{ dots }}</div>{% endif %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
 {% if suggestions %}
@@ -57,7 +58,7 @@ Edit that exception instead of adding another, unless you need a different one. 
         <div>
           {% if not r.disabled %}
           <textarea name="cond_{{ r.key }}" rows="{{ [r.text.count('\n') + 1, 1]|max }}" class="mono cond-input" spellcheck="false" aria-label="{{ r.label }} pattern">{{ r.text }}</textarea>
-          {% if r.why %}{% include "_without_name.html" %}{% elif r.value %}<div class="event-val muted">Event: <code>{{ r.value }}</code></div>{% endif %}
+          {% if r.why %}{% include "_without_name.html" %}{% elif r.value %}<div class="event-val muted">Event: <code>{{ r.value|visible('\n\r\t') }}</code></div>{% endif %}
           {% else %}
           <span class="muted">not in this event</span>
           {% endif %}

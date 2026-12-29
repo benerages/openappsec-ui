@@ -4,6 +4,7 @@ changes by hand, and nothing about a change has to be kept beside the copies."""
 from __future__ import annotations
 
 from .exception_width import NAMELESS, is_body
+from .field_names import visible
 from .policy import DEFAULT_HOST, MODES, PolicyException, PolicyFile, PolicySnapshot
 from .protection import Protection, ProtectionFile
 from .trusted import is_trusted
@@ -22,7 +23,7 @@ def exception_title(exc: PolicyException) -> str:
     """An exception in a few words, such as "skip parameter body on /notes/save"."""
 
     def values(key: str) -> str:
-        return " or ".join(map(readable, exc.conditions.get(key, ())))
+        return " or ".join(map(visible, map(readable, exc.conditions.get(key, ()))))
 
     words = [_VERBS.get(exc.action, exc.action)]
     if exc.action == "skip" and "protectionName" in exc.conditions:

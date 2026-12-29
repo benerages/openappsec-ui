@@ -224,8 +224,8 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
 
 ACTION_CHOICES = {
     "skip": "Skip inspection: what is found in the named parameter, or by the named rule, is ignored; the rest of "
-    "the request still counts. Without either of them, everything that is found is ignored, but not rules, countries "
-    "and limits. Still logged.",
+    "the request still counts. Without either of them, everything that is found is ignored. Other rules, countries and "
+    "limits still count. Still logged.",
     "accept": "Allow: the whole request passes, even an attack in another parameter. Still logged.",
     "suppressLog": "Stop logging only: the request is no longer logged; whether it is blocked does not change",
     "drop": "Drop: matching requests are always blocked, also harmless ones",

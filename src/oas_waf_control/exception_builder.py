@@ -20,7 +20,7 @@ from urllib.parse import unquote
 import regex
 
 from .events import Event
-from .field_names import hidden_sign, normalised_name, normalised_path, why_not_offered
+from .field_names import REPLACED, hidden_sign, is_cut, normalised_name, normalised_path, why_not_offered
 from .log_secrets import MASKED
 from .pattern import problem
 from .policy import (
@@ -46,8 +46,6 @@ ACTION_LABELS = {
 PARAM_KEYS: frozenset[str] = frozenset({"paramName", "paramValue"})
 NARROW_KEYS = PARAM_KEYS | {"protectionName"}  # with one of these, Skip leaves the rest of the request inspected
 
-SAMPLE_BYTES = 1530  # the agent writes 1536 of a text at most
-
 
 def sent_value(e: Event) -> str:
     """The value of the parameter. If a form has a single one, the event has all of the form."""
@@ -57,19 +55,17 @@ def sent_value(e: Event) -> str:
     return e.matched_sample
 
 
-def _is_cut(e: Event) -> bool:
-    return len(e.matched_sample.encode()) >= SAMPLE_BYTES
-
-
 def has_whole_value(e: Event) -> bool:
     """Whether a condition on the value can match: the event has all of it, and nothing in it was hidden."""
-    return bool(sent_value(e)) and not _is_cut(e) and MASKED not in e.matched_sample
+    return bool(sent_value(e)) and not is_cut(e.matched_sample) and MASKED not in e.matched_sample
 
 
 def name_of_body(e: Event) -> str:
     """The name that the agent gives to a body without names: the path. Empty for every other finding, and for a path
-    that can be read in two ways."""
+    that can be read in two ways or that the event does not show as it is."""
     if e.matched_location != "body" or e.matched_parameter or not e.path.startswith("/") or MASKED in e.path:
+        return ""
+    if hidden_sign(e.path) or is_cut(e.path):
         return ""
     return normalised_path(e.path) if path_readings(e.path) == (e.path,) else ""
 
@@ -125,9 +121,11 @@ def regex_literal(value: str) -> str:
 
 
 def _path_pattern(path: str) -> str:
-    """Like regex_literal, for a path of an event. Where it has ***, a credential was left out: the
-    agent compares the path as it came, so anything up to the next slash matches there."""
-    return "[^/]*".join(map(regex_literal, path.split(MASKED)))
+    """Like regex_literal, for a path of an event: the agent compares the path as it came. Where it has ***, a
+    credential was left out, so anything up to the next slash matches there. U+FFFD stands for up to three bytes that
+    are no text."""
+    parts = (".{1,3}".join(map(regex_literal, part.split(REPLACED))) for part in path.split(MASKED))
+    return "[^/]*".join(parts)
 
 
 def _slug(text: str, limit: int) -> str:
@@ -145,12 +143,17 @@ def default_condition_text(e: Event, key: str) -> str:
     value = getter(e)
     if key == "paramName":
         value = "" if why_not_offered(value) else value or name_of_body(e)
-    if not value or key == "paramValue" and _is_cut(e):
+    if not value or key == "paramValue" and is_cut(e.matched_sample):
         return ""
     if key not in REGEX_KEYS:
         return value
     if key == "url":  # some paths have two readings, and one of the patterns has to match each of them
-        return "\n".join("^" + _path_pattern(path) + "$" for path in path_readings(value) or (value,))
+        whole = value
+        if is_cut(value):  # the rest can be anything, and half of an escape stands for nothing
+            whole = re.sub("%[0-9A-Fa-f]?$", "", value)
+        ends = {value: ".*$"} if is_cut(value) else {}
+        readings = path_readings(value) or (value,)
+        return "\n".join("^" + _path_pattern(whole if p == value else p) + ends.get(p, "$") for p in readings)
     return "^" + regex_literal(value) + "$"
 
 

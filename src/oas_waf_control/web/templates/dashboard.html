@@ -61,9 +61,9 @@
     <div class="list">
       {% for g in waiting_shown %}
       <div class="grp">
-        <a class="path" href="{{ group_url(g) }}" title="{{ g.path }}">{% if g.path %}<code>{{ g.path|short_path }}</code>{% else %}<span class="muted">(no path)</span>{% endif %}</a>
+        <a class="path" href="{{ group_url(g) }}" title="{{ g.path }}">{% if g.path %}<code>{{ g.path|short_path|visible }}</code>{% else %}<span class="muted">(no path)</span>{% endif %}</a>
         <span class="count">{{ g.count }}×</span>
-        <span class="meta">{{ g.http_host or g.host }}{% if g.matched_parameter %}, parameter {{ g.matched_parameter }}{% endif %}</span>
+        <span class="meta">{{ g.http_host or g.host }}{% if g.matched_parameter %}, parameter {{ g.matched_parameter|visible }}{% endif %}</span>
         <span class="when">{{ g.last_seen|agenttime }}</span>
         <span class="state muted">{{ g.incident_type or ("an exception matched" if g.settled else "attack type unknown") }}</span>
       </div>

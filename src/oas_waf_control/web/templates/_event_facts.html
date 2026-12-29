@@ -1,6 +1,6 @@
 {% from "_macros.html" import country_name %}
 {% set e = pane.event %}
-<div class="request">{{ e.method }} {{ e.path or '(no path)' }}{% if e.matched_parameter or e.matched_sample %}<br>{{ e.matched_parameter or e.matched_location or 'matched' }} = {% if e.matched_sample %}<mark>{{ e.matched_sample }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}{% endif %}</div>
+<div class="request">{{ e.method }} {{ e.path|visible or '(no path)' }}{% if e.matched_parameter or e.matched_sample %}<br>{{ e.matched_parameter|visible or e.matched_location or 'matched' }} = {% if e.matched_sample %}<mark>{{ e.matched_sample|visible('\n\r\t') }}</mark>{% else %}<span class="muted">(no value logged)</span>{% endif %}{% endif %}</div>
 <dl class="facts">
   <dt>Result</dt><dd>{% set r = verdict(e) %}<span class="v {{ r.css }}">{{ r.long }}</span></dd>
   <dt>From</dt><dd><code>{{ e.source_ip or '–' }}</code>{{ country_name(e.source_ip) }}

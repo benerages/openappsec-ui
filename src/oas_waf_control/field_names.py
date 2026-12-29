@@ -9,6 +9,8 @@ import re
 import unicodedata
 
 NUMBER = "_num"
+CUT_BYTES = 1530  # the agent writes 1536 of a text at most
+REPLACED = "\ufffd"  # it stands in an event for bytes that are no text
 _RUN = re.compile(r"[A-Za-z0-9]+")
 _IS_NUMBER = re.compile(r"[0-9]+|[0-9A-Fa-f]{6,}")
 # only where a number can stand: order_num is a name like any other, items[_num] is not
@@ -31,9 +33,9 @@ def hidden_sign(text: str) -> str:
     return next((f"U+{ord(sign):04X}" for sign in text if is_hidden(sign)), "")
 
 
-def visible(text: str) -> str:
-    """The text with a number instead of each sign that cannot be seen."""
-    return "".join(f"‹U+{ord(sign):04X}›" if is_hidden(sign) else sign for sign in text)
+def visible(text: str, keep: str = "") -> str:
+    """The text with a number instead of each sign that cannot be seen, but for those in `keep`."""
+    return "".join(f"‹U+{ord(sign):04X}›" if is_hidden(sign) and sign not in keep else sign for sign in text)
 
 
 def normalised_name(name: str) -> str:
@@ -51,6 +53,11 @@ def normalised_path(path: str) -> str:
     return "/".join(map(one, path.split("/")))
 
 
+def is_cut(text: str) -> bool:
+    """Whether an event may have only the beginning of it."""
+    return len(text.encode("utf-8", "replace")) >= CUT_BYTES
+
+
 def stands_for_numbers(name: str) -> bool:
     return _STANDS_FOR_NUMBERS.search(name) is not None
 
@@ -61,6 +68,8 @@ def why_not_offered(name: str) -> str:
         return "Its name has signs that cannot be seen, so it could be taken for another one."
     if name.startswith("/"):
         return "Its name is like a path, so an exception for it would also count for the path and for a body without names."
+    if is_cut(name):
+        return "Its name is longer than what the event shows, so an exception for it would do nothing."
     if stands_for_numbers(name):
         return (
             "In an exception, _num stands for all numbers, so one for it would also count for the parameters beside it."

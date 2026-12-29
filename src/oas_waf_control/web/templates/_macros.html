@@ -31,7 +31,7 @@
 
 {% macro group_meta(g, types) %}
 <span class="meta">
-  {% if g.matched_parameter %}<span>parameter <code class="param">{{ g.matched_parameter }}</code></span>{% elif not g.settled %}<span>no parameter</span>{% endif %}
+  {% if g.matched_parameter %}<span>parameter <code class="param">{{ g.matched_parameter|visible }}</code></span>{% elif not g.settled %}<span>no parameter</span>{% endif %}
   {% for t in types[:2] %}<span class="tag">{{ t }}</span>{% endfor %}
   {% if types|length > 2 %}<span class="tag more" title="{{ types[2:]|join(', ') }}">+{{ types|length - 2 }} more</span>{% endif %}
   {% if not types and not g.settled %}<span class="tag more">attack type unknown</span>{% endif %}

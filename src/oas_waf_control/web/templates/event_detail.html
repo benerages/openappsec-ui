@@ -16,7 +16,7 @@
     <dl class="fields">
       {% for label, value in fields %}
       <dt>{{ label }}</dt>
-      <dd>{% if value %}{% if label == 'Time' %}{{ value|agenttime }}{% else %}<code>{{ value }}</code>{% if label == 'Source address' %}{{ country_name(value) }}{% endif %}{% endif %}{% else %}<span class="muted">–</span>{% endif %}</dd>
+      <dd>{% if value %}{% if label == 'Time' %}{{ value|agenttime }}{% else %}<code>{{ value|visible('\n\r\t') }}</code>{% if label == 'Source address' %}{{ country_name(value) }}{% endif %}{% endif %}{% else %}<span class="muted">–</span>{% endif %}</dd>
       {% endfor %}
     </dl>
     <details class="more"><summary>Raw event</summary><pre class="raw">{{ raw }}</pre></details>

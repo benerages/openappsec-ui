@@ -1,6 +1,8 @@
 """How far an exception reaches, in words, and what has to be confirmed. That oas-agent does what stands here was
 compared with its docs/behaviour/exceptions.md and with a running one."""
 
+import json
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -29,6 +31,10 @@ def exc(action="skip", hosts=("Any",), **conditions):
 
 def note(action="skip", **more):
     return exc(action, hostName=HOST, url="^/notes/save$", **more)
+
+
+# seen with a running agent: a field that is skipped is still compared with the rules
+STILL = " Rules, countries and limits still count."
 
 
 def doubts(e, exception=None, seen=None):
@@ -149,6 +155,33 @@ def test_the_value_of_the_only_field_of_a_form():
     assert default_condition_text(ev(matched_sample="x" * 1536), "paramValue") == ""  # cut off
 
 
+LONG = ("/" + "/".join(map(str, range(1000))))[:1536]
+
+
+def test_a_name_that_the_event_has_only_in_part_is_not_offered():
+    assert why_not_offered("a" * 1500) == ""
+    assert "longer" in why_not_offered("a" * 1536)
+
+
+@pytest.mark.parametrize(
+    ("path", "pattern"),
+    [
+        (LONG, f"^{LONG}.*$"),
+        (LONG[:-2] + "%2", f"^{LONG[:-2]}.*$"),  # half of an escape stands for nothing
+        ("/s\ufffd/a.b", "^/s.{1,3}/a\\.b$"),  # up to three bytes that are no text
+    ],
+)
+def test_a_path_that_the_event_has_only_in_part(path, pattern):
+    e = ev(path=path)
+    assert default_condition_text(e, "url") == pattern
+    assert matches(e, build_exception(e, {"url", "paramName"}, "skip", "", NOW))
+
+
+@pytest.mark.parametrize("path", ["/a\u200b", "/a\u202eb", "/a\ufffd", "/" + "b" * 1535])
+def test_a_body_on_such_a_path_has_no_name(path):
+    assert default_condition_text(ev(**{**BODY, "path": path}), "paramName") == ""
+
+
 # --- what the agent leaves out counts as covered ----------------------------------------------
 @pytest.mark.parametrize(
     ("pattern", "event", "covered"),
@@ -171,30 +204,33 @@ def test_events_that_an_exception_covers(pattern, event, covered):
     [
         (
             note(paramName="^comment$"),
-            "Whatever is sent as comment to /notes/save on blog.example.com is not examined any more, attacks included.",
+            "Whatever is sent as comment to /notes/save on blog.example.com is not examined any more, attacks included."
+            + STILL,
         ),
         (
             exc(paramName=["^a$", "^b$"], hosts=("https://shop.example.com",)),
-            "Whatever is sent as a or b to https://shop.example.com is not examined any more, attacks included.",
+            "Whatever is sent as a or b to https://shop.example.com is not examined any more, attacks included."
+            + STILL,
         ),
         (
             exc(paramName="^item.*$", url="^/a/.*$"),
             "Whatever is sent as a parameter like ^item.*$ to paths like ^/a/.*$ on every site is not examined any more, "
-            "attacks included.",
+            "attacks included." + STILL,
         ),
         (
             exc(paramName="^.*$", url="^.*$"),
-            "Whatever is sent as any parameter to any path on every site is not examined any more, attacks included.",
+            "Whatever is sent as any parameter to any path on every site is not examined any more, attacks included."
+            + STILL,
         ),
         (
             note(paramName="^/notes/save$"),
             "Whatever is sent in a body without parameter names to /notes/save on blog.example.com is not examined any "
-            "more, attacks included. Neither is this path itself, nor a parameter named like it.",
+            "more, attacks included. Neither is this path itself, nor a parameter named like it." + STILL,
         ),
         (
             note(paramName="^/notes/save$", paramValue="^1' or 1$"),
             "The text 1' or 1 is not examined any more when it is sent in a body without parameter names, as the path or "
-            "as a parameter named like it to /notes/save on blog.example.com.",
+            "as a parameter named like it to /notes/save on blog.example.com." + STILL,
         ),
         (
             note(paramName="^/notes/save$", protectionName="^base-env$"),
@@ -203,11 +239,13 @@ def test_events_that_an_exception_covers(pattern, event, covered):
         ),
         (
             note(paramName="^q$", paramValue="^1' or 1$"),
-            "The text 1' or 1 is not examined any more when it is sent as q to /notes/save on blog.example.com.",
+            "The text 1' or 1 is not examined any more when it is sent as q to /notes/save on blog.example.com."
+            + STILL,
         ),
         (
             note(paramValue="^1' or 1$"),
-            "The text 1' or 1 is not examined any more, wherever it is sent to /notes/save on blog.example.com.",
+            "The text 1' or 1 is not examined any more, wherever it is sent to /notes/save on blog.example.com."
+            + STILL,
         ),
         (
             note(protectionName="^base-env$"),
@@ -220,7 +258,7 @@ def test_events_that_an_exception_covers(pattern, event, covered):
         (
             note(),
             "Nothing that is sent to /notes/save on blog.example.com is examined for attacks any more. "
-            "Known bad paths, countries and limits still count.",
+            "Rules, countries and limits still count.",
         ),
         (
             note("accept"),
@@ -229,7 +267,12 @@ def test_events_that_an_exception_covers(pattern, event, covered):
         (
             note("accept", paramName="^q$"),
             "Every request to /notes/save on blog.example.com with the parameter q passes, attacks in other parameters "
-            "included.",
+            "included. Countries and limits still count.",
+        ),
+        (
+            note("accept", protectionName="^base-env$"),
+            "Every request to /notes/save on blog.example.com with a finding of the rule base-env passes, attacks "
+            "included. Countries and limits still count.",
         ),
         (
             note("suppressLog"),
@@ -259,8 +302,34 @@ def test_for_whom(conditions, who):
 
 def test_long_and_hidden_text_in_a_sentence():
     said = plain(width(note(paramValue="^" + "x" * 500 + "$")).passes)
-    assert len(said) < 260 and "x…" in said
+    assert len(said) < 300 and "x…" in said
     assert "\u202e" not in plain(width(exc(url="^/a\u202eb$")).passes)
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"), [(" comment", "‹U+0020›comment"), ("a ", "a‹U+0020›"), (" ", "‹U+0020›"), ("a b", "a b")]
+)
+def test_a_blank_at_the_end_of_a_name_is_shown(name, shown):
+    assert f"sent as {shown} to" in plain(width(note(paramName=f"^{name}$")).passes)
+
+
+@pytest.mark.parametrize(
+    ("hosts", "site"),
+    [
+        (["http://blog.example.com"], "http://blog.example.com"),
+        (["blog.example.com"], "blog.example.com"),
+        (["Any"], "blog.example.com"),
+        (["*.example.com"], "blog.example.com"),
+        (
+            ["http://blog.example.com", "https://blog.example.com"],
+            "http://blog.example.com or https://blog.example.com",
+        ),
+    ],
+)
+def test_a_rule_for_one_scheme_or_port_is_named(hosts, site):
+    """The exception counts only there."""
+    made = replace(note(paramName="^q$"), hosts=hosts)
+    assert f"to /notes/save on {site} is not" in plain(width(made).passes)
 
 
 def test_the_exact_conditions():
@@ -327,6 +396,29 @@ def test_a_critical_finding():
     assert doubts(ev(severity="High"), seen=Seen(critical=True)) == [
         "Another finding in this parameter was rated Critical. I have looked at it, and it is a false alarm."
     ]
+
+
+@pytest.mark.parametrize("more", [dict(protectionName="^base-env$"), dict(paramValue="^x$")])
+def test_another_critical_finding_is_no_question_if_the_exception_leaves_it_as_it_is(more):
+    made, seen = dict(paramName="^id$", **more), Seen(critical=True)
+    assert doubts(ev(severity="High"), note(**made), seen) == []
+    assert len(doubts(ev(severity="High"), note("accept", **made), seen)) == 1  # the whole request passes
+
+
+def _from(source_id, **more):
+    return ev(severity="High", raw=json.dumps({"eventData": {"httpSourceId": source_id}}), **more)
+
+
+def test_the_address_of_a_server_in_front_stands_for_everybody_behind_it():
+    """With x-forwarded-for the agent knows the visitor, but a condition on the address is about the connection."""
+    made = note(paramName="^q$", sourceIp="192.0.2.0/24")
+    assert doubts(_from("203.0.113.9"), made) == [
+        "192.0.2.7 is a server in front of this one: the exception counts for everybody who comes through it."
+    ]
+    for same in ("192.0.2.7", "::ffff:192.0.2.7", "***", "", None, 5, "somebody"):
+        assert doubts(_from(same), made) == []
+    assert doubts(_from("203.0.113.9"), note(paramName="^q$")) == []
+    assert doubts(_from("203.0.113.9"), note(paramName="^q$", sourceIp="198.51.100.1")) == []
 
 
 def test_a_confirmation_is_for_what_was_shown():

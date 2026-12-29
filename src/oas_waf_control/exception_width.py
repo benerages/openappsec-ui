@@ -4,6 +4,7 @@ take their words from here. What stands here is what oas-agent does, see docs/be
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 from collections.abc import Iterable, Sequence
@@ -13,9 +14,9 @@ from typing import NamedTuple
 import regex
 
 from .events import Event
-from .exception_builder import FIELDS, MATCH_TIMEOUT_SECONDS, PARAM_KEYS, default_condition_text
+from .exception_builder import FIELDS, MATCH_TIMEOUT_SECONDS, NARROW_KEYS, PARAM_KEYS, default_condition_text
 from .field_names import normalised_path, stands_for_numbers, visible
-from .policy import DEFAULT_HOST, PolicyException
+from .policy import DEFAULT_HOST, PolicyException, asset_of
 from .web.display import readable
 
 SHOWN = 80  # so much of a text stands in a sentence
@@ -68,7 +69,9 @@ def _is_literal(pattern: str) -> bool:
     return readable(pattern) != pattern
 
 
-_ANY = {"a parameter like": "any parameter", "paths like": "any path", "sites like": "any site"}
+_LIKE_NAME = "a parameter like"
+_EDGES = re.compile("^ +| +$")  # nobody sees them
+_ANY = {_LIKE_NAME: "any parameter", "paths like": "any path", "sites like": "any site"}
 
 
 def _listed(patterns: Iterable[str], like: str) -> list[str | Quoted]:
@@ -79,6 +82,9 @@ def _listed(patterns: Iterable[str], like: str) -> list[str | Quoted]:
         if pattern == "^.*$" and like in _ANY:
             out.append(_ANY[like])
             continue
+        if like == _LIKE_NAME and _is_literal(pattern):
+            out.append(_shown(_EDGES.sub(lambda blanks: "‹U+0020›" * len(blanks[0]), readable(pattern))))
+            continue
         out += [_shown(readable(pattern))] if _is_literal(pattern) else [f"{like} ", _shown(pattern)]
     return out
 
@@ -88,6 +94,11 @@ def _place(exc: PolicyException) -> list[str | Quoted]:
     paths = _listed(exc.conditions.get("url", ()), "paths like")
     if names := exc.conditions.get("hostName"):
         sites = _listed(names, "sites like")
+        # a rule for one scheme or port decides for no other
+        if {asset_of(rule) for rule in exc.hosts} == set(map(readable, names)) and not set(exc.hosts) & set(
+            map(asset_of, exc.hosts)
+        ):
+            sites = _listed((f"^{re.escape(rule)}$" for rule in exc.hosts), "")
     elif DEFAULT_HOST in exc.hosts:
         sites = ["every site"]
     else:
@@ -130,6 +141,8 @@ def _numbers(patterns: Iterable[str], exc: PolicyException) -> bool:
 
 
 _NOT_ANY_MORE = " is not examined any more"
+_STILL = " Rules, countries and limits still count."
+_STILL_BEFORE = " Countries and limits still count."  # the agent asks them before it looks for a field
 _PATH_TOO: Words = ("It also counts for the path itself and for a body without parameter names.",)
 _NUMBERS_TOO: Words = ("_num in the name stands for every number there.",)
 
@@ -153,14 +166,11 @@ def _skipped(exc: PolicyException) -> Words:
         )
     if values:
         text = ("The text ", *_listed(values, "like"), _NOT_ANY_MORE)
-        return (*text, *([" when it is sent ", *where] if names else [", wherever it is sent"]), *place, ".")
+        return (*text, *([" when it is sent ", *where] if names else [", wherever it is sent"]), *place, ".", _STILL)
     if names:
         path_too = " Neither is this path itself, nor a parameter named like it." if bodies else ""
-        return ("Whatever is sent ", *where, *place, _NOT_ANY_MORE, ", attacks included.", path_too)
-    return (
-        *("Nothing that is sent", *place, " is examined for attacks any more. "),
-        "Known bad paths, countries and limits still count.",
-    )
+        return ("Whatever is sent ", *where, *place, _NOT_ANY_MORE, ", attacks included.", path_too, _STILL)
+    return ("Nothing that is sent", *place, " is examined for attacks any more.", _STILL)
 
 
 def _with(exc: PolicyException) -> list[str | Quoted]:
@@ -178,7 +188,8 @@ def _passes(exc: PolicyException) -> Words:
         return _skipped(exc)
     if exc.action == "accept":
         rest = "attacks in other parameters included" if PARAM_KEYS & exc.conditions.keys() else "attacks included"
-        return ("Every request", *_place(exc), *_with(exc), f" passes, {rest}.")
+        still = _STILL_BEFORE if NARROW_KEYS & exc.conditions.keys() else ""
+        return ("Every request", *_place(exc), *_with(exc), f" passes, {rest}.", still)
     if exc.action == "suppressLog":
         end = " are not logged any more. Whether they are blocked does not change."
         return ("Requests", *_place(exc), *_with(exc), end)
@@ -223,6 +234,22 @@ def _place_doubt(exc: PolicyException, event: Event, seen: Seen) -> Words | None
     return None
 
 
+def _in_front(exc: PolicyException, event: Event) -> Words | None:
+    """The agent can know a visitor by a header, but a condition on the address is about the connection."""
+    try:
+        visitor = ipaddress.ip_address(str(json.loads(event.raw)["eventData"]["httpSourceId"]))
+        sender = ipaddress.ip_address(event.source_ip)
+        networks = [ipaddress.ip_network(one, strict=False) for one in exc.conditions.get("sourceIp", ())]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None
+    if (getattr(visitor, "ipv4_mapped", None) or visitor) == sender or not any(sender in one for one in networks):
+        return None
+    return (
+        _shown(event.source_ip),
+        " is a server in front of this one: the exception counts for everybody who comes through it.",
+    )
+
+
 def _doubts(exc: PolicyException, event: Event | None, seen: Seen) -> Iterable[Words]:
     if exc.action not in ("skip", "accept"):
         return
@@ -236,10 +263,16 @@ def _doubts(exc: PolicyException, event: Event | None, seen: Seen) -> Iterable[W
         return
     if place := _place_doubt(exc, event, seen):
         yield place
+    if in_front := _in_front(exc, event):
+        yield in_front
     looked = "was rated Critical. I have looked at it, and it is a false alarm."
     if event.severity == "Critical":
         yield (f"The finding {looked}",)
-    elif seen.critical and names:
+    elif (
+        seen.critical
+        and names
+        and not (exc.action == "skip" and {"paramValue", "protectionName"} & exc.conditions.keys())
+    ):
         yield (f"Another finding in this parameter {looked}",)
 
 

@@ -146,7 +146,7 @@
   {% set back_hide = came_back.get(g.latest_id) if segment == 'open' else none %}
   <div class="grp{{ ' has-exception' if names }}{{ ' pickable' if can_hide }}{{ ' selected' if pane and pane.event.id == g.latest_id }}">
     {% if can_hide %}<input type="checkbox" class="pick" name="keys" value="{{ group_key_json(g) }}" form="hide-form" aria-label="Select this group to hide it">{% endif %}
-    <a class="path" href="/events/{{ g.latest_id }}{{ query }}" data-pane="/events/{{ g.latest_id }}/pane{{ query }}"{% if pane and pane.event.id == g.latest_id %} aria-current="true"{% endif %}{% if g.path %} title="{{ g.path }}"{% endif %}>{% if g.path %}<code>{{ g.path|short_path }}</code>{% else %}<span class="muted">(no path)</span>{% endif %}</a>
+    <a class="path" href="/events/{{ g.latest_id }}{{ query }}" data-pane="/events/{{ g.latest_id }}/pane{{ query }}"{% if pane and pane.event.id == g.latest_id %} aria-current="true"{% endif %}{% if g.path %} title="{{ g.path }}"{% endif %}>{% if g.path %}<code>{{ g.path|short_path|visible }}</code>{% else %}<span class="muted">(no path)</span>{% endif %}</a>
     <a class="count" href="{{ group_url(g) }}" title="Show {{ 'this event' if g.count == 1 else 'these ' ~ g.count ~ ' events' }}">{{ g.count }}×</a>
     {{ group_meta(g, g.incident_type|attack_types) }}
     <span class="when">{{ g.last_seen|agenttime }}</span>
@@ -226,7 +226,7 @@
   <tr class="event{{ ' has-exception' if names }}">
     <td data-l="Time"><a href="/events/{{ e.id }}?back={{ back_q }}">{{ e.event_time|agenttime }}</a></td>
     <td data-l="Site">{{ e.http_host or e.host }}</td>
-    <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path, 36) }} {{ exceptions_badge(names) }}{% set hide = event_hide(e) if event_hide and not names else none %}{% if hide %} <span class="hide-mark">Hidden: {{ reason_labels[hide.reason] }}</span>{% endif %}</td>
+    <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path|visible, 36) }} {{ exceptions_badge(names) }}{% set hide = event_hide(e) if event_hide and not names else none %}{% if hide %} <span class="hide-mark">Hidden: {{ reason_labels[hide.reason] }}</span>{% endif %}</td>
     {% set ban = bans.get(e.source_ip) if show_bans else none %}
     <td data-l="Source"><code{% if ":" not in e.source_ip %} class="addr"{% endif %}{% if ban is sameas false %} title="not banned"{% endif %}>{{ e.source_ip }}</code>{{ country_code(e.source_ip) }}{% if ban is sameas true %} <span class="ban" title="banned by CrowdSec">banned</span>{% endif %}</td>
     <td data-l="Attack type">{{ e.incident_type }}</td>

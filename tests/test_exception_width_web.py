@@ -8,7 +8,10 @@ import pytest
 from conftest import csrf_post
 from support import add, ev
 
-SAID = "Whatever is sent as comment to /notes/save on app.example.com is not examined any more, attacks included."
+SAID = (
+    "Whatever is sent as comment to /notes/save on app.example.com is not examined any more, attacks included. "
+    "Rules, countries and limits still count."
+)
 NOTE = dict(path="/notes/save", matched_parameter="comment", matched_location="body", method="POST", severity="High")
 
 
@@ -252,3 +255,34 @@ def test_a_path_with_two_patterns_keeps_both_in_the_short_form(client, policy):
     pane = client.get(f"/events/{event}/pane").text
     assert re.search(r'<textarea name="cond_url"[^>]*>\^/a%3Bb/c\$\n\^/a\$</textarea>', pane)
     assert '<code class="plain">/a%3Bb/c or /a</code>' in pane
+
+
+def test_a_path_with_signs_that_cannot_be_seen(client, policy):
+    event = one(client, matched_parameter="", path="/notes\u202e/a")
+    for page in (f"/events/{event}/pane", f"/events/{event}", f"/exceptions/new?event={event}"):
+        assert client.get(page).status_code == 200
+    pane = client.get(f"/events/{event}/pane").text
+    assert '<code class="plain">/notes‹U+202E›/a</code>' in pane
+    assert save(client, event, ("hostName", "url", "paramValue")).status_code == 303
+    after = client.get(f"/events/{event}").text
+    assert "‹U+202E›" in after[after.index("Covered by") : after.index("any more")]
+
+
+def test_the_full_form_says_that_no_exception_works_for_a_path_with_dots(client, policy):
+    event = one(client, path="/a/../b")
+    assert "the agent never applies an exception with a path to it" in words(
+        client.get(f"/exceptions/new?event={event}").text
+    )
+    assert "never applies" not in client.get(f"/exceptions/new?event={one(client)}").text
+
+
+def test_what_the_event_shows_has_no_hidden_signs(client, policy):
+    """A sign that turns the direction of writing would show another path or text than the one that came."""
+    turned = "\u202eevas"
+    event = one(client, path=f"/notes/{turned}", matched_parameter=f"a{turned}", matched_sample=f"x\ny{turned}")
+    for page in (f"/events/{event}/pane", f"/events/{event}", "/events", "/events?view=list"):
+        html = client.get(page).text
+        html = html[: html.find("Raw event")] if "Raw event" in html else html
+        assert "/notes/‹U+202E›evas" in html
+        assert "\u202e" not in re.sub(r'(href|title|value|data-[\w-]+)="[^"]*"', "", html)
+    assert "<mark>x\ny‹U+202E›evas</mark>" in client.get(f"/events/{event}").text  # line breaks stay

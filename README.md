@@ -60,8 +60,8 @@ An exception has one of four effects:
 
 | Effect | What the agent does with a matching request |
 |---|---|
-| Skip inspection (`skip`) | ignores what is found in the named parameter; the rest of the request is still inspected. With a rule, such as `base-env`, it ignores only what this rule finds. Without either of them, everything that is found is ignored, but not rules, countries and limits. |
-| Allow (`accept`) | lets the whole request through. With a parameter condition this also lets an attack in another parameter through, so the UI suggests Skip when you keep the event's parameter, and marks such Allow exceptions in the list. |
+| Skip inspection (`skip`) | ignores what is found in the named parameter; the rest of the request is still inspected. With a rule, such as `base-env`, it ignores only what this rule finds. Without either of them, everything that is found is ignored. Other rules, countries and limits still count, also for the named parameter. |
+| Allow (`accept`) | lets the whole request through. With a parameter condition this also lets an attack in another parameter through, so the UI suggests Skip when you keep the event's parameter, and marks such Allow exceptions in the list. With a condition on a parameter, a value or a rule, countries and limits still count. |
 | Stop logging only (`suppressLog`) | no longer logs it; whether it is blocked does not change. |
 | Drop (`drop`) | always blocks it, harmless requests too. |
 
