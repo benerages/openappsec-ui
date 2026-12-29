@@ -60,6 +60,7 @@ def _form(request: Request, next_url: str, username: str = "", message: str = ""
             "sso": state(request).settings.oidc_label if state(request).oidc else "",
             "sso_path": START_PATH,
             "passwords": _auth(request).passwords,
+            "first_start": (users := state(request).users) is not None and users.has_first_password(),
         },
         status_code=status_code,
     )

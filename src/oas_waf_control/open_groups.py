@@ -236,6 +236,7 @@ class OpenSummary:
     sites: dict[tuple[str, str], set[int]] = field(default_factory=dict)  # (site, rule) -> latest ids of its groups
     covered_events: int = 0  # of the checked groups that exceptions cover
     hidden_events: int = 0  # of the checked groups that a hide covers
+    scan_events: int = 0  # of the groups that asked for what no site offers; they need no decision
     error: str = ""  # why the policy could not be read; nothing is counted then
 
     @property
@@ -279,12 +280,13 @@ class HideIndex:
 
 @dataclass
 class Split:
-    """The open groups of a scan, split by the hides."""
+    """The open groups of a scan, split by the hides and by what they need."""
 
     open: list[EventGroup]
     hidden: list[tuple[EventGroup, Hide]]
     came_back: dict[int, Hide]  # latest id of an open group -> the ended hide that would have hidden it
     group_keys: list[Key]  # of the active group hides: left out of the groups that were not checked
+    scans: list[EventGroup] = field(default_factory=list)  # requests for what no site offers: apart from `open`
 
 
 def split_hidden(scan: Scan, index: HideIndex) -> Split:
@@ -311,7 +313,8 @@ def split_hidden(scan: Scan, index: HideIndex) -> Split:
                 ended = index.expired_sources[min(a for a in c.sources if a in index.expired_sources)]
         if ended is not None:
             came_back[g.latest_id] = ended
-    return Split(open_groups, hidden, came_back, list(index.groups))
+    scans = [g for g in open_groups if g.is_scan]
+    return Split([g for g in open_groups if not g.is_scan], hidden, came_back, list(index.groups), scans)
 
 
 def current_hides(store) -> HideIndex:
@@ -341,7 +344,7 @@ def open_variants_capped(scan: Scan, split: Split) -> bool:
 
 async def summarize(store, event_filter: EventFilter, scan: Scan, split: Split) -> OpenSummary:
     sites: dict[tuple[str, str], set[int]] = {}
-    for g in split.open:
+    for g in split.open:  # without the scans, as the menu and the list of events count
         for place in scan.sites.get(g.latest_id, ()):
             sites.setdefault(place, set()).add(g.latest_id)
     unchecked, _all = await count_unchecked(store, event_filter, scan, split)
@@ -354,6 +357,7 @@ async def summarize(store, event_filter: EventFilter, scan: Scan, split: Split) 
         sites,
         covered_events=sum(g.count for g in scan.covered_groups),
         hidden_events=sum(g.count for g, _hide in split.hidden),
+        scan_events=sum(g.count for g in split.scans),
     )
 
 

@@ -27,6 +27,7 @@
         <button type="submit"{% if sso %} class="quiet"{% endif %}>Sign in</button>
       </form>{% endif %}
     </div>
+    {% if first_start %}<p class="signin-hint">First start? User name and password are in the log of the container: <code>docker logs oas-waf-control</code></p>{% endif %}
     <p class="muted small-text signin-note">The user interface of OAS WAF, an independent open source project.</p>
   </div>
 </main>

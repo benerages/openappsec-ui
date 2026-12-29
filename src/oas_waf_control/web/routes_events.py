@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -12,7 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
 from .. import open_groups
-from ..db import EventFilter
+from ..db import EventFilter, Hide, Store
 from ..open_groups import (
     cached_scan,
     count_unchecked,
@@ -36,6 +38,8 @@ from .hide_views import REASON_LABELS, hide_view, source_hide
 router = APIRouter()
 
 PER_PAGE = 50
+SCAN_SOURCES = 20  # addresses in the row that puts the scanners together
+SCANS_SHOWN = 100  # and paths
 DEFAULT_DAYS = 7
 SITES_MAX = 200  # site names in one address
 SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("hidden", "Hidden", "h"), ("all", "All", ""))
@@ -192,12 +196,19 @@ async def events_page(request: Request, page: int = 1) -> Response:
             # older groups with a group hide are listed under "Hidden" too, with the other hides
             "hidden": len(split.hidden) + hidden_unchecked,
         }
-        counts["all"] = sum(counts.values())
+        counts["all"] = sum(counts.values()) + len(split.scans)
     else:
         groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
         if not groups and total:
             page = -(-total // per_page)
             groups, total = await in_thread(store.query_groups, event_filter, page, per_page)
+
+    scans, scan_sources = split.scans if split is not None and only_open and page == 1 else [], []
+    if scans:
+        keys = [open_groups.group_key(g) for g in scans]
+        bounded = replace(event_filter, upto_id=scan.upto if scan else None)
+        scan_sources = await in_thread(store.scan_sources, bounded, keys, SCAN_SOURCES + 1)
+    hidden = await in_thread(_just_hidden, store, event_filter, q.get("hidden", ""))
 
     harmless = await in_thread(store.count_harmless, event_filter) if event_filter.flagged_only else 0
 
@@ -325,6 +336,13 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "back": back,
             "back_q": back_param(back),
             "saved": q.get("saved", ""),
+            "just_hidden": hidden,
+            "scans": scans,
+            "scan_events": sum(g.count for g in scans),
+            "scan_paths": len({g.path for g in scans}),
+            "scan_sources": scan_sources[:SCAN_SOURCES],
+            "more_scan_sources": len(scan_sources) > SCAN_SOURCES,
+            "scans_shown": SCANS_SHOWN,
             "events": events,
             "groups": groups,
             "sections": sections,
@@ -389,6 +407,14 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "action_label": action_label,
         },
     )
+
+
+def _just_hidden(store: Store, event_filter: EventFilter, hide_id: str) -> tuple[Hide, int] | None:
+    """The source address that was hidden a moment ago, and how many events that is; for the notice."""
+    hide = store.get_hide(int(hide_id)) if re.fullmatch("[0-9]{1,18}", hide_id) else None
+    if hide is None or hide.kind != "source" or hide.expired:
+        return None
+    return hide, store.count_by_source(event_filter, [hide.source_ip]).get(hide.source_ip, 0)
 
 
 def host_label(host: str) -> str:

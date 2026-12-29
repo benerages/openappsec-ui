@@ -302,6 +302,6 @@ def test_without_a_learning_service_nothing_is_missing(make_client, policy):
     client = make_client(tuning_url="")
     assert "earning service" not in client.get("/agent").text
     page = client.get("/tuning")
-    assert page.status_code == 200 and "The agent learns alone" in page.text and "unreachable" not in page.text
+    assert page.status_code == 200 and "by itself, and needs nothing for that" in page.text and "unreachable" not in page.text
     for path in ("/sites", "/dashboard"):
         assert "Learning service unreachable" not in client.get(path).text
