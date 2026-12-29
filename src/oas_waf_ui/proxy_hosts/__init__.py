@@ -10,6 +10,7 @@ If that fails, or without an answer, the UI puts the old files back.
 The package's parts, each importing only the ones above it:
 
 - model: constants, the choices the form offers (certificates, access, sign-in, client CAs)
+- older: what files of versions before 1.0.0 have, and the same for today
 - text: reading nginx text the UI did not write (server names, directives, hand-written files)
 - site: one site of the form (ProxyHost), its switches, rendering and reading it back
 - validation: what the form refuses
@@ -32,13 +33,16 @@ from .changes import (
 )
 from .files import FileChange, ProxyHostChanged, ProxyHostFiles
 from .model import (
+    AGENT_DOWN,
     BODY_RE,
     HOST_RE,
     MAP_FILE,
+    MAP_FILES,
     MAP_TEXT,
     MARKER,
     MAX_CUSTOM_LEN,
     UPSTREAM_RE,
+    WAF,
     Access,
     Certificate,
     ClientCA,
@@ -54,7 +58,7 @@ from .model import (
     template_custom_support,
 )
 from .reload import CHANGE_SECONDS, CHECK_FILE, MIN_SECONDS_TO_APPLY, REQUEST_FILE, Reloader, Watcher, time_limit
-from .site import ProxyHost, current_access, lifted, parse_host_file, render, written
+from .site import ProxyHost, current_access, lifted, lifted_waf, parse_host_file, render, written
 from .text import (
     covers_host_config,
     directives,
@@ -73,6 +77,7 @@ __all__ = [
     "CHECK_FILE",
     "HOST_RE",
     "MAP_FILE",
+    "MAP_FILES",
     "MAP_TEXT",
     "MARKER",
     "MAX_CUSTOM_LEN",
@@ -82,6 +87,8 @@ __all__ = [
     "REQUEST_FILE",
     "UPSTREAM_RE",
     "Watcher",
+    "AGENT_DOWN",
+    "WAF",
     "Access",
     "Certificate",
     "ClientCA",
@@ -108,6 +115,7 @@ __all__ = [
     "file_version",
     "has_default_server",
     "lifted",
+    "lifted_waf",
     "nginx_name_matches",
     "normalize_manual_config",
     "open_to_all",

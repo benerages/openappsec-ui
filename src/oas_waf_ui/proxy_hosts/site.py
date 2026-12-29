@@ -20,6 +20,7 @@ from ..nginx_syntax import TOKEN, ParseError, Statement, marks_default, parse
 from ..sign_in import directives as sign_in_directives
 from ..site_text import Found, SiteText, expanded, normalize_custom_config, without
 from .model import (
+    AGENT_DOWN,
     FRAME,
     HSTS,
     MARKER,
@@ -27,6 +28,9 @@ from .model import (
     MAX_CUSTOM_LEN,
     NOTE,
     OFF,
+    OLD_MARKER,
+    OLD_MARKER_CONT,
+    WAF,
     Access,
     access_choices,
     client_cas,
@@ -60,7 +64,7 @@ server {
     ssl_certificate     {{ cert_path }}/fullchain.pem;
     ssl_certificate_key {{ cert_path }}/privkey.pem;
 
-    # open-appsec goes by the Host header: it must name this site, and no other than the request line.
+    # The agent goes by the Host header: it must name this site, and no other than the request line.
     # nginx also sends requests for unknown names here if no server block is the default_server.
 {% set name = host | replace('.', '\\\\.') %}
 {% if http3 %}
@@ -186,6 +190,8 @@ class ProxyHost:
     client_ca: str = ""  # key of a ClientCA: ask browsers for a certificate from it
     client_cert_optional: bool = False  # let requests without one through, and tell the application
     http3: str = ""  # "on": also listen for QUIC, and tell browsers
+    waf: str = "on"  # whether nginx asks the agent, "" for a file that was taken over and does not say
+    agent_down: str = "pass"  # what nginx does if the agent does not answer, "" as above
     adopted: bool = False  # taken over from an existing file, see adopt.py
     extra_access: list[str] = field(default_factory=list)  # further access choices when more than one is picked
     # for several choices: the access list behind each ("" for none), written by render(), see current_access
@@ -356,11 +362,28 @@ def _about(h: ProxyHost, settings: Settings) -> list[str]:
     return about + (sign_in_directives(service, h.host, "").about_user if service else [])
 
 
+def lifted_waf(h: ProxyHost, settings: Settings) -> ProxyHost:
+    """The directives of the module for the whole site as the switches of the form."""
+    for directive, name, known in (("waf", "waf", WAF), ("waf_agent_down", "agent_down", AGENT_DOWN)):
+        try:
+            site = SiteText(h.custom_server, settings)
+        except ParseError:
+            return h
+        found = site.named(directive)
+        if site.unreadable or len(found) != 1 or found[0].file or found[0].values[1:] not in ([word] for word in known):
+            continue
+        text = h.custom_server
+        switch: dict[str, Any] = {name: found[0].values[1]}
+        h = replace(h, custom_server=without(text, 0, len(text), [found[0].statement]), **switch)
+    return h
+
+
 def lifted(h: ProxyHost, settings: Settings) -> ProxyHost:
     """A host taken over from a file, with the directives that are exactly a switch of the form shown
     as that switch. What nginx reads stays the same."""
     if not h.adopted:
         return h
+    h = lifted_waf(h, settings)
     for directive, name in (
         ("proxy_request_buffering", "request_buffering"),
         ("proxy_buffering", "response_buffering"),
@@ -386,6 +409,7 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
         return h
     if h.http3 == "on" and any(_has_quic(f.statement) for f in SiteText(h.custom_server, settings).found):
         h = replace(h, http3="")  # it has that already
+    module = {name for name, value in (("waf", h.waf), ("waf_agent_down", h.agent_down)) if value}
     names, about = _header_names(h), {line.split()[1].lower() for line in _about(h, settings)}
     single = {
         d
@@ -396,7 +420,7 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
         )
         if on
     }
-    if not (names or single or h.upstream_host or h.sign_in or h.client_ca):
+    if not (names or single or module or h.upstream_host or h.sign_in or h.client_ca):
         return h
     server, location = SiteText(h.custom_server, settings), SiteText(h.custom_location, settings)
     only_location = not (names or h.upstream_host or h.sign_in or h.client_ca)
@@ -426,8 +450,8 @@ def settled(h: ProxyHost, settings: Settings) -> ProxyHost:
         frame="" if h.frame == OFF else h.frame,
         http3="" if no_quic else h.http3,
         custom_server=h.custom_server
-        if only_location
-        else server.take_out(lambda s: header(s) or passed(s) or (no_quic and _has_quic(s))),
+        if only_location and not any(f.values[0] in module for f in server.found)
+        else server.take_out(lambda s: s.values[0] in module or header(s) or passed(s) or (no_quic and _has_quic(s))),
         custom_location=location.take_out(lambda s: header(s) or passed_here(s) or s.values[0] in single),
     )
     if max(len(text.encode()) for text in (h.custom_server, h.custom_location)) > MAX_CUSTOM_LEN:
@@ -528,6 +552,10 @@ def switch_directives(
     add = [f'add_header {name} "{value}" always;' for name, value in headers]
     hide = [f"proxy_hide_header {name};" for name, _value in headers]  # the application may send it too
     server, location, about = [], [], _about(h, settings)
+    if h.waf:
+        server.append(f"waf {h.waf};")
+    if h.agent_down and h.waf != "off":
+        server.append(f"waf_agent_down {h.agent_down};")
     if h.http3 == "on":
         listens, offer = _http3_directives(h, in_server)
         server += listens
@@ -633,6 +661,7 @@ _MARKER_OMIT_DEFAULT = {
     "client_ca": "",
     "client_cert_optional": False,
     "http3": "",
+    "agent_down": "pass",
     "extra_access": [],
     "access_files": [],
 }
@@ -672,6 +701,8 @@ def render(
         "websockets": h.websockets,
         "max_body": h.max_body,
         "http3": h.http3 == "on",
+        "waf": h.waf,
+        "agent_down": h.agent_down,
         "custom_location": h.custom_location,
         "custom_server": h.custom_server,
         **switch_directives(h, settings, access_overrides, offered),
@@ -699,12 +730,14 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
     """The settings on a file's marker line(s); None for a file the UI did not write, a marker of the
     wrong shape, or (with `name`) one that names another host than its file."""
     lines = text.split("\n")
-    if not lines or not lines[0].startswith(MARKER):
+    old = bool(lines) and lines[0].startswith(OLD_MARKER)
+    marker, following = (OLD_MARKER, OLD_MARKER_CONT) if old else (MARKER, MARKER_CONT)
+    if not lines or not lines[0].startswith(marker):
         return None
-    parts = [lines[0][len(MARKER) :]]
+    parts = [lines[0][len(marker) :]]
     for line in lines[1:]:
-        if line.startswith(MARKER_CONT):
-            parts.append(line[len(MARKER_CONT) :])
+        if line.startswith(following):
+            parts.append(line[len(following) :])
         else:
             break
     try:
@@ -729,6 +762,8 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
                 "sign_in",
                 "client_ca",
                 "http3",
+                "waf",
+                "agent_down",
             )
         )
         and all(
@@ -754,6 +789,8 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
         or h.hsts not in HSTS
         or h.frame not in FRAME
         or h.http3 not in ("", "on")
+        or h.waf not in ("", *WAF)
+        or h.agent_down not in ("", *AGENT_DOWN)
         or (name is not None and h.host != name)
     ):
         return None

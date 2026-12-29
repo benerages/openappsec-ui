@@ -13,7 +13,16 @@ from ..config import Settings
 from ..nginx_syntax import TOKEN, ParseError, Statement, marks_default, parse
 from ..policy import name_matches
 from ..site_text import included_text
-from .model import MARKER, MARKER_CONT, ManualConfig, access_choices, file_version
+from .model import (
+    MARKER,
+    MARKER_CONT,
+    OLD_MARKER,
+    OLD_MARKER_CONT,
+    ManualConfig,
+    access_choices,
+    file_version,
+)
+from .older import outdated
 
 log = logging.getLogger(__name__)
 
@@ -179,6 +188,25 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
     return CUSTOM_ACCESS if unreadable else "Public"
 
 
+def manual_waf(text: str) -> str:
+    """Whether nginx asks the agent about the requests of a hand-written file, as far as the file says so: "on"
+    or "off" for all server blocks that pass requests on, "some" if it differs, "" if one of them does not say."""
+    try:
+        top = parse(text)
+    except ParseError:
+        return ""
+
+    def walk(statements: Sequence[Statement], around: str) -> set[str]:
+        said = next((s.values[1].lower() for s in statements if s.values[0] == "waf" and len(s.values) == 2), around)
+        found = {said} if any(s.values[0] in _PASS_DIRECTIVES for s in statements) else set()
+        return found.union(*(walk(s.children, said) for s in statements if s.body is not None))
+
+    found = walk(top, "")
+    if not found or "" in found:
+        return ""
+    return found.pop() if len(found) == 1 else "some"
+
+
 def parse_manual_config(
     text: str, filename: str, writable: bool, settings: Settings, *, snippet_labels: dict[str, str] | None = None
 ) -> ManualConfig:
@@ -221,6 +249,8 @@ def parse_manual_config(
         editable_encoding=_is_valid_utf8(text),
         is_default_server=is_default,
         regex_names=rx_names,
+        waf=manual_waf(text),
+        outdated=outdated(text),
     )
 
 
@@ -321,6 +351,6 @@ def validate_manual_config(text: str) -> list[str]:
         return ["Configuration cannot be empty."]
     if "\x00" in text:
         return ["Configuration contains a NUL byte."]
-    if text.split("\n", 1)[0].startswith((MARKER, MARKER_CONT)):
+    if text.split("\n", 1)[0].startswith((MARKER, MARKER_CONT, OLD_MARKER, OLD_MARKER_CONT)):
         return ["A hand-written configuration must not start with the oas-waf-ui marker line."]
     return validate_nginx_structure(text)

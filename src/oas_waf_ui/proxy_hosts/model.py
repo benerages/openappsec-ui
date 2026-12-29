@@ -28,16 +28,20 @@ log = logging.getLogger(__name__)
 MARKER = "# oas-waf-ui proxy host "
 MARKER_CONT = "# oas-waf-ui proxy host+ "
 NOTE = "# Written by oas-waf-ui. Changes made here are overwritten: edit the host on the nginx page."
-# as versions before 0.11 wrote it: an unchanged file is recognised by its text
-_MAP_NOTE = "# Written by oas-waf-ui. Changes made here are overwritten: edit the host on the Proxy hosts page."
+# as versions before 1.0.0 wrote them, see older.py
+OLD_MARKER = "# openappsec-ui proxy host "
+OLD_MARKER_CONT = "# openappsec-ui proxy host+ "
+OLD_MAP_FILE = "00-openappsec-ui.conf"
+OLD_MAP_VARIABLE = "$openappsec_ui_connection"
 MAP_FILE = "00-oas-waf-ui.conf"
+MAP_FILES = (MAP_FILE, OLD_MAP_FILE)
 MAP_VARIABLE = "$oas_ui_connection"
-MAP_TEXT = f"""{_MAP_NOTE}
+MAP_TEXT = """# Written by oas-waf-ui. Changes made here are overwritten.
 # Connection header for websockets, used by the proxy hosts in this directory.
-map $http_upgrade $oas_ui_connection {{
+map $http_upgrade $oas_ui_connection {
     default upgrade;
     ''      close;
-}}
+}
 """
 
 
@@ -59,6 +63,8 @@ PRIVATE_NETWORKS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/
 
 HSTS = {"": "", "on": "max-age=63072000", "preload": "max-age=63072000; includeSubDomains; preload"}
 FRAME = ("", "SAMEORIGIN", "DENY")
+WAF = ("on", "off")  # whether nginx asks the agent about the requests of a site
+AGENT_DOWN = ("pass", "block")  # what nginx does if the agent does not answer
 OFF = "off"  # for a host taken over from a file, where "" leaves what the file says: take it out
 
 
@@ -93,6 +99,8 @@ class ManualConfig:
     is_default_server: bool = False
     is_symlink: bool = False
     regex_names: list[str] = field(default_factory=list)
+    waf: str = ""  # whether nginx asks the agent: on, off, "some" for a part of it, "" if the file does not say
+    outdated: list[str] = field(default_factory=list)  # what nginx or the UI does not know any more, see older.py
 
 
 def certificates(settings: Settings) -> list[Certificate]:

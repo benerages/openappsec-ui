@@ -234,6 +234,8 @@ def adopt(
         redirect_http=False,
         websockets=False,
         max_body=limits[0].values[1] if limits else "",
+        waf="",
+        agent_down="",
         adopted=True,
         custom_location=without(text, *location.body, [upstream, *lists, *limits]),
         custom_server="\n".join(part for part in (outside[0], inside, outside[1]) if part),

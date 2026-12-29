@@ -68,8 +68,7 @@
     </label>
     <p class="muted">Lets people in only after they have signed in with Authelia, tinyauth, authentik or oauth2-proxy. Set such a service up first, then
       name it in the environment of this UI and recreate the container, for example
-      <code>OAS_UI_PROXY_SIGN_IN="Authelia=authelia http://127.0.0.1:9091"</code>.
-      <a href="https://github.com/benerages/oas-waf-ui#nginx" rel="noreferrer">More in the README</a></p>
+      <code>OAS_UI_PROXY_SIGN_IN="Authelia=authelia http://127.0.0.1:9091"</code>. The README has more.</p>
     {% endif %}
     {% if client_cas or h.client_ca %}
     <label>Client certificate
@@ -99,6 +98,27 @@
   </fieldset>
   {% set written = written or {} %}
   <fieldset>
+    <legend>OAS WAF</legend>
+    <div class="form-stack beside">
+    <label>Requests
+      <select name="waf">
+        {% if h.adopted %}<option value=""{% if not h.waf %} selected{% endif %}>As nginx.conf says</option>{% endif %}
+        <option value="on"{% if h.waf == 'on' %} selected{% endif %}>Examined by the agent</option>
+        <option value="off"{% if h.waf == 'off' %} selected{% endif %}>Not examined</option>
+      </select>
+    </label>
+    <p class="muted">What the agent does with an attack is the mode of the site, on the list of sites.</p>
+    <label>If the agent does not answer
+      <select name="agent_down">
+        {% if h.adopted %}<option value=""{% if not h.agent_down %} selected{% endif %}>As nginx.conf says</option>{% endif %}
+        <option value="pass"{% if h.agent_down == 'pass' %} selected{% endif %}>Let requests through without examining them</option>
+        <option value="block"{% if h.agent_down == 'block' %} selected{% endif %}>Answer them with 503</option>
+      </select>
+    </label>
+    <p class="muted">This counts while the agent starts again or is stopped. Choose 503 where protection comes before being reachable.</p>
+    </div>
+  </fieldset>
+  <fieldset>
     <legend>Browser</legend>
     <div class="form-stack beside">
     {% if not h.adopted %}<label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>{% endif %}
@@ -116,8 +136,7 @@
     <label>HTTP/3
       <select disabled><option>Not set up yet</option></select>
     </label>
-    <p class="muted">Faster on poor connections. It needs UDP port 443 and an nginx image that tells open-appsec the host name over HTTP/3.
-      <a href="https://github.com/benerages/oas-waf-ui#http3" rel="noreferrer">How to set it up</a></p>
+    <p class="muted">Faster on poor connections. It needs UDP port 443 and a listener for it. The README says how to set it up.</p>
     {% endif %}
     <label>HTTPS only (HSTS)
       <select name="hsts">

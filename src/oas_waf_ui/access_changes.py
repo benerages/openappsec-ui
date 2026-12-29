@@ -17,7 +17,7 @@ from .access_lists import AccessList
 from .errors import ChangeRefused
 from .nginx_syntax import ParseError, Statement, parse
 from .proxy_hosts import (
-    MAP_FILE,
+    MAP_FILES,
     Access,
     FileChange,
     ProxyHost,
@@ -72,7 +72,7 @@ def site_texts(files: ProxyHostFiles) -> list[tuple[str, str]]:
         except OSError:
             continue
         for name in names:
-            if name.endswith(".conf") and name != MAP_FILE:
+            if name.endswith(".conf") and name not in MAP_FILES:
                 text = read_regular(os.path.join(directory, name))
                 if text is not None:
                     texts.append((name[: -len(".conf")], text))
@@ -336,7 +336,7 @@ async def apply_access_change(
         if reason := await blocked(files, reloader, test_only):
             return False, reason
         filename = f"{name}.conf"
-        if filename == MAP_FILE:
+        if filename in MAP_FILES:
             raise ChangeRefused(f"{name} is a name the UI uses itself")
         path = os.path.join(files.access_dir, filename)
         if new:

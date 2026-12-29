@@ -15,6 +15,10 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,60}")
 _FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
 _LINE_RE = re.compile(r"""\s*(allow|deny)\s+([^\s;#{}"']+)\s*;\s*(?:#(.*))?""")
 FOLLOWS_ADMINS = "# oas-waf-ui: this list follows the admin list of the UI. Changes made here are overwritten."
+_FOLLOWS_ADMINS = (  # also as versions before 1.0.0 wrote it
+    FOLLOWS_ADMINS,
+    "# openappsec-ui: this list follows the admin list of the UI. Changes made here are overwritten.",
+)
 MAX_ENTRIES = 2000
 MAX_NOTE = 200
 MAX_DESCRIPTION = 2000
@@ -52,7 +56,7 @@ def parse(name: str, text: str) -> AccessList | None:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped == FOLLOWS_ADMINS:
+        if stripped in _FOLLOWS_ADMINS:
             follows = True
             continue
         if stripped.startswith("#"):
@@ -137,7 +141,7 @@ def from_rows(
     if default not in ("allow", "deny"):
         errors.append("Everyone else: choose allowed or denied.")
     lines = map(_one_line, description.replace("\r", "\n").split("\n"))
-    description = "\n".join(line for line in lines if line and f"# {line}" != FOLLOWS_ADMINS)
+    description = "\n".join(line for line in lines if line and f"# {line}" not in _FOLLOWS_ADMINS)
     if len(description) > MAX_DESCRIPTION:
         errors.append(f"The description has more than {MAX_DESCRIPTION} characters.")
     return AccessList(name, entries, default, description, follows_admins), errors

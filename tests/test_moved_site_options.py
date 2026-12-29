@@ -509,3 +509,18 @@ def test_http3_is_offered_for_every_port_of_the_site(settings):
 def test_turning_http3_off_where_it_is_not_on(settings):
     site = SITE.replace("include /etc/nginx/snippets/listen.conf;", "listen 80;")
     assert "listen 80" in block(render(moved(settings, site, http3="off"), settings))
+
+
+def test_a_moved_site_keeps_what_it_says_about_the_agent(settings):
+    silent = moved(settings)
+    assert (silent.waf, silent.agent_down) == ("", "") and "waf" not in "".join(block(render(silent, settings)))
+    said = SITE.replace("server_name", "waf on;\n    waf_agent_down block;\n    server_name")
+    h = moved(settings, said)
+    assert (h.waf, h.agent_down) == ("on", "block") and "waf" not in h.custom_server
+    assert same_directives(said, render(h, settings)) and parse_host_file(render(h, settings)) == h
+    lines = block(render(replace(h, waf="off"), settings))
+    assert "waf off;".rstrip(";") in lines and "waf on" not in lines and "waf_agent_down block" not in lines
+    # one that stands in an included file gives way too
+    (Path(settings.proxy_access_dir) / "listen.conf").write_text(SNIPPETS["listen.conf"] + "waf off;\n")
+    text = render(moved(settings, waf="on"), settings)
+    assert "waf on;" in text and "waf off;" not in text

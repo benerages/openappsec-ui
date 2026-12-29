@@ -12,6 +12,7 @@ from ..nginx_syntax import ParseError
 from ..sign_in import SERVICES
 from ..site_text import SiteText
 from .model import (
+    AGENT_DOWN,
     BODY_RE,
     FRAME,
     HOST_RE,
@@ -19,6 +20,7 @@ from .model import (
     MAX_CUSTOM_LEN,
     OFF,
     UPSTREAM_RE,
+    WAF,
     Access,
     access_choices,
     certificates,
@@ -76,6 +78,18 @@ def _clashes(h: ProxyHost, settings: Settings) -> list[str]:
             "that listener a server block of its own."
         )
     return errors
+
+
+def _own_waf(h: ProxyHost, settings: Settings) -> list[str]:
+    """nginx refuses the directives of the module twice in one block. For a site that was taken over from a
+    file, those of the form take their place."""
+    try:
+        found = [] if h.adopted else SiteText(h.custom_server, settings).named("waf", "waf_agent_down")
+    except ParseError:
+        return []  # reported as such
+    if not found:
+        return []
+    return [f"Custom server configuration: {found[0].values[0]} is a choice of the form above. Take it out here."]
 
 
 def open_to_all(
@@ -147,6 +161,11 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     off = (OFF,) if h.adopted else ()
     if h.hsts not in (*HSTS, *off) or h.frame not in (*FRAME, *off):
         return [*errors, "HSTS and framing: pick one of the listed choices."]
+    if h.waf not in (*WAF, *([""] if h.adopted else [])) or h.agent_down not in (
+        *AGENT_DOWN,
+        *([""] if h.adopted else []),
+    ):
+        return [*errors, "OAS WAF: pick one of the listed choices."]
     if h.http3 not in ("", "on", *off):
         return [*errors, "HTTP/3: pick one of the listed choices."]
     if h.http3 == "on" and not settings.proxy_http3:
@@ -158,7 +177,7 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         return [*errors, "Sign-in and client certificate: pick one of the listed choices."]
     if service is not None and h.upstream.rstrip("/").lower() == service.address.lower():
         errors.append(f"This site is {service.label} itself. Behind its own sign-in, nobody could sign in any more.")
-    errors += _clashes(h, settings)
+    errors += _clashes(h, settings) + _own_waf(h, settings)
     if reason := open_to_all(h, settings, choices):
         errors.append(f"Access: {reason}.")
     if h.hsts == "preload" and not h.redirect_http and not h.adopted:
@@ -176,9 +195,11 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
             missing = [k for k, v in switch_directives(h, settings).items() if v != plain[k] and k not in known]
         except (ParseError, ChangeRefused):  # reported above or below
             missing = []
+        if h.waf and not known & {"server_options", "waf"}:
+            missing.append("server_options")
         if missing:
             errors.append(
-                f"Your OAS_UI_PROXY_TEMPLATE does not include {', '.join(f'{{{{ {k} }}}}' for k in missing)}, which "
+                f"Your OAS_UI_PROXY_TEMPLATE does not include {', '.join(f'{{{{ {k} }}}}' for k in dict.fromkeys(missing))}, which "
                 "the chosen options need; add it to the template or leave them off."
             )
     if h.custom_location or h.custom_server:

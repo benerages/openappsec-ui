@@ -554,7 +554,10 @@ def test_http3_in_the_form(make_client, dirs):
         proxy_access_dir=str(dirs / "snippets"),
     )
     c = make_client(**common)
-    assert 'name="http3"' not in c.get("/nginx/new").text and "#http3" in c.get("/nginx/new").text
+    assert (
+        'name="http3"' not in c.get("/nginx/new").text
+        and "The README says how to set it up" in c.get("/nginx/new").text
+    )
     c = make_client(**common, proxy_http3=True)
     c.app.state.reloader = FakeReloader()
     assert 'name="http3"' in c.get("/nginx/new").text

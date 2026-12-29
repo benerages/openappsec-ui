@@ -1278,7 +1278,7 @@ def test_custom_config_normalize_validate_render_roundtrip(settings, tmp_path):
 
     tpl_with = tmp_path / "custom.j2"
     tpl_with.write_text(
-        "server {\n    server_name {{ host }};\n    location / {\n        {{ access }}\n"
+        "server {\n    server_name {{ host }};\n    {{ server_options }}\n    location / {\n        {{ access }}\n"
         "{% if custom_location %}\n        {{ custom_location | indent(8) }}\n{% endif %}\n"
         "        proxy_pass {{ upstream }};\n    }\n"
         "{% if custom_server %}\n    {{ custom_server | indent(4) }}\n{% endif %}\n}\n"
@@ -1388,11 +1388,28 @@ def test_switch_values_are_checked(settings):
     assert validate(host(hsts="preload", frame="DENY", noindex=True), settings) == []
 
 
+def test_whether_nginx_asks_the_agent(settings):
+    def server(h):
+        return words(render(h, settings))
+
+    assert {"waf on;", "waf_agent_down pass;"} <= set(server(host()))
+    assert {"waf on;", "waf_agent_down block;"} <= set(server(host(agent_down="block")))
+    off = host(waf="off")
+    assert "waf off;" in server(off) and not [line for line in server(off) if line.startswith("waf_agent_down")]
+    assert parse_host_file(render(off, settings)) == off
+    for wrong in ("", "cpp", "on; deny all"):
+        assert validate(host(waf=wrong), settings) and validate(host(agent_down=wrong), settings)
+    # twice in one block, nginx would refuse it
+    assert "is a choice of the form" in " ".join(validate(host(custom_server="waf off;"), settings))
+    assert validate(host(custom_server="location /a { waf off; proxy_pass http://a; }"), settings) == []
+
+
 def test_a_template_without_the_switches_is_not_ignored(settings, tmp_path):
     template = tmp_path / "t.j2"
     template.write_text("server { server_name {{ host }}; location / { {{ access }} proxy_pass {{ upstream }}; } }")
     old = replace(settings, proxy_template=str(template))
-    assert validate(host(), old) == []
+    # every site says whether nginx asks the agent
+    assert "server_options" in " ".join(validate(host(), old))
     assert "server_options" in " ".join(validate(host(noindex=True), old))
     assert "location_options" in " ".join(validate(host(response_buffering=False), old))
     assert "host_header" in " ".join(validate(host(upstream_host=True), old))
@@ -1534,8 +1551,8 @@ def test_own_directives_do_not_turn_the_sign_in_off(guarded, key):
     assert page in lines and lines.index(page) < lines.index("error_page 502 /502.html;")
     assert page not in location(render(host(sign_in=key, custom_location="error_page 401 403 /no.html;"), guarded))
     text = render(host(sign_in=key, custom_location="auth_request_set $t $upstream_http_x_t;"), guarded)
-    repeated = {line for line in location(text) if line.startswith("auth_request_set $oas_waf_ui")}
-    assert repeated and repeated == {line for line in words(text) if line.startswith("auth_request_set $oas_waf_ui")}
+    repeated = {line for line in location(text) if line.startswith("auth_request_set $oas_ui")}
+    assert repeated and repeated == {line for line in words(text) if line.startswith("auth_request_set $oas_ui")}
 
 
 def test_the_sign_in_is_reachable_if_the_access_list_or_it_is_enough(guarded):
@@ -1891,7 +1908,9 @@ def test_multiple_access_lists_round_trip_and_single_compat(settings, tmp_path):
 
     # custom OAS_UI_PROXY_TEMPLATE without {{ access }} refuses combining multiple access lists
     tpl = tmp_path / "no-access.j2"
-    tpl.write_text("server { server_name {{ host }}; location / { proxy_pass {{ upstream }}; } }\n", newline="\n")
+    tpl.write_text(
+        "server { server_name {{ host }}; waf {{ waf }}; location / { proxy_pass {{ upstream }}; } }\n", newline="\n"
+    )
     s_tpl = replace(s, proxy_template=str(tpl))
     assert any("{{ access }}" in e for e in validate(multi, s_tpl))
     assert any("would have no effect" in e for e in validate(single, s_tpl))

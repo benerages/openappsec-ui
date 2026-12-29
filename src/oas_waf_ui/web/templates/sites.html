@@ -29,10 +29,29 @@
   container and that <code>nginx -t</code> passes there.</div>{% endif %}
 {% if invalid_pending %}<div class="note warn">The rollback record of an unfinished change could not be used (it was cut short, or it pointed to a directory that is no longer configured) and was moved to <code>proxy-pending.invalid*.json</code> in <code>OAS_UI_DATA_DIR</code>. Check your nginx files and remove those files once verified.</div>{% endif %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
+{% if old_files or old_refused %}
+<div class="note warn" role="status">
+  {% if old_files %}<p><strong>{{ 'One nginx file is' if old_files|length == 1 else old_files|length ~ ' nginx files are' }} from an earlier version</strong>: {% for f in old_files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. {% if old_words %}{{ 'It has' if old_files|length == 1 else 'They have' }} {% for w in old_words %}<code>{{ w }}</code>{% if not loop.last %}, {% endif %}{% endfor %}, which the nginx module of OAS WAF does not know. {% endif %}The change writes <code>waf on;</code> or <code>waf off;</code> in {{ 'its' if old_files|length == 1 else 'their' }} place and keeps everything else. It changes all files at once, and copies stay in <code>nginx-files</code> in <code>OAS_UI_DATA_DIR</code>.</p>
+  <form class="inline" method="post" action="/nginx/update" data-confirm="Bring {{ 'this file' if old_files|length == 1 else 'these ' ~ old_files|length ~ ' files' }} up to date?">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="old">
+    <button type="submit">Bring up to date</button>
+  </form>{% endif %}
+  {% for f, why in old_refused %}<p><code>{{ f }}</code> is from an earlier version too, and cannot be changed here: {{ why }}.</p>{% endfor %}
+</div>
+{% endif %}
+{% if silent_files and not old_files %}
+<div class="note warn" role="status">
+  <p>{% for f in silent_files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %} {{ 'does' if silent_files|length == 1 else 'do' }} not say whether the agent examines the requests (<code>waf on;</code>). What <code>nginx.conf</code> says counts there, and without a word the agent does not get them.</p>
+  <form class="inline" method="post" action="/nginx/update" data-confirm="Write “waf on;” into {{ silent_files|join(', ') }}?">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="silent">
+    <button type="submit">Write waf on; there</button>
+  </form>
+</div>
+{% endif %}
 {% for u in (nginx_release.updates if nginx_release else []) %}
 <div class="note warn" role="status" data-update="{{ u.version }}">{% if u.branch %}<strong>The {{ 'mainline' if u.changes.endswith('CHANGES') else 'stable' }} branch has moved on: nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}. Fixes normally go to the new branch only, so plan the change.{% else %}<strong>nginx {{ u.version }} is available</strong>. You run {{ nginx_release.running }}.{% endif %}
   <a href="{{ u.changes }}" rel="noreferrer" target="_blank">What changed</a>
-  <details><summary>Before you update</summary>open-appsec's nginx module works only with the nginx version it was built for; with another one nginx does not start.
+  <details><summary>Before you update</summary>The nginx module of OAS WAF works only with the nginx version it was built for; with another one nginx does not start.
   Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has the steps and an image that follows the newest stable version ("The nginx image").</details></div>
 {% endfor %}
 
@@ -75,6 +94,7 @@
       {% if s.exceptions %}<div class="under"><a href="/exceptions?host={{ s.rule|urlencode }}">{{ s.exceptions }} exception{{ '' if s.exceptions == 1 else 's' }}</a></div>{% endif %}
       {% elif s.rule %}{{ modes.get(s.mode, s.mode or 'not set') }}<div class="under">default rule</div>
       {% else %}<span class="muted">–</span>{% endif %}
+      {% if s.waf == 'off' %}<div class="under warn-text">Off, requests are not examined</div>{% elif s.waf == 'some' %}<div class="under">off for a part of the site</div>{% endif %}
     </td>
     <td data-l="Learning">{% if s.learning_error %}<span title="Learning service unreachable">–</span>{% elif not s.rule %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}
       {% if s.learning and s.learning.advice %}<div class="under"{% if s.learning.advice_tip %} title="{{ s.learning.advice_tip }}"{% endif %}><a href="/tuning?host={{ s.rule|urlencode }}">{{ s.learning.advice }}</a></div>{% endif %}{% endif %}</td>

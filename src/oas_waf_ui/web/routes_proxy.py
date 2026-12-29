@@ -17,6 +17,7 @@ from ..app_state import state
 from ..config import Settings
 from ..csrf import verify_csrf
 from ..errors import ChangeRefused
+from ..nginx_update import OLD, SILENT, update_files
 from ..proxy_hosts import (
     ManualConfig,
     ProxyHost,
@@ -47,6 +48,10 @@ from .sites_view import DONE, manual_covers_ui, sites_page
 router = APIRouter()
 
 NO_HOST = "No host of that name was written by this UI."
+WITHOUT_NGINX = (
+    "If nginx runs with the module of another version, it can test neither the old files nor the new ones. Then stop "
+    "it, run “python -m oas_waf_ui.nginx_update” in the container of this UI, and start the new nginx."
+)
 NO_FILE = "No nginx configuration file of that name was found."
 
 
@@ -70,6 +75,8 @@ def host_form(
     client_ca: str = Form(""),
     client_cert_optional: str = Form(""),
     http3: str = Form(""),
+    waf: str = Form("on"),
+    agent_down: str = Form("pass"),
 ) -> ProxyHost:
     return ProxyHost.from_form(
         host,
@@ -91,6 +98,8 @@ def host_form(
         client_ca=client_ca,
         client_cert_optional=client_cert_optional == "1",
         http3=http3,
+        waf=waf,
+        agent_down=agent_down,
     )
 
 
@@ -556,6 +565,20 @@ async def move(
     if test == "1":
         return await _move_page(request, item, text, tested=TESTED, nginx_output=result.warnings)
     return await _finished(request, "moved", name, result.warnings)
+
+
+@router.post("/nginx/update")
+async def update(request: Request, what: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    """Bring files of an earlier version up to date, or switch the agent on where a file does not say."""
+    verify_csrf(request, csrf)
+    if what not in (OLD, SILENT):
+        raise HTTPException(400, "Unknown change.")
+    files = required_files(request)
+    result = await attempt(files, update_files(files, required_reloader(request), what), refused="Not changed")
+    if not result.ok:
+        error = result.errors[0] + (f" {WITHOUT_NGINX}" if what == OLD and result.status == 502 else "")
+        return await sites_page(request, result.status, error=error, nginx_output=result.output)
+    return await _finished(request, "updated", "", result.warnings)
 
 
 @router.post("/nginx/reload")

@@ -18,6 +18,7 @@ from fastapi.responses import Response
 from ..adopt import adopt
 from ..app_state import state
 from ..config import Settings
+from ..nginx_update import OLD, SILENT, plan
 from ..policy import DEFAULT_HOST, MODES, mode_choices, rule_for_host
 from ..proxy_hosts import (
     ManualConfig,
@@ -50,6 +51,7 @@ DONE = {
     "moved": "Moved to the form; nginx tested and loaded the configuration.",
     "removed": "Removed; nginx loaded the configuration without it.",
     "reloaded": "nginx tested and reloaded the configuration.",
+    "updated": "The files were brought up to date; nginx tested and loaded the configuration.",
 }
 
 
@@ -78,6 +80,11 @@ class Site:
     def open_groups(self) -> int:
         """A group with events for several names counts once."""
         return len(set().union(*self.open.values()))
+
+    @property
+    def waf(self) -> str:
+        """Whether nginx asks the agent about its requests, see ManualConfig.waf."""
+        return self.entry.waf if self.entry is not None else ""
 
     def links(self, **params: str) -> list[str]:
         """The event lists for this row: the host names counted in it, with the rule if other events of
@@ -198,6 +205,7 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     # a change that waits for its first answer is recorded too, but there is nothing to report yet
     unsettled = await in_thread(files.unsettled) if not files.applying else None
     host = ui_host(request)
+    old, quiet = await in_thread(plan, files, OLD), await in_thread(plan, files, SILENT)
     sites = [Site(h.host, [h.host], "form", h, version) for h, version in entries]
     sites += [Site((m.server_names or ["_"])[0], m.server_names or ["_"], "file", m, m.version) for m in manual]
     return sites, {
@@ -206,6 +214,10 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
         "ui_files": {m.filename for m in manual if manual_covers_ui(m, host)},
         "adoptable": await in_thread(_adoptable, files, settings, manual),
         "extra_dir": settings.proxy_extra_conf_dir,
+        "old_files": sorted(old.names),
+        "old_refused": old.refused,
+        "old_words": sorted({word for m in manual for word in m.outdated if word.startswith(("waf", "cp", "ngx"))}),
+        "silent_files": sorted(quiet.names),
         "unsettled": unsettled,
         "invalid_pending": await in_thread(files.has_invalid_pending),
         "labels": {a.key: a.label for a in await in_thread(access_choices, settings)},

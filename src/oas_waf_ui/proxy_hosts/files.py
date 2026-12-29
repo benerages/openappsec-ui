@@ -20,6 +20,7 @@ from .model import (
     INVALID_PENDING_PREFIX,
     MANUAL_NAME_RE,
     MAP_FILE,
+    MAP_FILES,
     MAP_TEXT,
     MAP_VARIABLE,
     PENDING_FILE,
@@ -87,7 +88,7 @@ class ProxyHostFiles:
     def manual_path(self, filename: str) -> str:
         if not self.extra_dir:
             raise ChangeRefused("OAS_UI_PROXY_EXTRA_CONF_DIR is not configured")
-        if not MANUAL_NAME_RE.fullmatch(filename) or filename == MAP_FILE:
+        if not MANUAL_NAME_RE.fullmatch(filename) or filename in MAP_FILES:
             raise ChangeRefused(f"not a valid configuration file name: {filename!r}")
         return os.path.join(self.extra_dir, filename)
 
@@ -97,7 +98,7 @@ class ProxyHostFiles:
         names = (
             name[: -len(".conf")]
             for name in sorted(os.listdir(self.dir))
-            if name.endswith(".conf") and name != MAP_FILE
+            if name.endswith(".conf") and name not in MAP_FILES
         )
         return [entry for name in names if (entry := self.entry(name, choices)) is not None]
 
@@ -135,7 +136,7 @@ class ProxyHostFiles:
         snippet_labels = {a.lines: a.label for a in access_choices(self.settings) if a.lines.startswith("include ")}
         items: list[ManualConfig] = []
         for filename in filenames:
-            if not MANUAL_NAME_RE.fullmatch(filename) or filename == MAP_FILE:
+            if not MANUAL_NAME_RE.fullmatch(filename) or filename in MAP_FILES:
                 continue
             path = os.path.join(self.extra_dir, filename)
             try:
@@ -398,7 +399,7 @@ class ProxyHostFiles:
         return any(
             MAP_VARIABLE in read_lenient(os.path.join(self.dir, name))
             for name in os.listdir(self.dir)
-            if name.endswith(".conf") and name != MAP_FILE
+            if name.endswith(".conf") and name not in MAP_FILES
         )
 
 
