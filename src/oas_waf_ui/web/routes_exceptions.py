@@ -23,17 +23,12 @@ from ..exception_builder import (
     ConditionSuggestion,
     MatchBudget,
     allows_whole_request,
-    avoidable,
     blocks_ui,
     build_exception,
     default_action,
     default_condition_text,
-    fewer_values_hint,
-    field_names,
-    for_action,
     matches,
-    overlooked_fields,
-    overlooked_values,
+    path_readings,
     suggest_param_patterns,
     suggest_url_patterns,
     validate_conditions,
@@ -59,7 +54,6 @@ from .exception_views import (
     preselected,
     safe_back,
     stored_event,
-    too_wide,
 )
 from .policy_writes import CONFLICT, mark_written, write_error
 
@@ -67,16 +61,12 @@ router = APIRouter()
 
 # radio buttons on the create and edit forms
 ACTION_CHOICES = {
-    "skip": "Skip inspection: the checked parameter is not inspected, the rest of the request still is. "
-    "Without a parameter, nothing in the request is inspected. Still logged.",
+    "skip": "Skip inspection: what is found in the named parameter, or by the named rule, is ignored; the rest of "
+    "the request still counts. Without either of them, everything that is found is ignored, but not rules, countries "
+    "and limits. Still logged.",
     "accept": "Allow: the whole request passes, even an attack in another parameter. Still logged.",
     "suppressLog": "Stop logging only: the request is no longer logged; whether it is blocked does not change",
     "drop": "Drop: matching requests are always blocked, also harmless ones",
-}
-EDIT_ACTION_CHOICES = {
-    **ACTION_CHOICES,
-    "skip": "Skip inspection: the parameter named in the exception is not inspected, the rest of the request "
-    "still is. Without a parameter, nothing in the request is inspected. Still logged.",
 }
 NEED_FIELD = "Select at least one field."
 EDIT_KEYS = [key for key, _label, _getter in FIELDS]
@@ -95,52 +85,14 @@ def _quoted(values: list[str]) -> list[dict[str, str]]:
     return [{"text": readable(v), "pattern": v} for v in values]
 
 
-def _avoidable_note(
-    request: Request,
-    exc: PolicyException,
-    saving: str = "Open it and save it to fix that.",
-    action: str | None = None,
-    texts: dict[str, str] | None = None,
-) -> str:
-    """A warning for a block that can be avoided. `saving` only if saving the form as it is shown, with
-    `action` and `texts` if they differ from the exception, works and fixes it."""
-    if not avoidable(exc):
-        return ""
-    try:
-        action = exc.action if action is None else action
-        fixed = _check_edit(request, exc, action, _entered(_texts(exc) if texts is None else texts))
-    except ValueError:
-        return f"{AVOIDABLE} {AVOIDABLE_PATTERN}"
-    return f"{AVOIDABLE} {AVOIDABLE_PATTERN if avoidable(replace(exc, action=action, conditions=fixed)) else saving}"
-
-
-def overlooked_note(exc: PolicyException, on_its_page: bool = False) -> str:
-    """A warning for an exception that the agent reads differently from how it is written."""
-    label = ACTION_LABELS.get(exc.action, exc.action)
-    edit = "" if on_its_page else " Edit it to fix that."
-    if any(key not in EDIT_KEYS for key in exc.conditions):
-        edit = " Change it in the policy file to fix that."
-    instead = " Or choose Skip inspection, which checks everything." if exc.action == "accept" else ""
-    if ignored := overlooked_fields(exc):
-        return (
-            f"With the effect {label} the agent checks only two fields and ignores {field_names(ignored)}, so this "
-            f"applies to more requests than it says.{edit} Leave out a field.{instead}"
-        )
-    if lost := overlooked_values(exc):
-        return (
-            f"With the effect {label} the agent reads only the first two values of {field_names(lost)} and ignores "
-            f"the rest.{edit} {fewer_values_hint(lost)}{instead}"
-        )
-    return ""
-
-
 def sentence(exc: PolicyException) -> dict:
     """An exception in words, for the list: what it does, to what, where, and what that means.
     Conditions on an unknown key are listed under `other` with their name."""
     cond = exc.conditions
     skips_parameter = exc.action == "skip" and any(key in PARAM_KEYS for key in cond)
+    skips_rule = exc.action == "skip" and "protectionName" in cond
     verb = {
-        "skip": "Skip" if skips_parameter else "Skip inspection",
+        "skip": "Skip" if skips_parameter or skips_rule else "Skip inspection",
         "accept": "Allow",
         "suppressLog": "Stop logging only",
         "drop": "Drop",
@@ -151,6 +103,9 @@ def sentence(exc: PolicyException) -> dict:
     return {
         "verb": verb,
         "skips_parameter": skips_parameter,
+        "skips_rule": skips_rule,
+        "found_by": _quoted(cond.get("protectionName", [])),
+        "countries": _quoted(cond.get("countryCode", [])),
         "params": _quoted(cond.get("paramName", [])),
         "param_values": _quoted(cond.get("paramValue", [])),
         "paths": _quoted(cond.get("url", [])),
@@ -186,21 +141,17 @@ EVERY_HOST = (
 BROAD_HOST = (
     "This exception is attached to the default rule and its Host condition can match more than this host alone."
 )
-AVOIDABLE = (
-    "A request that writes the host name another way, in capitals, with a port or with a dot at the end, "
-    "may avoid this block."
-)
-AVOIDABLE_PATTERN = (
-    "Start each Host pattern with (?i) and end it with \\.?(:[0-9]*)?$, or leave out the Host condition if "
-    "the exception is attached to the site's own rule."
-)
 NO_EVENT_MATCH = (
     "These conditions do not match this event. Host, URL, parameter and value regexes "
     "are matched against the whole value (for example ^/path/.*$)."
 )
 RAW_VALUE = (
-    "The event shows the value in lower case and decoded. The agent also compares the value as it was sent, which "
-    "the UI cannot check."
+    "The event shows the value in lower case and decoded. Except for Skip inspection, the agent also compares the "
+    "value as it was sent, which the UI cannot check."
+)
+DOTS = (
+    "The path of this event has a segment “.” or “..”. It stands for another place than the text says, so the agent "
+    "never applies an exception with a URL to it, except a block."
 )
 
 
@@ -372,15 +323,12 @@ def preview(
             warnings.append(EVERY_HOST)
         else:
             expected_host = default_condition_text(ev, "hostName")
-            if (
-                not expected_host
-                or exc.conditions["hostName"] != for_action(action, {"hostName": [expected_host]})["hostName"]
-            ):
+            if not expected_host or exc.conditions["hostName"] != [expected_host]:
                 warnings.append(BROAD_HOST)
-    if avoidable(exc):
-        warnings.append(f"{AVOIDABLE} {AVOIDABLE_PATTERN}")
     budget = MatchBudget()
-    if not matches(ev, exc, budget) and not budget.incomplete:
+    if action != "drop" and "url" in exc.conditions and not path_readings(ev.path):
+        warnings.append(DOTS)
+    elif not matches(ev, exc, budget) and not budget.incomplete:
         warnings.append(f"{NO_EVENT_MATCH} {RAW_VALUE}" if "paramValue" in exc.conditions else NO_EVENT_MATCH)
     return render(request, "_exception_preview.html", {"diff": diff, "error": "", "warnings": warnings})
 
@@ -463,7 +411,6 @@ def _list(
                 "labels": ACTION_LABELS,
                 "updated": "",
                 "broad": set(),
-                "wide": [],
                 "message": message or str(exc),
             },
             status_code=status_code,
@@ -487,10 +434,7 @@ def _list(
             "labels": ACTION_LABELS,
             "message": message,
             "updated": updated,
-            "avoidable": {e.name: note for e in items if (note := _avoidable_note(request, e))},
             "broad": {e.name for e in items if allows_whole_request(e)},
-            "overlooked": {e.name: note for e in items if (note := overlooked_note(e))},
-            "wide": too_wide(items),
             "left_out": left_out,
             "left_out_rules": sorted({rule for rules in left_out.values() for rule in rules}),
             "applied": applied,
@@ -551,7 +495,7 @@ def trust(
         now = datetime.now(ZoneInfo(state(request).settings.tz))
         taken = {e.name for e in snapshot.exceptions}
         entries: list[PolicyException] = []
-        for network in read_networks(address):  # one exception each: the agent reads only two values of one
+        for network in read_networks(address):  # one exception each, so that each can be removed alone
             exc = build_trusted(network, site, comment, rules, now, taken)
             if known := covered_by(exc, snapshot.exceptions):
                 raise ValueError(f"{exc.conditions['sourceIp'][0]} is already trusted there by {known.name}")
@@ -636,14 +580,12 @@ def _edit_form(
             "action": exc.action if action is None else action,
             "comment": exc.comment if comment is None else comment,
             "actions": actions,
-            "choices": EDIT_ACTION_CHOICES,
+            "choices": ACTION_CHOICES,
             "broad": allows_whole_request(exc),
-            "avoidable": _avoidable_note(request, exc, "Save it to fix that.", action, texts),
             "rows": [{"key": k, "label": EDIT_LABELS[k], "text": texts.get(k, "")} for k in EDIT_KEYS],
             "extra": extra,
             "multiline": _multiline(exc),
             "message": message,
-            "overlooked": overlooked_note(exc, on_its_page=True),
         },
         status_code=status_code,
     )
@@ -654,18 +596,15 @@ def _check_edit(
 ) -> dict[str, list[str]]:
     if action not in OFFERED_ACTIONS and action != exc.action:
         raise ValueError(f"action not offered: {action}")
-    extra = [k for k in exc.conditions if k not in EDIT_KEYS]
-    if extra:
-        raise ValueError(
-            f"this exception uses conditions the UI cannot edit ({', '.join(extra)}); change it in the policy file"
-        )
+    extra = {k: values for k, values in exc.conditions.items() if k not in EDIT_KEYS}
     multiline = _multiline(exc)
     if multiline:
         raise ValueError(
             f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
             "change it in the policy file"
         )
-    cleaned = for_action(action, validate_conditions(conditions, action), before=exc.action)
+    # one that has only conditions the UI does not edit is still an exception without the others
+    cleaned = {**(validate_conditions(conditions) if any(map(any, conditions.values())) or not extra else {}), **extra}
     check_ui_reachable(request, replace(exc, action=action, conditions=cleaned))
     return cleaned
 
@@ -685,11 +624,7 @@ def edit_preview(
     name: str = Form(...),
     action: str = Form(""),
     comment: str = Form(""),
-    cond_hostName: str = Form(""),  # noqa: N803 - the form field names the policy key
-    cond_url: str = Form(""),
-    cond_paramName: str = Form(""),  # noqa: N803 - the form field names the policy key
-    cond_paramValue: str = Form(""),  # noqa: N803 - the form field names the policy key
-    cond_sourceIp: str = Form(""),  # noqa: N803 - the form field names the policy key
+    entered: dict[str, str | None] = Depends(_cond_texts),
     csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
@@ -697,19 +632,12 @@ def edit_preview(
         exc, _sha = _existing(request, name)
     except PolicyInvalid as err:
         return render(request, "_exception_preview.html", {"error": str(err)})
-    texts = {
-        "hostName": cond_hostName,
-        "url": cond_url,
-        "paramName": cond_paramName,
-        "paramValue": cond_paramValue,
-        "sourceIp": cond_sourceIp,
-    }
+    texts = {key: value or "" for key, value in entered.items()}
     try:
         conditions = _check_edit(request, exc, action, _entered(texts))
         diff = policy_file(request).preview_update(name, action, comment.strip(), conditions)
     except (ValueError, PolicyInvalid) as err:
         return render(request, "_exception_preview.html", {"error": str(err)})
-    weak = avoidable(replace(exc, action=action, conditions=conditions))
     return render(
         request,
         "_exception_preview.html",
@@ -717,7 +645,7 @@ def edit_preview(
             "diff": diff,
             "error": "",
             "unchanged": not diff,
-            "warnings": [f"{AVOIDABLE} {AVOIDABLE_PATTERN}"] if weak else [],
+            "warnings": [],
         },
     )
 
@@ -729,11 +657,7 @@ def edit_save(
     action: str = Form(""),
     comment: str = Form(""),
     sha256: str = Form(""),
-    cond_hostName: str = Form(""),  # noqa: N803 - the form field names the policy key
-    cond_url: str = Form(""),
-    cond_paramName: str = Form(""),  # noqa: N803 - the form field names the policy key
-    cond_paramValue: str = Form(""),  # noqa: N803 - the form field names the policy key
-    cond_sourceIp: str = Form(""),  # noqa: N803 - the form field names the policy key
+    entered: dict[str, str | None] = Depends(_cond_texts),
     csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
@@ -741,13 +665,7 @@ def edit_save(
         exc, current_sha = _existing(request, name)
     except PolicyInvalid as err:
         return _list(request, message=str(err), status_code=500)
-    texts = {
-        "hostName": cond_hostName,
-        "url": cond_url,
-        "paramName": cond_paramName,
-        "paramValue": cond_paramValue,
-        "sourceIp": cond_sourceIp,
-    }
+    texts = {key: value or "" for key, value in entered.items()}
     kept: dict[str, Any] = {"action": action, "comment": comment, "texts": texts}
     try:
         if current_sha != sha256:

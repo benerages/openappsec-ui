@@ -282,9 +282,8 @@ document.addEventListener("click", function (event) {
   }
 });
 
-// New exception: the suggested effect follows the checkboxes (Skip with Parameter or Value, or with
-// more than two fields, of which the agent checks only two for Allow; Allow otherwise) until the
-// user picks an effect themselves.
+// New exception: the suggested effect follows the checkboxes (Skip with Parameter, Value or Rule, Allow
+// otherwise) until the user picks an effect themselves.
 document.addEventListener("change", function (event) {
   var target = event.target;
   var form = target.closest && target.closest("#exception-form");
@@ -297,8 +296,7 @@ document.addEventListener("change", function (event) {
     return;
   }
   if (target.name === "fields") {
-    var named = form.querySelectorAll('input[name="fields"]:checked').length > 2 ||
-      form.querySelector('input[name="fields"][value="paramName"]:checked, input[name="fields"][value="paramValue"]:checked');
+    var named = form.querySelector('input[name="fields"]:is([value="paramName"], [value="paramValue"], [value="protectionName"]):checked');
     var choice = effect.querySelector('input[name="action"][value="' + (named ? "skip" : "accept") + '"]');
     if (choice) {
       choice.checked = true;

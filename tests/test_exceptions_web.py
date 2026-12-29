@@ -7,7 +7,6 @@ import pytest
 
 from conftest import csrf_post
 from oas_waf_ui.events import Event
-from oas_waf_ui.policy import PolicyWriteError
 from oas_waf_ui.timefmt import to_agent_ts
 from oas_waf_ui.web.exception_views import safe_back
 from support import insert_event
@@ -405,7 +404,7 @@ def test_edit_saves_regex(client, policy):
     assert "      - ^/api/containers/[0-9a-f]+/logs/stream$\n" in text
     assert "paramName" not in text.split(f"name: {name}")[1]
     html = client.get(r.headers["location"]).text
-    assert f"Exception {name} updated. The agent usually loads it within 30 to 90 seconds" in html
+    assert f"Exception {name} updated. The agent usually loads it within 10 seconds" in html
 
 
 def test_edit_bad_regex_400_keeps_input(client, policy):
@@ -674,7 +673,7 @@ def test_new_form_defaults_allow_without_parameter(client, policy):
 def test_new_form_explains_actions(client, policy):
     eid = add_event(client)
     html = client.get(f"/exceptions/new?event={eid}").text
-    assert "the checked parameter is not inspected, the rest of the request still is" in html
+    assert "what is found in the named parameter, or by the named rule, is ignored" in html
     assert "the whole request passes, even an attack in another parameter" in html
     assert "matching requests are always blocked, also harmless ones" in html
 
@@ -833,13 +832,6 @@ def test_new_form_defaults_skip_for_value_only(client, policy):
 
     event = client.app.state.store.get_event(eid)
     assert default_action(event, {"url", "paramValue"}) == "skip"
-
-
-def test_edit_skip_text_names_the_exception_parameter(client, policy):
-    name = created(client, policy)
-    html = client.get(f"/exceptions/edit?name={name}").text
-    assert "the parameter named in the exception is not inspected" in html
-    assert "the checked parameter" not in html
 
 
 def test_open_filter_clamps_page_after_groups_shrink(client, policy, monkeypatch):
@@ -1544,223 +1536,39 @@ def test_short_form_heading_follows_the_parameter(client, policy):
     assert 'class="whole-request">Let the whole request through<' in heading
 
 
-def test_a_saved_block_with_an_exact_host_name_is_reported_and_fixed_by_saving(client, policy):
-    """Until 0.12.0 the UI wrote a pattern that a port or a capital letter in the Host header avoids."""
-    item = "  - name: {0}\n    action: drop\n    hostName: ['{1}']\n    url: ['^/x$']\n"
-    _with_exceptions(
-        policy,
-        {"app.example.com": ["old", "own"]},
-        item.format("old", r"^app\.example\.com$"),
-        item.format("own", r"^(app|api)\.example\.com$"),
-    )
-    html = client.get("/exceptions").text
-    assert html.count("avoid this block") == 2 and html.count("Open it and save it") == 1
-    own = edit_data(policy, "own", action="drop", cond_hostName=r"^(app|api)\.example\.com$", cond_paramName="")
-    assert "avoid this block" in csrf_post(client, "/exceptions/edit/preview", own).text
-    r = csrf_post(
-        client,
-        "/exceptions/edit",
-        edit_data(
-            policy, "old", action="drop", cond_hostName=r"^app\.example\.com$", cond_url="^/x$", cond_paramName=""
-        ),
-    )
-    assert r.status_code == 303 and r"(?i)^app\.example\.com\.?(:[0-9]*)?$" in policy.read_text()
-    html = client.get("/exceptions").text
-    assert html.count("avoid this block") == 1 and "Open it and save it" not in html
-
-
-def test_preview_warns_for_a_block_with_an_own_host_pattern(client, policy):
+def test_a_block_keeps_the_exact_host_name(client, policy):
+    """The agent also compares a block with the host that nginx uses, so one spelling is enough."""
     eid = add_event(client)
-    data = {"event": eid, "fields": ["hostName", "url"], "action": "drop"}
-    assert "avoid this block" not in csrf_post(client, "/exceptions/preview", data).text
-    data["cond_hostName"] = r"^(app|api)\.example\.com$"
-    assert "avoid this block" in csrf_post(client, "/exceptions/preview", data).text
-
-
-def test_the_note_about_a_block_says_save_only_if_saving_works(client, policy):
-    item = "  - name: {0}\n    action: drop\n    hostName: ['^app\\.example\\.com$']\n{1}"
-    cases = {
-        "unknown": "    protectionName: ['x']\n",
-        "lines": '    paramValue: ["a\\nb"]\n',
-        "regex": "    url: ['^/(']\n",
-    }
-    _with_exceptions(policy, {"app.example.com": list(cases)}, "".join(item.format(*c) for c in cases.items()))
-    html = client.get("/exceptions").text
-    assert html.count("avoid this block") == 3 and "Open it and save it" not in html
-
-
-def test_the_note_does_not_advise_what_would_block_this_ui(client, policy):
-    ui = "  - name: ui\n    action: drop\n    hostName: ['^APPSEC\\.example\\.com$']\n    url: ['^/x$']\n"
-    policy.write_text(policy.read_text().replace("  default:\n", "  default:\n    exceptions: [ui]\n", 1))
-    _with_exceptions(policy, {}, ui)  # in every spelling it would block this UI
-    html = client.get("/exceptions").text
-    assert "avoid this block" in html and "Open it and save it" not in html
-
-
-def test_the_edit_page_says_that_a_block_can_be_avoided(client, policy):
-    item = "  - name: {0}\n    action: drop\n    hostName: ['{1}']\n    url: ['^/x$']\n"
-    _with_exceptions(
-        policy,
-        {"app.example.com": ["old", "own"]},
-        item.format("old", r"^app\.example\.com$"),
-        item.format("own", r"^(app|api)\.example\.com$"),
-    )
-    assert "Save it to fix that." in client.get("/exceptions/edit?name=old").text
-    html = client.get("/exceptions/edit?name=own").text
-    assert "avoid this block" in html and "Save it to fix that." not in html
-    same = edit_data(
-        policy,
-        "own",
-        action="drop",
-        comment="",
-        cond_hostName=r"^(app|api)\.example\.com$",
-        cond_url="^/x$",
-        cond_paramName="",
-    )
-    html = csrf_post(client, "/exceptions/edit/preview", same).text
-    assert "Nothing to change" in html and "avoid this block" in html
-
-
-def test_after_an_error_the_note_is_about_the_entered_host_pattern(client, policy, monkeypatch):
-    _with_exceptions(
-        policy,
-        {"app.example.com": ["old"]},
-        "  - name: old\n    action: drop\n    hostName: ['^app\\.example\\.com$']\n    url: ['^/x$']\n",
-    )
-
-    def note(host, url):
-        r = csrf_post(
-            client,
-            "/exceptions/edit",
-            edit_data(policy, "old", action="drop", cond_hostName=host, cond_url=url, cond_paramName=""),
-        )
-        assert r.status_code in (400, 500) and "avoid this block" in r.text
-        return "Save it to fix that." in r.text
-
-    assert not note(r"^(app|api)\.example\.com$", "^/(")
-
-    def full(*_args):
-        raise PolicyWriteError("disk full")
-
-    monkeypatch.setattr("oas_waf_ui.policy.PolicyFile.update_exception", full)
-    assert not note(r"^(app|api)\.example\.com$", "^/x$")
-    assert note(r"^app\.example\.com$", "^/x$")
-
-
-def test_a_block_turned_into_an_allow_does_not_stay_wide(client, policy):
-    wide = r"(?i)^app\.example\.com\.?(:[0-9]*)?$"
-    _with_exceptions(
-        policy,
-        {"app.example.com": ["b"]},
-        f"  - name: b\n    action: drop\n    hostName: ['{wide}']\n    url: ['^/x$']\n",
-    )
-    r = csrf_post(
-        client,
-        "/exceptions/edit",
-        edit_data(policy, "b", action="accept", cond_hostName=wide, cond_url="^/x$", cond_paramName=""),
-    )
-    assert r.status_code == 303
+    data = {"event": eid, "fields": ["hostName", "url"], "action": "drop", "sha256": sha(policy)}
+    assert "warn" not in csrf_post(client, "/exceptions/preview", data).text
+    assert csrf_post(client, "/exceptions", data).status_code == 303
     assert r"^app\.example\.com$" in policy.read_text() and "(?i)" not in policy.read_text()
 
 
-# --- the agent reads only two fields and two values of a field, except for skip ----------------
-WIDE = (
-    "  - name: wide\n    action: accept\n    hostName: ['^app\\.example\\.com$']\n    url: ['^/x$']\n"
-    "    sourceIp: [192.0.2.7]\n"
-)
-MANY = "  - name: many\n    action: drop\n    url: ['^/a$', '^/b$', '^/c$']\n"
-
-
-def test_short_form_with_site_path_and_source_skips_the_inspection(client, policy):
-    eid = add_event(client, matched_parameter="", matched_sample="")
-    r = csrf_post(
-        client,
-        "/exceptions",
-        {"event": eid, "fields": ["hostName", "url", "sourceIp"], "action": "auto", "sha256": sha(policy)},
-    )
-    assert r.status_code == 303 and "    action: skip\n" in policy.read_text()
-
-
-def test_an_allow_with_three_fields_is_not_saved(client, policy):
+def test_an_allow_with_three_fields_and_values(client, policy):
     eid = add_event(client)
-    before = policy.read_text()
     data = {"event": eid, "fields": ["hostName", "url", "sourceIp"], "action": "accept", "sha256": sha(policy)}
-    r = csrf_post(client, "/exceptions", data)
-    assert r.status_code == 400 and "would ignore URL" in r.text and "Skip inspection" in r.text
-    assert "would ignore URL" in csrf_post(client, "/exceptions/preview", data).text
-    assert policy.read_text() == before
+    data["cond_url"] = "^/a$\n^/b$\n^/search\\.php$"
+    assert "warn" not in csrf_post(client, "/exceptions/preview", data).text
+    assert csrf_post(client, "/exceptions", data).status_code == 303
+    assert "Covered by an exception" in client.get(f"/events/{eid}/pane").text
 
 
-def test_the_list_marks_exceptions_the_agent_reads_differently(client, policy):
-    _with_exceptions(policy, {"app.example.com": ["wide", "many"]}, WIDE, MANY)
-    html = client.get("/exceptions").text
-    assert "One exception applies to more requests than it says" in html
-    assert html.count("ignores URL") == 1 and html.count("ignores the rest") == 1
-    assert "applies to more requests than it says" in client.get("/exceptions/edit?name=wide").text
-    assert "ignores the rest" in client.get("/exceptions/edit?name=many").text
-    assert "Edit it to fix that" not in client.get("/exceptions/edit?name=wide").text  # that is what the page is for
-    assert "One exception applies to more requests than it says" in client.get("/dashboard").text
-    r = csrf_post(
-        client,
-        "/exceptions/edit",
-        {
-            "name": "wide",
-            "action": "skip",
-            "comment": "",
-            "sha256": sha(policy),
-            "cond_hostName": r"^app\.example\.com$",
-            "cond_url": "^/x$",
-            "cond_sourceIp": "192.0.2.7",
-        },
-    )
-    assert r.status_code == 303
-    assert "more requests than it says" not in client.get("/exceptions").text
-    assert "more requests than it says" not in client.get("/dashboard").text
+def test_an_exception_for_a_rule(client, policy):
+    eid = add_event(client, matched_parameter="", matched_sample="", path="/docs/.env", signature="base-env")
+    pane = client.get(f"/events/{eid}/pane").text
+    assert "Ignore the rule <code>base-env</code> here" in pane and "the rule <code>base-env</code>" in pane
+    data = {"event": eid, "fields": ["hostName", "url", "protectionName"], "action": "auto", "sha256": sha(policy)}
+    assert csrf_post(client, "/exceptions", data).status_code == 303
+    assert "    action: skip\n" in policy.read_text() and "protectionName:\n      - ^base-env$" in policy.read_text()
+    page = html_unescape(re.sub(r"<[^>]+>", "", client.get("/exceptions").text))
+    assert "Skip what is found by the rule base-env" in " ".join(page.split())
 
 
-def test_an_exception_that_is_too_wide_cannot_be_saved_again_as_it_is(client, policy):
-    _with_exceptions(policy, {"app.example.com": ["wide"]}, WIDE)
-    data = {
-        "name": "wide",
-        "action": "accept",
-        "comment": "new",
-        "sha256": sha(policy),
-        "cond_hostName": r"^app\.example\.com$",
-        "cond_url": "^/x$",
-        "cond_sourceIp": "192.0.2.7",
-    }
-    assert csrf_post(client, "/exceptions/edit", data).status_code == 400
-    assert "would ignore URL" in csrf_post(client, "/exceptions/edit/preview", data).text
-    values = {**data, "cond_hostName": "", "cond_url": "^/a$\n^/b$\n^/c$"}
-    assert "first two values of URL" in csrf_post(client, "/exceptions/edit/preview", values).text
-    data["cond_hostName"] = ""
-    assert csrf_post(client, "/exceptions/edit", data).status_code == 303
-
-
-def test_the_pane_names_the_exception_that_lets_more_through(client, policy):
-    _with_exceptions(policy, {"app.example.com": ["wide"]}, WIDE)
-    pane = client.get(f"/events/{add_event(client)}/pane").text
-    assert "also applies to this request" in pane and "/exceptions/edit?name=wide" in pane and "Covered by" not in pane
-    assert "also applies" not in client.get(f"/events/{add_event(client, path='/x')}/pane").text
-
-
-def test_an_exception_without_a_rule_is_not_reported_as_too_wide(client, policy):
-    _with_exceptions(policy, {}, WIDE)
-    assert "more requests than it says" not in client.get("/dashboard").text
-
-
-def test_several_exceptions_that_reach_a_request_by_mistake(client, policy):
-    _with_exceptions(policy, {"app.example.com": ["wide", "wide2"]}, WIDE, WIDE.replace("name: wide", "name: wide2"))
-    pane = client.get(f"/events/{add_event(client)}/pane").text
-    assert "also apply to this request" in pane and "Edit them" in pane
-
-
-def test_only_an_allow_is_said_to_let_attacks_through(client, policy):
-    _with_exceptions(policy, {"app.example.com": ["wide"]}, WIDE.replace("accept", "drop"))
-    html = client.get("/exceptions").text
-    assert "One exception applies to more requests than it says" in html and "may let attacks through" not in html
-    policy.write_text(policy.read_text().replace("action: drop", "action: accept"))
-    assert "may let attacks through" in client.get("/exceptions").text
+def test_a_path_with_dots_gets_no_exception(client, policy):
+    eid = add_event(client, path="/open/../other")
+    data = {"event": eid, "fields": ["url"], "action": "accept"}
+    assert "never applies an exception with a URL to it" in csrf_post(client, "/exceptions/preview", data).text
 
 
 def test_drop_on_a_wildcard_rule_that_covers_the_ui_is_refused(client, policy):
@@ -1833,13 +1641,16 @@ def test_the_exceptions_of_an_unknown_rule_are_those_of_all(client, policy):
     assert "/health" in html and "No exceptions yet" not in html
 
 
-def test_an_exception_the_ui_cannot_edit_is_not_offered_for_that(client, policy):
+def test_a_condition_the_ui_does_not_edit_stays(client, policy):
     policy.write_text(
-        policy.read_text() + "exceptions:\n  - name: h\n    action: accept\n    countryCode: [CH]\n"
-        "    hostName: [a.example.com]\n    url: [^/health$]\n"
+        policy.read_text() + "exceptions:\n  - name: h\n    action: accept\n    countryName: [Switzerland]\n"
+        "    url: [^/health$]\n"
     )
-    html = client.get("/exceptions").text
-    assert "Edit it to fix that" not in html and "Change it in the policy file" in html
+    assert "also uses countryName" in client.get("/exceptions/edit?name=h").text
+    for url, path in (("^/ready$", "    url: [^/ready$]\n"), ("", "")):
+        form = {"name": "h", "action": "accept", "cond_url": url, "sha256": sha(policy)}
+        assert csrf_post(client, "/exceptions/edit", form).status_code == 303
+        assert policy.read_text().endswith("    countryName: [Switzerland]\n" + path)
 
 
 def test_a_value_in_capitals_may_match_the_request_itself(client, policy):

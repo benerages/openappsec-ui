@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
-from .events import Event
+from .events import Event, country_of, rule_id
 from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
@@ -40,6 +40,8 @@ _EVENT_COLUMNS = (
     "matched_sample",
     "raw",
     "override",
+    "signature",
+    "country",
 )
 
 # What 0.1 to 0.14 created with CREATE ... IF NOT EXISTS; 0.6 added the override column by hand.
@@ -170,6 +172,23 @@ def _service_profiles(db: sqlite3.Connection) -> None:
     )
 
 
+def _rules_countries_references(db: sqlite3.Connection) -> None:
+    """Version 7: which rule or country was the reason of an event, for exceptions; and a quick way from the
+    reference number on a block page to its event."""
+    present = {r[1] for r in db.execute("PRAGMA table_info(events)")}
+    for column in ("signature", "country"):
+        if column not in present:
+            db.execute(f"ALTER TABLE events ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    db.create_function("rule_id", 1, rule_id, deterministic=True)
+    db.create_function("country_of", 2, country_of, deterministic=True)
+    db.execute(
+        "UPDATE events SET signature = rule_id(json_extract(raw, '$.eventData.matchedSignature')), "
+        "country = country_of(incident_type, json_extract(raw, '$.eventData.waapIncidentDetails')) "
+        "WHERE (raw LIKE '%matchedSignature%' OR incident_type = 'Geo Filter') AND json_valid(raw)"
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS events_ref ON events(ref_id)")
+
+
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
@@ -179,6 +198,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _traffic_per_site_and_hour,
     _hides,
     _service_profiles,
+    _rules_countries_references,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -443,7 +463,7 @@ class Store:
                 version = self._db.execute("PRAGMA user_version").fetchone()[0]
                 if version > SCHEMA_VERSION:
                     raise NewerDatabase(
-                        f"The database {self._path} has schema version {version}; this version of oas-waf-ui "
+                        f"The database {self._path} has schema version {version}; this version of OAS WAF "
                         f"knows versions up to {SCHEMA_VERSION}. A newer version wrote it: run that one again, "
                         "or restore a copy of the database from before the update (see README, Backups)."
                     )
@@ -802,6 +822,16 @@ class Store:
     def get_event(self, event_id: int) -> StoredEvent | None:
         rows = self._q("SELECT * FROM events WHERE id = ?", (event_id,))
         return self._row(rows[0]) if rows else None
+
+    def event_by_reference(self, reference: str) -> int | None:
+        """The id of the newest event with this number, as the agent shows it to a client that it blocks. With
+        or without its hyphens."""
+        digits = reference.strip().lower().replace("-", "")
+        forms = [reference.strip(), digits]
+        if len(digits) == 32:
+            forms.append("-".join((digits[:8], digits[8:12], digits[12:16], digits[16:20], digits[20:])))
+        rows = self._q("SELECT max(id) FROM events WHERE ref_id != '' AND ref_id IN (?, ?, ?)", [*forms, ""][:3])
+        return rows[0][0]
 
     def get_events(self, ids: list[int]) -> dict[int, StoredEvent]:
         if not ids:

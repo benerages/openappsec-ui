@@ -308,7 +308,7 @@ dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: any
 .cond { display: grid; grid-template-columns: 1.2rem 5rem minmax(0, 1fr); gap: 0.6rem; align-items: center; }
 .cond label { color: var(--ink); font-size: 0.95rem; }
 .cond input:not([type="checkbox"]) { width: 100%; min-height: 2.2rem; font-size: 0.9rem; }
-.quick:has(input[value="paramName"]:checked) .whole-request, .quick:not(:has(input[value="paramName"]:checked)) .only-parameter,
+.quick:has(:is([value="paramName"], [value="protectionName"]):checked) .whole-request, .quick:not(:has(:is([value="paramName"], [value="protectionName"]):checked)) .only-parameter,
 .quick:has(input[value="hostName"]:checked) .every-site { display: none; }
 .detail { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1.4rem; align-items: start; }
 details.clip summary { list-style: none; } details.clip summary::-webkit-details-marker { display: none; }

@@ -14,12 +14,10 @@ from dataclasses import dataclass
 
 from .db import EventGroup
 from .exception_builder import ANY_CASE, MatchBudget, path_matches, regex_literal
+from .pattern import PLAIN_PATH
 from .policy import DEFAULT_HOST, PolicyException, rules_for_host, rules_with_own_exceptions
 from .service_profile import PLACE, Profile, free_text, has_fixed_part, leaf, without
 
-# The agent compares the path as the client wrote it. Applications and proxies resolve "..", "//" and
-# escapes in different ways, so a path with any of them could reach another route: none of them matches.
-GUARD = r"(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*(?://|[;#\\]|%2[eEfF35]|%5[cC]|%3[bBfF]|%[01]|%7[fF]))"
 MAX_PARAM = 200
 CHECK_SECONDS = 2.0  # for comparing a route with all others of a profile
 
@@ -49,7 +47,7 @@ def url_pattern(path: str, case_sensitive: bool) -> str:
             parts.append(".+" if part.endswith("*}") else "[^/]+")
         else:
             parts.append(regex_literal(part))
-    return ("" if case_sensitive else ANY_CASE) + "^" + GUARD + "".join(parts) + "$"
+    return ("" if case_sensitive else ANY_CASE) + "^" + PLAIN_PATH + "".join(parts) + "$"
 
 
 def _below(prefix: str, path: str, case_sensitive: bool) -> str | None:
@@ -257,7 +255,7 @@ def from_profile(site: str, exceptions: Iterable[PolicyException]) -> list[Polic
         and len(exc.conditions["paramName"]) == 1
         and exc.conditions["paramName"] == [_param(shown_param(exc))]
         and exc.conditions["url"]
-        and all(_bare(url).startswith("^" + GUARD) for url in exc.conditions["url"])
+        and all(_bare(url).startswith("^" + PLAIN_PATH) for url in exc.conditions["url"])
     ]
 
 

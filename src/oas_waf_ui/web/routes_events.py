@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 
 from .. import open_groups
 from ..db import EventFilter
@@ -82,6 +82,11 @@ def action_label(action: str) -> str:
 async def events_page(request: Request, page: int = 1) -> Response:
     q = request.query_params
     settings = request.app.state.settings
+    reference = q.get("ref", "").strip()
+    if reference:  # whatever the dates and other filters are: somebody who was blocked knows only this number
+        found = await in_thread(request.app.state.store.event_by_reference, reference)
+        if found is not None:
+            return RedirectResponse(f"/events/{found}", status_code=303)
     tz = ZoneInfo(settings.tz)
     today = datetime.now(tz).date()
     default_from = today - timedelta(days=DEFAULT_DAYS)
@@ -374,6 +379,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "prev_url": page_url(page - 1) if page > 1 else "",
             "next_url": page_url(page + 1) if page * PER_PAGE < total else "",
             "filters": filters,
+            "reference": reference,  # of no event, else the page would be the one of the event
             "hosts": hosts,
             "severities": SEVERITIES,
             "gaps": gaps,

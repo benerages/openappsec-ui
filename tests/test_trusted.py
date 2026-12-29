@@ -76,10 +76,10 @@ def test_no_address_or_too_large(text):
         read_network(text)
 
 
-def test_mapped_address_keeps_its_form():
-    """The agent compares it with IPv6 values only."""
-    network = read_network("::ffff:192.0.2.7")
-    assert network.version == 6 and network.network_address == ipaddress.ip_address("::ffff:192.0.2.7")
+def test_a_mapped_address_is_the_ipv4_address():
+    """The agent takes both forms for the same address."""
+    assert written(read_network("::ffff:192.0.2.7")) == "192.0.2.7"
+    assert written(read_network("::ffff:192.0.2.0/120")) == "192.0.2.0/24"
 
 
 def test_only_plain_allow_exceptions_are_entries():
@@ -92,8 +92,7 @@ def test_only_plain_allow_exceptions_are_entries():
     assert not is_trusted(exc(hostName=["^a$"]))
     assert not is_trusted(exc("drop", sourceIp=["192.0.2.7"]))
     assert not is_trusted(exc(hosts=(), sourceIp=["192.0.2.7"]))
-    assert not is_trusted(exc(sourceIp=["192.0.2.7", "192.0.2.8", "192.0.2.9"]))  # the agent reads two
-    assert not is_trusted(exc(sourceIp=["192.0.2.7"], hostName=["^a$", "^b$", "^c$"]))
+    assert is_trusted(exc(sourceIp=["192.0.2.7", "192.0.2.8", "192.0.2.9"], hostName=["^a$", "^b$", "^c$"]))
     assert not is_trusted(exc(sourceIp=["192.0.2.0/255.255.255.0"]))
     assert not is_trusted(exc(sourceIp=["192.0.2.7"], hostName=[""]))
     assert not is_trusted(exc(sourceIp=["192.0.2.7"], hostName=[]))
@@ -236,7 +235,7 @@ def test_long_addresses_get_names_of_their_own(client, policy, tmp_path):
 
 
 def test_private_network_in_mapped_form():
-    assert read_network("::ffff:10.0.0.0/104").prefixlen == 104
+    assert read_network("::ffff:10.0.0.0/104").prefixlen == 8
 
 
 def test_rule_names_with_blanks_and_wildcards():

@@ -1,17 +1,19 @@
-"""Parse open-appsec agent log lines (JSON on the agent's stdout)."""
+"""Parse the log lines of oas-agent (JSON on its stdout)."""
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 WEB_REQUEST = "Web Request"
 POLICY_LOADED = "Web AppSec Policy Loaded Successfully"
-POLICY_REFUSED = "Web AppSec Policy Not Loaded"  # only oas-agent writes it
+POLICY_REFUSED = "Web AppSec Policy Not Loaded"
 MAX_PROBLEMS = 100  # of a policy that are kept
-# Types of events of oas-agent that are not about what is in the request
-_NOT_AN_ATTACK = frozenset({"Geo Filter", "Request Rate Limit", "Inspection limit"})
+# Types of events that are not about what is in the request
+GEO_FILTER = "Geo Filter"
+_NOT_AN_ATTACK = frozenset({GEO_FILTER, "Request Rate Limit", "Inspection limit"})
 
 
 @dataclass
@@ -33,6 +35,8 @@ class Event:
     matched_sample: str
     raw: str
     override: str = ""  # waapOverride: Accept or Ignore when an exception changed the verdict
+    signature: str = ""  # the id of the rule that was the reason, such as base-env
+    country: str = ""  # its code, if the country was the reason
 
     @property
     def harmless(self) -> bool:
@@ -84,7 +88,7 @@ class PolicyRefused:
 
 @dataclass
 class Stats:
-    """The numbers that oas-agent writes once a minute."""
+    """The numbers that the agent writes once a minute."""
 
 
 type Line = Event | PolicyLoaded | PolicyRefused | Stats | None
@@ -114,6 +118,20 @@ def _report(data: Any) -> Report:
     left_out = data.get("policyProblemsLeftOut")
     more = left_out if isinstance(left_out, int) and left_out > 0 else 0
     return Report(tuple(problems[:MAX_PROBLEMS]), more + max(0, len(problems) - MAX_PROBLEMS))
+
+
+_RULE = re.compile(r"(?:base|local)-[a-z0-9-]{1,60}|OAS-[0-9]{4,6}")
+
+
+def rule_id(value: Any) -> str:
+    """The id of a rule of the agent, or of the operator."""
+    return value if isinstance(value, str) and _RULE.fullmatch(value) else ""
+
+
+def country_of(incident_type: Any, details: Any) -> str:
+    """The country that was the reason of an event."""
+    known = incident_type == GEO_FILTER and isinstance(details, str) and re.fullmatch("[A-Z]{2}", details)
+    return details if known else ""
 
 
 def _event(doc: Any, line: str) -> Line:
@@ -153,6 +171,8 @@ def _event(doc: Any, line: str) -> Line:
         matched_sample=_s(data.get("matchedSample")),
         raw=line,
         override=_s(data.get("waapOverride")),
+        signature=rule_id(data.get("matchedSignature")),
+        country=country_of(data.get("waapIncidentType"), data.get("waapIncidentDetails")),
     )
 
 

@@ -208,7 +208,7 @@ def test_detail_404(client):
 
 def test_events_page_shows_saved_notice(client):
     html = client.get("/events?saved=ui-x").text
-    assert "Exception ui-x saved. The agent usually loads it within 30 to 90 seconds" in html
+    assert "Exception ui-x saved. The agent usually loads it within 10 seconds" in html
 
 
 def test_event_links_carry_back(client):
@@ -568,3 +568,23 @@ def test_no_exception_is_suggested_for_a_country_or_a_limit(client, policy):
     ).text
     checked = re.findall(r'name="fields" value="(\w+)"[^>]* checked', form)
     assert checked == ["hostName", "sourceIp"]
+
+
+REFERENCE = "0f8b3c1e-1234-8abc-9def-001122334455"
+
+
+@pytest.mark.parametrize("written", [REFERENCE, REFERENCE.replace("-", ""), f" {REFERENCE.upper()} "])
+def test_the_number_on_the_block_page_leads_to_its_event(client, written):
+    """However old the event is, and whatever else the filters say."""
+    add(client, ev(ref_id="r-2"), ev(ref_id=REFERENCE, path="/blocked", minutes_ago=60 * 24 * 20))
+    r = client.get("/events", params={"ref": written, "host": "other.example.com"}, follow_redirects=False)
+    assert r.status_code == 303
+    page = client.get(r.headers["location"]).text
+    assert "/blocked" in page and REFERENCE in page
+
+
+def test_a_number_of_no_event(client):
+    add(client, ev())
+    r = client.get("/events", params={"ref": "<b>0f8b3c1e"})
+    assert r.status_code == 200 and "No event has the reference number <code>&lt;b&gt;0f8b3c1e</code>" in r.text
+    assert "No event has the reference number" not in client.get("/events?ref=").text

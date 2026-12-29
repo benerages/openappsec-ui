@@ -1,5 +1,5 @@
 """The agent uses the default rule's exceptions for a site only while the site's rule has none of its
-own (see docs/agent-behavior.md): what the UI writes, warns about and marks as covered follows that."""
+own: what the UI writes, warns about and marks as covered follows that."""
 
 import hashlib
 import ipaddress
@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui.exception_builder import MatchBudget, Matcher, reaching
+from oas_waf_ui.exception_builder import MatchBudget, Matcher
 from oas_waf_ui.policy import PolicyException, PolicyFile, rules_left_out
 from oas_waf_ui.trusted import build_trusted, covered_by
 from oas_waf_ui.web.exception_views import covering_details
@@ -125,14 +125,6 @@ def test_left_out_only_where_it_could_apply():
     assert left(APP, "^new\\.example\\.com:8443$") == []
 
 
-def test_left_out_where_the_agent_ignores_the_host():
-    """Of an Allow it reads two conditions, and both country fields come before the host."""
-    conditions = {"countryCode": ["CH"], "countryName": ["Switzerland"], "hostName": ["^new\\.example\\.com$"]}
-    own = exc("own", [APP])
-    assert rules_left_out([exc("d", ["Any"], **conditions), own]) == {"d": [APP]}
-    assert rules_left_out([exc("d", ["Any"], action="skip", **conditions), own]) == {}
-
-
 def test_apply_there_too(pf):
     by_hand(pf, "[a, b]", app="[c]", shop="[a, c]")
     pf.apply_default_exceptions(pf.read().sha256)
@@ -154,14 +146,6 @@ def test_event_is_covered_only_where_the_agent_applies_it():
     assert names([exc("d", ["Any", APP]), own]) == ["d"]
     # also if the UI cannot tell what the site's own one does
     assert names([everywhere, exc("own", [APP], countryCode=["CH"])]) == []
-
-
-def test_applied_by_mistake_only_where_the_agent_applies_it():
-    three = {"paramName": ["^id$"], "sourceIp": ["192.0.2.7"], "url": ["^/not-this$"]}
-    everywhere, own = exc("d", ["Any"], **three), exc("own", [APP], url=["^/other$"])
-    assert reaching(ev(), [everywhere]) == ["d"]
-    assert reaching(ev(), [everywhere, own]) == []
-    assert reaching(ev(), [exc("d", ["Any", APP], **three), own]) == ["d"]
 
 
 def test_scope_names_the_sites_left_out():

@@ -12,23 +12,16 @@ from collections.abc import Collection, Iterable
 from dataclasses import replace
 from datetime import datetime
 
-from .exception_builder import (
-    any_spelling,
-    exception_name,
-    has_netmask,
-    overlooked_fields,
-    overlooked_values,
-    regex_literal,
-)
+from .exception_builder import every_spelling, exception_name, has_netmask
 from .policy import DEFAULT_HOST, PolicyException, rules_left_out
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+_MAPPED = ipaddress.IPv6Network("::ffff:0:0/96")
 
 ALL_SITES = ""
 MAX_AT_ONCE = 50
 # how large a network may be; wider ones are taken only inside the ranges for private use
 MIN_PREFIX = {4: 16, 6: 32}
-_MAPPED = ipaddress.IPv6Network("::ffff:0:0/96")
 _PRIVATE = [
     ipaddress.ip_network(n)
     for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10")
@@ -53,15 +46,11 @@ def read_network(text: str) -> Network:
         network = ipaddress.ip_network(text, strict=False)
     except ValueError:
         raise ValueError(f"not an IP address or network: {text}") from None
-    size = network
-    if _within(_MAPPED, network):
-        size = ipaddress.ip_network("0.0.0.0/0")  # it holds every IPv4 client in the form explained below
-    elif isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
-        if mapped := network.network_address.ipv4_mapped:
-            # as large as the IPv4 network in it, but written as entered: a server with one socket for both
-            # sees its IPv4 clients this way, and the agent does not take the two forms for the same
-            size = ipaddress.ip_network((mapped, network.prefixlen - 96))
-    if size.prefixlen < MIN_PREFIX[size.version] and not any(_within(size, p) for p in _PRIVATE):
+    if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
+        if mapped := network.network_address.ipv4_mapped:  # the agent takes both forms for the same address
+            network = ipaddress.ip_network((mapped, network.prefixlen - 96))
+    holds_ipv4 = _within(_MAPPED, network)  # every IPv4 address in the form of IPv6
+    if holds_ipv4 or network.prefixlen < MIN_PREFIX[network.version] and not any(_within(network, p) for p in _PRIVATE):
         raise ValueError(
             f"{network} is too large to trust: at least /{MIN_PREFIX[4]} for IPv4 and /{MIN_PREFIX[6]} for IPv6, "
             "unless it is a private network"
@@ -86,8 +75,7 @@ def written(network: Network) -> str:
 
 
 def is_trusted(exc: PolicyException) -> bool:
-    """Whether the exception is an entry of the list: in force, nothing but addresses and hosts, and read
-    by the agent as it is written."""
+    """Whether the exception is an entry of the list: in force, and nothing but addresses and hosts."""
     values = [value for found in exc.conditions.values() for value in found]
     return (
         exc.action == "accept"
@@ -97,13 +85,7 @@ def is_trusted(exc: PolicyException) -> bool:
         and bool(exc.hosts)
         and bool(exc.conditions.get("sourceIp"))
         and set(exc.conditions) <= {"sourceIp", "hostName"}
-        and not overlooked_fields(exc)
-        and not overlooked_values(exc)
     )
-
-
-def _host_pattern(site: str) -> str:
-    return any_spelling("^" + regex_literal(site) + "$")
 
 
 def _own_rule(site: str, rule_names: Iterable[str]) -> str | None:
@@ -123,7 +105,7 @@ def build_trusted(
         if own := _own_rule(site, rule_names):
             host = own
         else:
-            conditions = {"hostName": [_host_pattern(site)], **conditions}
+            conditions = {"hostName": [every_spelling(site)], **conditions}
     return PolicyException(
         name=exception_name(f"trusted {address}", now, taken),
         action="accept",

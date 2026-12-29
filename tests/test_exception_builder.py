@@ -13,7 +13,10 @@ from oas_waf_ui.exception_builder import (
     build_exception,
     covering,
     default_action,
+    every_spelling,
     matches,
+    one_spelling,
+    path_readings,
     regex_literal,
     validate_conditions,
 )
@@ -55,7 +58,9 @@ def test_fields_order_and_labels():
         ("url", "URL"),
         ("paramName", "Parameter"),
         ("paramValue", "Value"),
+        ("protectionName", "Rule"),
         ("sourceIp", "Source IP"),
+        ("countryCode", "Country"),
     ]
 
 
@@ -69,6 +74,7 @@ def test_build_selected_only(ev):
 
 def test_regex_keys_escaped(ev):
     keys = {k for k, _l, _g in FIELDS}
+    ev = replace(ev, signature="base-env")
     x = build_exception(ev, keys, "skip", "", NOW)
     for k in REGEX_KEYS:
         v = _value(ev, k)
@@ -78,6 +84,7 @@ def test_regex_keys_escaped(ev):
 
 def test_non_regex_keys_verbatim(ev):
     keys = {k for k, _l, _g in FIELDS} - REGEX_KEYS
+    ev = replace(ev, country="CH")
     x = build_exception(ev, keys, "accept", "", NOW)
     for k in keys:
         assert x.conditions[k] == [_value(ev, k)]
@@ -137,7 +144,7 @@ def test_empty_values_skipped(ev):
 
 def test_unknown_key_rejected(ev):
     with pytest.raises(ValueError):
-        build_exception(ev, {"url", "countryCode"}, "accept", "", NOW)
+        build_exception(ev, {"url", "color"}, "accept", "", NOW)
 
 
 def test_action_must_be_offered(ev):
@@ -438,9 +445,9 @@ def test_a_masked_path_gives_a_pattern(ev):
 
     masked = replace(ev, path="/a.b/x;token=***/list")
     text = default_condition_text(masked, "url")
-    assert text == r"^/a\.b/x;token=[^/]*/list$"
+    assert text == "^/a\\.b/x;token=[^/]*/list$\n^/a\\.b/x$"  # what follows a ; is a parameter for some servers
     exc = build_exception(masked, {"url"}, "accept", "", NOW)
-    assert exc.conditions == {"url": [text]}
+    assert exc.conditions == {"url": text.split("\n")}
     assert matches(masked, exc) and matches(replace(ev, path="/a.b/x;token=1234/list"), exc)
     assert not matches(replace(ev, path="/a.b/x;token=1234/more/list"), exc)
     # only the path is masked this way: in a value the stars can be what the client sent
@@ -521,28 +528,12 @@ def test_suggestions_for_very_deep_paths_are_quick(ev):
     assert values == ["^" + deep + ".*$", "^/a/.*$"]
 
 
-@pytest.mark.parametrize(
-    "pattern",
-    [
-        r"^app\.example\.com$",
-        "app.example.com",
-        r"^app\.example\.com:8443$",
-        r"(?i)^app\.example\.com$",
-        "app.example.com.",
-        r"^app\.example\.com\.$",
-        r"^app\.example\.com\.:443$",
-        "app.example.com:443",
-        "app.example.com:",
-        r"^app\.example\.com:$",
-        r"^app\.example\.com\.:$",
-    ],
-)
-def test_a_block_matches_every_way_to_write_the_host_name(pattern):
-    """Tested with the agent: nginx serves all of these as app.example.com, and the rule matches."""
-    from oas_waf_ui.exception_builder import any_spelling
-
-    found = re.compile(any_spelling(pattern))
-    assert any_spelling(any_spelling(pattern)) == any_spelling(pattern)
+def test_every_way_to_write_a_host_name():
+    """nginx serves all of these as app.example.com, and the agent compares the header as it was sent."""
+    pattern = every_spelling("app.example.com")
+    assert one_spelling(pattern) == r"^app\.example\.com$"
+    assert one_spelling(r"(?i)^(a|b)\.?(:[0-9]*)?$") == r"(?i)^(a|b)\.?(:[0-9]*)?$"
+    found = re.compile(pattern)
     for host in (
         "app.example.com",
         "app.example.com:443",
@@ -557,88 +548,6 @@ def test_a_block_matches_every_way_to_write_the_host_name(pattern):
         assert not found.fullmatch(host), host
 
 
-@pytest.mark.parametrize(
-    "pattern",
-    [
-        r"^.*\.example\.com$",
-        r"^(a|b)\.example\.com$",
-        "",
-        "^$",
-        r"^app.example\.com$",
-        "^app.example.com$",
-        "(?i)app.example.com",
-    ],
-)  # a wildcard, not a dot
-def test_own_host_patterns_stay_as_entered(pattern):
-    from oas_waf_ui.exception_builder import any_spelling
-
-    assert any_spelling(pattern) == pattern
-
-
-def test_only_a_block_gets_the_wider_host_condition(ev):
-    from oas_waf_ui.exception_builder import avoidable
-
-    now = datetime(2026, 12, 14, 9, 30, 0)
-    fields = {"hostName", "url"}
-    block = build_exception(ev, fields, "drop", "c", now)
-    assert block.conditions["hostName"] == [r"(?i)^app\.example\.com\.?(:[0-9]*)?$"] and not avoidable(block)
-    allow = build_exception(ev, fields, "accept", "c", now)
-    assert allow.conditions["hostName"] == [r"^app\.example\.com$"] and not avoidable(allow)
-    assert avoidable(replace(block, conditions=allow.conditions))
-
-
-@pytest.mark.parametrize(
-    "pattern,expected",
-    [
-        (r"^app\.example\.com$", True),
-        (r"(?i)^app\.example\.com$", True),
-        (r"(?i)^app\.example\.com\.?$", True),
-        (r"(?i)^app\.example\.com(:[0-9]+)?$", True),
-        (r"(?i)^.*\.example\.com$", True),
-        (r"(?i)^app\.example\.com\.?(:[0-9]+)?$", True),  # "app.example.com:" is the site too
-        (r"(?i)^app\.example\.com\.?(:[0-9]*)?$|other\.example\.com", True),
-        (r"(?i)^app\.example\.com\.*$", True),
-        (r"(?i)^app\.example\.com\.?(:[0-9]*)?$", False),
-        (r"(?i)^(app|api)\.example\.com\.?(?::\d*)?$", False),
-        # fits the end, but asks for one spelling before it, or for something nobody can tell
-        (r"(?i)^app\.example\.com:443.*$", True),
-        (r"(?i)^app\.example\.com(:443).*$", True),
-        (r"(?i)^app\.example\.com\x3a443.*$", True),
-        (r"(?i)^app\.example\.com[:]443.*$", True),
-        (r"(?i)^(?=.*:443)app\.example\.com.*$", True),
-        (r"(?i)^(?-i:app)\.example\.com\.?(:[0-9]*)?$", True),
-        (r"(?i)^app\.example\.com[^x]443.*$", True),
-        (r"(?i)^app\.example\.com.(443).*$", True),
-        (r"(?i)^app\.example\.com.+\d+\.?(:[0-9]*)?$", True),
-        (r"(?i)^10\.0\.0\.1\.?(:[0-9]*)?$", False),
-        (r"(?i)^app.example.com2\.?(:[0-9]*)?$", False),
-        (r"(?i)^[^.:]+\.example\.com\.?(:[0-9]*)?$", False),
-        (r"(?i)^(?:app|api-\d+)\.example\.com\.?(:[0-9]*)?$", False),
-        (r"(?i)^.*\.example\.com\.?(:[0-9]*)?$", False),
-        (r"(?i)^[a-z0-9-]{2,9}\.example\.com\.?(:[0-9]*)?$", False),
-        (r"(?i)^[|)(]app\.?(:[0-9]*)?$", False),
-        (r"(?i)^app\.example\.com.*$", False),
-        (".*", False),
-        ("^.*$", False),
-    ],
-)
-def test_which_blocks_can_be_avoided(pattern, expected):
-    from oas_waf_ui.exception_builder import avoidable
-
-    assert avoidable(PolicyException("x", "drop", "", {"hostName": [pattern]}, ["Any"])) is expected
-    assert not avoidable(PolicyException("x", "accept", "", {"hostName": [pattern]}, ["Any"]))
-
-
-def test_a_block_that_becomes_an_allow_gets_the_exact_name_back():
-    from oas_waf_ui.exception_builder import for_action
-
-    wide, exact = r"(?i)^app\.example\.com\.?(:[0-9]*)?$", r"^app\.example\.com$"
-    own = r"(?i)^(a|b)\.?(:[0-9]*)?$"
-    assert for_action("accept", {"hostName": [wide, own]}, before="drop") == {"hostName": [exact, own]}
-    assert for_action("accept", {"hostName": [wide]}, before="accept") == {"hostName": [wide]}  # somebody's own
-    assert for_action("drop", {"hostName": [exact]}, before="accept") == {"hostName": [wide]}
-
-
 def test_an_event_without_a_host_name_is_not_covered_by_a_host_condition(ev):
     event = replace(ev, http_host="")
     for pattern in (r"^app\.example\.com$", ".*"):
@@ -646,95 +555,67 @@ def test_an_event_without_a_host_name_is_not_covered_by_a_host_condition(ev):
         assert not matches(event, exc)
 
 
-# --- the agent reads only two fields and two values of a field, except for skip ----------------
-THREE = {"hostName": [r"^app\.example\.com$"], "url": [r"^/search\.php$"], "sourceIp": ["192.0.2.7"]}
+# --- what the agent reads ------------------------------------------------------------------
+@pytest.mark.parametrize("action", ["accept", "drop", "suppressLog", "skip"])
+def test_all_fields_and_values_count(ev, action):
+    fields = {"hostName", "url", "sourceIp", "paramName"}
+    exc = build_exception(ev, fields, action, "", NOW, overrides={"url": ["^/a$", "^/b$", r"^/search\.php$"]})
+    assert set(exc.conditions) == fields and len(exc.conditions["url"]) == 3
+    assert matches(ev, exc) and not matches(replace(ev, source_ip="192.0.2.8"), exc)
+    assert not matches(replace(ev, path="/c"), exc)
 
 
-@pytest.mark.parametrize("action", ["accept", "drop", "suppressLog"])
-def test_more_than_two_fields_are_refused(ev, action):
-    with pytest.raises(ValueError, match="checks only two fields and would ignore URL"):
-        build_exception(ev, set(THREE), action, "", NOW)
-    assert len(build_exception(ev, {"hostName", "url"}, action, "", NOW).conditions) == 2
-    assert len(build_exception(ev, set(THREE), "skip", "", NOW).conditions) == 3
+def test_the_rule_that_was_the_reason(ev):
+    """Skip then ignores only this rule; the rest of the request is still inspected."""
+    found = replace(ev, signature="base-env", matched_parameter="", matched_sample="", path="/docs/.env")
+    fields = {"hostName", "url", "protectionName"}
+    assert default_action(found, fields) == "skip" and default_action(found, {"hostName", "url"}) == "accept"
+    exc = build_exception(found, fields, "skip", "", NOW)
+    assert exc.conditions["protectionName"] == ["^base-env$"]
+    assert matches(found, exc) and not matches(replace(found, signature="base-git"), exc)
+    assert not matches(replace(found, signature=""), exc)
 
 
-@pytest.mark.parametrize("action", ["accept", "drop", "suppressLog"])
-def test_more_than_two_values_are_refused(ev, action):
-    three = {"url": ["^/a$", "^/b$", "^/c$"]}
-    with pytest.raises(ValueError, match=r"first two values of URL"):
-        build_exception(ev, {"url"}, action, "", NOW, overrides=three)
-    assert build_exception(ev, {"url"}, "skip", "", NOW, overrides=three).conditions == three
-    assert build_exception(ev, {"url"}, action, "", NOW, overrides={"url": ["^/a$", "^/b$"]}).conditions
+def test_a_country(ev):
+    found = replace(ev, country="CH")
+    exc = build_exception(found, {"countryCode", "hostName"}, "accept", "", NOW)
+    assert exc.conditions["countryCode"] == ["CH"]
+    assert matches(found, exc) and not matches(replace(found, country="FR"), exc) and not matches(ev, exc)
+    assert validate_conditions({"countryCode": ["de", "XK"]}) == {"countryCode": ["DE", "XK"]}
+    for wrong in ("UK", "Switzerland", "C"):
+        with pytest.raises(ValueError, match="country code"):
+            validate_conditions({"countryCode": [wrong]})
 
 
-def test_what_the_agent_overlooks():
-    from oas_waf_ui.exception_builder import as_applied, overlooked_fields, overlooked_values
-
-    exc = PolicyException(name="x", action="accept", comment="", conditions=THREE, hosts=["Any"])
-    assert overlooked_fields(exc) == ["url"]  # it takes them in its own order, not in the file's
-    assert as_applied(exc).conditions == {k: THREE[k] for k in ("hostName", "sourceIp")}
-    assert overlooked_fields(replace(exc, action="skip")) == []
-    assert as_applied(replace(exc, action="skip")).conditions == THREE
-    both = replace(exc, conditions={"url": ["a", "b", "c", "d"], "countryCode": ["CH"], "paramName": ["q"]})
-    assert overlooked_fields(both) == ["url"] and overlooked_values(both) == {}  # not read at all
-    many = replace(exc, conditions={"url": ["a", "b", "c", "d"]})
-    assert overlooked_fields(many) == [] and overlooked_values(many) == {"url": ["c", "d"]}
+def test_a_pattern_the_agent_refuses_is_not_saved(ev):
+    """The agent would refuse the whole policy with it."""
+    for key in ("url", "hostName", "paramName", "paramValue", "protectionName"):
+        with pytest.raises(ValueError, match="looks ahead"):
+            validate_conditions({key: ["^(?!a).*$"]})
 
 
-def test_coverage_follows_what_is_written_and_what_the_agent_reads(ev):
-    from oas_waf_ui.exception_builder import reaching
-
-    wide = PolicyException(name="wide", action="accept", comment="", conditions=THREE, hosts=["app.example.com"])
-    other = replace(ev, path="/other")
-    assert matches(ev, wide) and not matches(other, wide)  # let through by mistake: stays open
-    assert reaching(other, [wide]) == ["wide"] and reaching(ev, [wide]) == []
-    assert reaching(other, [replace(wide, action="skip")]) == []
-    third = {"url": ["^/a$", "^/b$", r"^/search\.php$"]}
-    assert not matches(ev, replace(wide, conditions=third))
-    assert matches(ev, replace(wide, conditions=third, action="skip"))
-
-
-def test_a_block_whose_host_condition_is_overlooked_could_hit_this_ui():
-    from oas_waf_ui.exception_builder import blocks_ui
-
-    exc = PolicyException(
-        name="x",
-        action="drop",
-        comment="",
-        hosts=["Any"],
-        conditions={"countryCode": ["CH"], "countryName": ["Switzerland"], "hostName": ["^shop$"]},
-    )
-    assert blocks_ui(exc, "appsec.example.com")
-
-
-def test_default_action_with_three_fields_is_skip(ev):
-    plain = replace(ev, matched_parameter="", matched_sample="")
-    assert default_action(plain, ["hostName", "url"]) == "accept"
-    assert default_action(plain, ["hostName", "url", "paramName"]) == "accept"  # this event has none
-    assert default_action(plain, ["hostName", "url", "sourceIp"]) == "skip"
-
-
-def test_reaching_reports_only_what_is_certain(ev):
-    from oas_waf_ui.exception_builder import MatchBudget, reaching
-
-    wide = PolicyException(name="wide", action="accept", comment="", conditions=THREE, hosts=["app.example.com"])
-    slow = replace(ev, path="/" + "a" * 60 + "!")
-    assert reaching(slow, [replace(wide, conditions={**THREE, "url": ["^/(a|aa)+$"]})], MatchBudget(10)) == []
-    assert reaching(replace(ev, path="/other"), [wide], MatchBudget(0)) == []
-    unknown = {"hostName": THREE["hostName"], "paramName": ["^id$"], "sourceIdentifier": ["somebody"]}
-    assert reaching(ev, [replace(wide, conditions=unknown)]) == []  # the UI cannot tell whether that matches
-    assert reaching(replace(ev, path="/other"), [replace(wide, conditions={**unknown, "url": THREE["url"]})]) == [
-        "wide"
-    ]
-
-
-def test_the_advice_fits_the_field(ev):
-    many = ["192.0.2.1", "192.0.2.2", "192.0.2.3"]
-    with pytest.raises(ValueError, match="Use a network") as err:
-        build_exception(ev, {"sourceIp"}, "drop", "", NOW, overrides={"sourceIp": many})
-    assert "patterns as one" not in str(err.value)
-    with pytest.raises(ValueError, match=r"patterns as one.*Use a network"):
-        build_exception(ev, {"sourceIp", "url"}, "drop", "", NOW, overrides={"sourceIp": many, "url": ["a", "b", "c"]})
+@pytest.mark.parametrize(
+    ("path", "readings"),
+    [
+        ("/open/a", ["/open/a"]),
+        ("/open;x/admin", ["/open;x/admin", "/open"]),
+        ("/open;x=1", ["/open"]),
+        ("/open;x", ["/open;x"]),
+        ("/open/../other", []),
+        ("/open/%2e%2E/other", []),
+        ("/open/..;v=1/other", []),
+        ("/open/.", []),
+        ("/open/report..pdf", ["/open/report..pdf"]),
+        ("/.well-known/a", ["/.well-known/a"]),
+    ],
+)
+def test_how_the_agent_reads_a_path(ev, path, readings):
+    assert path_readings(path) == readings
+    exact = PolicyException("x", "accept", "", {"url": ["^" + regex_literal(path) + "$"]}, [ev.host])
+    assert matches(replace(ev, path=path), exact) is (readings == [path])
+    built = build_exception(replace(ev, path=path), {"url"}, "accept", "", NOW)
+    assert matches(replace(ev, path=path), built) is bool(readings)
+    assert matches(replace(ev, path=path), replace(exact, action="drop"))
 
 
 def test_patterns_are_checked_by_the_module_that_matches_them():
@@ -789,13 +670,13 @@ def test_many_patterns_are_compiled_once(ev):
     assert _compiled.cache_info().misses - before == 3000
 
 
-def test_a_netmask_becomes_the_prefix_the_agent_was_tested_with(ev):
+def test_a_network_is_written_as_the_agent_reads_it(ev):
     def cleaned(value):
         return validate_conditions({"sourceIp": [value]})["sourceIp"]
 
     assert cleaned("198.51.100.0/255.255.255.0") == ["198.51.100.0/24"]
-    assert cleaned("198.51.100.7/24") == ["198.51.100.7/24"] and cleaned("2001:db8::/32") == ["2001:db8::/32"]
-    # one from the policy file is not known to work, so the event stays open
+    assert cleaned("198.51.100.7/24") == ["198.51.100.0/24"] and cleaned("2001:db8::/32") == ["2001:db8::/32"]
+    # the agent refuses one from the policy file, so the event stays open
     mask = PolicyException("n", "skip", "", {"sourceIp": ["192.0.2.0/255.255.255.0"]}, ["Any"])
     assert not matches(ev, mask)
     assert matches(ev, replace(mask, conditions={"sourceIp": ["192.0.2.0/24"]}))

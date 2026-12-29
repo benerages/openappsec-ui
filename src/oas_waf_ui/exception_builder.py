@@ -1,9 +1,8 @@
 """Build a policy exception from a security event and the fields the user picked.
 
-How the agent matches exception values was tested against agent 1.1.38, see
-docs/agent-behavior.md: hostName, url, paramName and paramValue are matched as
-a regular expression against the whole value, sourceIp takes an address or a
-CIDR range.
+All conditions of an exception have to match, each with one of its values. How oas-agent reads them is in
+docs/behaviour/exceptions.md of its repository: patterns stand for the whole value, sourceIp takes an
+address or a network.
 """
 
 from __future__ import annotations
@@ -13,18 +12,20 @@ import ipaddress
 import re
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
+from urllib.parse import unquote
 
 import regex
 
 from .events import Event
 from .log_secrets import MASKED
+from .pattern import problem
 from .policy import DEFAULT_HOST, PolicyException, rules_for_host, rules_with_own_exceptions
 
-# skip: only the matched parameters are not inspected (the whole request without a parameter
-# condition); accept: the whole request passes once every condition matches, also an attack in
-# another parameter; drop: every matching request is blocked. See docs/agent-behavior.md.
+# skip: what is found in the matching parameters is ignored (in the whole request without a condition on one),
+# or with protectionName what these rules find; accept: the whole request passes once every condition matches,
+# also an attack in another parameter; drop: every matching request is blocked.
 OFFERED_ACTIONS = ("skip", "accept", "suppressLog", "drop")
 ACTION_LABELS = {
     "skip": "Skip inspection",
@@ -33,32 +34,29 @@ ACTION_LABELS = {
     "drop": "Drop",
 }
 PARAM_KEYS: frozenset[str] = frozenset({"paramName", "paramValue"})
+NARROW_KEYS = PARAM_KEYS | {"protectionName"}  # with one of these, Skip leaves the rest of the request inspected
 
 FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
     ("hostName", "Host", lambda e: e.http_host),
     ("url", "URL", lambda e: e.path),
     ("paramName", "Parameter", lambda e: e.matched_parameter),
     ("paramValue", "Value", lambda e: e.matched_sample),
+    ("protectionName", "Rule", lambda e: e.signature),
     ("sourceIp", "Source IP", lambda e: e.source_ip),
+    ("countryCode", "Country", lambda e: e.country),
 ]
 
-REGEX_KEYS: frozenset[str] = frozenset({"hostName", "url", "paramName", "paramValue"})
-
-# With these effects the agent reads only the first two fields of an exception, in its own order, and
-# the first two values of a field. It drops the rest without a word, so a third field makes the
-# exception apply to more requests than it says. Skip reads everything. See docs/agent-behavior.md.
-LIMITED_ACTIONS = frozenset({"accept", "suppressLog", "drop"})
-AGENT_READS = 2
-AGENT_ORDER = (
-    "countryCode",
-    "countryName",
-    "hostName",
-    "paramName",
-    "paramValue",
-    "protectionName",
-    "sourceIdentifier",
-    "sourceIp",
-    "url",
+REGEX_KEYS: frozenset[str] = frozenset({"hostName", "url", "paramName", "paramValue", "protectionName"})
+# ISO 3166-1, and XK for Kosovo as in the databases. The agent refuses any other code.
+COUNTRIES = frozenset(
+    re.findall(
+        "..",
+        "ADAEAFAGAIALAMAOAQARASATAUAWAXAZBABBBDBEBFBGBHBIBJBLBMBNBOBQBRBSBTBVBWBYBZCACCCDCFCGCHCICKCLCMCNCOCRCUCVCWCXCYCZ"
+        "DEDJDKDMDODZECEEEGEHERESETFIFJFKFMFOFRGAGBGDGEGFGGGHGIGLGMGNGPGQGRGSGTGUGWGYHKHMHNHRHTHUIDIEILIMINIOIQIRISITJEJMJOJP"
+        "KEKGKHKIKMKNKPKRKWKYKZLALBLCLILKLRLSLTLULVLYMAMCMDMEMFMGMHMKMLMMMNMOMPMQMRMSMTMUMVMWMXMYMZNANCNENFNGNINLNONPNRNUNZOM"
+        "PAPEPFPGPHPKPLPMPNPRPSPTPWPYQARERORSRURWSASBSCSDSESGSHSISJSKSLSMSNSOSRSSSTSVSXSYSZTCTDTFTGTHTJTKTLTMTNTOTRTTTVTWTZ"
+        "UAUGUMUSUYUZVAVCVEVGVIVNVUWFWSXKYEYTZAZMZW",
+    )
 )
 
 _META = set("\\.^$|?*+()[]{}")
@@ -101,7 +99,7 @@ def _slug(text: str, limit: int) -> str:
 
 
 def default_condition_text(e: Event, key: str) -> str:
-    """Default form text for one condition key derived from the event."""
+    """Default form text for one condition key derived from the event, one value per line."""
     getters = {k: getter for k, _label, getter in FIELDS}
     getter = getters.get(key)
     if getter is None:
@@ -111,146 +109,29 @@ def default_condition_text(e: Event, key: str) -> str:
         return ""
     if key not in REGEX_KEYS:
         return value
-    return "^" + (_path_pattern(value) if key == "url" else regex_literal(value)) + "$"
+    if key == "url":  # some paths have two readings, and one of the patterns has to match each of them
+        return "\n".join("^" + _path_pattern(path) + "$" for path in path_readings(value) or [value])
+    return "^" + regex_literal(value) + "$"
 
 
-# nginx and the agent's rules take App.Example.com, app.example.com:443, app.example.com: and
-# app.example.com. for the same site, but hostName is compared with the header as the client wrote
-# it. An exception that lets something through may miss those; a block must not.
-_LABEL = r"[A-Za-z0-9_-]+"
-_HOST_NAME = (  # one host name as a person writes it, and as a pattern; an unescaped dot in one is a wildcard
-    re.compile(rf"((?:{_LABEL}\.)*{_LABEL})\.?(?::[0-9]*)?"),
-    re.compile(rf"(?:\(\?i\))?\^?((?:{_LABEL}\\\.)*{_LABEL})(?:\\\.)?(?::[0-9]*)?\$?"),
-)
+# hostName is compared with the header as the client wrote it: App.Example.com, app.example.com:8443 and
+# app.example.com. are the same site.
 ANY_CASE = "(?i)"
-ANY_SPELLING_END = r"\.?(:[0-9]*)?$"
-_COVERS_THE_END = re.compile(r"(.*)(?:\\\.\?\((?:\?:)?:(?:\[0-9\]|\\d)\*\)\?|(?<!\\)\.\*)\$?", re.DOTALL)
-# what may stand before that: names, wildcards and groups of them. Anything else, such as a port or a
-# look-ahead, may ask for one spelling after all.
-_NAMES = re.compile(
-    r"\^?(?:[A-Za-z0-9_.*+?{},|)-]|\\[.dw-]"
-    r"|\[\^(?:\\.|[^\]\\])+\]|\[(?!\^)(?:\\[.dw-]|[^\]\\:])+\]|\((?:\?:|(?!\?)))*"
-)
-# a number right after a wildcard, which may stand for the colon
-_ENDS_IN_A_PORT = re.compile(r"(?<!\\)[.\]][*+?]?\(?(?:[0-9]|\\d|\[0-9\])+[*+?]?\)?$")
-_ANY_HOST = frozenset({".*", "^.*$", "^.*", ".*$", ".+", "^.+$", "^.+", ".+$"})
+_ANY_SPELLING_END = r"\.?(:[0-9]*)?$"
 
 
-def any_spelling(pattern: str) -> str:
-    """For a pattern that is one host name: the pattern for every way to write that name in a
-    request. Another pattern stays as it is."""
-    for form in _HOST_NAME:
-        if plain := form.fullmatch(pattern):
-            return ANY_CASE + "^" + regex_literal(plain.group(1).replace("\\", "")) + ANY_SPELLING_END
-    return pattern
+def every_spelling(site: str) -> str:
+    """The pattern for every way to write this host name in a request."""
+    return ANY_CASE + "^" + regex_literal(site) + _ANY_SPELLING_END
 
 
 def one_spelling(pattern: str) -> str:
-    """The way back, for a pattern any_spelling has written."""
-    if pattern.startswith(ANY_CASE + "^") and pattern.endswith(ANY_SPELLING_END):
-        exact = pattern[len(ANY_CASE) : -len(ANY_SPELLING_END)] + "$"
-        if any_spelling(exact) == pattern:
-            return exact
+    """The pattern for the plain name instead of one by every_spelling."""
+    if pattern.startswith(ANY_CASE + "^") and pattern.endswith(_ANY_SPELLING_END):
+        name = pattern[len(ANY_CASE) + 1 : -len(_ANY_SPELLING_END)]
+        if re.fullmatch(r"(?:\\\.|[A-Za-z0-9_-])+", name):
+            return f"^{name}$"
     return pattern
-
-
-def for_action(action: str, conditions: dict[str, list[str]], before: str = "") -> dict[str, list[str]]:
-    """The conditions as they are saved: a block names its hosts in every spelling. An exception
-    that was a block (`before`) and now lets something through gets the exact names back."""
-    if "hostName" not in conditions or (action != "drop" and before != "drop"):
-        return conditions
-    change = any_spelling if action == "drop" else one_spelling
-    return {**conditions, "hostName": [change(p) for p in conditions["hostName"]]}
-
-
-def _has_alternatives(pattern: str) -> bool:
-    """Whether the pattern has a "|" outside of groups."""
-    depth = 0
-    for part in re.findall(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|.", pattern, re.DOTALL):
-        depth += (part == "(") - (part == ")")
-        if part == "|" and depth == 0:
-            return True
-    return False
-
-
-def _names_every_spelling(pattern: str) -> bool:
-    if pattern in _ANY_HOST:
-        return True
-    form = _COVERS_THE_END.fullmatch(pattern.removeprefix(ANY_CASE)) if pattern.startswith(ANY_CASE) else None
-    return (
-        form is not None
-        and _NAMES.fullmatch(form[1]) is not None
-        and not _ENDS_IN_A_PORT.search(form[1])
-        and not _has_alternatives(pattern)
-    )
-
-
-def avoidable(exc: PolicyException) -> bool:
-    """Whether a client may get around this block by writing the host name differently, as far as
-    the form of the patterns tells."""
-    return exc.action == "drop" and not all(map(_names_every_spelling, exc.conditions.get("hostName", [])))
-
-
-def overlooked_fields(exc: PolicyException) -> list[str]:
-    """The conditions the agent ignores: the exception applies whether they match or not."""
-    if exc.action not in LIMITED_ACTIONS:
-        return []
-    keys = [k for k in AGENT_ORDER if exc.conditions.get(k)]
-    return keys[AGENT_READS:]
-
-
-def overlooked_values(exc: PolicyException) -> dict[str, list[str]]:
-    """Values the agent ignores in the conditions it does read: the exception does not apply to them."""
-    if exc.action not in LIMITED_ACTIONS:
-        return {}
-    ignored = overlooked_fields(exc)
-    return {
-        key: values[AGENT_READS:]
-        for key, values in exc.conditions.items()
-        if len(values) > AGENT_READS and key not in ignored
-    }
-
-
-def as_applied(exc: PolicyException) -> PolicyException:
-    """The exception with only what the agent reads of it."""
-    if exc.action not in LIMITED_ACTIONS:
-        return exc
-    ignored = overlooked_fields(exc)
-    return replace(
-        exc, conditions={key: values[:AGENT_READS] for key, values in exc.conditions.items() if key not in ignored}
-    )
-
-
-def field_names(keys: Iterable[str]) -> str:
-    labels = {key: label for key, label, _getter in FIELDS}
-    names = [labels.get(key, key) for key in keys]
-    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
-
-
-def fewer_values_hint(keys: Collection[str]) -> str:
-    """How to write more than two values so that the agent reads them."""
-    hints = ["Write several patterns as one, for example ^/(a|b|c)$."] if set(keys) & REGEX_KEYS else []
-    if "sourceIp" in keys:
-        hints.append("Use a network that contains the addresses.")
-    return " ".join(hints)
-
-
-def _check_agent_reads_all(action: str, conditions: dict[str, list[str]]) -> None:
-    """Refuse what the agent would read differently from how it is written."""
-    exc = PolicyException(name="", action=action, comment="", conditions=conditions, hosts=[])
-    label = ACTION_LABELS.get(action, action)
-    instead = " Or choose Skip inspection, which checks all of them." if action == "accept" else ""
-    if ignored := overlooked_fields(exc):
-        raise ValueError(
-            f"With the effect {label} the agent checks only two fields and would ignore {field_names(ignored)}, so the "
-            "exception would apply to more requests than it says. Leave out a field; Host is not needed if the "
-            f"exception is attached to the site's own rule.{instead}"
-        )
-    if lost := overlooked_values(exc):
-        raise ValueError(
-            f"With the effect {label} the agent reads only the first two values of {field_names(lost)} "
-            f"and would ignore the rest. {fewer_values_hint(lost)}{instead}"
-        )
 
 
 def exception_name(text: str, now: datetime, taken: Collection[str] = ()) -> str:
@@ -297,9 +178,9 @@ def build_exception(
             continue
         text = default_condition_text(e, key)
         if text:
-            raw_conditions[key] = [text]
+            raw_conditions[key] = text.split("\n")
 
-    conditions = for_action(action, validate_conditions(raw_conditions, action)) if raw_conditions else {}
+    conditions = validate_conditions(raw_conditions) if raw_conditions else {}
 
     return PolicyException(
         name=exception_name(e.incident_type, now, taken),
@@ -311,11 +192,10 @@ def build_exception(
 
 
 def default_action(e: Event, selected: Collection[str]) -> str:
-    """Skip when the exception names the event's parameter or its value, so only that
-    parameter goes uninspected; Allow otherwise, since there is no parameter to skip. With more
-    fields than the agent reads for Allow also Skip, which lets the same requests through."""
+    """Skip when the exception names the event's parameter, its value or the rule that was found, so only that is
+    ignored; Allow otherwise, since there is nothing to skip."""
     used = {key for key, _label, getter in FIELDS if key in selected and getter(e)}
-    return "skip" if used & PARAM_KEYS or len(used) > AGENT_READS else "accept"
+    return "skip" if used & NARROW_KEYS else "accept"
 
 
 def allows_whole_request(exc: PolicyException) -> bool:
@@ -332,7 +212,6 @@ def blocks_ui(exc: PolicyException, ui_host: str, rule_names: Iterable[str] | No
     rules of the policy), every attached rule that stands for the UI's host counts."""
     if exc.action != "drop" or not ui_host:
         return False
-    exc = as_applied(exc)
     deciding = rules_for_host(exc.hosts if rule_names is None else rule_names, ui_host)
     if DEFAULT_HOST not in exc.hosts and not set(deciding) & set(exc.hosts):
         return False
@@ -352,18 +231,16 @@ def blocks_ui(exc: PolicyException, ui_host: str, rule_names: Iterable[str] | No
 
 
 def has_netmask(value: str) -> bool:
-    """A network like 192.0.2.0/255.255.255.0. The agent is known to read /24 only."""
+    """A network like 192.0.2.0/255.255.255.0. The agent reads only the form with /24."""
     return "." in value.partition("/")[2]
 
 
-def validate_conditions(conditions: dict[str, list[str]], action: str = "") -> dict[str, list[str]]:
+def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]]:
     """Conditions entered by hand, cleaned up: blank values and empty keys dropped, addresses
     trimmed; regular expressions are kept as entered.
 
-    Raises ValueError for unknown keys, invalid addresses, regular expressions that do not
-    compile, when no value is left, and for more than the agent reads with this action. Patterns are
-    compiled with the `regex` module that also matches them against events (see _compiled); it is only a
-    sanity check, the agent uses its own regex engine.
+    Raises ValueError for unknown keys, when no value is left, and for a value that the agent refuses: it
+    would refuse the whole policy with it.
     """
     known = [key for key, _label, _getter in FIELDS]
     unknown = sorted(set(conditions) - set(known))
@@ -379,18 +256,23 @@ def validate_conditions(conditions: dict[str, list[str]], action: str = "") -> d
                     network = ipaddress.ip_network(value, strict=False)
                 except ValueError:
                     raise ValueError(f"not an IP address or network: {value}") from None
-                if has_netmask(value):
+                if has_netmask(value) or "/" in value:
                     values[number] = str(network)
+            elif key == "countryCode":
+                if value.upper() not in COUNTRIES:
+                    raise ValueError(f"not a country code of two letters: {value}")
+                values[number] = value.upper()
             elif key in REGEX_KEYS:
                 try:  # with the module that matches events too: a pattern it cannot read would cover none
                     regex.compile(value)
                 except (regex.error, ValueError) as err:
                     raise ValueError(f"not a valid regular expression: {value} ({err})") from None
+                if why := problem(value):
+                    raise ValueError(f"{value}: {why}")
         if values:
             cleaned[key] = values
     if not cleaned:
         raise ValueError("Enter at least one value.")
-    _check_agent_reads_all(action, cleaned)
     return cleaned
 
 
@@ -431,6 +313,17 @@ def _compiled(pattern: str) -> regex.Pattern | None:
         return None
 
 
+def path_readings(path: str) -> list[str]:
+    """What the agent compares a condition on the path with, unless the exception is a block; all of it has to
+    match. Nothing if the path has a segment "." or "..": it stands for another place than the text says."""
+    if any(part.partition(";")[0] in (".", "..") for part in re.split(r"[/\\\\]", unquote(path, "latin-1"))):
+        return []
+    first, semicolon, rest = path.partition(";")
+    if semicolon and re.search(r"[/\\\\%]", rest):
+        return [path, first]
+    return [first] if re.match(r"[A-Za-z0-9_*-]*=", rest) else [path]
+
+
 def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> bool:
     if budget.exhausted:
         return False  # out of time: no compiling, no matching, the event stays unmarked
@@ -441,6 +334,8 @@ def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> b
             return ipaddress.ip_address(value.strip()) in ipaddress.ip_network(pattern.strip(), strict=False)
         except ValueError:
             return pattern.strip() == value.strip()
+    if key == "countryCode":
+        return pattern.upper() == value.upper()
     compiled = _compiled(pattern)
     timeout = min(MATCH_TIMEOUT_SECONDS, budget.remaining())  # compiling may have used time too
     if compiled is None or timeout <= 0:
@@ -468,7 +363,7 @@ class Matcher:
         self.budget = budget
         exceptions = list(exceptions)
         self._own = rules_with_own_exceptions(exceptions)
-        self._default = []  # (exception, conditions)
+        self._default: list = []  # (exception, conditions)
         self._by_host: dict[str, list] = {}
         self._known: dict[tuple[str, tuple[str, ...], str], bool] = {}
         for exc in exceptions:
@@ -486,18 +381,20 @@ class Matcher:
         getters = {key: getter for key, _label, getter in FIELDS}
         if not exc.conditions or not getters.keys() >= exc.conditions.keys():
             return None
-        lost = overlooked_values(exc)
-        return [
-            (key, getters[key], tuple(values[:AGENT_READS] if key in lost else values))
-            for key, values in exc.conditions.items()
-        ]
+        return [(key, getters[key], tuple(values)) for key, values in exc.conditions.items()]
 
     def _for(self, host: str) -> list:
         return self._by_host.get(host, []) if host in self._own else self._default
 
-    def _condition(self, key: str, patterns: tuple[str, ...], value: str) -> bool:
-        if key == "hostName" and not value:
-            return False  # the agent got no host name (HTTP/3): no pattern matches
+    def _condition(self, exc: PolicyException, key: str, patterns: tuple[str, ...], value: str) -> bool:
+        if key in ("hostName", "protectionName", "countryCode") and not value:
+            return False  # the event has none
+        if key == "url" and exc.action != "drop":
+            readings = path_readings(value)
+            return bool(readings) and all(self._matches(key, patterns, reading) for reading in readings)
+        return self._matches(key, patterns, value)
+
+    def _matches(self, key: str, patterns: tuple[str, ...], value: str) -> bool:
         asked = (key, patterns, value)
         known = self._known.get(asked)
         if known is None:
@@ -515,14 +412,14 @@ class Matcher:
         for exc, conditions in self._for(e.host):
             if self.budget.exhausted:
                 break
-            if all(self._condition(key, patterns, getter(e)) for key, getter, patterns in conditions):
+            if all(self._condition(exc, key, patterns, getter(e)) for key, getter, patterns in conditions):
                 found.append(exc)
         return found
 
 
 def matches(e: Event, exc: PolicyException, budget: MatchBudget | None = None) -> bool:
     """Whether the exception is meant for this event and the agent would apply it, as far as the
-    UI can tell. For events the agent applies it to by mistake, see reaching.
+    UI can tell.
 
     The exception must be attached to the event's rule or to the default rule (whether the rule has
     others of its own, which would keep the default rule's out, only Matcher can tell), and every
@@ -536,30 +433,6 @@ def matches(e: Event, exc: PolicyException, budget: MatchBudget | None = None) -
 def covering(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudget | None = None) -> list[str]:
     """Names of the exceptions that match the event, see Matcher."""
     return [exc.name for exc in Matcher(exceptions, budget or MatchBudget()).covering(e)]
-
-
-def reaching(e: Event, exceptions: Iterable[PolicyException], budget: MatchBudget | None = None) -> list[str]:
-    """Names of the exceptions (`exceptions`: all of the policy) the agent applies to this event
-    although a condition it ignores does not match. A condition that could not be decided, or on a field the UI does not know, does
-    not count."""
-    budget = budget or MatchBudget()
-    exceptions = list(exceptions)
-    rule = e.host if e.host in rules_with_own_exceptions(exceptions) else DEFAULT_HOST
-    getters = {key: getter for key, _label, getter in FIELDS}
-
-    def misses(key: str, patterns: list[str]) -> bool:
-        check = MatchBudget(budget.remaining())  # of its own, to see whether this one was decided
-        matched = any(_value_matches(key, p, getters[key](e), check) for p in patterns)
-        return not matched and not check.incomplete
-
-    return [
-        exc.name
-        for exc in exceptions
-        if rule in exc.hosts
-        and (ignored := [key for key in overlooked_fields(exc) if key in getters])
-        and matches(e, as_applied(exc), budget)
-        and any(misses(key, exc.conditions[key]) for key in ignored)
-    ]
 
 
 @dataclass(frozen=True)

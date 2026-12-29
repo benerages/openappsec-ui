@@ -17,13 +17,11 @@ from ..exception_builder import (
     MatchBudget,
     Matcher,
     default_condition_text,
-    overlooked_fields,
-    reaching,
 )
 from ..policy import DEFAULT_HOST, PolicyException, rules_left_out
 from .common import policy_file
 
-PRESELECTED = ("hostName", "url", "paramName")
+PRESELECTED = ("hostName", "url", "paramName", "protectionName")
 FOR_ONE_SOURCE = ("hostName", "sourceIp")  # if the country or a limit was the reason
 
 
@@ -34,11 +32,12 @@ def preselected(event: Event) -> tuple[str, ...]:
 ACTION_EFFECTS = {
     "accept": "the whole request passes, also an attack in another parameter",
     "suppressLog": "the request is no longer logged; whether the request is blocked does not change",
-    "skip": "nothing in the request is inspected",
+    "skip": "everything that is found in the request is ignored; rules, countries and limits still count",
     "drop": "the request is always blocked, also when it is harmless",
 }
 
 SKIP_PARAMETER_EFFECT = "the matching parameter is not inspected; the rest of the request still is"
+SKIP_RULE_EFFECT = "what this rule finds there is ignored; the rest of the request is still inspected"
 
 
 def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, str]:
@@ -50,14 +49,11 @@ def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, st
         scope = ", ".join(exc.hosts) or "no rule"
     label = ACTION_LABELS.get(exc.action, exc.action)
     effect = ACTION_EFFECTS.get(exc.action, "")
-    if exc.action == "skip" and any(key in PARAM_KEYS for key in exc.conditions):
+    if exc.action == "skip" and "protectionName" in exc.conditions:
+        effect = SKIP_RULE_EFFECT
+    elif exc.action == "skip" and any(key in PARAM_KEYS for key in exc.conditions):
         effect = SKIP_PARAMETER_EFFECT
     return {"name": exc.name, "action": exc.action, "label": label, "effect": effect, "scope": scope}
-
-
-def too_wide(exceptions: list[PolicyException]) -> list[PolicyException]:
-    """The exceptions in use that apply to more requests than they say."""
-    return [e for e in exceptions if e.hosts and overlooked_fields(e)]
 
 
 def covering_details(
@@ -96,7 +92,13 @@ def stored_event(request: Request, event_id: int) -> StoredEvent:
     return event
 
 
-QUICK_FIELDS = (("hostName", "Site"), ("url", "Path"), ("paramName", "Parameter"), ("sourceIp", "Source"))
+QUICK_FIELDS = (
+    ("hostName", "Site"),
+    ("url", "Path"),
+    ("paramName", "Parameter"),
+    ("protectionName", "Rule"),
+    ("sourceIp", "Source"),
+)
 
 
 AUTO = "auto"  # the short form sends no effect: it follows from the checked fields
@@ -111,10 +113,9 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
         budget = MatchBudget()
         existing = covering_details(event, snapshot.exceptions, budget)
-        by_mistake = reaching(event, snapshot.exceptions, budget)
         incomplete = budget.incomplete
     except Exception as exc:  # noqa: BLE001 - show the event and the reason
-        sha256, hosts, existing, by_mistake, incomplete, policy_error = "", [], [], [], False, str(exc)
+        sha256, hosts, existing, incomplete, policy_error = "", [], [], False, str(exc)
     rows = [
         {"key": key, "label": label, "text": default_condition_text(event, key), "checked": key in PRESELECTED}
         for key, label in QUICK_FIELDS
@@ -128,7 +129,6 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         "sha256": sha256,
         "existing": existing,
         "rows": rows,
-        "by_mistake": by_mistake,
         "incomplete": incomplete,
         "policy_error": policy_error,
         # only whether to hint at the full form, which works the patterns out

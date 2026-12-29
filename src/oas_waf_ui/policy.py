@@ -1,4 +1,4 @@
-"""Read and change open-appsec's local_policy.yaml (schema v1beta1) without losing its layout."""
+"""Read and change the agent's local_policy.yaml without losing its layout."""
 
 from __future__ import annotations
 
@@ -134,8 +134,6 @@ def _may_concern(exc: PolicyException, rule: str) -> bool:
     host = rule.strip().lower().rstrip(".").partition("/")[0]
     if not patterns or "*" in host or host.startswith("."):
         return True
-    if exc.action != "skip" and exc.conditions.get("countryCode") and exc.conditions.get("countryName"):
-        return True  # the agent reads only these two, see exception_builder.AGENT_ORDER
     for pattern in patterns:
         ports = ["", *(f":{port}" for port in re.findall(r":([0-9]+)", pattern))]
         try:

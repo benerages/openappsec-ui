@@ -98,3 +98,16 @@ def test_parse_keeps_the_override():
         }
     )
     assert parse_line(line).override == "Ignore"
+
+
+def test_a_rule_or_a_country_as_the_reason():
+    def event(**data):
+        return parse_line(json.dumps({"eventName": "Web Request", "eventAudience": "Security", "eventData": data}))
+
+    assert event(matchedSignature="base-env").signature == "base-env"
+    assert event(matchedSignature="OAS-1001").signature == "OAS-1001"
+    assert event(matchedSignature="local-long-number").signature == "local-long-number"
+    assert event(matchedSignature="<b>").signature == event(matchedSignature=7).signature == event().signature == ""
+    assert event(waapIncidentType="Geo Filter", waapIncidentDetails="CH").country == "CH"
+    assert event(waapIncidentType="Geo Filter", waapIncidentDetails="unknown").country == ""
+    assert event(waapIncidentType="Request Rate Limit", waapIncidentDetails="CH").country == ""

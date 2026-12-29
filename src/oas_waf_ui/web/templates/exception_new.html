@@ -46,11 +46,10 @@ Edit that exception instead of adding another, unless you need a different one. 
 
   <fieldset>
     <legend>All checked fields must match</legend>
-    <p class="muted">Two fields at most, with at most two values each, unless the effect is Skip inspection: the agent ignores the rest.</p>
-    <p class="muted">Host, URL, parameter and value are regular expressions matched against the whole value;
+    <p class="muted">Host, URL, parameter, value and rule are regular expressions matched against the whole value;
     the UI fills them in escaped and anchored, for example <code>^/search\.php$</code>. Edit a field directly
-    to match a pattern (for example <code>^/org/repo/_edit/.*$</code>). Source IP takes an address or a network.
-    One value per line; any line may match.</p>
+    to match a pattern (for example <code>^/org/repo/_edit/.*$</code>). Source IP takes an address or a network, and
+    Country a code of two letters. One value per line; any line may match.</p>
       {% for r in rows %}
       <div class="cond-row">
         <label class="check"><input type="checkbox" name="fields" value="{{ r.key }}"{% if r.checked %} checked{% endif %}{% if r.disabled %} disabled{% endif %}> {{ r.label }}</label>

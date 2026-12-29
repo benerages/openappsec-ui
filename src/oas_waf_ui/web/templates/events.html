@@ -26,6 +26,7 @@
   {% endif %}
 </div>
 
+{% if reference %}<div class="note warn" role="status">No event has the reference number <code>{{ reference }}</code>. It has to be complete, and events are kept for {{ request.app.state.settings.retention_days }} days.</div>{% endif %}
 {% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. {{ load_hint }}</div>{% endif %}
 
 {# on a phone the filters are behind this switch, so that the page starts with the events #}
@@ -50,6 +51,7 @@
   </label>
   <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
   <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <label>Reference number <input name="ref" value="{{ reference }}" class="mono" size="18" autocomplete="off" title="The number on the page that a blocked visitor sees"></label>
   <label>Source address <input name="ip" value="{{ filters.ip }}" class="mono" size="15"></label>
   <button type="submit" class="quiet">Filter</button>
   <details{% if advanced %} open{% endif %}>

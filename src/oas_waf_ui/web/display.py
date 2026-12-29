@@ -82,7 +82,7 @@ _META = re.compile(r"[\\.^$|?*+()\[\]{}]")
 def readable(pattern: str) -> str:
     """A condition as a person would write it: an anchored pattern that stands for one text only
     is shown as that text, anything else stays as it is."""
-    text = one_spelling(pattern)  # the host name of a block
+    text = one_spelling(pattern)  # the host name of a trusted address
     if text.startswith("^") and text.endswith("$") and not text.endswith("\\$"):
         text = text[1:-1]
     plain = re.sub(r"\\([^A-Za-z0-9])", "", text)  # without the escaped characters

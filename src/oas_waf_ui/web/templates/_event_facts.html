@@ -16,5 +16,7 @@
     <form class="inline" method="post" action="/events/hides/source"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="source_ip" value="{{ e.source_ip }}"><select name="reason" aria-label="Hide as" class="small"><option value="bad_actor">Bad actor</option><option value="noise">Noise</option></select> <button type="submit" class="link">Hide this source</button></form>
     {%- endif %}</dd>
   {% if e.severity %}<dt>Severity</dt><dd>{{ e.severity }}</dd>{% endif %}
+  {% if e.signature %}<dt>Found by</dt><dd>the rule <code>{{ e.signature }}</code></dd>{% endif %}
+  {% if e.country %}<dt>Country</dt><dd>{{ e.country }}</dd>{% endif %}
   <dt>Rule</dt><dd>{{ 'Default rule' if e.host == 'Any' else e.host or '–' }}</dd>
 </dl>
