@@ -86,10 +86,15 @@ stored list, never these addresses.</div>
   {% elif ui.newest %}<strong><a href="{{ ui.newest_notes }}" target="_blank" rel="noopener noreferrer">{{ ui.newest }}</a> is available.</strong> The README describes the update.
   {% elif ui.checked %}This is the newest version.{% endif %}
   {% if ui.checked %}Last checked {{ ui.checked|epochtime }}.{% endif %}
-  {% if ui.error %}The UI could not check GitHub for a newer version: {{ ui.error }}. It needs a network with internet access for that.{% endif %}</p>
+  {% if ui.error %}Could not look for a newer version: {{ ui.error }}.{% endif %}</p>
 {% if nginx_release %}<p>{% include "_nginx_version.html" %}
   {% if nginx_release.updates %}<strong>{{ nginx_release.updates|map(attribute='version')|join(' and ') }} is available</strong>, see <a href="/sites">Sites</a>.{% endif %}</p>{% endif %}
 
+<p>OAS WAF is free. If it helps you, you can <a href="https://buymeacoffee.com/benerages" target="_blank" rel="noopener noreferrer">buy me a coffee</a>.</p>
+
+{% if not learning_on %}<h2>Learning</h2>
+<p>The agent learns what is ordinary for each site by itself. Suggestions to decide on need the extra learning service. <code>compose.learning.yaml</code> adds it, see the README.</p>
+{% endif %}
 <h2>Account</h2>
 <p>Password, user name and other users are on the <a href="/account">account page</a>.</p>
 {% endblock %}

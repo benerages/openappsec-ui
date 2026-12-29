@@ -36,6 +36,8 @@ from oas_waf_control.service_report import (
 from oas_waf_control.service_verdict import verdict
 from support import REPO, add, answer, ev, group, parse, route, text_field
 
+pytestmark = pytest.mark.usefixtures("with_services")
+
 
 def line(path="/", method="GET", status=200, ip="192.0.2.1", when="23/Dec/2026:10:00:00 +0100"):
     return f'{ip} - - [{when}] "{method} {path} HTTP/2.0" {status} 12 "-" "agent"'

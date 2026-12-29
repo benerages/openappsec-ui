@@ -167,7 +167,7 @@
 <p class="muted">No sites yet.</p>
 {% endif %}
 
-{% if nginx_release %}<p class="muted" id="nginx-version">Running: {% include "_nginx_version.html" %}</p>{% endif %}
+{% if nginx_release and (nginx_release.checked or not nginx_release.failed) %}<p class="muted" id="nginx-version">Running: {% include "_nginx_version.html" %}</p>{% endif %}
 <details class="more">
   <summary>{{ 'About this list' if enabled else 'Add and edit nginx sites here' }}</summary>
   <div class="advanced-body">

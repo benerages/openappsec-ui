@@ -251,10 +251,11 @@
 <div class="note warn">Gap in reading the agent's log {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>
 {% endfor %}
 
+<details class="agent-log" id="log"{% if log_open %} open{% endif %}>
+<summary><h2 class="flush">Log</h2> <span class="muted">every line that the agent wrote</span></summary>
 <div class="head">
-  <h2 id="log" class="flush">Log</h2>
   <nav class="seg push" aria-label="Kind of line">
-    <a href="/agent#log"{% if not kind %} aria-current="page"{% endif %}>All</a>
+    <a href="/agent?page=1#log"{% if not kind %} aria-current="page"{% endif %}>All</a>
     {% for key, label in short_kinds.items() %}<a href="/agent?kind={{ key }}#log"{% if key == kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
   </nav>
 </div>
@@ -297,4 +298,5 @@ Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} day
   {% if next_url %}<a href="{{ next_url }}">Older</a>{% endif %}
 </nav>
 {% endif %}
+</details>
 {% endblock %}

@@ -251,6 +251,7 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
             "prev_url": page_url(db.page - 1) if db.page > 1 else "",
             "next_url": page_url(db.page + 1) if db.page * PER_PAGE < db.total else "",
             "kind": kind,
+            "log_open": bool(kind) or "page" in request.query_params,  # else closed: it is long
             "kinds": KINDS,
             "short_kinds": SHORT_KINDS,
             "status": status,

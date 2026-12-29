@@ -38,6 +38,12 @@ def settings(tmp_path):
     )
 
 
+@pytest.fixture
+def with_services(monkeypatch):
+    """The pages of the services, which are off for now."""
+    monkeypatch.setattr("oas_waf_control.features.SERVICES", True)
+
+
 def unreachable(request):
     raise httpx.ConnectError("no such service", request=request)
 

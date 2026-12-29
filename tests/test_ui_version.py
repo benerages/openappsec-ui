@@ -113,7 +113,7 @@ def test_the_notice_goes_with_the_update(ui, monkeypatch):
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [
-        (httpx.ConnectError("no network"), "ConnectError: no network"),
+        (httpx.ConnectError("no network"), "has no way to the internet"),
         (httpx.Response(403), "HTTP 403"),
         (httpx.Response(200, text="<html>"), "names no releases"),
         (httpx.Response(200, json=["v0.21.0"]), "names no releases"),
@@ -126,13 +126,13 @@ def test_the_notice_goes_with_the_update(ui, monkeypatch):
 def test_without_an_answer_only_the_settings_page_says_so(ui, answer, reason, caplog):
     ui.answer = answer
     ui.fetch()
-    assert "Version 0.20.0" in ui.page() and "could not check" not in ui.page()
+    assert "Version 0.20.0" in ui.page() and "Could not look" not in ui.page()
     html = ui.page("/settings")
-    assert "could not check GitHub for a newer version" in html and reason in html
-    assert reason in caplog.text
+    assert "Could not look for a newer version" in html and reason in html
+    assert reason in caplog.text or "no network" in caplog.text
     caplog.clear()
     ui.fetch()
-    assert reason not in caplog.text  # the same reason is logged once, not every hour
+    assert not caplog.text  # the same reason is logged once, not every hour
 
 
 def test_a_broken_stored_answer_does_no_harm(ui):
@@ -156,11 +156,3 @@ def test_the_check_can_be_switched_off(make_client):
 def test_strangers_do_not_see_the_version(make_client):
     c = make_client(signed_in=False)
     assert "Version" not in c.get("/login").text and oas_waf_control.__version__ not in c.get("/login").text
-
-
-def test_the_menu_links_to_buy_me_a_coffee(client):
-    html = client.get("/exceptions").text
-    link = re.search(r'<a class="coffee"[^>]*>', html)
-    assert link and 'href="https://buymeacoffee.com/benerages"' in link[0] and "noreferrer" in link[0]
-    assert "Buy me a coffee" in html
-    assert not re.search(r"<(img|script|link)[^>]+buymeacoffee", html)  # nothing is loaded from there

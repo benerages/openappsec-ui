@@ -103,8 +103,10 @@ def ensure_user_file(path: str, announce: Callable[[str, str], None] | None = No
     if os.path.lexists(path):
         return None
     user, password = generate_username(), generate_password()
+    line = f"{user}:{hash_password(password)}\n"
     try:
-        tmp = _write_new(path, f"{user}:{hash_password(password)}\n")
+        os.replace(_write_new(path, line), path + FIRST)  # to know it again, see has_first_password
+        tmp = _write_new(path, line)
         try:
             if announce is not None:
                 announce(user, password)
@@ -117,6 +119,9 @@ def ensure_user_file(path: str, announce: Callable[[str, str], None] | None = No
     except OSError as exc:
         raise AuthError(f"cannot create {path}: {exc.strerror or exc}") from exc
     return user, password
+
+
+FIRST = ".first"  # beside the file: the user that was created with it, with the hash of the password
 
 
 class UserFile:
@@ -203,6 +208,16 @@ class UserFile:
                 raise UserError(f"The user {user} already exists.")
             users[user] = hash_password(password)
             return self._write(users)
+
+    def has_first_password(self, user: str = "") -> bool:
+        """Whether this user, or any, still has the password that was made on the first start."""
+        try:
+            with open(self.path + FIRST, "rb") as fh:
+                first = self._parse(fh.read())
+            now = self._read()
+        except (OSError, UnicodeDecodeError, AuthError):
+            return False
+        return any(now.get(name) == hashed for name, hashed in first.items() if name == user or not user)
 
     def _version(self) -> str:
         with open(self.path, "rb") as fh:

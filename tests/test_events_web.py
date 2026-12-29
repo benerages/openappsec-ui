@@ -450,7 +450,7 @@ def test_requests_without_a_finding_do_not_count_as_open(client, policy):
     add(client, ev(path="/attack"), *(ev(path=f"/fine{i}", **HARMLESS) for i in range(3)))
     assert 'Open <span class="n">1</span>' in client.get("/events?open=1").text
     overview = client.get("/dashboard?range=24h").text
-    assert "1 flagged request needs" in overview and "/fine" not in overview
+    assert "1 thing to look at" in overview and "/fine" not in overview
 
 
 def test_the_pane_says_when_nothing_was_found(client, policy):

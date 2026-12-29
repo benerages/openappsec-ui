@@ -248,6 +248,25 @@ class EventGroup:
     last_action: str
     latest_id: int
     latest_source: str  # source address of the newest event
+    signature: str = ""  # the rule that found the newest one
+
+    @property
+    def is_scan(self) -> bool:
+        """Somebody asked for a file that no site offers, such as /.env: a base rule found the path itself. Rules
+        that look at what visitors send are another matter, because that can be ordinary."""
+        return self.signature.startswith("base-") and not self.matched_parameter
+
+
+@dataclass
+class ScanSource:
+    """What an address has asked for of all that no site offers."""
+
+    source_ip: str
+    requests: int
+    paths: int
+    sites: int
+    blocked: int
+    last_seen: str
 
 
 REASONS = ("bad_actor", "noise")
@@ -705,7 +724,7 @@ class Store:
                 SELECT g.*, newest.id, max(g.last_seen) OVER (PARTITION BY g.host) AS host_last
                 FROM g JOIN newest USING ({_GROUP_KEY}))
             SELECT r.host, e.http_host, r.path, r.incident_type, r.matched_parameter, r.n, r.first_seen,
-                   r.last_seen, r.source_ips, e.action, r.id, e.source_ip
+                   r.last_seen, r.source_ips, e.action, r.id, e.source_ip, e.signature
             FROM ranked r JOIN events e ON e.id = r.id
             WHERE 1 {keep.format(t="r")}
             ORDER BY {order_by}
@@ -751,6 +770,22 @@ class Store:
                 result.setdefault((host, path, itype, param), set()).add(source)
         return result
 
+    def scan_sources(self, f: EventFilter, keys: list[tuple[str, str, str, str]], limit: int) -> list[ScanSource]:
+        """Who sent the events of these groups, the busiest addresses first; at most `limit`."""
+        if not keys:
+            return []
+        clause, params = _where(f)
+        with self._excluding(keys):
+            rows = self._db.execute(
+                f"""
+                SELECT source_ip, count(*) AS n, count(DISTINCT path),
+                       count(DISTINCT coalesce(nullif(http_host, ''), host)), sum(action = 'Prevent'), max(event_time)
+                FROM temp.excluded_groups CROSS JOIN events USING ({_GROUP_KEY}) {clause}
+                GROUP BY source_ip ORDER BY n DESC, source_ip LIMIT ?""",
+                [*params, limit],
+            ).fetchall()
+        return [ScanSource(*row) for row in rows]
+
     def changed_groups(self, f: EventFilter, after_id: int) -> tuple[list[EventGroup], int]:
         """The groups that matching events with an id above after_id belong to, as query_groups
         gives them (with all of their matching events), most recently seen first; and how many of
@@ -764,7 +799,7 @@ class Store:
                 SELECT id, {_GROUP_KEY}, event_time, source_ip FROM k JOIN events USING ({_GROUP_KEY}) {clause}),
             {_GROUPS_OF_M}
             SELECT g.host, e.http_host, g.path, g.incident_type, g.matched_parameter, g.n, g.first_seen,
-                   g.last_seen, g.source_ips, e.action, newest.id, e.source_ip, g.first_id > ?
+                   g.last_seen, g.source_ips, e.action, newest.id, e.source_ip, e.signature, g.first_id > ?
             FROM g JOIN newest USING ({_GROUP_KEY}) JOIN events e ON e.id = newest.id
             ORDER BY g.last_seen DESC, newest.id DESC"""
         rows = self._q(sql, [*params, after_id, *params, after_id])

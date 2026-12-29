@@ -63,7 +63,7 @@ summary { cursor: pointer; }
 .shell { display: grid; grid-template-columns: 13.6rem minmax(0, 1fr); min-height: 100vh; }
 .side { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px;
   padding: 1.1rem 0.75rem; background: var(--sunk); border-right: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 0.6rem; padding: 0 0.6rem 1rem; font-weight: 700; font-size: 1.08rem; color: var(--ink); text-decoration: none; }
+.brand { display: flex; align-items: center; gap: 0.6rem; padding: 0 0.6rem 1rem; font-weight: 700; font-size: 1.02rem; letter-spacing: -0.01em; white-space: nowrap; color: var(--ink); text-decoration: none; }
 .side .close { display: none; }
 .side nav { display: grid; gap: 2px; }
 .side nav a { display: flex; align-items: center; gap: 0.7rem; min-height: 2.6rem; padding: 0 0.65rem; border-radius: var(--radius); color: var(--ink); text-decoration: none; font-weight: 550; }
@@ -80,8 +80,6 @@ summary { cursor: pointer; }
 .sys .about a { color: var(--muted); overflow-wrap: anywhere; }
 .sys .about .update { color: var(--accent); font-weight: 650; }
 /* the colors of Buy Me a Coffee, the same in both themes */
-.coffee { display: flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.2rem; padding: 0 0.7rem; border-radius: var(--radius); background: #ffdc00; color: #141212; font-weight: 650; text-decoration: none; }
-.coffee:hover { background: #ffe640; }
 .theme button { flex: 1; min-height: 1.9rem; padding: 0 0.3rem; font-size: 0.85rem; }
 .dot { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.45rem; border-radius: 50%; background: var(--control); flex: none; }
 .dot.ok { background: var(--except); }
@@ -137,6 +135,12 @@ main { width: 100%; max-width: 82rem; padding: 1.7rem 1.9rem 3rem; min-width: 0;
 .v.detected { --c: var(--detect); } .v.detected::before { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .v.exception { --c: var(--except); } .v.exception::before { border-radius: 50%; }
 .v.off { font-weight: 500; color: var(--muted); } .v.off::before { background: none; border: 2px solid var(--control); border-radius: 50%; }
+/* the scanners in the list of events */
+.scans { margin-bottom: 1.4rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.scans > summary { padding: 0.75rem 1rem; }
+.scans > :not(summary) { border-top: 1px solid var(--line); }
+.scans > p { margin: 0; padding: 0.75rem 1rem 0.5rem; }
+.scans .grp.short { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 1rem; border-top: 0; }
 /* what happens at a site, a line for each kind of request */
 .does { display: grid; grid-template-columns: max-content max-content; gap: 0 0.7rem; margin-top: 0.25rem; font-size: 0.9rem; }
 
@@ -207,6 +211,7 @@ legend { padding: 0 0.35rem; font-weight: 650; }
 textarea.conf-editor { width: 100%; line-height: 1.5; tab-size: 4; resize: vertical; }
 details.advanced, details.more { margin: 0 0 1.2rem; padding: 0.8rem 1.15rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 details.advanced > summary, details.more > summary { font-weight: 600; }
+.agent-log { margin-top: 1.6rem; } .agent-log > summary { min-height: 2.75rem; } .agent-log > summary h2 { display: inline; } .agent-log > .head { margin-top: 0.8rem; }
 .advanced-body { display: grid; gap: 0.9rem; margin-top: 0.8rem; }
 .advanced-body > * { margin: 0; }
 .filters { margin-bottom: 1rem; }
@@ -256,8 +261,18 @@ pre.diff .del { color: var(--danger-text); }
 .verdicts li { display: flex; align-items: baseline; gap: 0.55rem; }
 .verdicts strong { font-size: 1.35rem; line-height: 1.2; font-weight: 680; }
 .verdicts .v { font-weight: 500; font-size: 1rem; }
+.verdicts .push { margin-left: auto; }
+.steps { margin-bottom: 1.9rem; padding: 1rem 1.2rem 0.4rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.steps ol { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; padding: 0.75rem 0; border-top: 1px solid var(--line); counter-increment: step; }
+.steps li::before { content: counter(step); width: 1.8rem; height: 1.8rem; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--soft); color: var(--accent); font-weight: 650; }
+.steps li > div { flex: 1 1 16rem; } .steps li p { margin: 0.1rem 0 0; color: var(--muted); }
+.steps li[data-done] { color: var(--muted); } .steps li[data-done]::before { background: none; border: 1px solid var(--line); color: var(--muted); } .steps li .v { margin-left: 0.4rem; }
+.lookup label { display: block; margin-bottom: 0.35rem; color: var(--muted); } .lookup div { display: flex; gap: 0.5rem; } .lookup input { flex: 1; min-width: 0; }
 .two { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 2.1rem; margin-bottom: 1.9rem; }
-.two section + section { margin-top: 1.4rem; }
+.two.charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0.6rem; }
+.two section section, .two > div > section + section { margin-top: 1.4rem; }
+.signin-hint { margin: 1rem 0 0; }
 svg.chart { display: block; width: 100%; height: auto; }
 svg.chart .grid { stroke: var(--line); } svg.chart .axis { stroke: var(--control); }
 svg.chart .tick { font: 12px var(--sans); fill: var(--muted); }
@@ -427,10 +442,10 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .tb tr:last-child { border-bottom: 0; } .tb td { padding: 0; border: 0; } .tb td.num { text-align: left; }
   .tb td.wide { grid-column: 1 / -1; } .tb td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 0.85rem; }
   .tb td:empty { display: none; }
-  .sites td { vertical-align: top; } .learn > :last-child { white-space: normal; }
+  .sites td { vertical-align: top; } .sites td[data-l="Protection"] { grid-column: span 2; } .learn > :last-child { white-space: normal; }
 }
 @media (max-width: 68rem) {
-  .events, .detail, .two { grid-template-columns: minmax(0, 1fr); }
+  .events, .detail, .two, .two.charts { grid-template-columns: minmax(0, 1fr); }
   .events > .pane { display: none; } /* the row opens the event's own page instead, see app.js */
   .grp.selected:not(:hover) { background: none; } .grp.selected { box-shadow: none; }
 }
@@ -443,7 +458,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .side:target { display: flex; position: fixed; inset: 0; z-index: 10; width: 100%; height: auto; padding: 1.1rem 1rem 2rem; border: 0; font-size: 1.05rem; }
   .side:target nav a { min-height: 3rem; }
   .side .close { display: flex; align-items: center; justify-content: center; min-height: 3rem; margin-top: 1rem; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-weight: 600; text-decoration: none; }
-  .sys { gap: 0.8rem; font-size: 1rem; } .theme button { min-height: 2.75rem; font-size: 1rem; } .sys button.link, .coffee { min-height: 2.75rem; }
+  .sys { gap: 0.8rem; font-size: 1rem; } .theme button { min-height: 2.75rem; font-size: 1rem; } .sys button.link { min-height: 2.75rem; }
   .bar { display: flex; position: fixed; inset: auto 0 0; z-index: 5; background: var(--surface); border-top: 1px solid var(--line); padding: 0.35rem 0.35rem calc(0.35rem + env(safe-area-inset-bottom)); }
   .bar a { position: relative; flex: 1; display: grid; justify-items: center; align-content: center; gap: 0.1rem; min-height: 3rem; color: var(--muted); font-size: 0.78rem; font-weight: 550; text-decoration: none; border-radius: var(--radius); }
   .bar a[aria-current] { color: var(--accent); font-weight: 700; }

@@ -95,8 +95,9 @@ def hide_source(
         raise HTTPException(status_code=400, detail="Not an IP address") from None
     if "%" in address:  # a zone ("fe80::1%eth0") names an interface of this host, not a client
         raise HTTPException(status_code=400, detail="Not an IP address")
-    state(request).store.add_hide("source", None, address, reason, request.state.user)
-    return RedirectResponse(_back(back), status_code=303)
+    hide_id = state(request).store.add_hide("source", None, address, reason, request.state.user)
+    target = _back(back)
+    return RedirectResponse(f"{target}{'&' if '?' in target else '?'}hidden={hide_id}", status_code=303)
 
 
 @router.post("/events/hides/remove")

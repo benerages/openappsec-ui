@@ -9,10 +9,7 @@
 
 {% if not enabled %}
 <p>An access list says which addresses may open a site. Sites use it by its name, so a change counts for all of them at once.</p>
-<div class="note">To turn this on, set up nginx sites first, then mount the directory with your access lists
-  (files that hold only <code>allow</code> and <code>deny</code> lines) read-write into the UI and set
-  <code>OAS_CONTROL_PROXY_ACCESS_DIR</code>, and <code>OAS_CONTROL_PROXY_ACCESS_PATH</code> if nginx sees it somewhere else than
-  <code>/etc/nginx/snippets</code>. The README describes the setup.</div>
+<p class="panel">Not set up. The README says how to turn them on (“nginx”).</p>
 {% else %}
 {% if override %}<div class="note warn" role="status">OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active. Lists that follow the admin list
   keep following the stored list on the Settings page, not the addresses of the override.</div>{% endif %}

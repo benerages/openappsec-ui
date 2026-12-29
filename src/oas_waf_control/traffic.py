@@ -48,6 +48,11 @@ def parse_access_line(line: str) -> tuple[str, datetime, int] | None:
     return m.group(1), when, int(m.group(3))
 
 
+# what the follower says about itself when nothing is wrong
+READING = "reading"
+NO_LOGS = "no <site>.access.log files in the log directory"
+
+
 class AccessLogFollower:
     """Counts the lines of every `<site>.access.log` in OAS_CONTROL_NGINX_LOG_DIR into the traffic table.
     Per file the inode and the read position are kept in the state table; a new inode or a file
@@ -90,9 +95,9 @@ class AccessLogFollower:
         if problems:
             status = "; ".join(problems)
         elif not found:
-            status = "no <site>.access.log files in the log directory"
+            status = NO_LOGS
         else:
-            status = "reading"
+            status = READING
         self._set_status(status)
         return more
 

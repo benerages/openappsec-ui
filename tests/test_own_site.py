@@ -43,7 +43,7 @@ def test_which_hosts():
     assert f"{UI}/exceptions" in shared and UI not in shared
 
 
-def test_the_paths_are_those_of_the_app(client):
+def test_the_paths_are_those_of_the_app(with_services, client):
     def paths(routes):
         for route in routes:
             if hasattr(route, "original_router"):

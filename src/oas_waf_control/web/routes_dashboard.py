@@ -3,24 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import ipaddress
 import logging
 import math
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Request
-from fastapi.responses import Response
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
-from ..policy import DEFAULT_HOST, MODES
+from ..csrf import verify_csrf
+from ..policy import DEFAULT_HOST, PolicySnapshot, rule_for_host
+from ..protection import Effective
 from ..threads import in_thread
+from ..traffic import NO_LOGS, READING
+from ..trusted import Network, is_trusted
 from ..tuning import stats_by_rule
 from .common import policy_file, render_async
 from .display import compact, learning
+from .first_steps import close, first_steps
 from .open_events import open_summary
+from .sites_view import effects
 
 log = logging.getLogger(__name__)
 
@@ -35,8 +44,8 @@ RANGES = {
 DEFAULT_RANGE = "24h"
 # what happened to a flagged request; the order in which the bars are stacked
 VERDICTS = (
-    ("by_exception", "let through by exception", "exception"),
-    ("detected", "detected only", "detected"),
+    ("by_exception", "let through by an exception", "exception"),
+    ("detected", "reported only", "detected"),
     ("blocked", "blocked", "blocked"),
 )
 WAITING_SHOWN = 5
@@ -166,6 +175,59 @@ def plural(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
+def what_happened(totals: dict[str, int], requests: int | None, sites: int, period: str) -> str:
+    """The requests of the period in a sentence or two. `requests`: None if they are not counted."""
+    blocked, reported = totals["blocked"], totals["detected"]
+    if requests:
+        start = f"In the last {period}, {compact(requests)} {plural(requests, 'request', 'requests')} reached {sites} {plural(sites, 'site', 'sites')}."
+        noun = ""
+    elif not (blocked or reported):
+        return f"Nothing was blocked or reported in the last {period}."
+    else:
+        start, noun = f"In the last {period},", " request" if (blocked or reported) == 1 else " requests"
+    was = "was" if (blocked or reported) == 1 else "were"
+    if blocked and reported:
+        return f"{start} {compact(blocked)}{noun} {was} blocked and {compact(reported)} only reported."
+    if blocked:
+        return f"{start} {compact(blocked)}{noun} {was} blocked."
+    if reported:
+        return f"{start} {compact(reported)}{noun} {was} only reported."
+    return f"{start} Nothing was blocked or reported."
+
+
+def _only_reports(effects: Iterable[Effective]) -> bool:
+    """Whether every site looks for attacks and nothing can block."""
+    every = list(effects)
+    return bool(every) and all(
+        e.attacks == "detect" and "prevent" not in (e.known, e.limits, e.countries) for e in every
+    )
+
+
+def _trusted_networks(policy: PolicySnapshot | None) -> list[Network]:
+    """The addresses that are trusted, somewhere at least."""
+    found: list[Network] = []
+    for exc in policy.exceptions if policy is not None else ():
+        for value in exc.conditions["sourceIp"] if is_trusted(exc) else ():
+            with contextlib.suppress(ValueError):  # written by hand
+                found.append(ipaddress.ip_network(value.strip(), strict=False))
+    return found
+
+
+def _is_in(ip: str, networks: Iterable[Network]) -> bool:
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(address in network for network in networks)
+
+
+@router.post("/dashboard/steps/close")
+def close_steps(request: Request, csrf: str | None = Form(None)) -> Response:
+    verify_csrf(request, csrf)
+    close(state(request))
+    return RedirectResponse("/dashboard", status_code=303)
+
+
 @router.get("/")
 @router.get("/dashboard")
 async def dashboard(request: Request) -> Response:
@@ -213,13 +275,16 @@ async def dashboard(request: Request) -> Response:
         ips = [ip for ip, _n in ev.top_ips]
         bans = dict(zip(ips, await asyncio.gather(*(crowdsec.is_banned(ip) for ip in ips)), strict=True))
 
-    modes: dict[str, str] = {}  # rule -> mode as in the policy
+    policy: PolicySnapshot | None = None
+    does: dict[str, Effective] = {}  # rule -> what happens at its sites
     policy_error = ""
     try:
         policy = await in_thread(policy_file(request).read)
-        modes = {rule.host: rule.mode for rule in policy.rules}
+        does = await in_thread(effects, request, policy.rules)
     except Exception as exc:  # noqa: BLE001 - the page works without the policy
         policy_error = str(exc)
+    own = {rule.host for rule in policy.rules if rule.own} if policy else set()
+    judged = [e for host, e in does.items() if host not in own]
     waiting = await open_summary(request, bs.since)
 
     local_now = now.astimezone(ZoneInfo(settings.tz))
@@ -238,16 +303,17 @@ async def dashboard(request: Request) -> Response:
     for name in set(ev.sites) | set(by_site):
         counts = ev.sites.get(name, {})
         # the rule the site's events matched; without events, one named like the site, else the default rule
-        rule = ev.rules.get(name) or (name if name in modes else DEFAULT_HOST)
-        mode = modes.get(rule, "")
+        rule = ev.rules.get(name) or rule_for_host(does, name)
         sites.append(
             {
                 "name": name,
                 "rule": rule,
-                "mode": MODES.get(mode, mode or ("not set" if rule in modes else "–")),
-                "default_rule": rule == DEFAULT_HOST and rule in modes,
+                "does": does.get(rule),
+                "own": rule in own,
+                "default_rule": rule == DEFAULT_HOST and rule in does,
                 "requests": by_site.get(name, (0, 0, 0))[0],
                 "events": counts.get("events", 0),
+                "reported": counts.get("detected", 0),
                 "blocked": counts.get("blocked", 0),
                 "by_exception": counts.get("by_exception", 0),
                 "open": open_groups.get(name, 0),
@@ -257,12 +323,15 @@ async def dashboard(request: Request) -> Response:
         )
     sites.sort(key=lambda s: (-s["requests"], -s["events"], s["name"]))
     stats = await stats_by_rule(
-        state(request).tuning, sorted({s["rule"] for s in sites if s["rule"] in modes}), STATS_SECONDS
+        state(request).tuning, sorted({s["rule"] for s in sites if s["rule"] in does and not s["own"]}), STATS_SECONDS
     )
     for entry in sites:
         answer = stats.get(entry["rule"])
         entry["learning_error"] = isinstance(answer, BaseException)
         entry["learning"] = None if isinstance(answer, BaseException) else learning(answer)
+
+    steps, no_site = await in_thread(first_steps, request, policy, judged, bool(by_site or ev.sites))
+    trusted = _trusted_networks(policy)
 
     def group_url(g) -> str:
         back = events_url(("open", "1"))
@@ -279,7 +348,7 @@ async def dashboard(request: Request) -> Response:
             "range_key": range_key,
             "traffic_on": traffic_on,
             "traffic_counts": traffic_on and traffic_read,  # unavailable counts are left out, not shown as 0
-            "traffic_error": traffic_status if traffic_status and traffic_status != "reading" else "",
+            "traffic_error": traffic_status if traffic_status not in (None, "", READING, NO_LOGS) else "",
             "requests": requests,
             "addresses": addresses,
             "totals": ev.totals,
@@ -288,29 +357,33 @@ async def dashboard(request: Request) -> Response:
             "banned_of": sum(1 for b in bans.values() if b is not None),
             "bans_unknown": sum(1 for b in bans.values() if b is None),
             "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
+            "steps": steps,
+            "no_site": no_site,
             "waiting": waiting,
+            "happened": what_happened(
+                ev.totals, requests if traffic_read else None, len(by_site), RANGES[range_key][0]
+            ),
             "waiting_shown": waiting.groups[:WAITING_SHOWN],
             "group_url": group_url,
             "open_url": events_url(("open", "1")),
             "flagged_url": events_url(("view", "list")),
             "range_label": RANGES[range_key][0],
             "verdicts": VERDICTS,
-            "only_detects": bool(modes) and all(m in ("detect", "detect-learn") for m in modes.values()),
+            "only_reports": _only_reports(judged),
             "top_ips": [
                 {
                     "ip": ip,
                     "count": c,
                     "pct": round(100 * c / top_ip_max, 1),
                     "banned": bans.get(ip),
+                    "trusted": _is_in(ip, trusted),
                     "url": events_url(("view", "list"), ("ip", ip)),
                 }
                 for ip, c in ev.top_ips
             ],
             "sites": sites,
             "requests_chart": bar_chart(request_values, ("requests",), bs.labels, "requests"),
-            "flagged_chart": bar_chart(
-                flagged_values, tuple(label for _k, label, _c in VERDICTS), bs.labels, "flagged"
-            ),
+            "flagged_chart": bar_chart(flagged_values, tuple(label for _k, label, _c in VERDICTS), bs.labels, "in all"),
             "table": table,
             "policy_error": policy_error,
             "compact": compact,

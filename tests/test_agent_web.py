@@ -302,6 +302,18 @@ def test_without_a_learning_service_nothing_is_missing(make_client, policy):
     client = make_client(tuning_url="")
     assert "earning service" not in client.get("/agent").text
     page = client.get("/tuning")
-    assert page.status_code == 200 and "The agent learns alone" in page.text and "unreachable" not in page.text
+    assert (
+        page.status_code == 200
+        and "by itself, and needs nothing for that" in page.text
+        and "unreachable" not in page.text
+    )
     for path in ("/sites", "/dashboard"):
         assert "Learning service unreachable" not in client.get(path).text
+
+
+def test_the_log_is_closed_until_somebody_wants_it(client, policy):
+    def is_open(address):
+        return '<details class="agent-log" id="log" open>' in client.get(address).text
+
+    assert not is_open("/agent") and not is_open("/agent?refresh=1")
+    assert is_open("/agent?page=1") and is_open("/agent?kind=issues")

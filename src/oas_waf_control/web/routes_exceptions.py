@@ -446,9 +446,16 @@ def _list(
 
 @router.get("/exceptions")
 def list_exceptions(
-    request: Request, host: str = "", updated: str = "", applied: str = "", trusted: list[str] = Query([])
+    request: Request,
+    host: str = "",
+    updated: str = "",
+    applied: str = "",
+    trusted: list[str] = Query([]),
+    trust: str = "",
 ) -> Response:
-    return _list(request, host, updated=updated, trusted=trusted, applied=applied == "1")
+    """`trust`: an address to fill into the open form."""
+    form = {"address": trust, "site": ALL_SITES, "comment": ""} if trust else None
+    return _list(request, host, updated=updated, trusted=trusted, applied=applied == "1", form=form)
 
 
 @router.post("/exceptions/apply")

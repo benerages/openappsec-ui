@@ -25,6 +25,10 @@ def dotted(version: Version) -> str:
     return ".".join(map(str, version))
 
 
+# the networks of the template have no way to the outside, so this is ordinary
+OFFLINE = "OAS WAF Control has no way to the internet. “Updating” in the README says how to allow it"
+
+
 class ReleaseCheck:
     """Reads the page when it is time and keeps the releases it names. Nothing about this installation
     is sent."""
@@ -69,25 +73,26 @@ class ReleaseCheck:
     async def fetch(self, store: Store) -> None:
         """Read the page and keep what it names. Without an answer, the last one stays."""
         self._tried = time.monotonic()
-        before, self.error = self.error, await self._read(store)
+        before = self.error
+        try:
+            self.error = why = await self._read(store)
+        except httpx.HTTPError as exc:
+            self.error, why = OFFLINE, f"{type(exc).__name__}: {exc}"
         if self.error and self.error != before:  # an installation without internet access says so once
-            log.warning("checking %s for new releases: %s", self.site, self.error)
+            log.warning("checking %s for new releases: %s", self.site, why)
 
     async def _read(self, store: Store) -> str:
         body = b""
-        try:
-            async with (
-                httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client,
-                client.stream("GET", self.url, headers={"User-Agent": "oas-waf-control"}) as response,
-            ):
-                if response.status_code != 200:
-                    return f"HTTP {response.status_code}"
-                async for chunk in response.aiter_bytes():
-                    body += chunk
-                    if len(body) > MAX_PAGE:
-                        return "the page is larger than expected"
-        except httpx.HTTPError as exc:
-            return f"{exc.__class__.__name__}: {exc}" if str(exc) else exc.__class__.__name__
+        async with (
+            httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client,
+            client.stream("GET", self.url, headers={"User-Agent": "oas-waf-control"}) as response,
+        ):
+            if response.status_code != 200:
+                return f"HTTP {response.status_code}"
+            async for chunk in response.aiter_bytes():
+                body += chunk
+                if len(body) > MAX_PAGE:
+                    return "the page is larger than expected"
         found = self.parse(body.decode("utf-8", "replace"))
         if not found:
             return "the page names no releases"

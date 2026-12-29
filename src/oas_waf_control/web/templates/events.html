@@ -27,6 +27,7 @@
 </div>
 
 {% if reference %}<div class="note warn" role="status">No event has the reference number <code>{{ reference }}</code>. It has to be complete, and events are kept for {{ request.app.state.settings.retention_days }} days.</div>{% endif %}
+{% if just_hidden %}{% set hide, n = just_hidden %}<div class="note ok" role="status">Hidden: {{ n }} event{{ '' if n == 1 else 's' }} from <code>{{ hide.source_ip }}</code>. They are under Hidden, and nothing changes for the address. {{ hide_post('/events/hides/remove', hide, 'Undo') }}</div>{% endif %}
 {% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. {{ load_hint }}</div>{% endif %}
 
 {# on a phone the filters are behind this switch, so that the page starts with the events #}
@@ -125,9 +126,11 @@
 
 {# the event that ended a hide, as a link while it exists: the hide outlives it #}
 {% macro ended_by(hide, text) %}{% if hide.expired_event_id in ended_events %}<a href="/events/{{ hide.expired_event_id }}?back={{ back_q }}">{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
-{% if groups %}
+{% if groups or scans %}
 <div class="events">
 <div>
+{% if scans %}{% include "_scans.html" %}{% endif %}
+{% if not groups %}<p class="panel">Nothing to look at: {{ 'only scanners came by' if not hidden_count else 'the rest is hidden, covered by an exception or from scanners' }}.</p>{% endif %}
 {% for s in sections %}
 <section class="host-section">
   <h2 class="host-head">{{ s.label }} <span class="muted">{{ s.group_count }} group{{ '' if s.group_count == 1 else 's' }}, {{ s.event_count }} event{{ '' if s.event_count == 1 else 's' }}</span>

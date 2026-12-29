@@ -68,7 +68,7 @@ EVENTS = "/events"
 
 
 def safe_back(value: str) -> str:
-    """The event list URL to return to, without a previous 'saved' notice; '/events' for
+    """The event list URL to return to, without a notice about what was done before; '/events' for
     anything that is not the local event list."""
     try:
         parts = urlsplit(value)
@@ -76,7 +76,7 @@ def safe_back(value: str) -> str:
         return EVENTS
     if parts.scheme or parts.netloc or parts.path != EVENTS:
         return EVENTS
-    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "saved"]
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in ("saved", "hidden")]
     return f"{EVENTS}?{urlencode(params)}" if params else EVENTS
 
 
