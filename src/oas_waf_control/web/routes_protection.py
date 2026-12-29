@@ -32,6 +32,7 @@ router = APIRouter()
 
 PAGE = "/sites/protection"
 BLANK_ROWS = 2  # for new limits
+KEPT = " What you entered is still here."
 SAVED = {
     "rules": "Known bad paths and confidence saved.",
     "limits": "Limits saved.",
@@ -49,6 +50,7 @@ def _page(
     sha256: str = "",
     message: str = "",
     done: str = "",
+    done_at: str = "",
     status_code: int = 200,
 ) -> Response:
     """`shown`: what was entered and not saved, with the version of the file that it was for."""
@@ -86,6 +88,7 @@ def _page(
             "counts": COUNTS,
             "message": message,
             "done": done,
+            "done_at": done_at,
         },
         status_code=status_code,
     )
@@ -95,7 +98,7 @@ def _page(
 def protection_page(request: Request, host: str = DEFAULT_HOST, saved: str = "") -> Response:
     if host in own_hosts(state(request)):  # nothing to set there
         return RedirectResponse("/sites", status_code=303)
-    return _page(request, host, done=SAVED.get(saved, ""))
+    return _page(request, host, done=SAVED.get(saved, ""), done_at=saved)
 
 
 def _save(
@@ -111,7 +114,8 @@ def _save(
         shown = enter(found)
         new_sha = file.change(shown, [section], sha256)
     except PolicyConflict:
-        return _page(request, host, message=CONFLICT, status_code=409)
+        # `shown` is the policy as it is now with what was entered, so it can be saved from here
+        return _page(request, host, shown=shown, message=f"{CONFLICT}{KEPT if shown else ''}", status_code=409)
     except (ValueError, PolicyInvalid) as exc:
         return _page(request, host, shown=shown, sha256=sha256, message=f"Not saved: {exc}", status_code=400)
     except PolicyWriteError as exc:
@@ -147,17 +151,22 @@ def save_limits(
     unit: list[str] = Form([]),
     count: list[str] = Form([]),
     comment: list[str] = Form([]),
+    place: list[str] = Form([]),
     sha256: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
     def enter(p: Protection) -> Protection:
-        if not len(uri) == len(limit) == len(unit) == len(count) == len(comment):
+        places = place or [""] * len(uri)
+        if not len(uri) == len(limit) == len(unit) == len(count) == len(comment) == len(places):
             raise ValueError("the form is not complete")
-        rows = [row for row in zip(uri, limit, unit, count, comment, strict=True) if row[0].strip()]
-        for path, number, *_rest in rows:
-            if not number.strip().isdigit():
-                raise ValueError(f"enter how many requests are allowed for {path}")
-        limits = [Limit(path, int(number), a, b, c) for path, number, a, b, c in rows]
+        if any(one and not (one.isdigit() and len(one) < 6) for one in places):
+            raise ValueError("the form is not complete")
+        also = {one.place: one.also for one in p.limits}
+        limits = []
+        for path, number, a, b, c, at in zip(uri, limit, unit, count, comment, places, strict=True):
+            if path.strip():
+                before = int(at) if at else None
+                limits.append(Limit(path, number, a, b, c, before, also.get(before, "")))
         return replace(p, limits_mode=mode, limits=limits)
 
     return _save(request, host, "limits", sha256, csrf, enter)
@@ -189,9 +198,7 @@ def save_sources(
     csrf: str | None = Form(None),
 ) -> Response:
     def enter(p: Protection) -> Protection:
-        if not min_sources.strip().isdigit():
-            raise ValueError("enter how many different sources are needed")
-        return replace(p, sources=_words(sources), min_sources=int(min_sources))
+        return replace(p, sources=_words(sources), min_sources=min_sources)
 
     return _save(request, host, "sources", sha256, csrf, enter)
 

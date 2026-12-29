@@ -51,7 +51,7 @@ _URI = re.compile(r"/[^\s?#\x00-\x1f]*")
 @dataclass
 class Limit:
     uri: str
-    limit: int
+    limit: int | str  # a text as it was entered, until it is checked
     unit: str = "minute"
     count: str = "requests"
     comment: str = ""
@@ -76,7 +76,7 @@ class Protection:
     deny: list[str] = field(default_factory=list)
     has_countries: bool = False
     sources: list[str] = field(default_factory=list)
-    min_sources: int = MIN_SOURCES
+    min_sources: int | str = MIN_SOURCES
 
     @property
     def is_off(self) -> bool:
@@ -515,11 +515,15 @@ def checked(new: Protection, known: Sequence[str] = ()) -> Protection:
             raise ValueError(f"a limit is for a path that begins with /, without blanks and a query: {uri}")
         if limit.unit not in UNITS or limit.count not in COUNTS:
             raise ValueError(f"unknown unit or kind of the limit for {uri}")
-        key = (uri, limit.limit, limit.unit, limit.count)
+        if not str(limit.limit).strip().isdigit():
+            raise ValueError(f"enter how many requests are allowed for {uri}")
+        key = (uri, int(limit.limit), limit.unit, limit.count)
         if key in seen and limit.place is None:
             raise ValueError(f"the limit for {uri} is there twice")
         seen.add(key)
         limits.append(replace(limit, uri=uri, limit=_whole(limit.limit), comment=" ".join(limit.comment.split())))
+    if not str(new.min_sources).strip().isdigit():
+        raise ValueError("enter how many different sources are needed")
     sources, least = _sources(new.sources, known), _whole(new.min_sources)
     if least > len(sources) > 0 and not any("/" in source for source in sources):
         raise ValueError(f"{len(sources)} can never be {least} different sources; lower the number or add addresses")

@@ -11,7 +11,9 @@
 <a class="back" href="/sites">{{ icon('back') }}Sites</a>
 <h1>{{ label or host }}</h1>
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
-{% if done %}<div class="note ok" role="status">{{ done }} {{ load_hint }}</div>{% endif %}
+{# beside its form: the page opens there #}
+{% macro saved(section) %}{% if done and done_at == section %}<div class="note ok" role="status">{{ done }} {{ load_hint }}</div>{% endif %}{% endmacro %}
+{{ saved('added') }}
 {% if p %}
 <section class="panel" aria-label="What happens now">
   <p class="muted">{% if is_default %}The default: for every site without settings of its own{% if with_it %}, and what is on this page also for {{ with_it|join(', ') }}{% endif %}.{% else %}What happens to a request at this site.{% endif %}</p>
@@ -22,6 +24,7 @@
 
 <section id="rules">
 <h2>Attacks and known bad paths</h2>
+{{ saved('rules') }}
 <form method="post" action="/sites/protection/rules">
   {{ hidden() }}
   <div class="form-stack beside">
@@ -37,6 +40,7 @@
 
 <section id="limits">
 <h2>Limits for requests</h2>
+{{ saved('limits') }}
 <p class="muted">How many requests one address may send. More get the answer 429. The path can have <code>*</code> for any text; <code>/*</code> is every page. Of several, the longest path counts. For failed logins, answers with 401 and 403 count: name only the path of a login there.{% if 'access' in p.inherited %} These come from the default.{% endif %}</p>
 <form method="post" action="/sites/protection/limits">
   {{ hidden() }}
@@ -47,7 +51,7 @@
     <tbody>
     {% for l in rows %}
     <tr>
-      <td class="wide" data-l="Path"><input name="uri" value="{{ l.uri }}" class="mono" size="24" aria-label="Path"{% if loop.first and not l.uri %} placeholder="e.g. /login"{% endif %}></td>
+      <td class="wide" data-l="Path"><input name="uri" value="{{ l.uri }}" class="mono" size="24" aria-label="Path"{% if loop.first and not l.uri %} placeholder="e.g. /login"{% endif %}><input type="hidden" name="place" value="{{ l.place if l.place is not none }}">{% if l.also %}<div class="under">{{ l.also }}</div>{% endif %}</td>
       <td data-l="At most"><input name="limit" value="{{ l.limit or '' }}" inputmode="numeric" size="5" aria-label="At most"></td>
       <td data-l="What"><select name="count" aria-label="What is counted">{% for value, text in counts.items() %}<option value="{{ value }}"{% if value == l.count %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></td>
       <td data-l="In a"><select name="unit" aria-label="In a">{% for u in units %}<option{% if u == l.unit %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></td>
@@ -64,6 +68,7 @@
 
 <section id="countries">
 <h2>Countries</h2>
+{{ saved('countries') }}
 <p class="muted">Codes of two letters, such as <code>CH DE AT</code>. The agent needs a database of countries for this (<code>GEOIP_DB</code> of the agent). Without one, and for private addresses, requests pass.{% if 'access' in p.inherited %} This comes from the default.{% endif %}</p>
 <form method="post" action="/sites/protection/countries">
   {{ hidden() }}
@@ -78,12 +83,13 @@
 
 <section id="sources">
 <h2>Addresses that teach the agent</h2>
-<p class="muted">The agent learns from ordinary visitors by itself. What these addresses send counts as ordinary at once, also if it was blocked, as soon as so many of them have sent it. Attacks from there are still found: to let an address through, trust it on the <a href="/exceptions">Exceptions</a> page.{% if 'sources' in p.inherited %} These come from the default.{% endif %}</p>
+{{ saved('sources') }}
+<p class="muted">The agent learns from ordinary visitors by itself. What these addresses send counts as ordinary at once, also if it was blocked, as soon as so many of them have sent it. Attacks from there are still found: to let an address through, trust it on the <a href="/exceptions">Exceptions</a> page.{% if 'sources' in p.inherited %} These come from the default. Without an address here, none counts for this site.{% endif %}</p>
 <form method="post" action="/sites/protection/sources">
   {{ hidden() }}
   <div class="form-stack">
   <label>Addresses or networks, one per line <textarea name="sources" class="mono" rows="3" spellcheck="false" placeholder="e.g. 192.0.2.10">{{ p.sources|join('\n') }}</textarea></label>
-  <label>How many of them have to send the same <input name="min_sources" value="{{ p.min_sources if p.sources else 1 }}" inputmode="numeric" size="4"></label>
+  <label>How many of them have to send the same <input name="min_sources" value="{{ p.min_sources if p.sources or message else 1 }}" inputmode="numeric" size="4"></label>
   </div>
   <div class="actions"><button type="submit">Save</button></div>
 </form>

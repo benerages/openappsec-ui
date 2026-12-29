@@ -138,3 +138,65 @@ def test_the_page_starts_with_what_happens_at_the_site(client, policy):
     save(client, policy, "rules", base="prevent", confidence="high")
     top = page(client).split('id="rules"')[0]
     assert re.search("Attacks.*reported only.*Known bad paths.*blocked", top, re.S)
+
+
+# --- what was entered stays ------------------------------------------------------------------
+def rows_of(html):
+    names = ("uri", "limit", "comment")
+    return list(zip(*(re.findall(rf'<input name="{n}" value="([^"]*)"', html) for n in names), strict=True))
+
+
+def test_a_wrong_number_keeps_every_row(client, policy):
+    data = {"uri": ["/login", "/api/*", "/*"], "limit": ["", "2O", "300"], "comment": ["a", "b", "c"]}
+    r = save(client, policy, "limits", mode="detect", unit=["second"] * 3, count=["requests"] * 3, **data)
+    assert r.status_code == 400 and "how many requests are allowed for /login" in r.text
+    assert rows_of(r.text)[:3] == [("/login", "", "a"), ("/api/*", "2O", "b"), ("/*", "300", "c")]
+    assert '<option value="detect" selected>' in r.text.split('id="limits"')[1].split("</form>")[0]
+    # and it can be corrected and saved from there
+    token = re.search(r'name="sha256" value="([^"]+)"', r.text).group(1)
+    assert token == sha(policy)
+
+
+def test_wrong_sources_and_countries_stay_too(client, policy):
+    r = save(client, policy, "sources", sources="192.0.2.10\nnot-an-address\n192.0.2.12", min_sources="two")
+    assert r.status_code == 400 and "192.0.2.10\nnot-an-address\n192.0.2.12</textarea>" in r.text
+    assert 'name="min_sources" value="two"' in r.text
+    r = save(client, policy, "countries", mode="prevent", allow="ch, Germany", deny="AQ")
+    assert r.status_code == 400 and "GERMANY" in r.text.upper()
+    assert 'name="allow" value="ch Germany"' in r.text and 'name="deny" value="AQ"' in r.text
+
+
+def test_after_a_change_by_somebody_else_the_input_stays(client, policy):
+    old = sha(policy)
+    policy.write_text(policy.read_text() + "# changed\n")
+    data = {"uri": ["/login"], "limit": ["7"], "unit": ["minute"], "count": ["requests"], "comment": ["mine"]}
+    r = csrf_post(client, "/sites/protection/limits", {"host": APP, "sha256": old, "mode": "", **data})
+    assert r.status_code == 409 and rows_of(r.text)[0] == ("/login", "7", "mine")
+    token = re.search(r'name="sha256" value="([^"]+)"', r.text).group(1)
+    assert token == sha(policy)  # so it can be saved now
+
+
+def test_the_answer_stands_where_the_form_is(client, policy):
+    r = save(client, policy, "countries", mode="", allow="CH", deny="")
+    assert r.headers["location"].endswith("#countries")
+    html = client.get(r.headers["location"]).text
+    assert "Countries saved." in html.split('id="countries"')[1].split("</section>")[0]
+    assert "Countries saved." not in html.split('id="countries"')[0]
+
+
+def test_two_limits_for_one_path_can_be_told_apart_and_saved(client, policy):
+    data = {"uri": ["/api/*", "/api/*"], "limit": ["20", "300"], "unit": ["second", "minute"], "comment": ["", ""]}
+    assert save(client, policy, "limits", mode="", count=["requests"] * 2, **data).status_code == 303
+    policy.write_text(
+        policy.read_text().replace("limit: 20, unit: second}", "limit: 20, unit: second, by: identifier}")
+    )
+    html = page(client)
+    assert "by: identifier" in html
+    places = re.findall(r'<input type="hidden" name="place" value="([^"]*)"', html)
+    assert places == ["0", "1", "", ""]
+    data = {"uri": ["/api/*", "/api/v2/*"], "limit": ["300", "20"], "unit": ["minute", "second"], "comment": ["", ""]}
+    assert save(client, policy, "limits", mode="", count=["requests"] * 2, place=["1", "0"], **data).status_code == 303
+    assert "{uri: /api/v2/*, limit: 20, unit: second, by: identifier}" in policy.read_text()
+    assert "{uri: /api/*, limit: 300, unit: minute}" in policy.read_text()
+    r = save(client, policy, "limits", mode="", count=["requests"] * 2, place=["x", "0"], **data)
+    assert r.status_code == 400

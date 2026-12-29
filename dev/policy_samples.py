@@ -99,6 +99,21 @@ def samples(new: Callable[[str], PolicyFile]) -> None:
         everything = replace(protect_all.read()["Any"], base="prevent", limits=[Limit("/*", 300)], deny=["AQ"])
         protect_all.change(everything, ["rules", "limits", "countries"], sha(file))
         ensure(file, hosts)
+    file = new("site-trusts-nobody")
+    protection = ProtectionFile(file)
+    for host, sources in (("Any", ["192.0.2.10"]), (HOST, [])):
+        wanted = replace(protection.read()[host], sources=sources, min_sources=1)
+        protection.change(wanted, ["sources"], sha(file))
+    file = new("limits-twice")
+    protection = ProtectionFile(file)
+    twice = [Limit("/api/*", 20, "second"), Limit("/api/*", 300)]
+    protection.change(replace(protection.read()[HOST], limits=twice), ["limits"], sha(file))
+    protection.change(replace(protection.read()[HOST], limits_mode="detect"), ["limits"], sha(file))
+    file = new("last-exception")
+    for host, name in (("Any", "a"), (HOST, "b")):
+        file.add_exception(host, PolicyException(name, "skip", "", {"url": ["^/a$"]}), sha(file))
+    for name in ("a", "b"):
+        file.remove_exception(name, sha(file))
     file = new("everything")
     protection = ProtectionFile(file)
     protection.add_rule("new.example.com", sha(file))

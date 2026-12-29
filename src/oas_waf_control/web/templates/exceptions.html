@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% macro texts(items, word='or') %}{% for i in items %}<code title="{{ i.pattern }}">{{ i.text }}</code>{% if not loop.last %}{{ ', ' if not loop.revindex == 2 else ' ' ~ word ~ ' ' }}{% endif %}{% endfor %}{% endmacro %}
+{% macro then(name) %}{% for rule, others in (comes_back or {}).get(name, {}).items() %} {{ rule }} then has none of its own, so those of the default count there: {{ others|join(', ') }}.{% endfor %}{% endmacro %}
 {% block title %}Exceptions{% endblock %}
 {% block content %}
 <div class="head">
@@ -17,6 +18,7 @@
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if updated %}<div class="note ok" role="status">Exception {{ updated }} updated. {{ load_hint }}</div>{% endif %}
 {% if added %}<div class="note ok" role="status">Everything from {% for a in added %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %} is let through now, without being examined. {{ load_hint }}</div>{% endif %}
+{% if came_back and of_default %}<div class="note warn" role="status">Deleted. {{ came_back|join(', ') }} {{ 'has' if came_back|length == 1 else 'have' }} no exceptions of {{ 'its' if came_back|length == 1 else 'their' }} own any more, so those of the default count there now: {% for name in of_default %}<code>{{ name }}</code>{{ ', ' if not loop.last }}{% endfor %}.</div>{% endif %}
 {% if applied and not left_out_rules %}<div class="note ok" role="status">The exceptions of the default rule now apply to every site. {{ load_hint }}</div>{% endif %}
 {% if left_out_rules %}
 <div class="note warn" role="status">
@@ -46,7 +48,7 @@
     <td data-l="Comment">{{ e.comment }}</td>
     <td><div class="links">
       <a href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
-      <form class="inline" method="post" action="/exceptions/delete" data-confirm="Stop trusting {{ e.conditions.sourceIp|join(' and ') }}? Attacks from there are blocked again.">
+      <form class="inline" method="post" action="/exceptions/delete" data-confirm="Stop trusting {{ e.conditions.sourceIp|join(' and ') }}? Attacks from there are blocked again.{{ then(e.name) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
         <input type="hidden" name="name" value="{{ e.name }}">
@@ -106,7 +108,7 @@
   </div>
   <div class="actions">
     <a class="button quiet" href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
-    <form class="inline" method="post" action="/exceptions/delete" data-confirm="Delete the exception {{ e.name }}? It is removed from every rule.">
+    <form class="inline" method="post" action="/exceptions/delete" data-confirm="Delete the exception {{ e.name }}? It is removed from every rule.{{ then(e.name) }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="sha256" value="{{ sha256 }}">
       <input type="hidden" name="name" value="{{ e.name }}">

@@ -206,6 +206,20 @@ def rules_left_out(exceptions: Collection[PolicyException]) -> dict[str, list[st
     return left_out
 
 
+def comes_back(exceptions: Collection[PolicyException], name: str) -> dict[str, list[str]]:
+    """The rules for which this is the only exception of their own -> those of the default rule that count there as
+    soon as it is gone."""
+    found = {}
+    for rule in sorted(rules_with_own_exceptions(exceptions)):
+        if [exc.name for exc in exceptions if rule in exc.hosts] == [name]:
+            of_default = [
+                e.name for e in exceptions if DEFAULT_HOST in e.hosts and e.name != name and _may_concern(e, rule)
+            ]
+            if of_default:
+                found[rule] = of_default
+    return found
+
+
 def sha256_of(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 

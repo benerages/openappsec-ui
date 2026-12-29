@@ -1661,3 +1661,38 @@ def test_a_value_in_capitals_may_match_the_request_itself(client, policy):
     assert "do not match this event" in text and "also compares the value as it was sent" in text
     text = html_unescape(csrf_post(client, "/exceptions/preview", {**form, "fields": ["url"], "cond_url": "^/x$"}).text)
     assert "do not match this event" in text and "as it was sent" not in text
+
+
+def test_removing_the_last_exception_of_a_site_says_what_counts_then(client, policy):
+    """A site without exceptions of its own has those of the default rule."""
+    policy.write_text(
+        """policies:
+  default:
+    mode: detect-learn
+    exceptions: [for-all]
+  specific-rules:
+    - host: app.example.com
+      mode: prevent-learn
+      exceptions: [own]
+exceptions:
+  - {name: for-all, action: accept, sourceIp: [192.0.2.0/24]}
+  - {name: own, action: skip, url: [^/a$]}
+"""
+    )
+    html = client.get("/exceptions").text
+    asks = next(m for m in re.findall(r'data-confirm="([^"]*)"', html) if "exception own?" in m)
+    assert "app.example.com" in asks and "for-all" in asks
+    sha = re.search(r'name="sha256" value="([^"]+)"', html).group(1)
+    r = csrf_post(client, "/exceptions/delete", {"name": "own", "sha256": sha})
+    assert r.status_code == 303
+    done = client.get(r.headers["location"]).text
+    assert "app.example.com" in done and "for-all" in done and "count there now" in done
+    # nothing of the kind where nothing changes
+    r = csrf_post(client, "/exceptions/delete", {"name": "for-all", "sha256": hashlib_sha(policy)})
+    assert "count there now" not in client.get(r.headers["location"]).text
+
+
+def hashlib_sha(path):
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
