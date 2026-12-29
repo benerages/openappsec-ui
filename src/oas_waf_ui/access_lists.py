@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
+from . import before_1_0
 from .errors import ChangeRefused
 from .textfiles import read_file
 
@@ -15,10 +16,7 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,60}")
 _FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
 _LINE_RE = re.compile(r"""\s*(allow|deny)\s+([^\s;#{}"']+)\s*;\s*(?:#(.*))?""")
 FOLLOWS_ADMINS = "# oas-waf-ui: this list follows the admin list of the UI. Changes made here are overwritten."
-_FOLLOWS_ADMINS = (  # also as versions before 1.0.0 wrote it
-    FOLLOWS_ADMINS,
-    "# openappsec-ui: this list follows the admin list of the UI. Changes made here are overwritten.",
-)
+_FOLLOWS_ADMINS = (FOLLOWS_ADMINS, before_1_0.FOLLOWS_ADMINS)
 MAX_ENTRIES = 2000
 MAX_NOTE = 200
 MAX_DESCRIPTION = 2000

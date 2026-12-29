@@ -5,7 +5,7 @@
 <h1 align="center">OAS WAF: the user interface</h1>
 
 <p align="center">
-  <code>oas-waf-ui</code> shows what the web application firewall <a href="https://github.com/oas-waf/openappsec-rust">OAS WAF</a> finds, and changes its policy and the nginx sites.
+  <code>oas-waf-ui</code> shows what the web application firewall <a href="https://github.com/oas-waf/oas-waf">OAS WAF</a> finds, and changes its policy and the nginx sites.
 </p>
 
 <p align="center">
@@ -44,8 +44,6 @@ It works on phones as well, in light and dark colors, and loads nothing from oth
 
 All names and addresses in the pictures are examples.
 
-OAS WAF is an independent open source project. The form of its policy files is that of open-appsec, so that such files can go on being used. "open-appsec" is a trademark of its respective owners.
-
 ## How it works
 
 The UI is a single container (Python, FastAPI, SQLite).
@@ -67,7 +65,7 @@ An exception has one of four effects:
 | Stop logging only (`suppressLog`) | no longer logs it; whether it is blocked does not change. |
 | Drop (`drop`) | always blocks it, harmless requests too. |
 
-All filled-in fields must match, each with one of its values. There can be as many fields and values as you need. [exceptions.md](https://github.com/oas-waf/openappsec-rust/blob/main/docs/behaviour/exceptions.md) of the agent describes the fields.
+All filled-in fields must match, each with one of its values. There can be as many fields and values as you need. [exceptions.md](https://github.com/oas-waf/oas-waf/blob/main/docs/behaviour/exceptions.md) of the agent describes the fields.
 
 - Patterns are regular expressions for the whole value. The agent looks neither ahead nor back and refers to no group. It would refuse the whole policy with a pattern that it cannot use, so the UI does not save one.
 - A path with a segment `.` or `..` stands for another place than its text says. The agent applies no exception with a URL to it, except Drop, and the preview says so. For a path with `;` the form suggests two patterns, because servers read it in two ways.
@@ -173,7 +171,7 @@ docker compose run --rm --no-deps oas-nginx nginx -t   # does the new nginx acce
 docker compose up -d --wait
 ```
 
-`OAS_VERSION` in `.env` sets the version of all images; the [releases page](https://github.com/oas-waf/openappsec-rust/releases) lists them. The UI keeps its database, policy backups and users in the volume `oas-waf-ui-data`.
+`OAS_VERSION` in `.env` sets the version of all images; the [releases page](https://github.com/oas-waf/oas-waf/releases) lists them. The UI keeps its database, policy backups and users in the volume `oas-waf-ui-data`.
 
 **New versions:** the menu shows the running version and says when there is a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the releases of OAS WAF and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, add a network that is not `internal` to the service `oas-waf-ui` in `compose.yaml` (`networks: [ui, oas-backend, docker-api, egress]`, and `egress: {}` under `networks:` at the end). `OAS_UI_UPDATE_CHECK=0` turns it off. The UI never updates itself.
 
@@ -181,9 +179,9 @@ The database has a schema version. On start the UI brings an older database up t
 
 If the UI edits your nginx sites, update the script in the nginx container too: take `contrib/nginx-reload-watcher.sh` from the same release, replace the old one and restart the nginx container.
 
-### From openappsec-ui
+### From a version before 1.0.0
 
-OAS WAF takes over the data of openappsec-ui 0.27 and 0.28: users, events, settings, the admin list and hidden events.
+The UI takes over the data of its versions 0.27 and 0.28, which had the name openappsec-ui: users, events, settings, the admin list and hidden events.
 
 1. Take a copy of the data volume.
 2. Put `OAS_UI_` in front of each variable of the UI: `BASE_URL` is now `OAS_UI_BASE_URL`. `TZ` keeps its name. The UI does not start with an old name and names the new one.
@@ -266,7 +264,7 @@ With `OAS_UI_GEOIP_DB` the UI looks up the country of each source address in a l
 
 Mount a directory, not the file itself: a file mounted on its own stays the version from the container's start when it is replaced. The UI (UID 10001) must be able to read the file and enter its directory, for example with mode 0644 for the file and 0755 for the directory. It reads the file into memory and checks once a minute whether it changed; a file that cannot be read leaves the last good one in use. The UI holds the file in memory, twice for a moment while it reads a new version: GeoLite2 City is about 50 MB, so give a container with a memory limit about 128 MB more; a country-only file is much smaller. The settings page shows the file in use, the day it was built and the credit its licence asks for.
 
-To block or allow countries, the agent needs such a file too, in its own variable `GEOIP_DB`. Its [operate.md](https://github.com/oas-waf/openappsec-rust/blob/main/docs/operate.md#5-countries) says how.
+To block or allow countries, the agent needs such a file too, in its own variable `GEOIP_DB`. Its [operate.md](https://github.com/oas-waf/oas-waf/blob/main/docs/operate.md#5-countries) says how.
 
 ### Traffic on the overview
 
@@ -728,6 +726,10 @@ pip-compile --strip-extras --generate-hashes --allow-unsafe --no-emit-index-url 
 ```
 
 [dev/README.md](dev/README.md) describes a local stack with an agent, nginx and a test backend to run the UI against, and how to check with the agent what the UI writes into a policy.
+
+## Thanks
+
+OAS WAF began as a fork of [open-appsec](https://www.openappsec.io/) by Check Point Software Technologies, and the form of its policy files comes from there. Thank you for making it open source. OAS WAF is an independent project and not affiliated with Check Point.
 
 ## License
 

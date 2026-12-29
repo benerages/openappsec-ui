@@ -53,7 +53,7 @@ V2 = Form(
 
 
 def version_of(doc: Mapping[str, Any]) -> str:
-    """Such as v1beta1, also if the file writes openappsec.io/v1beta1."""
+    """Such as v1beta1, also if a group stands before it, as in example.com/v1beta1."""
     return str(doc.get("apiVersion") or V1.version).rpartition("/")[2]
 
 

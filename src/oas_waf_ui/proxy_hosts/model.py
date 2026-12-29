@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from jinja2 import meta as jinja_meta
 from jinja2.sandbox import SandboxedEnvironment
 
-from .. import access_lists
+from .. import access_lists, before_1_0
 from ..access_lists import AccessList
 from ..config import Settings
 from ..errors import ChangeRefused
@@ -28,13 +28,8 @@ log = logging.getLogger(__name__)
 MARKER = "# oas-waf-ui proxy host "
 MARKER_CONT = "# oas-waf-ui proxy host+ "
 NOTE = "# Written by oas-waf-ui. Changes made here are overwritten: edit the host on the nginx page."
-# as versions before 1.0.0 wrote them, see older.py
-OLD_MARKER = "# openappsec-ui proxy host "
-OLD_MARKER_CONT = "# openappsec-ui proxy host+ "
-OLD_MAP_FILE = "00-openappsec-ui.conf"
-OLD_MAP_VARIABLE = "$openappsec_ui_connection"
 MAP_FILE = "00-oas-waf-ui.conf"
-MAP_FILES = (MAP_FILE, OLD_MAP_FILE)
+MAP_FILES = (MAP_FILE, before_1_0.MAP_FILE)
 MAP_VARIABLE = "$oas_ui_connection"
 MAP_TEXT = """# Written by oas-waf-ui. Changes made here are overwritten.
 # Connection header for websockets, used by the proxy hosts in this directory.

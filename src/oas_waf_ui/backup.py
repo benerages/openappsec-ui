@@ -15,13 +15,13 @@ import re
 import shutil
 from datetime import UTC, datetime, timedelta
 
+from . import before_1_0
 from .db import Store
 
 log = logging.getLogger(__name__)
 
 DIRECTORY = "backups"
 DATABASE = "oas-waf-ui.db"
-_DATABASE_BEFORE_1_0 = "openappsec-ui.db"
 USERS = "htpasswd"
 EVERY = timedelta(days=1)
 _FORMAT = "%Y-%m-%dT%H%M%SZ"
@@ -41,7 +41,7 @@ def backups(directory: str) -> list[str]:
 def take_over_database(directory: str) -> None:
     """Give the database of a version before 1.0.0 its new name, before it is opened. What SQLite keeps beside
     it goes first: if this is interrupted, the next start does the rest."""
-    old, new = os.path.join(directory, _DATABASE_BEFORE_1_0), os.path.join(directory, DATABASE)
+    old, new = os.path.join(directory, before_1_0.DATABASE), os.path.join(directory, DATABASE)
     if os.path.lexists(new) or not os.path.exists(old):
         return
     for end in ("-wal", "-shm", ""):

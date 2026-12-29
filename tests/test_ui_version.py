@@ -14,7 +14,7 @@ from oas_waf_ui.config import Settings
 from oas_waf_ui.ui_version import RELEASES as ASKED
 from oas_waf_ui.ui_version import STATE, UiUpdateCheck
 
-RELEASES = "https://github.com/oas-waf/openappsec-rust/releases/tag/"
+RELEASES = "https://github.com/oas-waf/oas-waf/releases/tag/"
 
 
 def releases(*tags):

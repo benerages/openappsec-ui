@@ -99,13 +99,13 @@
   {% if sites %}
   <div class="list scroll">
   <table class="tb sites">
-    <thead><tr><th>Site</th><th>Protection</th><th>Learning</th>{% if traffic_counts %}<th class="num">Requests</th>{% endif %}<th class="num">Flagged</th><th class="num">Blocked</th><th class="num">Waiting</th></tr></thead>
+    <thead><tr><th>Site</th><th>Protection</th>{% if has_learning %}<th>Learning</th>{% endif %}{% if traffic_counts %}<th class="num">Requests</th>{% endif %}<th class="num">Flagged</th><th class="num">Blocked</th><th class="num">Waiting</th></tr></thead>
     <tbody>
     {% for s in sites %}
     <tr data-site="{{ s.name }}">
       <td class="wide"><span class="cell-title">{{ s.name }}</span></td>
       <td data-l="Protection">{{ s.mode }}{% if s.default_rule %} <span class="muted small-text">(default rule)</span>{% endif %}</td>
-      <td data-l="Learning">{% if s.learning_error %}<span title="Learning service unreachable">–</span>{% elif policy_error %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}{% endif %}</td>
+      {% if has_learning %}<td data-l="Learning">{% if s.learning_error %}<span title="Learning service unreachable">–</span>{% elif policy_error %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}{% endif %}</td>{% endif %}
       {% if traffic_counts %}<td class="num" data-l="Requests">{{ compact(s.requests) }}</td>{% endif %}
       <td class="num" data-l="Flagged">{% if s.events %}<a href="{{ s.url }}">{{ s.events }}</a>{% else %}0{% endif %}</td>
       <td class="num" data-l="Blocked">{{ s.blocked }}</td>

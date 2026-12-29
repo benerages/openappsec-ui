@@ -12,7 +12,7 @@ from typing import Any
 
 from jinja2.sandbox import SandboxedEnvironment
 
-from .. import access_lists
+from .. import access_lists, before_1_0
 from ..access_lists import AccessList
 from ..config import Settings
 from ..errors import ChangeRefused
@@ -28,8 +28,6 @@ from .model import (
     MAX_CUSTOM_LEN,
     NOTE,
     OFF,
-    OLD_MARKER,
-    OLD_MARKER_CONT,
     WAF,
     Access,
     access_choices,
@@ -730,8 +728,8 @@ def parse_host_file(text: str, name: str | None = None) -> ProxyHost | None:
     """The settings on a file's marker line(s); None for a file the UI did not write, a marker of the
     wrong shape, or (with `name`) one that names another host than its file."""
     lines = text.split("\n")
-    old = bool(lines) and lines[0].startswith(OLD_MARKER)
-    marker, following = (OLD_MARKER, OLD_MARKER_CONT) if old else (MARKER, MARKER_CONT)
+    old = bool(lines) and lines[0].startswith(before_1_0.MARKER)
+    marker, following = (before_1_0.MARKER, before_1_0.MARKER_CONT) if old else (MARKER, MARKER_CONT)
     if not lines or not lines[0].startswith(marker):
         return None
     parts = [lines[0][len(marker) :]]

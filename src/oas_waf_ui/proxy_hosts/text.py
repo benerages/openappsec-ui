@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 import regex
 
+from .. import before_1_0
 from ..config import Settings
 from ..nginx_syntax import TOKEN, ParseError, Statement, marks_default, parse
 from ..policy import name_matches
@@ -16,8 +17,6 @@ from ..site_text import included_text
 from .model import (
     MARKER,
     MARKER_CONT,
-    OLD_MARKER,
-    OLD_MARKER_CONT,
     ManualConfig,
     access_choices,
     file_version,
@@ -351,6 +350,6 @@ def validate_manual_config(text: str) -> list[str]:
         return ["Configuration cannot be empty."]
     if "\x00" in text:
         return ["Configuration contains a NUL byte."]
-    if text.split("\n", 1)[0].startswith((MARKER, MARKER_CONT, OLD_MARKER, OLD_MARKER_CONT)):
+    if text.split("\n", 1)[0].startswith((MARKER, MARKER_CONT, before_1_0.MARKER, before_1_0.MARKER_CONT)):
         return ["A hand-written configuration must not start with the oas-waf-ui marker line."]
     return validate_nginx_structure(text)

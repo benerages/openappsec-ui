@@ -1,40 +1,46 @@
-# The policy. Copy this file to policy/local_policy.yaml. A change counts within seconds and needs no
-# new start. Look at it first:
+# The policy. Copy this file to policy/local_policy.yaml. The UI changes it, and a change by hand counts within
+# seconds too. Look at one of your own first:
 #   docker compose run --rm --no-deps oas-agent check-policy /etc/oas/local_policy.yaml
-apiVersion: v1beta1
+apiVersion: v1beta2
 
 policies:
-  # For every place that no rule below names.
+  # For every site that no rule below names.
   default:
     mode: detect-learn           # writes events and blocks nothing
-    practices: [web]
+    threatPreventionPractices: [web]
+    accessControlPractices: []
     triggers: [log]
-    custom-response: blocked
-  specific-rules:
+    customResponse: blocked
+  specificRules:
     - host: app.example.com
       mode: detect-learn         # later `prevent-learn`, which blocks
+      threatPreventionPractices: []   # empty: as the default rule
+      accessControlPractices: []
 
-practices:
+threatPreventionPractices:
   - name: web
-    web-attacks:
-      override-mode: as-top-level
-      minimum-confidence: high   # blocks from this confidence on
+    webAttacks:
+      overrideMode: inherited    # as the site
+      minimumConfidence: high    # blocks from this confidence on
       # The rules for files that no site offers, such as /.env, then block although the site only observes:
-      # rule-modes: {base: prevent}
+      # ruleModes: {base: prevent}
+    snortSignatures: {overrideMode: inactive}
+    intrusionPrevention: {overrideMode: inactive}
+    fileSecurity: {overrideMode: inactive}
 
-log-triggers:
+logTriggers:
   - name: log
-    appsec-logging:
-      detect-events: true        # requests that were reported and not blocked
-      prevent-events: true       # requests that were blocked
-    extended-logging:
-      url-path: true
-      url-query: true
+    appsecLogging:
+      detectEvents: true         # requests that were reported and not blocked
+      preventEvents: true        # requests that were blocked
+    extendedLogging:
+      urlPath: true
+      urlQuery: true
+    accessControlLogging: {}
+    additionalSuspiciousEventsLogging: {}
+    logDestination: {}
 
-custom-responses:
+customResponses:
   - name: blocked
     mode: block-page             # a page with a number that the visitor can tell you
-    http-response-code: 403
-    # Without these two, the page has texts of its own in the language of the browser, English or German.
-    # message-title: Not allowed
-    # message-body: Please write to the operator of this site.
+    httpResponseCode: 403

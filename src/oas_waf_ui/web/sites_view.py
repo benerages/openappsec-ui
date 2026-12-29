@@ -266,6 +266,10 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     for row in rows:
         row.protection = protections.get(row.rule, [])
 
+    # a form of the UI holds patterns and paths that look like attacks
+    ui_rule = rule_for_host([r.host for r in rules], ui_host(request)) if rules else ""
+    ui_blocked = next((r.mode.startswith("prevent") for r in rules if r.host == ui_rule), False)
+
     store = state(request).store
     asked = list(dict.fromkeys(row.rule for row in rows if row.rule))
     day, summary, stats = await asyncio.gather(
@@ -303,6 +307,10 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
             "events_error": events_error,
             "open_unknown": bool(events_error) or summary.partial,
             "policy_error": policy_error,
+            "has_learning": state(request).tuning.configured,
+            "ui_blocked": ui_blocked,
+            "ui_name": ui_host(request),
+            "ui_own_rule": ui_rule.strip().lower().rstrip(".") == ui_host(request),
             **context,
             **extra,
         },

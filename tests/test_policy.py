@@ -482,7 +482,7 @@ exceptions:
 
 
 V2_POLICY = """\
-apiVersion: openappsec.io/v1beta2
+apiVersion: example.com/v1beta2
 policies:
   default:
     mode: detect-learn

@@ -2,6 +2,7 @@
 
 import pytest
 
+from oas_waf_ui import before_1_0
 from oas_waf_ui.proxy_hosts.older import converted, outdated, silent, switched_on
 
 SITE = """# a comment stays
@@ -61,7 +62,7 @@ server {
         ),
         ("waf on;\nwaf_engine rust;", "waf on;\n"),
         ("# waf_engine rust;\nset $a 'waf_engine rust;';", "# waf_engine rust;\nset $a 'waf_engine rust;';"),
-        ("proxy_set_header Connection $openappsec_ui_connection;", "proxy_set_header Connection $oas_ui_connection;"),
+        (f"proxy_set_header Connection {before_1_0.MAP_VARIABLE};", "proxy_set_header Connection $oas_ui_connection;"),
     ],
 )
 def test_each_old_directive(old, new):

@@ -7,22 +7,22 @@ from pathlib import Path
 import pytest
 
 from conftest import csrf_post
-from oas_waf_ui import nginx_update
+from oas_waf_ui import before_1_0, nginx_update
 from oas_waf_ui.proxy_hosts import MAP_FILE, ProxyHostFiles, parse_host_file
 from oas_waf_ui.proxy_hosts.older import outdated
 from support import FakeReloader
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
-OLD_MAP = "map $http_upgrade $openappsec_ui_connection {\n    default upgrade;\n    ''      close;\n}\n"
-HAND = """server {
+OLD_MAP = f"map $http_upgrade {before_1_0.MAP_VARIABLE} {{\n    default upgrade;\n    ''      close;\n}}\n"
+HAND = f"""server {{
     listen 443 ssl;
     server_name hand.example.com;
     waf_engine rust;
-    location / {
-        proxy_set_header Connection $openappsec_ui_connection;
+    location / {{
+        proxy_set_header Connection {before_1_0.MAP_VARIABLE};
         proxy_pass http://192.0.2.1:81;
-    }
-}
+    }}
+}}
 """
 
 
@@ -40,10 +40,10 @@ def old_host(host, **kw):
         **kw,
     }
     return (
-        f"# openappsec-ui proxy host {json.dumps(settings, sort_keys=True)}\n"
-        "# Written by openappsec-ui. Changes made here are overwritten: edit the host on the nginx page.\n"
-        f"server {{\n    server_name {host};\n    set $openappsec_ui_names 1;\n"
-        "    location / { proxy_set_header Connection $openappsec_ui_connection; proxy_pass http://192.0.2.1:3000; }\n}\n"
+        f"{before_1_0.MARKER}{json.dumps(settings, sort_keys=True)}\n"
+        "# Written by the UI. Changes made here are overwritten: edit the host on the nginx page.\n"
+        f"server {{\n    server_name {host};\n"
+        f"    location / {{ proxy_set_header Connection {before_1_0.MAP_VARIABLE}; proxy_pass http://192.0.2.1:3000; }}\n}}\n"
     )
 
 
@@ -52,7 +52,7 @@ def dirs(tmp_path):
     conf, extra = tmp_path / "proxy", tmp_path / "conf.d"
     conf.mkdir()
     extra.mkdir()
-    (conf / "00-openappsec-ui.conf").write_text(OLD_MAP)
+    (conf / before_1_0.MAP_FILE).write_text(OLD_MAP)
     (conf / "app.example.com.conf").write_text(old_host("app.example.com"))
     (conf / "off.example.com.conf").write_text(
         old_host("off.example.com", custom_server="cp-nano-nginx-attachment off;\nkeepalive_timeout 10s;")
@@ -77,8 +77,12 @@ def web(make_client, dirs):
 
 def check_new(conf, extra):
     texts = {p.name: p.read_text() for d in (conf, extra) for p in d.glob("*.conf")}
-    assert "00-openappsec-ui.conf" not in texts and "map $http_upgrade $oas_ui_connection" in texts[MAP_FILE]
-    assert not [name for name, text in texts.items() if "openappsec" in text or outdated(text)]
+    assert before_1_0.MAP_FILE not in texts and "map $http_upgrade $oas_ui_connection" in texts[MAP_FILE]
+    assert not [
+        name
+        for name, text in texts.items()
+        if before_1_0.MAP_VARIABLE in text or before_1_0.MARKER in text or outdated(text)
+    ]
     app = parse_host_file(texts["app.example.com.conf"], "app.example.com")
     assert (app.waf, app.agent_down, app.max_body, app.access) == ("on", "pass", "20m", "private")
     assert (
@@ -144,7 +148,7 @@ def test_a_file_that_cannot_be_changed_is_named(monkeypatch, settings, dirs, cap
     assert command(monkeypatch, settings, dirs) == 1
     said = capsys.readouterr()
     assert "app.example.com.conf: cannot be changed here" in said.err and "hand.conf: changed" in said.out
-    assert (dirs[0] / "00-openappsec-ui.conf").exists()  # that file still needs it
+    assert (dirs[0] / before_1_0.MAP_FILE).exists()  # that file still needs it
 
 
 def test_sites_that_do_not_say_whether_they_are_examined(web, dirs):

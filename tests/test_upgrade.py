@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from oas_waf_ui import backup
+from oas_waf_ui import backup, before_1_0
 from oas_waf_ui.agents import AgentState, keep_one_agent
 from oas_waf_ui.db import EventFilter, Store
 from support import ev, insert_event
@@ -85,7 +85,7 @@ def as_0_28(path):
 
 
 def test_a_database_of_the_version_before_opens(tmp_path):
-    old, new = tmp_path / "openappsec-ui.db", tmp_path / backup.DATABASE
+    old, new = tmp_path / before_1_0.DATABASE, tmp_path / backup.DATABASE
     store = Store(str(old))
 
     def raw(**data):
@@ -119,7 +119,7 @@ def test_a_database_of_the_version_before_opens(tmp_path):
 
 def test_what_was_not_written_back_yet_comes_along(tmp_path):
     """A UI that was killed leaves a write-ahead log beside its database."""
-    old = tmp_path / "openappsec-ui.db"
+    old = tmp_path / before_1_0.DATABASE
     db = sqlite3.connect(tmp_path / "live.db")
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("CREATE TABLE t (x)")
@@ -137,7 +137,7 @@ def test_what_was_not_written_back_yet_comes_along(tmp_path):
 
 def test_a_new_database_is_left_alone(tmp_path):
     (tmp_path / backup.DATABASE).write_text("new")
-    (tmp_path / "openappsec-ui.db").write_text("old")
+    (tmp_path / before_1_0.DATABASE).write_text("old")
     backup.take_over_database(str(tmp_path))
     assert (tmp_path / backup.DATABASE).read_text() == "new"
     backup.take_over_database(str(tmp_path / "missing"))
@@ -149,7 +149,7 @@ def test_the_app_starts_with_the_data_of_the_version_before(make_client, setting
     client.app.state.store.set_state("policy_written_at", "2026-12-13T20:59:00.000")
     client.__exit__(None, None, None)
     as_0_28(data / backup.DATABASE)
-    os.rename(data / backup.DATABASE, data / "openappsec-ui.db")
+    os.rename(data / backup.DATABASE, data / before_1_0.DATABASE)
     client = make_client()
     assert client.app.state.store.get_state("policy_written_at") == "2026-12-13T20:59:00.000"
     assert client.get("/account").status_code == 200

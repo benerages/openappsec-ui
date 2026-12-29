@@ -61,7 +61,7 @@
 <form method="post" action="/sites/protection/countries">
   {{ hidden() }}
   <div class="form-stack">
-  {{ choice('mode', 'Requests from other countries', block_modes, p.countries_mode) }}
+  {{ choice('mode', 'If a country is not allowed', block_modes, p.countries_mode) }}
   <label>Only from these countries <input name="allow" value="{{ p.allow|join(' ') }}" class="mono" size="40" autocomplete="off" placeholder="empty: from everywhere"></label>
   <label>Never from these <input name="deny" value="{{ p.deny|join(' ') }}" class="mono" size="40" autocomplete="off"></label>
   </div>

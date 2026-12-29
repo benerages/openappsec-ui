@@ -274,6 +274,7 @@ async def dashboard(request: Request) -> Response:
         request,
         "dashboard.html",
         {
+            "has_learning": state(request).tuning.configured,
             "ranges": [(key, label) for key, (label, _l, _u) in RANGES.items()],
             "range_key": range_key,
             "traffic_on": traffic_on,

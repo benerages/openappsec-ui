@@ -28,7 +28,7 @@ from .policy_writes import CONFLICT, mark_written, write_error
 router = APIRouter()
 
 PAGE = "/sites/protection"
-BLANK_ROWS = 3  # for new limits
+BLANK_ROWS = 2  # for new limits
 SAVED = {
     "rules": "Base rules and confidence saved.",
     "limits": "Limits saved.",
@@ -188,14 +188,20 @@ def save_sources(
 
 
 @router.post("/rules/new")
-def add_rule(request: Request, host: str = Form(""), sha256: str = Form(""), csrf: str | None = Form(None)) -> Response:
-    """A rule of its own for a site that nginx has and the default rule decides for."""
+def add_rule(
+    request: Request,
+    host: str = Form(""),
+    mode: str = Form(""),
+    sha256: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    """A rule of its own for a site that nginx has and the default rule decides for, by default with its mode."""
     verify_csrf(request, csrf)
     host = host.strip().lower()
     if not re.fullmatch(r"(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*", host) or host == DEFAULT_HOST.lower():
         raise HTTPException(400, "Not a host name.")
     try:
-        ProtectionFile(policy_file(request)).add_rule(host, sha256)
+        ProtectionFile(policy_file(request)).add_rule(host, sha256, mode)
     except PolicyConflict:
         return _page(request, DEFAULT_HOST, message=CONFLICT, status_code=409)
     except PolicyInvalid as exc:

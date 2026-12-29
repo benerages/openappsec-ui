@@ -7,8 +7,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from .. import before_1_0
 from ..nginx_syntax import ParseError, Statement, parse
-from .model import MAP_VARIABLE, OLD_MAP_VARIABLE, OLD_MARKER
+from .model import MAP_VARIABLE
 
 _ATTACHMENT, _ENGINE = "cp-nano-nginx-attachment", "waf_engine"
 _GONE = ("ngx_cp_async_mode", "cp_worker_processes", "waf_observer", "waf_observer_socket")
@@ -24,11 +25,11 @@ def outdated(text: str) -> list[str]:
     try:
         found = _names(parse(text))
     except ParseError:
-        return []  # nginx does not read it either
+        found = set()  # nginx does not read it either
     names = [name for name in OLD_DIRECTIVES if name in found]
-    if OLD_MAP_VARIABLE in text:
-        names.append(OLD_MAP_VARIABLE)
-    if text.startswith(OLD_MARKER):
+    if before_1_0.MAP_VARIABLE in text:
+        names.append(before_1_0.MAP_VARIABLE)
+    if text.startswith(before_1_0.MARKER):
         names.append("the form of an earlier version")
     return names
 
@@ -56,7 +57,7 @@ def converted(text: str) -> str:
     walk(parse(text), False)
     for start, end, new in reversed(edits):
         text = _replaced(text, start, end, new)
-    return text.replace(OLD_MAP_VARIABLE, MAP_VARIABLE)
+    return text.replace(before_1_0.MAP_VARIABLE, MAP_VARIABLE)
 
 
 def _replaced(text: str, start: int, end: int, new: str) -> str:

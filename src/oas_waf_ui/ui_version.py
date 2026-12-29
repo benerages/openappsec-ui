@@ -14,7 +14,7 @@ from .config import Settings
 from .db import Store
 from .releases import ReleaseCheck, Version
 
-REPOSITORY = "oas-waf/openappsec-rust"
+REPOSITORY = "oas-waf/oas-waf"
 RELEASES = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=30"
 RELEASE_PAGE = f"https://github.com/{REPOSITORY}/releases/tag/v"
 STATE = "oas_releases"

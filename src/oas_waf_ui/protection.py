@@ -15,7 +15,17 @@ from typing import Any
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from .exception_builder import COUNTRIES
-from .policy import DEFAULT_HOST, PolicyFile, PolicyInvalid, append_key, as_list, delete_key, flow_seq, seq_append
+from .policy import (
+    DEFAULT_HOST,
+    MODES,
+    PolicyFile,
+    PolicyInvalid,
+    append_key,
+    as_list,
+    delete_key,
+    flow_seq,
+    seq_append,
+)
 from .policy_form import V2, Form
 
 SITE = ""  # as the mode of the site, or as the agent does without an entry
@@ -314,9 +324,11 @@ class ProtectionFile:
             sender = {form.identifiers: [{form.identifier: "sourceip"}]}
             self._own(doc, form, new.host, form.source_identifiers, sender)
 
-    def add_rule(self, host: str, sha256: str) -> str:
-        """A rule of its own for a site that the default rule decides for, with the same mode. Everything else
-        stays the one of the default rule."""
+    def add_rule(self, host: str, sha256: str, mode: str = "") -> str:
+        """A rule of its own for a site that the default rule decides for, with the same mode unless another one is
+        given. Everything else stays the one of the default rule."""
+        if mode and mode not in MODES:
+            raise PolicyInvalid(f"unknown mode '{mode}'")
 
         def mutate(doc: CommentedMap) -> None:
             form = self.policy.form(doc)
@@ -324,8 +336,8 @@ class ProtectionFile:
             if any(name.strip().lower() == host.lower() for name in rules):
                 raise PolicyInvalid(f"{host} has a rule already")
             default = rules.get(DEFAULT_HOST)
-            mode = str(default.get("mode") or "detect-learn") if default is not None else "detect-learn"
-            new = CommentedMap({"host": host, "mode": mode})
+            same = str(default.get("mode") or "") if default is not None else ""
+            new = CommentedMap({"host": host, "mode": mode or same or "detect-learn"})
             for key in form.lists_of_a_rule:
                 new[key] = flow_seq([])
             policies = doc["policies"]

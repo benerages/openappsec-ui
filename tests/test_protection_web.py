@@ -117,3 +117,16 @@ def test_saving_what_is_shown_writes_nothing(client, policy, section):
     before = policy.read_text()
     assert save(client, policy, section, **data).status_code == 303
     assert policy.read_text() == before and client.app.state.store.get_state("policy_written_at") is None
+
+
+def test_the_ui_itself_in_prevent(client, policy):
+    """Its forms hold patterns that look like attacks. The UI runs at appsec.example.com, on the default rule."""
+    assert "is in Prevent" not in client.get("/sites").text
+    policy.write_text(policy.read_text().replace("mode: detect-learn", "mode: prevent-learn", 1))
+    assert "is in Prevent" in client.get("/sites").text
+    data = {"host": "appsec.example.com", "mode": "detect-learn", "sha256": sha(policy)}
+    assert csrf_post(client, "/rules/new", data).status_code == 303
+    assert "    - host: appsec.example.com\n      mode: detect-learn\n" in policy.read_text()
+    assert "is in Prevent" not in client.get("/sites").text
+    data = {"host": "x.example.com", "mode": "off", "sha256": sha(policy)}
+    assert csrf_post(client, "/rules/new", data).status_code == 400
