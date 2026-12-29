@@ -35,6 +35,7 @@ from .common import known_sites, policy_file, render, render_async
 from .display import pretty_json
 from .exception_views import back_param, quick_form, safe_back, stored_event
 from .hide_views import REASON_CHOICES, REASON_LABELS, hide_view, source_hide
+from .listing import Chip, Column, Query, Title, remember
 
 router = APIRouter()
 
@@ -48,6 +49,34 @@ SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("hidden", "Hidd
 SEGMENT_OF = {value: key for key, _label, value in SEGMENTS if value}
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
+
+FOUND_BY = {"model": "the model", "rule": "a rule", "limit": "a limit", "country": "a country"}
+# the titles of the single events that sort; what the rows are is known to the database only
+COLUMNS: tuple[Column, ...] = tuple(
+    Column(key, label, lambda _row: "", falling=key in ("time", "severity"))
+    for key, label in (
+        ("time", "Time"),
+        ("site", "Site"),
+        ("source", "Source"),
+        ("type", "Attack type"),
+        ("severity", "Severity"),
+        ("result", "Result"),
+    )
+)
+# what a chip calls a filter
+FILTER_LABELS = {
+    "host": "Settings",
+    "ip": "Source",
+    "type": "Attack type",
+    "severity": "Severity",
+    "action": "Result",
+    "found": "Found by",
+    "site": "Site",
+    "path": "Path",
+    "param": "Parameter",
+    "itype": "Attack type is",
+    "asset": "Settings of",
+}
 
 DETAIL_FIELDS = [
     ("event_time", "Time"),
@@ -135,10 +164,16 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "type": q.get("type", "").strip(),
         "severity": q.get("severity", "") if q.get("severity", "") in SEVERITIES else "",
         "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
+        "found": q.get("found", "") if q.get("found", "") in FOUND_BY else "",
     }
     if q.get("harmless") == "1":
         filters["harmless"] = "1"  # also the requests in which the agent found nothing
     view = "list" if q.get("view") == "list" or matching else "groups"
+    order = Query()
+    if view == "list" and not matching:
+        order = await in_thread(remember, request, "/events", COLUMNS, ())
+        if order.sort:
+            filters["sort"] = ("-" if order.falling else "") + order.sort
     if q.get("open") in SEGMENT_OF:
         filters["open"] = q["open"]  # kept in every link, so the grouped view gets it back
     # which groups: "open" without an exception, "covered" with one, "hidden" by a hide, "all"
@@ -174,7 +209,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
         host_exact=asset,
         flagged_only="harmless" not in filters,
         sites=tuple(sites) if sites else None,
+        found=filters["found"],
     )
+    by, falling = order.sort or "time", order.falling or not order.sort
     per_page = PER_PAGE
     events, groups = [], []
     exceptions, sha256, policy_unread = None, "", ""
@@ -201,10 +238,10 @@ async def events_page(request: Request, page: int = 1) -> Response:
         found = await in_thread(store.get_events, matching)
         events, total, page = [found[i] for i in matching if i in found], len(matching), 1
     elif view == "list":
-        events, total = await in_thread(store.query_events, event_filter, page, per_page)
+        events, total = await in_thread(store.query_events, event_filter, page, per_page, by, falling)
         if not events and total:  # past the end, for example after old events were removed
             page = -(-total // per_page)
-            events, total = await in_thread(store.query_events, event_filter, page, per_page)
+            events, total = await in_thread(store.query_events, event_filter, page, per_page, by, falling)
     elif segment != "all" and scan is not None and split is not None:
         # the same on every tab: the older groups that were not checked, those no group hide covers first
         unchecked, unchecked_all = await count_unchecked(store, event_filter, scan, split)
@@ -289,10 +326,38 @@ async def events_page(request: Request, page: int = 1) -> Response:
         others = [(k, v) for k, v in base if k not in ("from", "to")]
         # the older single events follow on the last page, or on the next one if that is full
         follow = total // per_page + 1
-        place = [("page", str(follow))] if start and view == "list" and follow > 1 else []
+        place = [("page", str(follow))] if start and view == "list" and follow > 1 and by == "time" and falling else []
         return url([*view_param, *days, *others, *narrowed, *place])
 
     site = [("site", sites)] if sites is not None else []
+
+    def without(*keys: str) -> list[tuple[str, str | list[str]]]:
+        """The address with the filters that are set, but these."""
+        return [*view_param, *((k, v) for k, v in [*base, *narrowed] if k not in keys)]
+
+    def only_url(key: str, value: str) -> str:
+        """The same list with this value of a row as a filter."""
+        return url([*without(key), (key, value)])
+
+    titles = {}
+    for column in COLUMNS:
+        is_sorted = column.key == by
+        turned = not falling if is_sorted else column.falling
+        sort = ("-" if turned else "") + column.key
+        aria = ("descending" if falling else "ascending") if is_sorted else "none"
+        titles[column.key] = Title(column.label, url([*without("sort"), ("sort", sort)]), aria)
+    orders = [
+        (sort, f"{column.label}, {words}")
+        for column in COLUMNS
+        for sort, words in ((column.key, "rising"), ("-" + column.key, "falling"))
+    ]
+    names = {"action": {"blocked": "Blocked", "detected": "Reported only"}, "found": FOUND_BY}
+    chips = []
+    for key, value in [*base, *narrowed]:
+        if key in FILTER_LABELS:
+            shown = ", ".join(v or "(none)" for v in value) if isinstance(value, list) else value
+            shown = names.get(key, {}).get(shown, shown) if isinstance(value, str) else shown
+            chips.append(Chip(FILTER_LABELS[key], shown, url(without(key))))
 
     def site_events_url(name: str) -> str:
         """Single events of one site, with the other filters kept."""
@@ -406,11 +471,18 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "source_url": source_url,
             "pane": pane,
             "event_hide": list_hides.for_event if list_hides else None,
-            "filtered": [filters[k] for k in ("host", "ip", "type", "severity", "action") if filters[k]],
-            "advanced": any(filters[k] for k in ("type", "severity", "action")),
+            "filtered": [filters[k] for k in ("host", "ip", "type", "severity", "action", "found") if filters[k]],
+            "chips": chips,
+            "titles": titles,
+            "orders": orders,
+            "order": ("-" if falling else "") + by,
+            "by_time": by == "time" and falling,
+            "only_url": only_url,
+            "found_by": FOUND_BY,
+            "advanced": any(filters[k] for k in ("type", "severity", "action", "found")),
             "grouped_url": url([*base, *narrowed]),
             "list_url": url([("view", "list"), *base, *narrowed]),
-            "clear_url": url([*view_param, *base]),
+            "clear_url": url(without(*FILTER_LABELS)),
             "total": total,
             "harmless": harmless,
             # the list with them is the one of all groups: an exception matches them, so they are not open

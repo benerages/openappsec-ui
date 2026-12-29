@@ -7,10 +7,10 @@ import asyncio
 import logging
 import os
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+import sqlite3
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from fastapi import Request
@@ -21,33 +21,34 @@ from ..app_state import state
 from ..config import Settings
 from ..nginx_update import OLD, SILENT, plan
 from ..own_site import Place, may_block
-from ..policy import DEFAULT_HOST, MODES, HostRule, mode_choices, rule_for_host
+from ..policy import DEFAULT_HOST, MODES, HostRule, mode_choices
 from ..protection import Effective, ProtectionFile, effective
-from ..protection_state import SiteState, inspection, site_state
+from ..protection_state import NOT_EXAMINED, inspection, site_state
 from ..proxy_hosts import (
     ManualConfig,
-    ProxyHost,
     access_choices,
     certificates,
     covers_host_config,
     nginx_name_matches,
     sign_ins,
 )
+from ..site_health import STATES
 from ..textfiles import read_regular
 from ..threads import in_thread
 from ..tuning import stats_by_rule
 from .common import LOAD_HINT, policy_file, render_async, ui_host
 from .display import learning
+from .listing import Column, Facet, Listing, before, remember
 from .nginx_changes import proxy_files, required_files
 from .open_events import default_since, open_summary
 from .own_rule import own_hosts
-from .routes_events import SITES_MAX
+from .site_rows import Site, blocks_of, rows_of
+from .site_states import site_states
 
 log = logging.getLogger(__name__)
 
 
 STATS_SECONDS = 5.0  # the page waits this long for the learning service, all rules together
-URL_MAX = 2000  # characters of a link that names the sites it lists
 
 
 DONE = {
@@ -78,99 +79,6 @@ def now_so(mode: str, hosts: str) -> str:
         "default": "has the settings of all other sites",
     }.get(MODES.get(mode, mode))
     return f"{what or 'All sites'} {said}. {LOAD_HINT}" if said else ""
-
-
-@dataclass
-class Site:
-    """One row: a server block of nginx (or its names with the same rule), a rule of the policy, or both."""
-
-    name: str
-    names: list[str]
-    kind: str = ""  # "form": written by the UI, "file": an existing file, "": only a rule
-    entry: ProxyHost | ManualConfig | None = None
-    version: str = ""
-    rule: str = ""  # the policy rule that decides, "" if the policy has none
-    own_rule: bool = False  # not the default rule
-    mode: str = ""
-    exceptions: int = 0
-    # (request host name, rule) -> open groups; the rule is "" if all events of the name count here
-    open: dict[tuple[str, str], set[int]] = field(default_factory=dict)
-    seen: set[tuple[str, str]] = field(default_factory=set)  # the same for the events in the last 24 hours
-    events: int = 0  # how many those are
-    blocked: int = 0
-    learning: dict | None = None
-    learning_error: bool = False
-    does: Effective | None = None  # what happens there in the end
-    own: bool = False  # this interface, which the agent never examines
-    examined: SiteState | None = None
-
-    @property
-    def open_groups(self) -> int:
-        """A group with events for several names counts once."""
-        return len(set().union(*self.open.values()))
-
-    @property
-    def waf(self) -> str:
-        """Whether nginx asks the agent about its requests, see ManualConfig.waf."""
-        return self.entry.waf if self.entry is not None else ""
-
-    def links(self, **params: str) -> list[str]:
-        """The event lists for this row: the host names counted in it, with the rule if other events of
-        the name count in another row. Several if one address cannot hold all of them; the rule alone
-        if there are none."""
-        counted = self.open if params.get("open") else self.seen
-        by_rule: dict[str, list[str]] = {}
-        for site, rule in sorted(counted, key=lambda key: (key[1] != self.rule, key[1], key[0])):
-            by_rule.setdefault(rule, []).append(site)
-        found: list[str] = []
-        for rule, sites in (by_rule or {self.rule: []}).items():
-            base = "/events?" + urlencode({**params, **({"host": rule} if rule else {})})
-            if not sites or (not self.kind and sites == [rule]):  # the rule says it already
-                found.append(base)
-                continue
-            names = SITES_MAX
-            for site in sites:
-                part = ("" if base.endswith("?") else "&") + urlencode({"site": site})
-                if names == SITES_MAX or len(found[-1]) + len(part) > URL_MAX:
-                    found.append(base)
-                    names = 0
-                found[-1] += part
-                names += 1
-        return found
-
-
-def _rows(nginx: list[Site], rules) -> list[Site]:
-    """The server blocks with the rule that decides for each, then the rules nginx has no block for.
-    A block whose names have different rules is a row per rule, so that a mode is never shown, or
-    changed, for a name it does not apply to.
-    Sorted by name; the block for any other name and the default rule come last."""
-    by_host = {r.host.lower(): r for r in rules}
-    default = by_host.get(DEFAULT_HOST.lower())
-    used, blocks = set(), []
-    for site in nginx:
-        split: dict[str, list[str]] = {}  # rule -> the names it decides for
-        for n in site.names:
-            rule = by_host.get(rule_for_host([r.host for r in rules], n).lower(), default)
-            split.setdefault(rule.host if rule else "", []).append(n)
-        for host, names in split.items():
-            row = replace(site, name=names[0], names=names, open={}, seen=set())
-            rule = by_host.get(host.lower())
-            if rule is not None:
-                used.add(rule.host)
-                row.own_rule = rule is not default
-                row.rule, row.mode, row.exceptions = rule.host, rule.mode, len(rule.exceptions)
-                row.own = rule.own
-            blocks.append(row)
-    others = [
-        Site(r.host, [r.host], rule=r.host, own_rule=r is not default, mode=r.mode, exceptions=len(r.exceptions))
-        for r in rules
-        if (r is default or r.host not in used) and not r.own
-    ]
-    own = next((r for r in rules if r.own), None)
-    if own is not None and not any(row.own for row in blocks):  # one row, also with a rule for each path
-        name = Place.of(own.host).name
-        others.append(Site(name, [name], rule=own.host, own_rule=True, mode=own.mode, own=True))
-    return sorted([*blocks, *others], key=lambda s: (not s.own, s.name == DEFAULT_HOST, s.name == "_", s.name.lower()))
 
 
 def effects(request: Request, rules: Iterable[HostRule]) -> dict[str, Effective]:
@@ -248,6 +156,74 @@ def _adoptable(files, settings: Settings, manual: list[ManualConfig]) -> set[str
     return found
 
 
+def access_of(row: Site, labels: Mapping[str, str]) -> tuple[str, ...]:
+    """Who may reach the site, in words."""
+    if row.kind == "form":
+        return tuple(labels.get(key, key) for key in getattr(row.entry, "accesses", ()))
+    return (getattr(row.entry, "access", ""),) if row.kind and getattr(row.entry, "access", "") else ()
+
+
+MODE_WORDS = {"prevent": "blocked", "detect": "reported only", "inactive": "off"}
+MODE_RANK = {"prevent": 3, "detect": 2, "inactive": 1}
+
+
+def columns_of(labels: Mapping[str, str]) -> tuple[Column[Site], ...]:
+    def protection(s: Site) -> tuple[int, int]:
+        return (0, 0) if s.does is None else (MODE_RANK.get(s.does.attacks, 0), MODE_RANK.get(s.does.known, 0))
+
+    return (
+        Column("name", "Site", lambda s: s.name.lower()),
+        Column("state", "State", lambda s: s.health.rank if s.health else 9),
+        Column("protection", "Protection", protection, falling=True),
+        Column("access", "Access", lambda s: ", ".join(access_of(s, labels)).lower()),
+        Column("open", "Open events", lambda s: s.open_groups, falling=True),
+        Column("events", "Events in 24 h", lambda s: s.events, falling=True),
+    )
+
+
+def facets_of(rows: list[Site], labels: Mapping[str, str]) -> tuple[Facet[Site], ...]:
+    def mode(kind: str) -> Callable[[Site], tuple[str, ...]]:
+        return lambda s: (getattr(s.does, kind),) if s.does and getattr(s.does, kind) and not s.own else ()
+
+    def states(s: Site) -> set[str]:
+        found = {s.health.key} if s.health else set()
+        # it can be unreachable and not examined at once
+        return found | ({"not-examined"} if s.examined and s.examined.state == NOT_EXAMINED and not s.own else set())
+
+    reached = sorted({word for row in rows for word in access_of(row, labels)})
+    return (
+        Facet("state", "State", STATES, states),
+        Facet("open", "Events", {"1": "with open ones"}, lambda s: ("1",) if s.open_groups else ()),
+        Facet("attacks", "Attacks", MODE_WORDS, mode("attacks")),
+        Facet("known", "Known bad paths", MODE_WORDS, mode("known")),
+        Facet("limits", "Limits", MODE_WORDS, mode("limits")),
+        Facet("countries", "Countries", MODE_WORDS, mode("countries")),
+        Facet("access", "Access", {word: word for word in reached}, lambda s: access_of(s, labels)),
+        Facet(
+            "settings",
+            "Settings",
+            {"own": "of its own", "default": "the default"},
+            lambda s: () if s.own or not s.rule else ("own" if s.own_rule else "default",),
+        ),
+    )
+
+
+def _text(row: Site) -> str:
+    """What the search looks at."""
+    r = row.entry
+    parts = [*row.names, row.rule, *(getattr(r, "upstreams", None) or [getattr(r, "upstream", "")])]
+    return " ".join([*parts, getattr(r, "cert", ""), getattr(r, "filename", "")])
+
+
+def _needs_somebody(row: Site) -> int:
+    return row.health.rank if row.health and row.health.level in ("bad", "warn") else 9
+
+
+def _pinned(row: Site) -> int:
+    """This interface stays on top, the block for any other name and the default at the end."""
+    return -1 if row.own else 2 if row.name == DEFAULT_HOST else 1 if row.name == "_" else 0
+
+
 async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     """nginx's part of the sites page: the server blocks and what the page says about nginx."""
     files, settings = required_files(request), state(request).settings
@@ -257,9 +233,7 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     unsettled = await in_thread(files.unsettled) if not files.applying else None
     host = ui_host(request)
     old, quiet = await in_thread(plan, files, OLD), await in_thread(plan, files, SILENT)
-    sites = [Site(h.host, [h.host], "form", h, version) for h, version in entries]
-    sites += [Site((m.server_names or ["_"])[0], m.server_names or ["_"], "file", m, m.version) for m in manual]
-    return sites, {
+    return blocks_of(entries, manual), {
         "enabled": True,
         "ui_host": host,
         "ui_files": {m.filename for m in manual if manual_covers_ui(m, host)},
@@ -276,6 +250,13 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     }
 
 
+def filters_again(request: Request) -> str:
+    """After a change of a row: the address with the filters of before, so that they are in it. "" for as it is."""
+    if not {"done", "now"} & set(request.query_params):
+        return ""
+    return before(request, "/sites")
+
+
 async def sites_page(request: Request, status_code: int = 200, *, message: str = "", **extra) -> Response:
     """The list, also as the answer to a change that was refused: message, or what `extra` says."""
     nginx: list[Site] = []
@@ -288,12 +269,17 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         rules, sha256 = snapshot.rules, snapshot.sha256
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
         policy_error = f"Policy file could not be read: {exc}"
-    rows = _rows(nginx, rules)
+    rows = rows_of(nginx, rules)
     done = await in_thread(effects, request, rules) if rules else {}
     whole = await in_thread(inspection, state(request).store)
     for row in rows:
         row.does = done.get(row.rule)
         row.examined = site_state(whole, row.waf, row.does, own=row.own, in_nginx=bool(row.kind))
+    try:
+        states = await in_thread(site_states, request, whole)
+        states.fill(rows)
+    except sqlite3.Error as exc:  # nginx and the modes can be managed without them
+        log.warning("cannot read the state of the sites: %s", exc)
     own_blocked = await in_thread(_own_blocked, request) if rules else []
     own = await in_thread(own_hosts, state(request))
 
@@ -320,11 +306,27 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         answer = stats.get(row.rule)
         row.learning_error = isinstance(answer, BaseException)
         row.learning = None if row.learning_error else learning(answer)
+    labels = context.get("labels", {})
+    columns, facets = columns_of(labels), facets_of(rows, labels)
+    changed = request.method != "GET" or bool({"done", "now"} & set(request.query_params))
+    query = await in_thread(partial(remember, request, "/sites", columns, facets, changed=changed))
+    listed = Listing(
+        "/sites",
+        rows,
+        columns,
+        facets,
+        query,
+        tie=lambda s: s.name.lower(),
+        text=_text,
+        first=_needs_somebody,
+        pin=_pinned,
+    )
     return await render_async(
         request,
         "sites.html",
         {
-            "rows": rows,
+            "rows": listed.rows,
+            "listed": listed,
             "last_day": {"from": (today - timedelta(days=1)).isoformat(), "to": today.isoformat()},
             "sha256": sha256,
             "modes": MODES,

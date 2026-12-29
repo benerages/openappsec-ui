@@ -1,0 +1,23 @@
+{# A message at the top of a page that the user can close, see closed_messages.py. `cause`: what makes it another
+   message if it changes; empty if there is no reason for it now. Ask also then, so that it counts as gone. #}
+{% macro cross(messages, m) -%}
+<form class="cross" method="post" action="/settings/messages/close"{% if m.key.startswith('alarm-') %} hx-post="/settings/messages/close" hx-target="#protection-bar" hx-swap="outerHTML"{% elif m.level != 'bad' %} hx-post="/settings/messages/close" hx-target="closest .note" hx-swap="outerHTML"{% endif %}>
+  <input type="hidden" name="csrf" value="{{ messages.csrf }}"><input type="hidden" name="key" value="{{ m.key }}"><input type="hidden" name="mark" value="{{ m.mark }}"><input type="hidden" name="back" value="{{ messages.back }}">
+  {% if m.level == 'bad' %}<button type="submit" aria-label="Make small: {{ m.title }}" title="Make small for an hour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+  {%- else %}<button type="submit" aria-label="Close: {{ m.title }}" title="Close for {{ m.days }} days, or until the reason changes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>{% endif %}
+</form>
+{%- endmacro %}
+
+{% macro again(messages, m, label='Show') -%}
+<form class="again" method="post" action="/settings/messages/show"{% if m.key.startswith('alarm-') and label == 'Show' %} hx-post="/settings/messages/show" hx-target="#protection-bar" hx-swap="outerHTML"{% endif %}>
+  <input type="hidden" name="csrf" value="{{ messages.csrf }}"><input type="hidden" name="key" value="{{ m.key }}">{% if label == 'Show' %}<input type="hidden" name="back" value="{{ messages.back }}">{% endif %}
+  <button type="submit" class="link">{{ label }}<span class="sr-only">: {{ m.title }}</span></button>
+</form>
+{%- endmacro %}
+
+{% macro closable(messages, key, cause) -%}
+{% set m = messages.standing(key, cause) %}
+{%- if m and m.small %}<div class="note error small"><strong>{{ m.title }}</strong> {{ again(messages, m) }}</div>
+{%- elif m and not m.closed %}<div class="note {{ 'error' if m.level == 'bad' else 'warn' }} closes" role="status">{{ cross(messages, m) }}{{ caller() }}</div>
+{%- endif %}
+{%- endmacro %}

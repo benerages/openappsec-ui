@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_listing.html" import list_bar, list_chips, list_head, none_left %}
 {% block title %}Policy backups{% endblock %}
 {% block content %}
 <a class="back" href="/settings">{{ icon('back') }}Settings</a>
@@ -11,10 +12,13 @@
 <p>Each change made here first saves a copy of the policy file. Restoring one puts the policy back to how it was
 before that change, and before every later one. The last {{ keep }} copies are kept.</p>
 
+{% if listed.total > 1 %}{{ list_bar(listed, 'Site or what was changed') }}{% endif %}
+{{ list_chips(listed) }}
+{{ none_left(listed) }}
 {% if backups %}
 <div class="list scroll">
 <table class="tb">
-  <thead><tr><th>Before</th><th>This change</th><th></th></tr></thead>
+  <thead><tr>{{ list_head(listed, 'time') }}{{ list_head(listed, 'change') }}<th></th></tr></thead>
   <tbody>
   {% for name, saved, change in backups %}
   <tr data-backup="{{ name }}">
@@ -35,7 +39,7 @@ before that change, and before every later one. The last {{ keep }} copies are k
   </tbody>
 </table>
 </div>
-{% else %}
+{% elif not listed.total %}
 <p class="muted">No copies yet. One is saved before every change made here.</p>
 {% endif %}
 {% endblock %}

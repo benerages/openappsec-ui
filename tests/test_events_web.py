@@ -311,9 +311,10 @@ def test_group_link_keeps_host_and_type(client):
 def test_narrowed_list_has_clear_link(client):
     html = client.get("/events?view=list&host=app.example.com&path=%2Fsearch&param=id&itype=SQL+Injection").text
     assert 'href="/events?view=list&amp;' in html
-    clear = html_unescape(re.search(r'<a href="([^"]*)">Remove these filters</a>', html).group(1))
-    assert "path=" not in clear and "param=" not in clear and "itype=" not in clear
-    assert "host=app.example.com" in clear and "view=list" in clear
+    clear = html_unescape(re.search(r'<a href="([^"]*)">Remove all</a>', html).group(1))
+    assert not any(key in clear for key in ("path=", "param=", "itype=", "host=")) and "view=list" in clear
+    without = [html_unescape(link) for link in re.findall(r'class="chip" href="([^"]*)"', html)]
+    assert len(without) == 4 and sum("path=" not in link for link in without) == 1  # each takes away only itself
 
 
 def test_group_link_for_events_without_host(client):
@@ -356,8 +357,8 @@ def test_host_section_links_single_events(client):
 def test_group_shows_two_types_and_more(client):
     add(client, ev(incident_type="Cross Site Scripting, Evasion Techniques, SQL Injection, Path Traversal"))
     html = client.get("/events").text
-    assert '<span class="tag">Cross Site Scripting</span>' in html
-    assert '<span class="tag">Evasion Techniques</span>' in html
+    assert 'title="Only this attack type">Cross Site Scripting</a>' in html
+    assert 'title="Only this attack type">Evasion Techniques</a>' in html
     assert '<span class="tag more" title="SQL Injection, Path Traversal">+2 more</span>' in html
 
 
@@ -395,7 +396,7 @@ def test_site_filter(client):
     for view in ("list", "groups"):
         html = client.get(f"/events?view={view}&site=www.example.org").text
         assert "/a" in html and "/b</" not in html and "/c</" not in html, view
-        assert "site <code>www.example.org</code>" in html
+        assert "<span>Site: www.example.org</span>" in html
         assert '<option value="www.example.org" selected>' in html
     assert "/b</" in client.get("/events?view=list&site=*").text  # "All" in the form
     html = client.get("/events?view=list&site=old.example.org").text  # no host name: the rule counts

@@ -9,13 +9,13 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
-from .events import Event, country_of, exception_ids, rule_id
+from .events import GEO_FILTER, NOT_AN_ATTACK, Event, country_of, exception_ids, rule_id
 from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
@@ -268,6 +268,7 @@ class EventFilter:
     host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
     flagged_only: bool = False  # without the requests in which the agent found nothing (Event.harmless)
     sites: tuple[str, ...] | None = None  # any of these request host names, exact; for events without one, their rule
+    found: str = ""  # what found it: a key of FOUND_BY
     upto_id: int | None = None  # only events stored up to this id: what was there at one moment
 
 
@@ -437,6 +438,26 @@ def _keep(exclude) -> str:
     return f"AND NOT EXISTS (SELECT 1 FROM temp.excluded_groups x WHERE {x_cols})"
 
 
+_LIMITS = ", ".join(f"'{name}'" for name in sorted(NOT_AN_ATTACK - {GEO_FILTER}))
+# what found something: the condition for each
+FOUND_BY = {
+    "limit": f"incident_type IN ({_LIMITS})",
+    "country": f"incident_type = '{GEO_FILTER}'",
+    "rule": f"signature != '' AND incident_type NOT IN ({_LIMITS}, '{GEO_FILTER}')",
+    "model": f"signature = '' AND incident_type NOT IN ({_LIMITS}, '{GEO_FILTER}', '')",
+}
+# the orders of single events; the newest first among equal ones
+EVENT_ORDERS = {
+    "time": "event_time",
+    "site": "site",
+    "source": "source_ip",
+    "type": "incident_type",
+    "severity": "CASE severity WHEN 'Critical' THEN 5 WHEN 'High' THEN 4 WHEN 'Medium' THEN 3 WHEN 'Low' THEN 2 "
+    "WHEN 'Info' THEN 1 ELSE 0 END",
+    "result": "action",
+}
+
+
 def _where(f: EventFilter) -> tuple[str, list]:
     where: list[str] = []
     params: list[str | int] = []
@@ -467,6 +488,8 @@ def _where(f: EventFilter) -> tuple[str, list]:
     if f.incident:
         where.append("instr(lower(incident_type), lower(?)) > 0")
         params.append(f.incident)
+    if f.found:
+        where.append(f"({FOUND_BY[f.found]})")
     if f.upto_id is not None:
         where.append("+id <= ?")  # "+": a filter on the rows read, never the way to find them
         params.append(f.upto_id)
@@ -483,6 +506,8 @@ class DashboardEvents:
     sites: dict[str, dict[str, int]]
     rules: dict[str, str]  # site -> the rule most of its events matched
     by_rule: dict[tuple[str, str], dict[str, int]]  # (site, rule) -> the same numbers as in sites
+    kinds: dict[str, int] = field(default_factory=dict, compare=False)  # attack type as the event has it
+    addresses: list[tuple[str, int]] = field(default_factory=list, compare=False)  # as many as were asked for
 
 
 PURGE_BATCH = 5000
@@ -708,15 +733,22 @@ class Store:
     def _row(row: sqlite3.Row) -> StoredEvent:
         return StoredEvent(**{c: row[c] for c in _EVENT_COLUMNS}, id=row["id"], docker_ts=row["docker_ts"])
 
-    def query_events(self, f: EventFilter, page: int = 1, per_page: int = 50) -> tuple[list[StoredEvent], int]:
+    def query_events(
+        self, f: EventFilter, page: int = 1, per_page: int = 50, order: str = "time", falling: bool = True
+    ) -> tuple[list[StoredEvent], int]:
+        """One page of the matching events and how many there are. `order`: a key of EVENT_ORDERS."""
         clause, params = _where(f)
         total = self._q(f"SELECT count(*) FROM events {clause}", params)[0][0]
-        page = max(page, 1)
-        rows = self._q(
-            f"SELECT * FROM events {clause} ORDER BY event_time DESC, id DESC LIMIT ? OFFSET ?",
-            [*params, per_page, (page - 1) * per_page],
+        way = "DESC" if falling else "ASC"
+        first = "" if order == "time" else f"{EVENT_ORDERS[order]} {way}, "
+        by = f"{first}event_time {way if order == 'time' else 'DESC'}, id {way if order == 'time' else 'DESC'}"
+        # the ids are sorted by themselves: the stored lines are long, and only those of the page are read
+        ids = self._q(
+            f"SELECT id FROM events {clause} ORDER BY {by} LIMIT ? OFFSET ?",
+            [*params, per_page, (max(page, 1) - 1) * per_page],
         )
-        return [self._row(r) for r in rows], total
+        found = self.get_events([r[0] for r in ids])
+        return [found[r[0]] for r in ids if r[0] in found], total
 
     def count_by_source(self, f: EventFilter, ips: list[str]) -> dict[str, int]:
         """Events per source address within the filter; addresses without events are missing."""
@@ -1004,6 +1036,14 @@ class Store:
         """How many events name this exception."""
         return self._q("SELECT count(*) FROM events WHERE instr(exceptions, ?) > 0", (exception_id,))[0][0]
 
+    def counts_by_exception(self) -> dict[str, int]:
+        """How many events name each exception, by its id."""
+        found: dict[str, int] = {}
+        for ids, count in self._q("SELECT exceptions, count(*) FROM events WHERE exceptions != '' GROUP BY exceptions"):
+            for one in set(ids.split()):
+                found[one] = found.get(one, 0) + count
+        return found
+
     @staticmethod
     def _similar_since(event_time: str) -> str:
         """SIMILAR_DAYS before the event, or before now for an event without a time."""
@@ -1257,7 +1297,25 @@ class Store:
         " AND lower(raw) NOT LIKE '%0 warning%' AND lower(raw) NOT LIKE '%no warning%')"
     )
 
-    def query_agent_log(self, kind: str = "", page: int = 1, per_page: int = 100) -> tuple[list[AgentLine], int]:
+    AGENT_LOG_ORDERS: Mapping[str, str] = {
+        "time": "log_time",
+        "kind": "kind",
+        "severity": "CASE lower(severity) WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 "
+        "WHEN 'low' THEN 2 WHEN 'info' THEN 1 ELSE 0 END",
+    }
+
+    def query_agent_log(
+        self,
+        kind: str = "",
+        page: int = 1,
+        per_page: int = 100,
+        *,
+        severity: str = "",
+        text: str = "",
+        order: str = "time",
+        falling: bool = True,
+    ) -> tuple[list[AgentLine], int]:
+        """`order`: a key of AGENT_LOG_ORDERS; lines that are equal in it come newest first."""
         if kind == "issues":
             clause, params = (
                 f"WHERE kind IN ('system', 'text') AND (({self._ISSUE_ERROR_SQL}) OR ({self._ISSUE_WARN_SQL}))",
@@ -1267,9 +1325,16 @@ class Store:
             clause, params = "WHERE kind = ?", [kind]
         else:
             clause, params = "", []
+        for more, value in (("lower(severity) = lower(?)", severity), ("instr(lower(raw), lower(?)) > 0", text)):
+            if value:
+                clause, params = f"{clause} AND {more}" if clause else f"WHERE {more}", [*params, value]
+        way = "DESC" if falling else "ASC"
+        ordered = f"log_time {way}, id {way}"
+        if order != "time":
+            ordered = f"{self.AGENT_LOG_ORDERS[order]} {way}, log_time DESC, id DESC"
         total = self._q(f"SELECT count(*) FROM agent_log {clause}", params)[0][0]
         rows = self._q(
-            f"SELECT {_AGENT_COLUMNS} FROM agent_log {clause} ORDER BY log_time DESC, id DESC LIMIT ? OFFSET ?",
+            f"SELECT {_AGENT_COLUMNS} FROM agent_log {clause} ORDER BY {ordered} LIMIT ? OFFSET ?",
             [*params, per_page, (max(page, 1) - 1) * per_page],
         )
         return [AgentLine(*r) for r in rows], total
@@ -1377,16 +1442,22 @@ class Store:
         rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))
         return rows[0][0] if rows else None
 
-    def dashboard_events(self, since: datetime) -> DashboardEvents:
+    def states(self, prefix: str) -> dict[str, str]:
+        """Every value whose key begins like this."""
+        rows = self._q("SELECT key, value FROM state WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+        return {row[0]: row[1] for row in rows}
+
+    def dashboard_events(self, since: datetime, addresses: int = 5) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
         Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
 
         Every number comes out of SQL in one statement, which reads the events once: per hour and
-        kind, per site, rule and kind, the five busiest addresses and the number of addresses. Nothing grows with the number of addresses on the way to Python."""
+        kind, per site, rule and kind, per attack type, the busiest addresses and the number of addresses.
+        Nothing grows with the number of addresses on the way to Python."""
         rows = self._q(
             f"""
             WITH m AS MATERIALIZED (
-                SELECT site, host, source_ip,
+                SELECT site, host, source_ip, incident_type,
                        substr(event_time, 1, 13) AS hour,
                        CASE WHEN action = 'Prevent' THEN 'blocked'
                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
@@ -1397,14 +1468,17 @@ class Store:
             SELECT 'site', site, host, kind, count(*) FROM m GROUP BY site, host, kind
             UNION ALL
             SELECT * FROM (SELECT 'ip', source_ip, '', '', count(*) AS n FROM m GROUP BY source_ip
-                           ORDER BY n DESC, source_ip LIMIT 5)
+                           ORDER BY n DESC, source_ip LIMIT ?)
+            UNION ALL
+            SELECT 'type', incident_type, '', '', count(*) FROM m GROUP BY incident_type
             UNION ALL
             SELECT 'ips', '', '', '', count(DISTINCT source_ip) FROM m""",
-            (to_agent_ts(since),),
+            (to_agent_ts(since), max(5, addresses)),
         )
         totals = {"events": 0, "sites": 0, "ips": 0, "blocked": 0, "detected": 0, "by_exception": 0}
         by_hour: dict[tuple[str, str], int] = {}
         top_ips: list[tuple[str, int]] = []
+        kinds: dict[str, int] = {}
         sites: dict[str, dict[str, int]] = {}
         by_rule: dict[tuple[str, str], dict[str, int]] = {}
         for tag, a, rule, kind, n in rows:
@@ -1419,6 +1493,8 @@ class Store:
                     row[kind] += n
             elif tag == "ip":
                 top_ips.append((a, n))
+            elif tag == "type":
+                kinds[a] = n
             else:
                 totals["ips"] = n
         totals["sites"] = len(sites)
@@ -1426,7 +1502,7 @@ class Store:
         rules: dict[str, str] = {}
         for site, rule in sorted(by_rule, key=lambda key: (-by_rule[key]["events"], key[1])):
             rules.setdefault(site, rule)
-        return DashboardEvents(totals, by_hour, top_ips, sites, rules, by_rule)
+        return DashboardEvents(totals, by_hour, top_ips[:5], sites, rules, by_rule, kinds, top_ips)
 
     # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
     def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
@@ -1488,6 +1564,31 @@ class Store:
             by_hour = self._db.execute(self._TRAFFIC_BY_HOUR, params).fetchall()
             by_site = self._db.execute(self._TRAFFIC_BY_SITE, params).fetchall()
         return ((requests, addresses), {r[0]: r[1] for r in by_hour}, {r[0]: (r[1], r[2], r[3]) for r in by_site})
+
+    def period_before(self, since: datetime, until: datetime) -> tuple[dict[str, int] | None, int | None]:
+        """Flagged events per kind (blocked, detected, by_exception) and requests from `since` until `until`; None if
+        the numbers do not go back that far."""
+        first, end = to_agent_ts(since), to_agent_ts(until)
+        events: dict[str, int] | None = None
+        if self._q("SELECT 1 FROM events WHERE event_time <= ? LIMIT 1", (first,)):
+            events = {"blocked": 0, "detected": 0, "by_exception": 0}
+            rows = self._q(
+                f"""SELECT CASE WHEN action = 'Prevent' THEN 'blocked'
+                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception' ELSE 'detected' END, count(*)
+                        FROM events WHERE event_time >= ? AND event_time < ? AND NOT {_HARMLESS} GROUP BY 1""",
+                (first, end),
+            )
+            events |= {kind: n for kind, n in rows}
+        hours = (self._hour(since), self._hour(until))
+        requests = None
+        if self._q("SELECT 1 FROM traffic_site_hour WHERE hour <= ? LIMIT 1", hours[:1]):
+            total = "SELECT coalesce(sum(requests), 0) FROM traffic_site_hour WHERE hour >= ? AND hour < ?"
+            requests = self._q(total, hours)[0][0]
+        return events, requests
+
+    def traffic_by_site(self, since: datetime) -> dict[str, int]:
+        """Requests per site from the hour of `since` on."""
+        return {r[0]: r[1] for r in self._q(self._TRAFFIC_BY_SITE, (self._hour(since),))}
 
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
         """Rows per address removed; the sums per site and hour go with them."""

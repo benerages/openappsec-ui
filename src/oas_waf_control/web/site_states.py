@@ -1,0 +1,160 @@
+"""Whether each site runs, for the overview and the list of sites. The words come from site_health.py."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+
+from fastapi import Request
+
+from ..app_state import state
+from ..policy import DEFAULT_HOST, HostRule, rule_for_host
+from ..protection import Effective
+from ..protection_state import NOT_EXAMINED, Inspection, answered_with_503, inspection, site_state
+from ..proxy_hosts import nginx_name_matches
+from ..site_health import Answers, Health, health, stored
+from ..traffic import NO_LOGS, READING, site_of
+from .common import nginx_texts
+from .nginx_changes import proxy_files
+from .site_rows import Site, nginx_sites, rows_of
+
+
+def find(rows: Iterable[Site], name: str) -> Site | None:
+    """The server block that answers for this name: one that has it, else one whose pattern matches."""
+    blocks = [row for row in rows if row.kind]
+    return next((r for r in blocks if name.lower() in (n.lower() for n in r.names)), None) or next(
+        (r for r in blocks if any(n != "_" and nginx_name_matches(n, name) for n in r.names)), None
+    )
+
+
+def _block(row: Site) -> int:
+    return id(row.entry if row.entry is not None else row)
+
+
+def traffic_status(request: Request) -> str:
+    """What the follower of the access logs says. The running one knows it also when the database refused to store it."""
+    follower = getattr(request.app.state, "access_log_follower", None)
+    return getattr(follower, "status", None) or state(request).store.get_state("traffic_status") or ""
+
+
+@dataclass(frozen=True)
+class SiteStates:
+    """What is known about all sites at one time."""
+
+    whole: Inspection
+    answers: Mapping[str, Answers]
+    logs: frozenset[str]  # sites with an access log
+    reading: bool  # whether the logs can be read
+    closed: frozenset[str]  # sites that answer with 503 now, because the agent is away
+    now: datetime
+
+    def of(self, row: Site, logs: Iterable[str]) -> Health:
+        """`logs`: the names whose access log belongs to the row. One server block writes one, so the newest counts."""
+        known = [self.answers[name] for name in logs if name in self.answers]
+        return health(
+            max(known, key=lambda a: a.line, default=None),
+            row.examined,
+            self.now,
+            own=row.own,
+            closed=not self.closed.isdisjoint(row.names),
+            log=not self.logs.isdisjoint(logs),
+            reading=self.reading,
+        )
+
+    def fill(self, rows: list[Site]) -> None:
+        """Give every row that is a site its state. A rule of the policy that no site is known for has none."""
+        # rows with parts of the same server block, for example with a rule each, share its log
+        belongs: dict[int, list[str]] = {}
+        names = self.logs | self.answers.keys()
+        for name in names:
+            row = find(rows, name)
+            if row is not None:
+                belongs.setdefault(_block(row), []).append(name)
+        for row in rows:
+            if row.kind or row.name in names:
+                row.health = self.of(row, belongs.get(_block(row), [row.name]))
+
+
+def site_states(request: Request, whole: Inspection | None = None) -> SiteStates:
+    app = state(request)
+    whole = whole or inspection(app.store)
+    logs: set[str] = set()
+    reading = bool(app.settings.nginx_log_dir) and traffic_status(request) in ("", READING, NO_LOGS)
+    if reading:
+        try:
+            logs = {site for name in os.listdir(app.settings.nginx_log_dir) if (site := site_of(name))}
+        except OSError:
+            reading = False
+    closed = answered_with_503(nginx_texts(app)) if whole.state == NOT_EXAMINED else []
+    return SiteStates(whole, stored(app.store), frozenset(logs), reading, frozenset(closed), datetime.now(UTC))
+
+
+@dataclass
+class Tile:
+    """A site on the overview."""
+
+    row: Site
+    requests: int = 0
+    blocked: int = 0
+    reported: int = 0
+    counted: list[str] = field(default_factory=list)  # the names in these numbers
+
+    @property
+    def name(self) -> str:
+        return self.row.name
+
+    @property
+    def found(self) -> int:
+        return self.blocked + self.reported
+
+    @property
+    def health(self) -> Health:
+        assert self.row.health is not None  # tiles() gives every row one
+        return self.row.health
+
+
+def tiles(
+    request: Request,
+    rules: list[HostRule],
+    does: Mapping[str, Effective],
+    requests: Mapping[str, int],
+    events: Mapping[str, Mapping[str, int]],
+) -> list[Tile]:
+    """The sites that are there, those that need somebody first. nginx says which these are; without its files the
+    access logs and the events do. A name that only a scanner asked for is none."""
+    states = site_states(request)
+    files = proxy_files(request)
+    found = [r for r in rows_of(nginx_sites(files), rules) if r.kind and r.names != ["_"]] if files is not None else []
+    if files is None:
+        hosts = [rule.host for rule in rules]
+        named = {n for n in events if rule_for_host(hosts, n) not in ("", DEFAULT_HOST)}
+        names = requests.keys() | states.logs | named
+    else:  # a log without a server block here, such as one of an nginx on another host; default.access.log is no site
+        names = {n for n in requests if "." in n and find(found, n) is None}
+    found += [r for r in rows_of([Site(n, [n], "log") for n in sorted(names)], rules) if r.kind]
+    for row in found:
+        row.does = does.get(row.rule)
+        row.examined = site_state(states.whole, row.waf, row.does, own=row.own, in_nginx=row.kind != "log")
+    states.fill(found)
+    blocks: dict[int, list[Site]] = {}
+    for row in found:
+        blocks.setdefault(_block(row), []).append(row)
+    by_name: dict[str, Tile] = {}
+    for parts in blocks.values():  # one for each server block, with the state of its worst part
+        worst = min(parts, key=lambda row: row.health.rank if row.health else 0)
+        served = [name for row in parts for name in row.names]
+        first = getattr(worst.entry, "server_names", None) or [worst.name]
+        name = first[0] if first[0] in served else served[0]
+        by_name.setdefault(name, Tile(replace(worst, name=name, names=served)))
+    for name in {*requests, *events}:
+        site = find((tile.row for tile in by_name.values()), name)
+        if site is None:
+            continue
+        tile = by_name[site.name]
+        tile.counted.append(name)
+        tile.requests += requests.get(name, 0)
+        tile.blocked += events.get(name, {}).get("blocked", 0)
+        tile.reported += events.get(name, {}).get("detected", 0)
+    return sorted(by_name.values(), key=lambda t: (t.health.rank, t.name.lower()))

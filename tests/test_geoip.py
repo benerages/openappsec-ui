@@ -172,17 +172,17 @@ def test_pages_show_the_country(make_client, db, policy):
 
     client = make_client(geoip_db=str(db))
     add(client, ev(path="/x", source_ip="203.0.113.9"), ev(path="/y", source_ip="192.0.2.50"))
-    tag = '<abbr class="cc" title="Switzerland">CH</abbr>'
+    tag = '<span class="cc" role="img" tabindex="0" title="Switzerland (CH)" aria-label="Switzerland (CH)">'
     assert tag in client.get("/events").text  # group row
     html = client.get("/events?view=list").text
     assert html.count(tag) == 1  # 192.0.2.50 is in no network of the file
-    assert tag in client.get("/dashboard").text
+    assert "/static/flags/ch.svg" in client.get("/dashboard").text
     detail = client.get("/events/1").text
-    assert '<span class="cc">Switzerland</span>' in detail
-    assert '<span class="cc">Switzerland</span>' in client.get("/events/1/pane").text
+    assert "<span>Switzerland</span>" in detail
+    assert "<span>Switzerland</span>" in client.get("/events/1/pane").text
     client.app.state.store.add_hide("source", None, "203.0.113.9", "noise", "admin")
     hidden = client.get("/events?open=h").text
-    assert '<code>203.0.113.9</code> <abbr class="cc" title="Switzerland">CH</abbr>' in hidden
+    assert "<code>203.0.113.9</code> " + tag in hidden
 
 
 def test_country_names_from_the_file_are_escaped(make_client, tmp_path):

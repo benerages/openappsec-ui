@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_message.html" import closable %}
 {% from "_macros.html" import learn %}
 {% block title %}Learning{% endblock %}
 {% block content %}
@@ -8,7 +9,7 @@
 {% if not configured %}
 <p class="panel">The agent learns what is ordinary for each site by itself, and needs nothing for that. Suggestions to decide on appear here with the extra learning service. <code>compose.learning.yaml</code> adds it, see the README.</p>
 {% else %}
-{% if overview_error %}<div class="note warn">Not every host could be checked. {{ overview_error }}</div>{% endif %}
+{% call closable(messages, 'learning-failed', overview_error) %}Not every host could be checked. {{ overview_error }}{% endcall %}
 {% if checked %}
 {% if pending %}
 <p class="muted">Rules with open suggestions:</p>
@@ -29,7 +30,7 @@
   <button type="submit" class="quiet">Show</button>
 </form>
 
-{% if policy_error %}<div class="note warn">{{ policy_error }}</div>{% endif %}
+{% call closable(messages, 'policy-unread', policy_error and True) %}{{ policy_error }}{% endcall %}
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}

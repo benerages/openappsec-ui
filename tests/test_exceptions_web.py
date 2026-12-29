@@ -855,12 +855,12 @@ def test_host_filter_overrides_empty_asset(client, policy):
     add_event(client)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&asset=&host=app.example.com").text
     assert html.count('<tr class="event') == 1
-    assert "Only path" not in html
+    assert "Path: " not in html and "Settings of: " not in html
 
 
 def test_narrowed_banner_names_only_set_filters(client, policy):
     html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&asset=").text
-    assert "settings of (none)" in html and "path <code>any</code>" not in html
+    assert "<span>Settings of: (none)</span>" in html and "<span>Path: " not in html
 
 
 def test_list_filter_form_keeps_open(client, policy):
@@ -876,11 +876,11 @@ def test_edit_unoffered_action_keeps_its_own_radio(client, policy):
 
 
 # --- CodeRabbit round 1 -------------------------------------------------------------------------
-def test_narrowed_banner_keeps_code_markup(client, policy):
+def test_each_filter_is_a_chip_and_stays_text(client, policy):
     html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&path=%2Fsearch&param=id").text
-    assert "Only path <code>/search</code>, parameter <code>id</code>." in html
+    assert "<span>Path: /search</span>" in html and "<span>Parameter: id</span>" in html
     escaped = client.get("/events?from=2026-12-01&to=2026-12-31&view=list&path=%3Cb%3E").text
-    assert "path <code>&lt;b&gt;</code>" in escaped
+    assert "<span>Path: &lt;b&gt;</span>" in escaped
 
 
 def test_rejected_save_keeps_automatic_effect(client, policy):

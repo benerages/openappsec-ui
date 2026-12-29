@@ -14,7 +14,7 @@
 
 ## What it does
 
-- **Overview:** whether requests are examined right now, what to look at, what was blocked, only reported or let through by an exception, what really happens at each site (attacks, known bad paths, limits, countries), requests per hour (from the nginx access logs) and the busiest addresses, for the last 24 hours, 7 days or 30 days. A new installation starts with four first steps. Whoever is blocked can be found by the number on the page that they see.
+- **Overview:** whether each site runs, whether requests are examined right now, what to look at, what was blocked, only reported or let through by an exception, what really happens at each site (attacks, known bad paths, limits, countries), requests per hour (from the nginx access logs), how that compares with the period before, the kinds of findings, the countries (with a country database) and the busiest addresses, for the last 24 hours, 7 days or 30 days. A new installation starts with four first steps. Whoever is blocked can be found by the number on the page that they see.
 - **Events:** what was blocked, or what would have been blocked in detect mode, grouped per site by path, attack type and parameter. The open groups are the ones no exception covers yet. Requests for files that no site offers, as scanners send them, are one closed row at the top and count as nothing to look at. The list starts with the last 7 days; one click adds the older ones. Requests that an exception matched although nothing was found in them are left out; a link shows them. Each group shows the source address of its newest event, and with a GeoIP file every address shows its country.
 - **Hiding:** an event group or a source address can be hidden from Open as "Bad actor" or "Noise" without touching the policy. The Hidden tab lists them with "Show again". A Bad actor hide ends when a later attack from it was not blocked and not changed by an exception; the group then returns to Open, marked "came back". Noise hides stay until you remove them. Hiding never deletes events.
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Before you save, it says in plain words what is not examined any more and for whom, and what reaches further than it looks, such as a finding in a header, has to be confirmed. The page of the event then says when the change is in force and whether a request has met it, and takes it back with one click. Events an exception already matches are marked.
@@ -266,6 +266,34 @@ With `OAS_CONTROL_GEOIP_DB` the UI looks up the country of each source address i
 Mount a directory, not the file itself: a file mounted on its own stays the version from the container's start when it is replaced. The UI (UID 10001) must be able to read the file and enter its directory, for example with mode 0644 for the file and 0755 for the directory. It reads the file into memory and checks once a minute whether it changed; a file that cannot be read leaves the last good one in use. The UI holds the file in memory, twice for a moment while it reads a new version: GeoLite2 City is about 50 MB, so give a container with a memory limit about 128 MB more; a country-only file is much smaller. The settings page shows the file in use, the day it was built and the credit its licence asks for.
 
 To block or allow countries, the agent needs such a file too, in its own variable `GEOIP_DB`. Its [operate.md](https://github.com/oas-waf/oas-waf/blob/main/docs/operate.md#5-countries) says how.
+
+### Sorting and filtering
+
+The list of sites and the single events sort by a click on the title of a column, a second click turns the order round. On a phone there is "Sort by" instead. Filters can be combined, and a value in a row, such as a state or an attack type, is a filter too. What is set stands above the list with a cross, and the list of sites says how many are left. The choice is in the address, so it can be kept as a bookmark, comes back after a site was switched, and works without JavaScript. The last order is kept for each user.
+
+The sites on the overview, the exceptions, the access lists, the copies of the policy and the log of the agent work the same way. The exceptions say how many requests used them, as far as events are kept, and can be filtered by site, effect and whether they were ever used.
+
+"Set the chosen sites to" changes only sites that are listed and ticked, and the question names them. "Switch all to Detect" means every site, whatever the list shows.
+
+### Closing a message
+
+A yellow message at the top of a page has a cross. Closed means gone for you, on every device, until its reason changes, until it goes away and comes back, or until its time is over: 7 days for a warning, 30 days for a hint. A red message, such as "The policy was refused", cannot be closed. It can be made a narrow line for an hour, and the menu keeps saying the same. Settings lists what you closed, with "Show again".
+
+### Whether a site runs
+
+The overview and the list of sites say for each site whether it runs, and since when. This comes from the same access logs as the [requests](#traffic-on-the-overview), so OAS WAF Control asks no site by itself and needs no way into your networks. Three things are told apart: whether nginx serves the site, whether the service behind it answers, and whether its requests are examined.
+
+| What it says | When |
+| --- | --- |
+| Running | The service answered within the last hour, and the requests are examined. An error of the program itself (500) and a sign-in in front of it (401, 302) are answers too. |
+| Service not reachable | nginx answered with 502, 503 or 504 at least twice, for at least 30 seconds, without a good answer in between. A short restart changes nothing. Also when 80 % of the answers in five minutes are such errors and the last one is. |
+| Visitors get an error page | The same, because OAS WAF is away and the site says `waf_agent_down block;`. |
+| Some requests fail, or the last answer was an error | Some of these errors among good answers, or one that nobody has followed up. After a restart of the service this can stay for up to five minutes. |
+| Not examined | The site runs, but its requests are not examined. |
+| Running, but not known whether examined | The service answers, but the numbers of OAS WAF are missing or old, or the nginx file of the site does not say `waf on;`. It does not count as running. |
+| Not known yet | Nobody has visited the site for an hour, or it has no access log that can be read. |
+
+A change shows within about 15 seconds after the visit that proves it, and an open overview asks again every 30 seconds. An error 503 that the program sends itself, for example during its own maintenance, cannot be told from one of nginx.
 
 ### Traffic on the overview
 
@@ -705,3 +733,8 @@ OAS WAF began as a fork of [open-appsec](https://www.openappsec.io/) by Check Po
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Parts by others that come with the interface:
+
+- The flags of the countries are from [flag-icons](https://github.com/lipis/flag-icons) 7.10.0 by Panayiotis Lipiridis, MIT, see [flags/LICENSE.txt](src/oas_waf_control/web/static/flags/LICENSE.txt).
+- The fonts are Atkinson Hyperlegible Next and Mono by the Braille Institute, SIL Open Font License 1.1, see [fonts/OFL.txt](src/oas_waf_control/web/static/fonts/OFL.txt).

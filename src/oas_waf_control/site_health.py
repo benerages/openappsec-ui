@@ -1,0 +1,275 @@
+"""Whether a site runs: nginx serves it, the service behind it answers, its requests are examined.
+
+It goes by the answers in the access log of the site, so it asks nobody and needs no visitor of its own. 502, 503 and
+504 are what nginx says when it gets no usable answer from the service. Every other answer that nginx does not give by
+itself comes from the service, also an error of its own, and a sign-in in front of it. Without a visitor nothing is
+known, and that is what it says then."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from .db import Store
+from .protection_state import EXAMINED, NOT_EXAMINED, SiteState
+
+PREFIX = "answers:"  # of the keys in the table "state", one for each site
+
+NO_ANSWER = frozenset({502, 503, 504})
+# what nginx or the agent can answer without the service: redirects to HTTPS, refusals, limits, visitors who leave
+NGINX_ALONE = frozenset({301, 308, 400, 403, 408, 413, 414, 429, 431, 444, 494, 495, 496, 497, 499})
+
+SETTLE = 30  # seconds without an answer before a site is called unreachable, so that a restart changes nothing
+FRESH = timedelta(hours=1)  # so long an answer counts as one of now
+WINDOW = 5  # minutes in which failures are compared with answers
+SOME, SOME_SHARE = 3, 0.05  # failures among answers that are worth a word
+MOST, MOST_SHARE = 5, 0.8  # and those that amount to an outage
+AHEAD = timedelta(minutes=5)  # a line from further ahead is from a wrong clock
+
+
+def ago(length: timedelta) -> str:
+    seconds = max(0, int(length.total_seconds()))
+    for size, name in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            n = seconds // size
+            return f"{n} {name}{'' if n == 1 else 's'}"
+    return "a moment"
+
+
+@dataclass
+class Answers:
+    """What the log of one site says, in seconds since 1970; 0 stands for never."""
+
+    line: int = 0  # the last line at all
+    answer: int = 0  # the last answer of the service
+    since: int = 0  # since when it has answered without an outage
+    failed_first: int = 0  # the failures after the last answer
+    failed_last: int = 0
+    failed: int = 0
+    status: int = 0  # of the last one
+    over: int = 0  # 1: an outage has ended and nothing has failed since: its failures say nothing about now
+    minutes: dict[int, tuple[int, int]] = field(default_factory=dict)  # minute -> (answers, failures)
+
+    def _count(self, at: int, answers: int, failures: int) -> None:
+        minute = at // 60
+        a, f = self.minutes.get(minute, (0, 0))
+        self.minutes[minute] = (a + answers, f + failures)
+        oldest = max(self.minutes) - WINDOW
+        if len(self.minutes) > WINDOW + 1:
+            self.minutes = {m: n for m, n in self.minutes.items() if m >= oldest}
+
+    @property
+    def is_outage(self) -> bool:
+        return self.failed > 1 and self.failed_last - self.failed_first >= SETTLE
+
+    def add(self, when: datetime, status: int) -> None:
+        at = int(when.timestamp())
+        self.line = max(self.line, at)
+        if status in NGINX_ALONE:
+            return
+        if status in NO_ANSWER:
+            self._count(at, 0, 1)
+            self.over = int(self.over and at < self.answer)
+            if at < self.answer:  # an answer came later
+                return
+            self.failed_first = min(self.failed_first, at) if self.failed else at
+            if at >= self.failed_last:
+                self.failed_last, self.status = at, status
+            self.failed += 1
+            return
+        if self.failed and at < self.failed_first:  # it is from before the failures
+            self._count(at, 1, 0)
+            return
+        if self.is_outage:
+            self.over = 1
+        self._count(at, 1, 0)
+        if not self.since or self.is_outage:
+            self.since = at
+        self.answer = max(self.answer, at)
+        self.failed = self.failed_first = self.failed_last = self.status = 0
+
+    def recent(self, now: datetime) -> tuple[int, int]:
+        """Answers and failures in the last minutes."""
+        first = int(now.timestamp()) // 60 - WINDOW
+        found = [n for minute, n in self.minutes.items() if minute >= first]
+        return sum(a for a, _f in found), 0 if self.over else sum(f for _a, f in found)
+
+    def dump(self) -> str:
+        data = {k: v for k, v in vars(self).items() if k != "minutes"}
+        return json.dumps({**data, "minutes": [[m, a, f] for m, (a, f) in self.minutes.items()]})
+
+    @classmethod
+    def load(cls, text: str | None) -> Answers:
+        try:
+            data = json.loads(text or "{}")
+            minutes = {int(m): (int(a), int(f)) for m, a, f in data.pop("minutes", [])}
+            return cls(**{k: int(v) for k, v in data.items()}, minutes=minutes)
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            return cls()
+
+
+def stored(store: Store) -> dict[str, Answers]:
+    """Site -> what its log says."""
+    return {key[len(PREFIX) :]: Answers.load(value) for key, value in store.states(PREFIX).items() if value}
+
+
+@dataclass(frozen=True)
+class Mark:
+    """One of the three things that make up the state. `state`: ok, warn, bad, unknown, or off (not meant to be)."""
+
+    name: str
+    state: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Health:
+    key: str  # for filters
+    level: str  # ok, warn, bad, unknown
+    label: str
+    why: str
+    marks: tuple[Mark, Mark, Mark]
+    since: datetime | None = None
+    todo: str = ""
+
+    @property
+    def rank(self) -> int:
+        """What needs somebody comes first."""
+        return ("bad", "warn", "unknown", "ok").index(self.level)
+
+
+# key -> what a filter calls it, the worst first
+STATES = {
+    "unreachable": "Service not reachable",
+    "error-page": "Visitors get an error page",
+    "failing": "Some requests fail",
+    "not-examined": "Not examined",
+    "unknown": "Not known yet",
+    "running": "Running",
+}
+
+CHECK_SERVICE = (
+    "Check that the service runs, and that the address and port of the site in nginx are right. The error log of nginx "
+    "has the reason."
+)
+GET_A_LOG = (
+    "nginx has to write a file <site>.access.log for it, in the folder that OAS WAF Control reads. The README says how."
+)
+
+
+def _at(seconds: int) -> datetime | None:
+    return datetime.fromtimestamp(seconds, UTC) if seconds else None
+
+
+@dataclass(frozen=True)
+class _Service:
+    state: str
+    key: str
+    label: str
+    why: str
+    since: datetime | None = None
+    todo: str = ""
+
+
+def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) -> _Service:
+    def unknown(why: str, todo: str = "") -> _Service:
+        return _Service("unknown", "unknown", STATES["unknown"], why, None, todo)
+
+    if not reading:
+        return unknown("The access logs of nginx cannot be read, so nothing is known about the answers.", GET_A_LOG)
+    last = max(a.answer, a.failed_last)
+    if not last or last > (now + AHEAD).timestamp():
+        if log:
+            return unknown("No visitor has got an answer yet, so nothing is known. The next one tells.")
+        return unknown("There is no access log for this site, so nothing is known about it.", GET_A_LOG)
+    seconds = int(now.timestamp())
+    is_fresh = seconds - last <= FRESH.total_seconds()
+    answers, failures = a.recent(now)
+    if a.failed:
+        mostly = failures >= MOST and failures >= MOST_SHARE * (answers + failures)
+        since = _at(a.failed_first)
+        long_enough = mostly or (a.failed > 1 and seconds - a.failed_first >= SETTLE)
+        status = a.status
+        if is_fresh and status == 503 and closed:  # no need to wait: both sides say so
+            why = "OAS WAF is away, and this site is set to answer with 503 then (waf_agent_down block;)."
+            todo = "Start OAS WAF again. Visitors get in without it if the site says waf_agent_down pass;."
+            return _Service("closed", "error-page", STATES["error-page"], why, since, todo)
+        if long_enough and is_fresh:
+            many = f"the last {a.failed}" if a.failed > 1 else f"{failures} of {answers + failures}"
+            why = f"nginx gets no usable answer from the service: {many} answers were errors ({status})."
+            return _Service("bad", "unreachable", STATES["unreachable"], why, since, CHECK_SERVICE)
+        if seconds - a.failed_first >= SETTLE:
+            when = ago(timedelta(seconds=seconds - last))
+            why = f"The last answer, {when} ago, was an error ({status}). The next visitor tells whether it is over."
+            return _Service("warn", "failing", "Last answer was an error", why, since, CHECK_SERVICE)
+    if not is_fresh:
+        gone = ago(timedelta(seconds=seconds - last))
+        return unknown(f"The last visitor came {gone} ago and got an answer. Nobody has asked since.")
+    if failures >= SOME and failures >= SOME_SHARE * (answers + failures):
+        why = (
+            f"{failures} of {answers + failures} answers in the last {WINDOW} minutes were errors (502, 503 or 504). "
+            + ("" if a.failed else "The last one was not. ")
+            + f"After a restart of the service this goes away by itself within {WINDOW} minutes."
+        )
+        return _Service("warn", "failing", STATES["failing"], why, None, CHECK_SERVICE)
+    why = f"The service answered {ago(timedelta(seconds=max(0, seconds - a.answer)))} ago."
+    return _Service("ok", "running", STATES["running"], why, _at(a.since))
+
+
+def _examined(examined: SiteState | None, own: bool) -> Mark:
+    name = "Examined"
+    if own:
+        return Mark(name, "off", "never examined, so that you do not lock yourself out")
+    if examined is None:
+        return Mark(name, "unknown", "not known whether requests are examined")
+    if examined.state == EXAMINED:
+        return Mark(name, "ok", "requests are examined" + (f", {examined.why}" if examined.why else ""))
+    if examined.state == NOT_EXAMINED:
+        return Mark(name, "bad", f"requests are not examined: {examined.why}")
+    return Mark(name, "unknown", f"not known whether requests are examined: {examined.why}")
+
+
+def health(
+    answers: Answers | None,
+    examined: SiteState | None,
+    now: datetime,
+    *,
+    own: bool = False,
+    closed: bool = False,
+    log: bool = True,
+    reading: bool = True,
+) -> Health:
+    """`own`: the site of this interface. `closed`: nginx answers with 503 while the agent is away, and it is away.
+    `log`: the site has an access log. `reading`: the logs can be read."""
+    a = answers or Answers()
+    service = _service(a, now, reading, log, closed)
+    checked = _examined(examined, own)
+    is_served = (
+        reading and 0 < a.line <= (now + AHEAD).timestamp() and now.timestamp() - a.line <= FRESH.total_seconds()
+    )
+    nginx = Mark(
+        "nginx",
+        "ok" if is_served else "unknown",
+        f"nginx served it {ago(timedelta(seconds=max(0, int(now.timestamp()) - a.line)))} ago"
+        if is_served
+        else "nobody asked nginx for it in the last hour",
+    )
+    marks = (nginx, Mark("Service", {"closed": "unknown"}.get(service.state, service.state), service.why), checked)
+    if service.state == "ok" and checked.state == "bad":
+        why = f"It runs, but its {checked.text}."
+        todo = "If that is not meant to be, switch it on at the site; the page Agent says whether OAS WAF works."
+        return Health("not-examined", "warn", STATES["not-examined"], why, marks, None, todo)
+    if service.state == "ok" and checked.state == "unknown":
+        why = f"{service.why} But it is {checked.text}."
+        return Health("unknown", "unknown", "Running, but not known whether examined", why, marks)
+    level = "bad" if service.state == "closed" else service.state
+    return Health(service.key, level, service.label, service.why, marks, service.since, service.todo)
+
+
+def read_answers(lines: list[tuple[datetime, int]], into: Answers, now: datetime) -> Answers:
+    """The lines of the log, as time and status."""
+    for when, status in lines:
+        if when <= now + AHEAD:
+            into.add(when, status)
+    return into

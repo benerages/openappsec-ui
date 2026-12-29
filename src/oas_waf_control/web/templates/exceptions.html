@@ -1,20 +1,15 @@
 {% extends "base.html" %}
-{% from "_macros.html" import said %}
+{% from "_message.html" import closable %}
+{% from "_macros.html" import named, said, who_said %}
+{% from "_listing.html" import list_bar, list_chips, list_head, none_left %}
+{% macro used(e) %}{% set n = uses[e.name] %}{% if e.action == 'suppressLog' %}Its use is not logged{% else %}<a class="only" href="{{ listed.only('used', 'yes' if n else 'no') }}">{% if n %}Used by {{ n }} {{ 'request' if n == 1 else 'requests' }}{% else %}Not used{% endif %}</a>{% endif %}{% endmacro %}
 {% macro texts(items, word='or') %}{% for i in items %}<code title="{{ i.pattern }}">{{ i.text }}</code>{% if not loop.last %}{{ ', ' if not loop.revindex == 2 else ' ' ~ word ~ ' ' }}{% endif %}{% endfor %}{% endmacro %}
 {% macro then(name) %}{% for rule, others in (comes_back or {}).get(name, {}).items() %} {{ rule }} then has none of its own, so those of the default count there: {{ others|join(', ') }}.{% endfor %}{% endmacro %}
 {% block title %}Exceptions{% endblock %}
 {% block content %}
 <div class="head">
   <h1>Exceptions</h1>
-  <form class="row push" method="get" action="/exceptions">
-    <label class="sr-only" for="exc-host">Site</label>
-    <select name="host" id="exc-host">
-      <option value="">All sites</option>
-      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default (all other sites)' if h == 'Any' else h }}</option>{% endfor %}
-    </select>
-    <button type="submit" class="quiet">Show</button>
-  </form>
-  <a class="button" href="/exceptions/plain">New exception</a>
+  <a class="button push" href="/exceptions/plain">New exception</a>
 </div>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
@@ -23,25 +18,27 @@
 {% if added %}<div class="note ok" role="status">Everything from {% for a in added %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %} is let through now, without being examined. {{ load_hint }}</div>{% endif %}
 {% if came_back and of_default %}<div class="note warn" role="status">Deleted. {{ came_back|join(', ') }} {{ 'has' if came_back|length == 1 else 'have' }} no exceptions of {{ 'its' if came_back|length == 1 else 'their' }} own any more, so those of the default count there now: {% for name in of_default %}“{{ name }}”{{ ', ' if not loop.last }}{% endfor %}.</div>{% endif %}
 {% if applied and not left_out_rules %}<div class="note ok" role="status">The exceptions of the default now apply to every site. {{ load_hint }}</div>{% endif %}
-{% if left_out_rules %}
-<div class="note warn" role="status">
+{% call closable(messages, 'default-left-out', (left_out_rules, left_out) if left_out_rules) %}
   <p>{{ 'One exception of the default is' if left_out|length == 1 else left_out|length ~ ' exceptions of the default are' }} not in force on {{ left_out_rules|join(', ') }}. The agent uses the default's exceptions for a site only while the site has none of its own.</p>
   <form class="inline" method="post" action="/exceptions/apply" data-confirm="Apply the exceptions of the default on {{ left_out_rules|join(', ') }} too?">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="sha256" value="{{ sha256 }}">
     <button type="submit">Apply them there too</button>
   </form>
-</div>
-{% endif %}
+{% endcall %}
 
 {% if sha256 %}
+{% if listed.total %}{{ list_bar(listed, 'Name, path, address or comment', titles=false) }}
+<p class="muted small-text">Used counts the events of the last {{ request.app.state.settings.retention_days }} days.</p>{% endif %}
+{{ list_chips(listed) }}
+{{ none_left(listed) }}
 <section id="trusted">
 <h2>Trusted addresses</h2>
 <p class="muted">What comes from these addresses is let through without being examined, and logged. For your own address, or a service that is never an attacker.</p>
 {% if trusted %}
 <div class="list scroll">
 <table class="tb trusted">
-  <thead><tr><th>Address</th><th>For</th><th>Comment</th><th></th></tr></thead>
+  <thead><tr>{{ list_head(listed, 'address') }}{{ list_head(listed, 'site') }}{{ list_head(listed, 'comment') }}{{ list_head(listed, 'used') }}<th></th></tr></thead>
   <tbody>
   {% for e, x in trusted %}
   <tr data-address="{{ e.conditions.sourceIp|join(' ') }}">
@@ -49,6 +46,7 @@
     <td data-l="For">{% if x.sites %}{{ texts(x.sites, 'and') }}{% if x.rules %}, only in the {{ 'rule' if x.rules|length == 1 else 'rules' }} {{ x.rules|join(', ') }}{% endif %}{% elif x.every_site %}every site{% else %}{{ e.hosts|join(', ') }}{% endif %}
       {% if left_out[e.name] %}<div class="warn-text">Not in force on {{ left_out[e.name]|join(', ') }}</div>{% endif %}</td>
     <td data-l="Comment">{{ e.comment }}</td>
+    <td data-l="Used">{{ used(e) }}</td>
     <td><div class="links">
       <a href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
       <form class="inline" method="post" action="/exceptions/delete" data-confirm="Stop trusting {{ e.conditions.sourceIp|join(' and ') }}? Attacks from there are blocked again.{{ then(e.name) }}">
@@ -83,7 +81,7 @@
   </form>
 </details>
 </section>
-<h2>{{ 'Other exceptions' if trusted else 'All exceptions' }}</h2>
+<h2>{{ 'Other exceptions' if trusted or listed.query.is_narrowed else 'All exceptions' }}</h2>
 {% endif %}
 
 {% if exceptions %}
@@ -99,13 +97,14 @@
       {%- if x.param_values %} {{ 'if the value is' if x.params or not x.skips_parameter else 'parameters with the value' }} {{ texts(x.param_values) }}{% endif %}
       {%- if x.paths %} on {{ texts(x.paths) }}{% endif %}
       {%- if x.sources %} from {{ texts(x.sources) }}{% endif %}
-      {%- if x.countries %} from the {{ 'country' if x.countries|length == 1 else 'countries' }} {{ texts(x.countries) }}{% endif %}</h2>
+      {%- if x.countries %} from the {{ 'country' if x.countries|length == 1 else 'countries' }} {% for i in x.countries %}{{ named(place(i.text)) }}{% if not loop.last %}{{ ', ' if not loop.revindex == 2 else ' or ' }}{% endif %}{% endfor %}{% endif %}</h2>
     <p class="muted">{% if not e.hosts %}not attached to a site, so it has no effect{% elif x.sites %}{{ texts(x.sites) }}{% if x.rules %}, only in the {{ 'rule' if x.rules|length == 1 else 'rules' }} {{ x.rules|join(', ') }}{% endif %}{% elif x.every_site %}every site{% else %}{% for h in e.hosts %}{{ 'the default' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% if e.comment %}. {{ e.comment }}{% endif %}</p>
     {% for key, values in x.other.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
     {# an attack in another parameter passes as well #}
-    <p class="{{ 'warn-text' if e.name in broad else 'small-text' }}">{{ said(x.meaning.passes) }} {{ said(x.meaning.who) }}</p>
+    <p class="{{ 'warn-text' if e.name in broad else 'small-text' }}">{{ said(x.meaning.passes) }} {{ who_said(x.meaning.who) }}</p>
     {% for n in x.meaning.notes %}<p class="warn-text">{{ said(n) }}</p>{% endfor %}
     {% if left_out[e.name] %}<p class="warn-text">Not in force on {{ left_out[e.name]|join(', ') }}</p>{% endif %}
+    <p class="small-text">{{ used(e) }}{% if listed.only('effect', e.action) %}, <a class="only" href="{{ listed.only('effect', e.action) }}">{{ labels[e.action] }}</a>{% endif %}</p>
     <details><summary>Name and patterns</summary>
       <p><code>{{ e.name }}</code>, {{ labels.get(e.action, e.action) }}, attached to {% for h in e.hosts %}{{ 'the default' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no site{% endfor %}</p>
       {% for key, values in e.conditions.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
@@ -124,7 +123,7 @@
 </article>
 {% endfor %}
 </div>
-{% else %}
-<p class="panel">No {{ 'other ' if trusted }}exceptions yet{% if host %} for this site{% endif %}. Make one from an event, which fills everything in, or with “New exception”. <a href="/events?open=1">Open events</a></p>
+{% elif not (listed and listed.query.is_narrowed) %}
+<p class="panel">No {{ 'other ' if trusted }}exceptions yet. Make one from an event, which fills everything in, or with “New exception”. <a href="/events?open=1">Open events</a></p>
 {% endif %}
 {% endblock %}

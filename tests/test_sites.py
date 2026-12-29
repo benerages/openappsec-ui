@@ -232,7 +232,7 @@ def test_names_that_do_not_fit_in_one_address_are_split(names):
     from urllib.parse import parse_qs, urlsplit
 
     from oas_waf_control.web.routes_events import SITES_MAX
-    from oas_waf_control.web.sites_view import URL_MAX, Site
+    from oas_waf_control.web.site_rows import URL_MAX, Site
 
     site = Site(name="_", names=["_"], kind="file", rule="Any", seen={(n, "") for n in names})
     links = site.links(view="list")
@@ -468,7 +468,8 @@ def test_each_row_says_whether_the_site_is_examined(sclient, tmp_path):
     (extra / "app.conf").write_text(on)
     (extra / "git.conf").write_text(on.replace("waf on", "waf off").replace("app.example.com", "git.example.org"))
     html = sclient.get("/sites").text
-    assert "xamined" not in row(html, 'data-manual="app.conf"')  # nothing to say about what is as it should be
+    app = row(html, 'data-manual="app.conf"')
+    assert "Not examined" not in app and "Not known whether" not in app
     assert "Not examined: switched off in nginx" in row(html, 'data-manual="git.conf"')
     assert "Not known whether examined: its nginx file" in row(html, 'data-manual="wild.conf"')
     sclient.app.state.store.set_state("agent_running", "stopped")

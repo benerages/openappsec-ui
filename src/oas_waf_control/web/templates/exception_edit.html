@@ -27,7 +27,7 @@ Name and attachment stay as they are.</p>
     {% for r in rows %}
       <div class="cond-row">
         <label for="cond_{{ r.key }}">{{ r.label }}</label>
-        <textarea id="cond_{{ r.key }}" name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono cond-input" spellcheck="false">{{ r.text }}</textarea>
+        <textarea id="cond_{{ r.key }}" name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono cond-input" spellcheck="false"{% if r.key == 'countryCode' %} data-countries{% endif %}>{{ r.text }}</textarea>
       </div>
     {% endfor %}
     </div>
