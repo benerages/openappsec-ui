@@ -55,6 +55,7 @@ from . import (
 )
 from .common import STATIC_DIR, asset, make_templates
 from .errors import install_error_pages
+from .own_rule import keep_own_site
 from .security import SecurityHeadersMiddleware
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ PURGE_INTERVAL_SECONDS = 24 * 3600
 BACKUP_CHECK_SECONDS = 3600
 SETTLE_INTERVAL_SECONDS = 60
 UPDATE_INTERVAL_SECONDS = 60
+OWN_SITE_SECONDS = 60
 
 
 def configure_logging() -> None:
@@ -169,6 +171,12 @@ async def _settle_loop(app: FastAPI) -> None:
         await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
 
 
+async def _own_site_loop(app: FastAPI) -> None:
+    while True:
+        await keep_own_site(app)
+        await asyncio.sleep(OWN_SITE_SECONDS)
+
+
 async def _update_loop(check: ReleaseCheck, store: Store) -> None:
     """Ask for new releases when it is time, see ReleaseCheck.due."""
     while True:
@@ -199,6 +207,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         tasks: list[asyncio.Task] = []
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
+            tasks.append(asyncio.create_task(_own_site_loop(app)))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
             if settings.backup_keep_days:
                 tasks.append(asyncio.create_task(_backup_loop(app)))
@@ -260,6 +269,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.open_cache = {}  # see open_groups.py
     app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
     app.state.backup_error = ""
+    app.state.own_site_error = ""
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
     app.include_router(routes_dashboard.router)

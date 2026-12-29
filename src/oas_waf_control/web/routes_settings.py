@@ -16,6 +16,7 @@ from ..app_state import state
 from ..csrf import verify_csrf
 from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyInvalid, PolicyWriteError
 from .common import policy_file, render, serialized
+from .own_rule import write_own_site
 from .policy_writes import CONFLICT, mark_written, write_error
 
 router = APIRouter()
@@ -165,4 +166,5 @@ def restore_backup(
         return _backups_page(request, write_error(exc), 500)
     if new_sha256 != sha256:  # identical content: the agent will not reload, keep the status
         mark_written(request)
+        write_own_site(state(request))  # an older copy may not have it
     return RedirectResponse("/settings/backups", status_code=303)

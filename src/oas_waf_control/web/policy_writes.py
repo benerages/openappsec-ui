@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from starlette.requests import Request
 
-from ..app_state import state
+from ..app_state import AppState, state
 from ..policy import PolicyWriteError
 from ..timefmt import to_agent_ts
 
@@ -20,12 +20,16 @@ def write_error(exc: PolicyWriteError) -> str:
 
 
 def mark_written(request: Request) -> None:
+    note_written(state(request))
+
+
+def note_written(app: AppState) -> None:
     """Note when the policy was written: the time of the file, which is before any agent could load it."""
     now = datetime.now(UTC)
     try:
-        written = datetime.fromtimestamp(os.stat(state(request).settings.policy_path).st_mtime, UTC)
+        written = datetime.fromtimestamp(os.stat(app.settings.policy_path).st_mtime, UTC)
     except OSError:
         written = now
     if not timedelta(0) <= now - written <= WRITE_TAKES:  # another clock, for example of a file server
         written = now
-    state(request).store.set_state("policy_written_at", to_agent_ts(written))
+    app.store.set_state("policy_written_at", to_agent_ts(written))

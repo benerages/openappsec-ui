@@ -129,6 +129,9 @@ main { width: 100%; max-width: 82rem; padding: 1.7rem 1.9rem 3rem; min-width: 0;
 .v.blocked { --c: var(--block); } .v.blocked::before { transform: rotate(45deg) scale(0.9); }
 .v.detected { --c: var(--detect); } .v.detected::before { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .v.exception { --c: var(--except); } .v.exception::before { border-radius: 50%; }
+.v.off { font-weight: 500; color: var(--muted); } .v.off::before { background: none; border: 2px solid var(--control); border-radius: 50%; }
+/* what happens at a site, a line for each kind of request */
+.does { display: grid; grid-template-columns: max-content max-content; gap: 0 0.7rem; margin-top: 0.25rem; font-size: 0.9rem; }
 
 /* ---------- controls ---------- */
 button, a.button { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 2.4rem; padding: 0 0.9rem; border: 1px solid var(--accent); border-radius: var(--radius);

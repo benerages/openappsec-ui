@@ -120,6 +120,15 @@ class AppState:
         self._raw.follow_failed = value
 
     @property
+    def own_site_error(self) -> str:
+        """Why the rule for this interface could not be written, "" if it was."""
+        return self._raw.own_site_error
+
+    @own_site_error.setter
+    def own_site_error(self, value: str) -> None:
+        self._raw.own_site_error = value
+
+    @property
     def backup_error(self) -> str:
         """Why the last daily copy of the database failed, "" if it did not."""
         return self._raw.backup_error

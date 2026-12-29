@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import learn %}
+{% from "_macros.html" import does, learn %}
 {# further parts of a list with more site names than fit in one address #}
 {% macro more(links) %}{% for link in links[1:] %}{% if loop.first %}, continued:{% endif %} <a href="{{ link }}">part {{ loop.index + 1 }}</a>{% endfor %}{% endmacro %}
 {% block title %}Sites{% endblock %}
@@ -55,10 +55,12 @@
   Use an image whose module was built for {{ u.version }}, or build it, and test that image before you replace the running container. The README has the steps and an image that follows the newest stable version ("The nginx image").</details></div>
 {% endfor %}
 
-{% if ui_blocked %}
-<div class="note warn" role="status">This UI (<code>{{ ui_name }}</code>) is in Prevent. Its own forms hold patterns that look like attacks, so the agent may block them, such as an exception that you save.
-  {% if ui_own_rule %}Set its site to Detect; the sign-in and the admin list protect it.{% else %}
-  <form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ ui_name }}"><input type="hidden" name="mode" value="detect-learn"><button type="submit" class="link">Give it a rule of its own that only detects</button></form>{% endif %}</div>
+{% if own_site_error %}<div class="note warn" role="status">OAS WAF Control could not write the rule that keeps the agent away from this interface: {{ own_site_error }}. It tries again every minute.</div>{% endif %}
+{% if own_blocked %}
+<div class="note warn" role="status">
+  <p>The agent may block this interface (<code>{{ ui_name }}</code>), because of the {% if own_blocked == [default] %}default{% else %}rule for {{ own_blocked|join(', ') }}{% endif %}. Its own forms hold patterns that look like attacks, such as an exception that you save.</p>
+  <form class="inline" method="post" action="/rules/own"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Never examine this interface</button></form>
+</div>
 {% endif %}
 {% if rows %}
 {% if rows|length > 5 %}<p class="filters"><label>Search <input type="search" data-filter="#site-table" placeholder="Name, upstream or certificate" autocomplete="off"></label></p>{% endif %}
@@ -74,18 +76,21 @@
     <td class="wide">
       {% if s.kind == 'file' %}
       <span class="cell-title">{% for n in s.names if r.server_names %}{% if n == '_' %}Any other name{% else %}{{ n }}{% endif %}{% if not loop.last %}, {% endif %}{% else %}No name{% endfor %}</span>
-      {% if r.filename in ui_files %}<span class="tag">this UI</span>{% endif %}{% if r.is_default_server %} <span class="tag">default server</span>{% endif %}{% if r.is_symlink %} <span class="tag">symlink</span>{% elif not r.writable %} <span class="tag">read-only</span>{% endif %}
+      {% if r.filename in ui_files %}<span class="tag">this interface</span>{% endif %}{% if r.is_default_server %} <span class="tag">default server</span>{% endif %}{% if r.is_symlink %} <span class="tag">symlink</span>{% elif not r.writable %} <span class="tag">read-only</span>{% endif %}
       <div class="under">{% for u in r.upstreams %}<code>{{ u }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</div>
       <div class="under">file <code>{{ r.filename }}</code>{% set others = r.server_names|reject('in', s.names)|list %}{% if others %}, which also serves {{ others|join(', ') }}{% endif %}</div>
       {% else %}
-      <span class="cell-title">{{ label }}</span>{% if s.kind and s.name == ui_host %} <span class="tag">this UI</span>{% endif %}
+      <span class="cell-title">{{ label }}</span>{% if s.own or (s.kind and s.name == ui_host) %} <span class="tag">this interface</span>{% endif %}
       {% if s.kind %}<div class="under"><code>{{ r.upstream }}</code></div>
-      {% elif s.rule == default %}<div class="under">the default rule, for every site without its own</div>
-      {% elif enabled %}<div class="under">a rule of the policy; nginx has no site of this name here</div>{% endif %}
+      {% elif s.rule == default %}<div class="under">the default, for every site without its own settings</div>
+      {% elif s.own %}<div class="under">OAS WAF Control itself</div>
+      {% elif enabled %}<div class="under">only in the policy; nginx has no site of this name here</div>{% endif %}
       {% endif %}
     </td>
     <td data-l="Protection">
-      {% if s.own_rule or (s.rule == default and not s.kind) %}
+      {% if s.own %}<span class="v off">never examined</span>
+      <div class="under">So you never lock yourself out. The sign-in and the <a href="/settings">list of admin addresses</a> protect this interface.</div>
+      {% elif s.own_rule or (s.rule == default and not s.kind) %}
       <form method="post" action="/rules/mode" class="mode-form" data-label="{{ scope }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ s.rule }}">
@@ -96,9 +101,10 @@
         <noscript><button type="submit" class="quiet">Apply</button></noscript>
       </form>
       {% if s.kind and s.rule not in s.names %}<div class="under">rule {{ s.rule }}</div>{% endif %}
-      <div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">{{ s.protection|join(', ')|capitalize if s.protection else 'Rules, limits, countries' }}</a></div>
+      {% if s.does %}{{ does(s.does) }}{% endif %}
+      <div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">Rules, limits, countries</a></div>
       {% if s.exceptions %}<div class="under"><a href="/exceptions?host={{ s.rule|urlencode }}">{{ s.exceptions }} exception{{ '' if s.exceptions == 1 else 's' }}</a></div>{% endif %}
-      {% elif s.rule %}{{ modes.get(s.mode, s.mode or 'not set') }}<div class="under">default rule{% if s.name != '_' and '~' not in s.name %} <form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ s.name }}"><button type="submit" class="link" title="So that it can have a mode, limits and exceptions of its own">Own rule</button></form>{% endif %}</div>
+      {% elif s.rule %}{% if s.does %}{{ does(s.does) }}{% endif %}<div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">same as the default</a>{% if s.name != '_' and '~' not in s.name %} <form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ s.name }}"><button type="submit" class="link" title="So that it can have a mode, limits and exceptions of its own">Own settings</button></form>{% endif %}</div>
       {% else %}<span class="muted">–</span>{% endif %}
       {% if s.waf == 'off' %}<div class="under warn-text">Off, requests are not examined</div>{% elif s.waf == 'some' %}<div class="under">off for a part of the site</div>{% endif %}
     </td>

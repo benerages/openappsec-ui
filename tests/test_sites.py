@@ -48,7 +48,7 @@ def test_a_site_with_its_own_rule_is_one_row(sclient):
 def test_a_site_without_a_rule_shows_the_default_one(sclient):
     html = sclient.get("/sites").text
     git = row(html, 'data-manual="git.conf"')
-    assert "default rule" in git and "<select" not in git
+    assert "same as the default" in git and "<select" not in git
     assert "<select" in row(html, 'data-host="Any"') and "All other sites" in html
 
 
@@ -276,7 +276,7 @@ def test_a_file_whose_names_have_different_rules_is_a_row_per_rule(mixed):
     html = mixed.get("/sites").text
     rows = rows_of(html, "app.conf")
     assert set(rows) == {"www.example.com", "app.example.com", "shop.example.com"}
-    assert "<select" not in rows["www.example.com"] and "default rule" in rows["www.example.com"]
+    assert "<select" not in rows["www.example.com"] and "same as the default" in rows["www.example.com"]
     for name in ("app.example.com", "shop.example.com"):
         assert f'name="host" value="{name}"' in rows[name] and f'data-label="{name}"' in rows[name]
     assert "also serves" in rows["app.example.com"] and "shop.example.com" in rows["app.example.com"]

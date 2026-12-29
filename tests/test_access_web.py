@@ -335,7 +335,7 @@ def test_move_a_site_to_the_form(c, dirs):
 
     # the form now protects the site of the UI
     html = c.get("/nginx").text
-    assert "this UI" in html and 'action="/nginx/delete"' not in html
+    assert "this interface" in html and 'action="/nginx/delete"' not in html
     version = file_version(path.read_text())
     r = csrf_post(c, "/nginx/delete", {"host": "appsec.example.com", "version": version})
     assert r.status_code == 400 and "serves this UI" in r.text

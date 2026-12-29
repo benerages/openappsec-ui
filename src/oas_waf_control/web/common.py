@@ -21,6 +21,7 @@ from starlette.responses import Response
 from ..agents import AgentState
 from ..app_state import state
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
+from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
 from ..policy import DEFAULT_HOST, PolicyFile
@@ -159,14 +160,17 @@ async def render_async(
 
 
 def policy_file(request: Request) -> PolicyFile:
-    settings = state(request).settings
+    return policy_of(state(request).settings)
+
+
+def policy_of(settings: Settings) -> PolicyFile:
     return PolicyFile(settings.policy_path, str(Path(settings.data_dir) / "policy-backups"))
 
 
 def policy_hosts(request: Request) -> tuple[list[str], str]:
     """Hosts from the policy (default rule "Any" included) and an error text, if any."""
     try:
-        hosts = [rule.host for rule in policy_file(request).read().rules]
+        hosts = [rule.host for rule in policy_file(request).read().rules if not rule.own]
     except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
         return [DEFAULT_HOST], f"Policy file could not be read: {exc}"
     return hosts or [DEFAULT_HOST], ""

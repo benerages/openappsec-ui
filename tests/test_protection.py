@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 
 from oas_waf_control.policy import PolicyFile, PolicyInvalid
-from oas_waf_control.protection import Limit, ProtectionFile
+from oas_waf_control.protection import Limit, Protection, ProtectionFile, effective
 
 POLICY = """\
 policies:
@@ -342,3 +342,27 @@ def test_a_part_that_a_rule_takes_over_is_refused_in_words(pf):
     with pytest.raises(PolicyInvalid, match="exceptions.*<<"):
         pf.policy.remove_exception("one", pf.policy.sha256())
     assert text(pf) == MERGED
+
+
+@pytest.mark.parametrize(
+    ("mode", "values", "attacks", "known"),
+    [
+        ("detect-learn", {}, "detect", "detect"),
+        ("prevent-learn", {}, "prevent", "prevent"),
+        ("inactive", {"base": "prevent"}, "inactive", "inactive"),  # the agent looks for no rules there
+        ("detect-learn", {"base": "prevent"}, "detect", "prevent"),
+        ("prevent-learn", {"base": "inactive"}, "prevent", "inactive"),
+        ("detect", {"web_mode": "prevent"}, "prevent", "prevent"),
+        ("prevent", {"web_mode": "inactive", "base": "prevent"}, "inactive", "inactive"),
+        ("", {}, "detect", "detect"),  # without a mode, the agent only observes
+    ],
+)
+def test_what_a_site_does_in_the_end(mode, values, attacks, known):
+    done = effective(mode, Protection("a", **values))
+    assert (done.attacks, done.known) == (attacks, known)
+
+
+def test_what_limits_and_countries_do_in_the_end():
+    p = Protection("a", limits=[Limit("/login", 5)], has_countries=True, countries_mode="prevent")
+    assert (effective("detect", p).limits, effective("detect", p).countries) == ("detect", "prevent")
+    assert effective("detect", Protection("a")).limits == ""

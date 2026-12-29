@@ -17,6 +17,7 @@ from pathlib import Path
 
 from oas_waf_control.events import Event
 from oas_waf_control.exception_builder import FIELDS, OFFERED_ACTIONS, build_exception, validate_conditions
+from oas_waf_control.own_site import PATHS, ensure
 from oas_waf_control.policy import OFFERED_MODES, PolicyException, PolicyFile
 from oas_waf_control.protection import BLOCK_MODES, CONFIDENCES, COUNTS, RULE_MODES, UNITS, Limit, ProtectionFile
 from oas_waf_control.service_exception import conditions, url_pattern
@@ -89,6 +90,15 @@ def samples(new: Callable[[str], PolicyFile]) -> None:
             protect(f"countries-{host}-{mode or 'site'}", "countries", host, deny=["AQ"], countries_mode=mode)
         protect(f"countries-{host}-allow", "countries", host, allow=["CH", "DE", "XK"], deny=["FR"])
         protect(f"sources-{host}", "sources", host, sources=["192.0.2.10", "2001:db8::/64"], min_sources=2)
+    for name, hosts in (
+        ("own-site", ["appsec.example.com"]),
+        ("own-site-shared", [f"appsec.example.com{p}" for p in PATHS]),
+    ):
+        file = new(name)
+        protect_all = ProtectionFile(file)
+        everything = replace(protect_all.read()["Any"], base="prevent", limits=[Limit("/*", 300)], deny=["AQ"])
+        protect_all.change(everything, ["rules", "limits", "countries"], sha(file))
+        ensure(file, hosts)
     file = new("everything")
     protection = ProtectionFile(file)
     protection.add_rule("new.example.com", sha(file))

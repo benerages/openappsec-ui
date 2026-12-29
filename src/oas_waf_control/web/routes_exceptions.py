@@ -378,9 +378,10 @@ def create(
 
 
 def _site_choices(request: Request, rule_names: list[str]) -> list[str]:
-    """What an address can be trusted for: the rules, and the sites that have none of their own."""
+    """What an address can be trusted for: the rules, and the sites that have none of their own. This interface is
+    not one of them, as the agent never blocks it."""
     rules = [name for name in rule_names if name != DEFAULT_HOST]
-    have = {name.strip().lower().rstrip(".") for name in rules}
+    have = {name.strip().lower().rstrip(".") for name in rules} | {ui_host(request)}
     return rules + [site for site in known_sites(request) if site not in have]
 
 
@@ -415,7 +416,7 @@ def _list(
             },
             status_code=status_code,
         )
-    hosts = [r.host for r in snapshot.rules]
+    hosts = [r.host for r in snapshot.rules if not r.own]
     host = host if host in hosts else ""
     items = [e for e in snapshot.exceptions if not host or host in e.hosts]
     left_out = rules_left_out(snapshot.exceptions)
@@ -489,7 +490,7 @@ def trust(
         snapshot = _read(request)
         if snapshot.sha256 != sha256:
             raise PolicyConflict("the policy changed since the form was loaded")
-        rules = [rule.host for rule in snapshot.rules]
+        rules = [rule.host for rule in snapshot.rules if not rule.own]
         if site != ALL_SITES and site not in _site_choices(request, rules):
             raise ValueError(f"unknown site: {site}")
         now = datetime.now(ZoneInfo(state(request).settings.tz))

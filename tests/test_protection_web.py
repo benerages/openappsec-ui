@@ -31,7 +31,8 @@ def test_base_rules_and_confidence(client, policy):
     done = client.get(r.headers["location"]).text
     assert "Base rules and confidence saved." in done and '<option value="prevent" selected>Block</option>' in done
     assert client.app.state.store.get_state("policy_written_at")
-    assert ">Base rules block</a>" in client.get("/sites").text
+    row = client.get("/sites").text.split('data-host="app.example.com"')[1].split("</tr>")[0]
+    assert re.search("Known bad paths.*blocked", row, re.S) and re.search("Attacks.*reported only", row, re.S)
     text = policy.read_text()
     assert "- name: webapp-default-practice-app-example-com" in text and "base: prevent" in text
     assert '<option value="" selected>As the site</option>' in page(client, "shop.example.com")
@@ -51,7 +52,7 @@ def test_limits(client, policy):
     r = save(client, policy, "limits", mode="", count=["failed-auth", "requests", "requests"], **ROW)
     assert r.status_code == 303, r.text
     assert "{uri: /login, limit: 10, unit: minute, count: failed-auth}" in policy.read_text()
-    assert ">2 limits</a>" in client.get("/sites").text and 'value="/login"' in page(client)
+    assert ">2 limits</span>" in client.get("/sites").text and 'value="/login"' in page(client)
     before = policy.read_text()
     r = save(client, policy, "limits", mode="", count=["requests"] * 3, **{**ROW, "limit": ["many", "3", ""]})
     assert r.status_code == 400 and "how many requests are allowed for /login" in r.text
@@ -119,14 +120,15 @@ def test_saving_what_is_shown_writes_nothing(client, policy, section):
     assert policy.read_text() == before and client.app.state.store.get_state("policy_written_at") is None
 
 
-def test_the_ui_itself_in_prevent(client, policy):
-    """Its forms hold patterns that look like attacks. The UI runs at appsec.example.com, on the default rule."""
-    assert "is in Prevent" not in client.get("/sites").text
-    policy.write_text(policy.read_text().replace("mode: detect-learn", "mode: prevent-learn", 1))
-    assert "is in Prevent" in client.get("/sites").text
-    data = {"host": "appsec.example.com", "mode": "detect-learn", "sha256": sha(policy)}
-    assert csrf_post(client, "/rules/new", data).status_code == 303
-    assert "    - host: appsec.example.com\n      mode: detect-learn\n" in policy.read_text()
-    assert "is in Prevent" not in client.get("/sites").text
+def test_sites_on_the_default_say_what_it_does(client, policy):
+    save(client, policy, "rules", "Any", base="prevent", confidence="high")
+    page = client.get("/sites").text
+    row = (
+        page.split("the default, for every site")[0].rsplit("<tr", 1)[1] + page.split("the default, for every site")[1]
+    )
+    assert re.search("Known bad paths.*blocked", row.split("</tr>")[0], re.S)
+
+
+def test_a_rule_with_an_unknown_mode(client, policy):
     data = {"host": "x.example.com", "mode": "off", "sha256": sha(policy)}
     assert csrf_post(client, "/rules/new", data).status_code == 400

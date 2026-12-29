@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
+from ..app_state import state
 from ..csrf import verify_csrf
 from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError
 from ..protection import (
@@ -23,6 +24,7 @@ from ..protection import (
     ProtectionFile,
 )
 from .common import policy_file, render
+from .own_rule import own_hosts, write_own_site
 from .policy_writes import CONFLICT, mark_written, write_error
 
 router = APIRouter()
@@ -86,6 +88,8 @@ def _page(
 
 @router.get(PAGE)
 def protection_page(request: Request, host: str = DEFAULT_HOST, saved: str = "") -> Response:
+    if host in own_hosts(state(request)):  # nothing to set there
+        return RedirectResponse("/sites", status_code=303)
     return _page(request, host, done=SAVED.get(saved, ""))
 
 
@@ -185,6 +189,14 @@ def save_sources(
         return replace(p, sources=_words(sources), min_sources=int(min_sources))
 
     return _save(request, host, "sources", sha256, csrf, enter)
+
+
+@router.post("/rules/own")
+def take_over_own_rule(request: Request, csrf: str | None = Form(None)) -> Response:
+    """Put the rule for this interface in the place of one by hand that could block it."""
+    verify_csrf(request, csrf)
+    write_own_site(state(request), take_over=True)
+    return RedirectResponse("/sites", status_code=303)
 
 
 @router.post("/rules/new")

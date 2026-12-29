@@ -7,6 +7,7 @@ import difflib
 import hashlib
 import io
 import itertools
+import json
 import logging
 import os
 import re
@@ -47,6 +48,9 @@ def mode_choices(current: str) -> dict[str, str]:
 
 ACTIONS = ("skip", "accept", "drop", "suppressLog")
 DEFAULT_HOST = "Any"
+# The rule for this interface is known by the practices that it names, see own_site.py.
+OWN_NAME = "oas-waf-control"
+OWN_REFUSED = "OAS WAF Control is never examined, so that you cannot lock yourself out. Its site stays as it is"
 KEEP_BACKUPS = 30
 HOST_TIMEOUT_SECONDS = 0.05  # for one pattern of a host condition
 _BACKUP_PREFIX = "local_policy.yaml."
@@ -74,6 +78,7 @@ class HostRule:
     host: str
     mode: str
     exceptions: list[str] = field(default_factory=list)
+    own: bool = False  # the one for this interface
 
 
 @dataclass
@@ -167,6 +172,10 @@ def rules_left_out(exceptions: Collection[PolicyException]) -> dict[str, list[st
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def is_own_rule(rule: Any) -> bool:
+    return as_list(rule.get("practices") or rule.get("threatPreventionPractices")) == [OWN_NAME]
 
 
 def as_list(value: Any) -> list[str]:
@@ -306,7 +315,7 @@ def seq_append(seq: CommentedSeq, item: Any) -> None:
     _put_rest(_tail_slot(seq), rest, token)
 
 
-def _seq_delete(seq: CommentedSeq, index: int) -> tuple[str, Any]:
+def seq_delete(seq: CommentedSeq, index: int) -> tuple[str, Any]:
     """Delete an item; comment lines after it move to the previous item. Returns what could
     not be placed (the list is now empty, or the first item was removed)."""
     rest, token = _take_rest(_item_slot(seq, index))
@@ -334,7 +343,7 @@ def _edit_seq(seq: CommentedSeq, values: list[str]) -> None:
         for offset in range(common):  # a changed value keeps its line's comment
             seq[i1 + offset] = values[j1 + offset]
         for index in range(i2 - 1, i1 + common - 1, -1):
-            _seq_delete(seq, index)  # never empties the list: `values` is not empty
+            seq_delete(seq, index)  # never empties the list: `values` is not empty
         for offset, value in enumerate(values[j1 + common : j2]):
             index = i1 + common + offset
             if index == len(seq):
@@ -512,7 +521,10 @@ class PolicyFile:
 
     @classmethod
     def _snapshot(cls, doc: CommentedMap, sha: str) -> PolicySnapshot:
-        rules = [HostRule(host, str(m.get("mode", "")), as_list(m.get("exceptions"))) for host, m in cls.rule_maps(doc)]
+        rules = [
+            HostRule(host, str(m.get("mode", "")), as_list(m.get("exceptions")), is_own_rule(m))
+            for host, m in cls.rule_maps(doc)
+        ]
         exceptions = []
         for item in doc.get("exceptions") or []:
             if not isinstance(item, dict) or not item.get("name"):
@@ -605,7 +617,20 @@ class PolicyFile:
         self._prune_backups()
         return _sha256(new_text)
 
-    def change(self, expected_sha256: str, mutate: Callable[[CommentedMap], object]) -> str:
+    @classmethod
+    def _own_site(cls, doc: CommentedMap) -> str:
+        """Everything that counts for this interface, to compare."""
+        entries = [
+            item
+            for key in ("practices", "threatPreventionPractices", "access-control-practices", "accessControlPractices")
+            for item in doc.get(key) or []
+            if isinstance(item, dict) and item.get("name") == OWN_NAME
+        ]
+        rules = [(host, rule) for host, rule in cls.rule_maps(doc) if is_own_rule(rule)]
+        return json.dumps([rules, entries if rules else []], default=str)
+
+    def change(self, expected_sha256: str, mutate: Callable[[CommentedMap], object], *, own_site: bool = False) -> str:
+        """`own_site`: the change is one of the rule for this interface, which nothing else may touch."""
         with self._lock:
             try:
                 old_text = self._text()
@@ -614,7 +639,10 @@ class PolicyFile:
                 doc = self.load_document(old_text)
             except (OSError, UnicodeDecodeError, YAMLError) as exc:
                 raise PolicyInvalid(f"{UNREADABLE}: {exc}") from exc
+            before = self._own_site(doc)
             mutate(doc)
+            if not own_site and self._own_site(doc) != before:
+                raise PolicyInvalid(OWN_REFUSED)
             new_text = self._with_old_layout(old_text, self.render(doc))
             if new_text == old_text:
                 return expected_sha256  # nothing to change: no write, no backup
@@ -870,7 +898,7 @@ class PolicyFile:
             )
             if index is None:
                 raise PolicyInvalid(f"no exception named '{name}'")
-            leftover = _seq_delete(items, index) if isinstance(items, CommentedSeq) else ("", None)
+            leftover = seq_delete(items, index) if isinstance(items, CommentedSeq) else ("", None)
             if not isinstance(items, CommentedSeq):
                 del items[index]
             if not items:
@@ -881,7 +909,7 @@ class PolicyFile:
                     rest: tuple[str, Any] = ("", None)
                     while name in (names := [str(r) for r in refs]):
                         if isinstance(refs, CommentedSeq):
-                            rest = _seq_delete(refs, names.index(name))
+                            rest = seq_delete(refs, names.index(name))
                         else:
                             del refs[names.index(name)]
                     if not refs:

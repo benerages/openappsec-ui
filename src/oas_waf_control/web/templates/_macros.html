@@ -1,5 +1,12 @@
 {% macro learn(l) %}{% if l and l.name %}<span class="learn"{% if l.tip %} title="{{ l.tip }}"{% endif %}>{% if l.level %}<span class="ladder" role="img" aria-label="Level {{ l.level }} of 5:">{% for i in range(1, 6) %}<i{% if i <= l.level %} class="on"{% endif %}></i>{% endfor %}</span>{% endif %}<span>{{ l.name }}</span></span>{% else %}<span class="muted">No data yet</span>{% endif %}{% endmacro %}
 
+{# what happens to a request at a site: "prevent", "detect", "inactive" #}
+{% macro effect(mode) %}<span class="v {{ {'prevent': 'blocked', 'detect': 'detected'}.get(mode, 'off') }}">{{ {'prevent': 'blocked', 'detect': 'reported only'}.get(mode, 'not looked for') }}</span>{% endmacro %}
+{% macro does(d) %}<div class="does"><span>Attacks</span>{{ effect(d.attacks) }}<span title="Files that no site offers, such as /.env, /.git and dumps of databases">Known bad paths</span>{{ effect(d.known) }}
+{%- if d.limits %}<span>{{ d.limit_count }} limit{{ '' if d.limit_count == 1 else 's' }}</span>{{ effect(d.limits) }}{% endif %}
+{%- if d.countries %}<span>Countries</span>{{ effect(d.countries) }}{% endif %}</div>
+{%- if d.single_rules and d.attacks != 'inactive' %}<div class="under">{{ d.single_rules }} rule{{ ' is' if d.single_rules == 1 else 's are' }} set apart in the policy file</div>{% endif %}{% endmacro %}
+
 {% macro chart(c, name, classes) %}
 <svg class="chart" viewBox="0 0 {{ c.width }} {{ c.height }}" role="group" aria-label="{{ name }}">
   {% for t in c.ticks %}

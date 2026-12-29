@@ -75,6 +75,37 @@ class Protection:
     sources: list[str] = field(default_factory=list)
     min_sources: int = MIN_SOURCES
 
+    @property
+    def is_off(self) -> bool:
+        """Whether neither the engine, nor rules, limits and countries do anything, whatever the mode."""
+        return self.web_mode == "inactive" and not self.limits and not self.has_countries
+
+
+@dataclass(frozen=True)
+class Effective:
+    """What really happens at a site: "prevent" (blocked), "detect" (reported only), "inactive" (not looked for), or
+    "" for limits and countries that are not set."""
+
+    attacks: str
+    known: str  # the base rules: paths that no site offers
+    limits: str = ""
+    countries: str = ""
+    limit_count: int = 0
+    single_rules: int = 0  # rules and groups of rules for which the policy says something else
+
+
+def effective(mode: str, p: Protection) -> Effective:
+    site = mode.removesuffix("-learn") or "detect"
+    attacks = p.web_mode or site
+    return Effective(
+        attacks,
+        "inactive" if attacks == "inactive" else p.base or attacks,
+        (p.limits_mode or site) if p.limits else "",
+        (p.countries_mode or site) if p.has_countries else "",
+        len(p.limits),
+        len(p.other_rules),
+    )
+
 
 def _mode(block: Any, form: Form) -> str:
     word = str(block.get(form.override_mode) or "") if isinstance(block, dict) else ""

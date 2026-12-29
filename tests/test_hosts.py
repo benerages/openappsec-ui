@@ -8,6 +8,7 @@ from conftest import csrf_post
 from oas_waf_control.events import Event
 from oas_waf_control.timefmt import to_agent_ts
 from oas_waf_control.tuning import TuningClient
+from oas_waf_control.web.own_rule import keep_own_site
 from support import insert_event
 
 
@@ -213,6 +214,7 @@ def test_status_in_header(client):
 
 def test_restore_backup(client, policy):
     with_tuning(client, stats_handler)
+    client.portal.call(keep_own_site, client.app)  # as a moment after the start
     original = policy.read_text()
     csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
     assert policy.read_text() != original
@@ -222,7 +224,7 @@ def test_restore_backup(client, policy):
     r = csrf_post(client, "/settings/backups/restore", {"name": names[0], "sha256": sha(policy)})
     assert r.status_code == 303
     assert policy.read_text() == original
-    assert len(re.findall(r'name="name" value="', client.get("/settings/backups").text)) == 2
+    assert len(re.findall(r'name="name" value="', client.get("/settings/backups").text)) == 3
 
 
 def test_restore_unknown_backup(client, policy):
@@ -256,6 +258,7 @@ def test_same_mode_writes_nothing_and_keeps_status(client, policy):
 
 def test_restoring_identical_content_keeps_status(client, policy):
     with_tuning(client, stats_handler)
+    client.portal.call(keep_own_site, client.app)  # as a moment after the start
     csrf_post(client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent", "sha256": sha(policy)})
     names = re.findall(r'name="name" value="(local_policy\.yaml\.[0-9-]+)"', client.get("/settings/backups").text)
     csrf_post(client, "/settings/backups/restore", {"name": names[0], "sha256": sha(policy)})

@@ -19,8 +19,9 @@ from ..adopt import adopt
 from ..app_state import state
 from ..config import Settings
 from ..nginx_update import OLD, SILENT, plan
-from ..policy import DEFAULT_HOST, MODES, mode_choices, rule_for_host
-from ..protection import ProtectionFile
+from ..own_site import Place, may_block
+from ..policy import DEFAULT_HOST, MODES, HostRule, mode_choices, rule_for_host
+from ..protection import Effective, ProtectionFile, effective
 from ..proxy_hosts import (
     ManualConfig,
     ProxyHost,
@@ -37,6 +38,7 @@ from .common import policy_file, render_async, ui_host
 from .display import learning
 from .nginx_changes import proxy_files, required_files
 from .open_events import default_since, open_summary
+from .own_rule import own_hosts
 from .routes_events import SITES_MAX
 
 log = logging.getLogger(__name__)
@@ -76,7 +78,8 @@ class Site:
     blocked: int = 0
     learning: dict | None = None
     learning_error: bool = False
-    protection: list[str] = field(default_factory=list)  # what the rule says besides its mode, in words
+    does: Effective | None = None  # what happens there in the end
+    own: bool = False  # this interface, which the agent never examines
 
     @property
     def open_groups(self) -> int:
@@ -133,35 +136,36 @@ def _rows(nginx: list[Site], rules) -> list[Site]:
                 used.add(rule.host)
                 row.own_rule = rule is not default
                 row.rule, row.mode, row.exceptions = rule.host, rule.mode, len(rule.exceptions)
+                row.own = rule.own
             blocks.append(row)
     others = [
         Site(r.host, [r.host], rule=r.host, own_rule=r is not default, mode=r.mode, exceptions=len(r.exceptions))
         for r in rules
-        if r is default or r.host not in used
+        if (r is default or r.host not in used) and not r.own
     ]
-    return sorted([*blocks, *others], key=lambda s: (s.name == DEFAULT_HOST, s.name == "_", s.name.lower()))
+    own = next((r for r in rules if r.own), None)
+    if own is not None and not any(row.own for row in blocks):  # one row, also with a rule for each path
+        name = Place.of(own.host).name
+        others.append(Site(name, [name], rule=own.host, own_rule=True, mode=own.mode, own=True))
+    return sorted([*blocks, *others], key=lambda s: (not s.own, s.name == DEFAULT_HOST, s.name == "_", s.name.lower()))
 
 
-def _protections(request: Request) -> dict[str, list[str]]:
-    """Rule -> what the list says about its base rules, limits and countries."""
+def effects(request: Request, rules: Iterable[HostRule]) -> dict[str, Effective]:
+    """Rule -> what happens at its sites in the end."""
     try:
         found = ProtectionFile(policy_file(request)).read()
-    except Exception:  # the list is of use without it
+    except Exception:  # the pages are of use without it
         log.exception("could not read what the rules of the policy say besides their mode")
         return {}
-    said = {"prevent": "base rules block", "detect": "base rules only report", "inactive": "base rules off"}
-    return {
-        host: [
-            text
-            for text in (
-                said.get(p.base, ""),
-                f"{len(p.limits)} limit{'' if len(p.limits) == 1 else 's'}" if p.limits else "",
-                "countries" if p.has_countries else "",
-            )
-            if text
-        ]
-        for host, p in found.items()
-    }
+    return {r.host: effective(r.mode, found[r.host]) for r in rules if r.host in found}
+
+
+def _own_blocked(request: Request) -> list[str]:
+    try:
+        return may_block(policy_file(request), own_hosts(state(request)))
+    except Exception:
+        log.exception("could not check whether the policy may block this interface")
+        return []
 
 
 def _row_for(rows: list[Site], name: str, rule: str) -> Site | None:
@@ -262,13 +266,10 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
         policy_error = f"Policy file could not be read: {exc}"
     rows = _rows(nginx, rules)
-    protections = await in_thread(_protections, request) if rules else {}
+    done = await in_thread(effects, request, rules) if rules else {}
     for row in rows:
-        row.protection = protections.get(row.rule, [])
-
-    # a form of the UI holds patterns and paths that look like attacks
-    ui_rule = rule_for_host([r.host for r in rules], ui_host(request)) if rules else ""
-    ui_blocked = next((r.mode.startswith("prevent") for r in rules if r.host == ui_rule), False)
+        row.does = done.get(row.rule)
+    own_blocked = await in_thread(_own_blocked, request) if rules else []
 
     store = state(request).store
     asked = list(dict.fromkeys(row.rule for row in rows if row.rule))
@@ -308,9 +309,9 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
             "open_unknown": bool(events_error) or summary.partial,
             "policy_error": policy_error,
             "has_learning": state(request).tuning.configured,
-            "ui_blocked": ui_blocked,
+            "own_blocked": own_blocked,
+            "own_site_error": state(request).own_site_error,
             "ui_name": ui_host(request),
-            "ui_own_rule": ui_rule.strip().lower().rstrip(".") == ui_host(request),
             **context,
             **extra,
         },

@@ -31,9 +31,10 @@ jobs:
           mkdir -p certs/live/appsec.example.com sites
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=appsec.example.com \
             -keyout certs/live/appsec.example.com/privkey.pem -out certs/live/appsec.example.com/fullchain.pem
-          sed -E '/^load_module .*ngx_http_oas_module/d; /^ *waf(_agent_[a-z]+)? /d' deploy/nginx/nginx.conf > nginx.conf
-          docker run --rm -v "$PWD/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$PWD/sites:/etc/nginx/sites:ro" \
-            -v "$PWD/deploy/nginx/conf.d:/etc/nginx/conf.d:ro" -v "$PWD/certs:/etc/nginx/certs:ro" \
+          cp -r deploy/nginx test
+          sed -i -E '/^load_module .*ngx_http_oas_module/d; /^ *waf(_agent_[a-z]+)? /d' test/nginx.conf test/conf.d/*.conf
+          docker run --rm -v "$PWD/test/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$PWD/sites:/etc/nginx/sites:ro" \
+            -v "$PWD/test/conf.d:/etc/nginx/conf.d:ro" -v "$PWD/certs:/etc/nginx/certs:ro" \
             nginx-image:test nginx -t
       # The CI runner has dash and GNU tools; in nginx the watcher runs with busybox. Python comes from
       # Alpine for the test only, the tests run as a user without root rights.
