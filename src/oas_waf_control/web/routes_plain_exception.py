@@ -20,7 +20,7 @@ from .policy_writes import CONFLICT, mark_written, write_error
 router = APIRouter()
 
 PAGE = "/exceptions/plain"
-EMPTY = {"action": "skip", "site": "", "path": "", "parameter": "", "address": "", "comment": ""}
+EMPTY = {"action": "skip", "site": "", "path": "", "parameter": "", "rule": "", "address": "", "comment": ""}
 
 
 def _page(request: Request, form: dict[str, str], message: str = "", status_code: int = 200) -> Response:
@@ -47,14 +47,15 @@ def save_plain(
     site: str = Form(""),
     path: str = Form(""),
     parameter: str = Form(""),
+    rule: str = Form(""),
     address: str = Form(""),
     comment: str = Form(""),
     sha256: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
-    form = {"action": action, "site": site, "path": path, "parameter": parameter, "address": address}
-    form["comment"] = comment
+    form = {"action": action, "site": site, "path": path, "parameter": parameter}
+    form |= {"rule": rule, "address": address, "comment": comment}
     file = policy_file(request)
     try:
         snapshot = file.read()

@@ -80,6 +80,7 @@ def samples(new: Callable[[str], PolicyFile]) -> None:
                 site=site,
                 path="/a b/*/{id}+(x).php".replace(" ", "_"),
                 parameter="user[*]",
+                rule="base-*",
                 address="192.0.2.7 2001:db8::/48",
                 comment="? why: #",
                 rules=["Any", HOST],

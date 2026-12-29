@@ -748,3 +748,20 @@ def test_events_of_one_group_ask_only_once_what_they_have_in_common(ev):
     ]
     assert [len(f) for f in found] == [0] * 7 + [1] + [0] * 12
     assert len(asked) <= 51 + 20  # each exception for the path once, and then the address
+
+
+def test_a_skip_covers_only_what_the_agent_leaves_out(ev):
+    """Rules, countries and limits still count with it, unless it names the rule (behaviour/exceptions.md)."""
+    from oas_waf_control.exception_builder import matches
+
+    def exc(action, **conditions):
+        return replace(_exc(conditions, hosts=["Any"]), action=action)
+
+    found = replace(ev, host="Any", path="/.env", matched_parameter="", signature="base-env")
+    whole, named = {"url": [r"^/\.env$"]}, {"url": [r"^/\.env$"], "protectionName": ["^base-env$"]}
+    assert not matches(found, exc("skip", **whole))
+    assert matches(found, exc("skip", **named))
+    assert matches(found, exc("accept", **whole)) and matches(found, exc("drop", **whole))
+    assert matches(replace(found, signature=""), exc("skip", **whole))
+    for kind in ("Geo Filter", "Request Rate Limit", "Http limit violation"):
+        assert not matches(replace(found, signature="", incident_type=kind), exc("skip", **whole)), kind
