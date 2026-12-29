@@ -6,7 +6,7 @@
 {% with tab = 'learning' %}{% include "_sites_tabs.html" %}{% endwith %}
 
 {% if not configured %}
-<p>The agent learns alone: it keeps what is ordinary for each field in its own state, and needs nothing for that. There are suggestions to decide on here once a learning service runs beside it (<code>oas-learnd</code>). Set <code>OAS_CONTROL_TUNING_URL</code> to its address then, for example <code>http://oas-learnd</code>.</p>
+<p class="panel">The agent learns what is ordinary for each site by itself, and needs nothing for that. Suggestions to decide on appear here with the extra learning service. <code>compose.learning.yaml</code> adds it, see the README.</p>
 {% else %}
 {% if overview_error %}<div class="note warn">Not every host could be checked. {{ overview_error }}</div>{% endif %}
 {% if checked %}

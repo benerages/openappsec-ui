@@ -18,8 +18,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 from starlette.responses import Response
 
+from .. import features
 from ..agents import AgentState
-from ..app_state import state
+from ..app_state import AppState, state
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
@@ -125,6 +126,18 @@ def make_templates(tz: str) -> Jinja2Templates:
     return templates
 
 
+def site_tabs(app: AppState) -> list[tuple[str, str, str]]:
+    """The pages beside the list of sites that are set up: key, label and address. One alone needs no tabs."""
+    files = app.proxy_files
+    tabs = [
+        ("sites", "Sites", "/sites"),
+        *([("learning", "Learning", "/tuning")] if app.tuning.configured else []),
+        *([("access", "Access lists", "/nginx/access")] if files is not None and files.access_dir else []),
+        *([("services", "Services", "/services")] if features.SERVICES else []),
+    ]
+    return tabs if len(tabs) > 1 else []
+
+
 def header_context(request: Request) -> dict[str, Any]:
     store = state(request).store
     path = "/dashboard" if request.url.path == "/" else request.url.path
@@ -133,6 +146,7 @@ def header_context(request: Request) -> dict[str, Any]:
         "nav": NAV,
         "bar": NAV[:BAR_ITEMS],
         "current": current,
+        "site_tabs": site_tabs(state(request)),
         "policy": policy_status(store),
         **_ingest_context(store),
         "client_ip": str(getattr(request.state, "client_ip", "")),

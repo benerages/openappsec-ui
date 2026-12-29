@@ -15,6 +15,8 @@ from oas_waf_control.service_exception import conditions, url_pattern
 from oas_waf_control.tuning import TuningClient
 from support import REPO, add, answer, ev, route, text_field
 
+pytestmark = pytest.mark.usefixtures("with_services")
+
 SITE = "app.example.com"
 EDIT = "/{owner}/{repo}/_edit/{path*}"
 WARNING = "The agent will not inspect this field on this path. An attack in it is not detected."

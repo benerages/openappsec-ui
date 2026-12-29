@@ -70,7 +70,7 @@ OFFICE = [("allow", "192.0.2.0/24", "office"), ("allow", "", "")]
 
 
 def test_setup_note_without_a_directory(client):
-    assert "OAS_CONTROL_PROXY_ACCESS_DIR" in client.get("/nginx/access").text
+    assert "Not set up" in client.get("/nginx/access").text
     assert client.get("/nginx/access/edit?name=lan").status_code == 404
 
 

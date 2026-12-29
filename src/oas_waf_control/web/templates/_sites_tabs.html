@@ -1,6 +1,3 @@
-<nav class="tabs" aria-label="Sites">
-  <a href="/sites"{% if tab == 'sites' %} aria-current="page"{% endif %}>Sites</a>
-  <a href="/tuning"{% if tab == 'learning' %} aria-current="page"{% endif %}>Learning</a>
-  <a href="/nginx/access"{% if tab == 'access' %} aria-current="page"{% endif %}>Access lists</a>
-  <a href="/services"{% if tab == 'services' %} aria-current="page"{% endif %}>Services</a>
-</nav>
+{% if site_tabs %}<nav class="tabs" aria-label="Sites">
+  {% for key, label, href in site_tabs %}<a href="{{ href }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>{% endif %}

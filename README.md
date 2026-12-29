@@ -22,7 +22,6 @@
 - **Trusted addresses:** a list of addresses and networks, such as your own as an admin, whose requests are still inspected and logged but not blocked, for one site or for all (see [Trusted addresses](#trusted-addresses)).
 - **Sites:** one list of every site with its mode (prevent, detect or inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access, whether the agent examines the requests) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** if a learning service (`oas-learnd`) runs beside the agent, review its suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
-- **Services:** compare a site with a description of the service behind it, which an AI of your choice writes from the source code (see [Service profiles](#service-profiles)). It shows how much of your traffic the description covers, who uses admin routes and which free-text fields cause events. One such field on one route can be allowed after a review; nothing else changes the policy.
 - **Agent:** live status and metrics for the agent container (health check, uptime, restarts, CPU, memory, processes), what the agent says about itself, sibling stack services, problems of the policy, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored.
 - **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users. People can also [sign in through OpenID Connect](#sign-in-with-openid-connect), with Authelia, authentik or Keycloak.
 
@@ -292,36 +291,6 @@ The UI must be able to read the files (UID 10001). Give it a group that may read
 The overview does not mark periods it could not read: requests in a log that was unreadable and then rotated away are missing from the counts without a note once the new file can be read.
 
 The site of a request is the name of its log file; for events it is the requested host name, or the rule when the event has none. Events count as "let through by exception" when the agent overrode its verdict because of an exception (`waapOverride` Accept or Ignore), as "blocked" when it prevented the request, and as "detected only" otherwise.
-
-### Service profiles
-
-Sites, tab Services. The UI compares a site with a description of its service. That shows what is unusual, and lets you allow single free-text fields that cause false alarms. It never writes to nginx, and to the policy only when you press "Allow" for a field.
-
-1. Enter the site, the repositories on GitHub and the version you run. The site is the name of its access log (`<site>.access.log`, see [Traffic on the overview](#traffic-on-the-overview)); without `OAS_CONTROL_NGINX_LOG_DIR` there is no comparison.
-2. Give the prompt to an AI that can read the repository, best a coding assistant with a local copy. The prompt holds what you entered and nothing else about your installation. The UI itself contacts neither GitHub nor an AI.
-3. Upload the answer, a JSON file. For a large service it is around 400 KB, so the nginx site of this UI may need `client_max_body_size` above its default of 1 MB for larger ones.
-
-The answer describes routes, methods, fields and uploads. It cannot hold rules, patterns or configuration: with any unknown key or unexpected character the whole answer is refused. Entries without evidence are left out, and fields whose name looks like a password, a search, a file, an address or a command are never treated as free text.
-
-Each service gets a verdict, because the share of known paths alone misleads: a route such as `/{path*}` knows them all. Routes without any fixed part therefore do not count.
-
-| Verdict | Meaning |
-|---|---|
-| Recommended | At least 10 of its routes are in use (all of them if it has fewer), and something was sent to a route with a free-text field. |
-| Not enough traffic yet | Nothing speaks against it, but one of the two is missing. Use the service and compare again. |
-| No benefit | The service has no free-text fields in forms or its API. Harmless input rarely looks like an attack there. |
-| Not recommended | It was made from another repository or version, has no route with a fixed part, knows less than 80 % of the paths in use, or the service accepts methods on several routes that the profile excludes (`HEAD` and `OPTIONS` aside). |
-
-**Allowing a free-text field.** Code, Markdown or a long description can look like an attack. The table "Free-text fields with events" shows where that happened. "Review" shows the events, their sources, the paths and the change to the policy. "Allow" writes one exception with the action `skip` for this field, on this route, of this site. Things to know:
-
-- The agent does not inspect the field there any more, so an attack in it is not detected. This holds for every method and for a field of the same name in the address. Allow it only if all events shown are harmless and you trust the people who can write to that route.
-- A field that is skipped teaches the agent nothing, so the same field stays protected elsewhere on the site.
-- There is no offer for admin routes, for routes without a fixed part, for patterns that could also reach an admin route, with a verdict of "Not recommended", or if it is not clear which rule of the policy decides for the site. The page says why. An exception made from an event is still possible then.
-- Paths that can be read in more than one way, such as those with an encoded slash or `..`, stay protected.
-- Undo "Benign" on the Learning page if the field is marked so: that teaches the agent the field for the whole site. The review page warns about it.
-- The page lists the exceptions made this way, and says so when a newer profile no longer has the field.
-
-The report reads at most the newest 32 MB or 300,000 lines of the access logs, also rotated ones, and the stored events of the site. An AI can miss or invent routes, so read the report as a hint: a profile that knows few of the paths in use does not describe your service well. Reports hold addresses and paths, and are removed after `OAS_CONTROL_RETENTION_DAYS`.
 
 ### nginx
 

@@ -14,7 +14,7 @@ from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from .. import backup
+from .. import backup, features
 from ..access import AccessMiddleware
 from ..admin_followers import sync_followers
 from ..agent_status import AgentMonitor
@@ -277,8 +277,9 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_sites.router)
     app.include_router(routes_protection.router)
     app.include_router(routes_access.router)
-    app.include_router(routes_services.router)
-    app.include_router(routes_service_fields.router)
+    if features.SERVICES:
+        app.include_router(routes_services.router)
+        app.include_router(routes_service_fields.router)
     app.include_router(routes_proxy.router)
     app.include_router(routes_events.router)
     app.include_router(routes_hides.router)
