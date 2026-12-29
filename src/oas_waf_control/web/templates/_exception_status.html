@@ -1,0 +1,4 @@
+<span id="exception-status"{% if policy.state != 'loaded' or not met %} hx-get="/_status/exception?name={{ exception|urlencode }}" hx-trigger="every {{ '3s' if policy.state == 'waiting' else '10s' }}" hx-swap="outerHTML"{% endif %}>
+{%- if policy.state == 'loaded' %}In force since {{ policy.loaded_at|agenttime }}. {% if met %}{{ met }} request{{ ' has' if met == 1 else 's have' }} met it.{% else %}No request has met it yet: send it once more to see that it works.{% endif %}
+{%- elif policy.state == 'refused' %}<strong>Not in force: the agent refused the policy.</strong> <a href="/agent#policy-problems">Why</a>
+{%- else %}{{ load_hint }}{% endif %}</span>

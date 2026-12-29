@@ -11,6 +11,8 @@ from ..open_groups import HideIndex, Scan, Split, group_key
 from ..threads import in_thread
 
 REASON_LABELS = {"bad_actor": "Bad actor", "noise": "Noise"}
+# what the two mean, where somebody chooses
+REASON_CHOICES = {"noise": "Noise: for good", "bad_actor": "Bad actor: until one is not blocked"}
 
 
 async def hide_view(
@@ -31,6 +33,7 @@ async def hide_view(
         "other_group_hides": [],
         "source_hides": [],
         "reason_labels": REASON_LABELS,
+        "reason_choices": REASON_CHOICES,
         "group_key_json": group_key_json,
         "ended_events": set(),
     }

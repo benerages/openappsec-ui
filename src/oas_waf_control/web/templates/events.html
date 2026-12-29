@@ -40,15 +40,15 @@
   {% if exact.param is not none %}<input type="hidden" name="param" value="{{ exact.param }}">{% endif %}
   {% if exact.itype is not none %}<input type="hidden" name="itype" value="{{ exact.itype }}">{% endif %}
   {% if exact.asset is not none %}<input type="hidden" name="asset" value="{{ exact.asset }}">{% endif %}
-  {% for site in exact.site or [] %}<input type="hidden" name="site" value="{{ site }}">{% endfor %}
+  {% if exact.site and exact.site|length > 1 %}{% for site in exact.site %}<input type="hidden" name="site" value="{{ site }}">{% endfor %}{% endif %}
+  {% if filters.host %}<input type="hidden" name="host" value="{{ filters.host }}">{% endif %}
   {% if filters.open %}<input type="hidden" name="open" value="{{ filters.open }}">{% endif %}
   {% if filters.harmless %}<input type="hidden" name="harmless" value="1">{% endif %}
   <div class="row">
-  <label>Rule
-    <select name="host">
-      <option value="">All</option>
-      {% for h in hosts %}<option value="{{ h }}"{% if h == filters.host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}</option>{% endfor %}
-      {% if filters.host and filters.host not in hosts %}<option value="{{ filters.host }}" selected>{{ filters.host }}</option>{% endif %}
+  <label>Site
+    <select name="site">
+      <option value="*">All</option>
+      {% for h in site_choices %}<option value="{{ h }}"{% if exact.site == [h] %} selected{% endif %}>{{ h or '(no name)' }}</option>{% endfor %}
     </select>
   </label>
   <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
@@ -70,7 +70,7 @@
     <select name="action">
       <option value="">All</option>
       <option value="blocked"{% if filters.action == 'blocked' %} selected{% endif %}>Blocked</option>
-      <option value="detected"{% if filters.action == 'detected' %} selected{% endif %}>Detected only</option>
+      <option value="detected"{% if filters.action == 'detected' %} selected{% endif %}>Reported only</option>
     </select>
   </label>
   </div>
@@ -96,7 +96,7 @@
   {%- if exact.path is not none %}{{ sep() }} path <code>{{ exact.path or '(none)' }}</code>{% endif %}
   {%- if exact.param is not none %}{{ sep() }} parameter <code>{{ exact.param or '(none)' }}</code>{% endif %}
   {%- if exact.itype is not none %}{{ sep() }} attack type {{ exact.itype or '(none)' }}{% endif %}
-  {%- if exact.asset is not none %}{{ sep() }} rule {{ exact.asset or '(none)' }}{% endif %}
+  {%- if exact.asset is not none %}{{ sep() }} settings of {{ exact.asset or '(none)' }}{% endif %}
   {%- if exact.site is not none %}{{ sep() }} {{ 'site' if exact.site|length == 1 else 'sites' }} {% for site in exact.site %}<code>{{ site or '(none)' }}</code>{{ ', ' if not loop.last }}{% endfor %}{% endif %}.</span>
   <a href="{{ clear_url }}">Remove these filters</a>
 </p>{% endif %}
@@ -119,7 +119,7 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="back" value="{{ back }}">
   <label>Hide as
-    <select name="reason">{% for value, label in reason_labels.items() %}<option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select name="reason">{% for value, label in reason_choices.items() %}<option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   </label>
   <button type="submit" class="quiet small">Hide selected</button>
   <span class="muted wide-only">Hidden groups leave this list without an exception; the policy does not change.</span>

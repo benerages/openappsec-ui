@@ -19,7 +19,9 @@ from ..exception_builder import (
     default_condition_text,
 )
 from ..policy import DEFAULT_HOST, PolicyException, rules_left_out
+from ..policy_changes import exception_title
 from .common import policy_file
+from .display import readable
 
 PRESELECTED = ("hostName", "url", "paramName", "protectionName")
 FOR_ONE_SOURCE = ("hostName", "sourceIp")  # if the country or a limit was the reason
@@ -53,7 +55,16 @@ def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, st
         effect = SKIP_RULE_EFFECT
     elif exc.action == "skip" and any(key in PARAM_KEYS for key in exc.conditions):
         effect = SKIP_PARAMETER_EFFECT
-    return {"name": exc.name, "action": exc.action, "label": label, "effect": effect, "scope": scope}
+    sites = " or ".join(map(readable, exc.conditions.get("hostName", ())))
+    return {
+        "name": exc.name,
+        "action": exc.action,
+        "label": label,
+        "effect": effect,
+        "scope": scope,
+        "title": exception_title(exc),
+        "where": f"only on {sites}" if sites else "on every site" if DEFAULT_HOST in exc.hosts else f"on {scope}",
+    }
 
 
 def applied(event: Event, exceptions: Sequence[PolicyException]) -> list[dict[str, str]]:
@@ -108,7 +119,7 @@ QUICK_FIELDS = (
     ("url", "Path"),
     ("paramName", "Parameter"),
     ("protectionName", "Rule"),
-    ("sourceIp", "Source"),
+    ("sourceIp", "Source address"),
 )
 
 
@@ -128,9 +139,9 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
     except Exception as exc:  # noqa: BLE001 - show the event and the reason
         sha256, hosts, existing, incomplete, policy_error = "", [], [], False, str(exc)
     rows = [
-        {"key": key, "label": label, "text": default_condition_text(event, key), "checked": key in PRESELECTED}
+        {"key": key, "label": label, "text": text, "plain": readable(text), "checked": key in PRESELECTED}
         for key, label in QUICK_FIELDS
-        if default_condition_text(event, key)
+        if (text := default_condition_text(event, key))
     ]
     params = [("event", str(event.id)), *([("n", str(n))] if n else []), ("back", back)]
     return {

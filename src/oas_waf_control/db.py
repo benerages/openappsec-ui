@@ -979,6 +979,10 @@ class Store:
             newest = self._db.execute("SELECT coalesce(max(id), 0) FROM events").fetchone()[0]
             return newest, self._removals
 
+    def count_by_exception(self, exception_id: str) -> int:
+        """How many events name this exception."""
+        return self._q("SELECT count(*) FROM events WHERE instr(exceptions, ?) > 0", (exception_id,))[0][0]
+
     @staticmethod
     def _similar_since(event_time: str) -> str:
         """SIMILAR_DAYS before the event, or before now for an event without a time."""
