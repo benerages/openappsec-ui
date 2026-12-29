@@ -44,9 +44,9 @@ def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, st
     """What an exception does and where it applies, for markers and warnings. `left_out`: the rules an
     exception of the default rule does not reach, see rules_left_out."""
     if DEFAULT_HOST in exc.hosts:
-        scope = "the default rule, so every host" + (f" except {', '.join(left_out)}" if left_out else "")
+        scope = "the default, so every site" + (f" except {', '.join(left_out)}" if left_out else "")
     else:
-        scope = ", ".join(exc.hosts) or "no rule"
+        scope = ", ".join(exc.hosts) or "no site"
     label = ACTION_LABELS.get(exc.action, exc.action)
     effect = ACTION_EFFECTS.get(exc.action, "")
     if exc.action == "skip" and "protectionName" in exc.conditions:

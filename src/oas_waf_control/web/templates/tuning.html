@@ -13,7 +13,7 @@
 {% if pending %}
 <p class="muted">Rules with open suggestions:</p>
 <ul class="overview">
-  {% for h in pending %}<li><a href="/tuning?host={{ h|urlencode }}"{% if h == host %} aria-current="page"{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}<span class="count">{{ counts[h] }}</span></a></li>{% endfor %}
+  {% for h in pending %}<li><a href="/tuning?host={{ h|urlencode }}"{% if h == host %} aria-current="page"{% endif %}>{{ 'Default (all other sites)' if h == 'Any' else h }}<span class="count">{{ counts[h] }}</span></a></li>{% endfor %}
 </ul>
 {% else %}
 <p class="muted">No open suggestions on any rule{{ ' that could be checked' if partial }}.</p>
@@ -23,7 +23,7 @@
 <form class="row" method="get" action="/tuning">
   <label>Rule
     <select name="host">
-      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default rule (Any)' if h == 'Any' else h }}{% if counts.get(h) %} ({{ counts[h] }} open){% endif %}</option>{% endfor %}
+      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default (all other sites)' if h == 'Any' else h }}{% if counts.get(h) %} ({{ counts[h] }} open){% endif %}</option>{% endfor %}
     </select>
   </label>
   <button type="submit" class="quiet">Show</button>

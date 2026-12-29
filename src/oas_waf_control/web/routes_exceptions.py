@@ -43,6 +43,7 @@ from ..policy import (
     PolicyWriteError,
     rules_left_out,
 )
+from ..policy_changes import exception_title
 from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_networks
 from .common import known_sites, policy_file, render, ui_host
 from .display import readable
@@ -128,21 +129,16 @@ def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[
     if rule_names is None and exc.action == "drop" and host:
         rule_names = [rule.host for rule in policy_file(request).read().rules]
     if blocks_ui(exc, host, rule_names):
-        raise ValueError(
-            f"a Drop exception here would also block this UI ({host}). Attach it to a host's own "
-            f"rule, or keep a Host condition that leaves {host} out."
-        )
+        raise ValueError(f"a Drop exception here would also block this UI ({host}). Give it a site that is not {host}.")
 
 
 EVERY_HOST = (
-    "This exception applies to every host, also to hosts with their own rule. "
-    "Keep a single-host Host condition to limit it to this host."
+    "This exception counts for every site, also for those with settings of their own. "
+    "Keep the field Site to limit it to this one."
 )
-BROAD_HOST = (
-    "This exception is attached to the default rule and its Host condition can match more than this host alone."
-)
+BROAD_HOST = "The field Site of this exception can match more than this site alone."
 NO_EVENT_MATCH = (
-    "These conditions do not match this event. Host, URL, parameter and value regexes "
+    "These conditions do not match this event. The patterns for site, path, parameter and value "
     "are matched against the whole value (for example ^/path/.*$)."
 )
 RAW_VALUE = (
@@ -151,7 +147,7 @@ RAW_VALUE = (
 )
 DOTS = (
     "The path of this event has a segment “.” or “..”. It stands for another place than the text says, so the agent "
-    "never applies an exception with a URL to it, except a block."
+    "never applies an exception with a path to it, except a block."
 )
 
 
@@ -435,6 +431,8 @@ def _list(
             "labels": ACTION_LABELS,
             "message": message,
             "updated": updated,
+            "updated_title": next((exception_title(e) for e in snapshot.exceptions if e.name == updated), updated),
+            "title": exception_title,
             "broad": {e.name for e in items if allows_whole_request(e)},
             "left_out": left_out,
             "left_out_rules": sorted({rule for rules in left_out.values() for rule in rules}),

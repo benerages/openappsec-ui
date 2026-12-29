@@ -340,7 +340,7 @@ class ProtectionFile:
         top, key = form.trusted_sources
         if not new.sources:
             if key not in rule:
-                raise ValueError("these sources come from the default rule; change them there")
+                raise ValueError("these sources come from the default; change them there")
             name = as_list(rule[key])[:1]
             delete_key(rule, key)
             if not any(as_list(other.get(key))[:1] == name for _host, other in self.policy.rule_maps(doc)):

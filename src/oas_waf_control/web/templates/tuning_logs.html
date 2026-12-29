@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Tuning requests{% endblock %}
 {% block content %}
-<a class="back" href="/tuning?host={{ host|urlencode }}">{{ icon('back') }}Learning for {{ 'the default rule' if host == 'Any' else host }}</a>
+<a class="back" href="/tuning?host={{ host|urlencode }}">{{ icon('back') }}Learning for {{ 'the default' if host == 'Any' else host }}</a>
 <h1>Requests behind a suggestion</h1>
 
 {% if error %}

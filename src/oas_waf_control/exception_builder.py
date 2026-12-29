@@ -37,12 +37,12 @@ PARAM_KEYS: frozenset[str] = frozenset({"paramName", "paramValue"})
 NARROW_KEYS = PARAM_KEYS | {"protectionName"}  # with one of these, Skip leaves the rest of the request inspected
 
 FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
-    ("hostName", "Host", lambda e: e.http_host),
-    ("url", "URL", lambda e: e.path),
+    ("hostName", "Site", lambda e: e.http_host),
+    ("url", "Path", lambda e: e.path),
     ("paramName", "Parameter", lambda e: e.matched_parameter),
     ("paramValue", "Value", lambda e: e.matched_sample),
     ("protectionName", "Rule", lambda e: e.signature),
-    ("sourceIp", "Source IP", lambda e: e.source_ip),
+    ("sourceIp", "Source address", lambda e: e.source_ip),
     ("countryCode", "Country", lambda e: e.country),
 ]
 
