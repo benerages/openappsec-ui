@@ -10,3 +10,11 @@ if [ -n "$found" ] || [ "$in_readme" -gt 2 ]; then
   grep -n -i -E 'open[-_]?appsec' README.md
   exit 1
 fi
+# The interface is OAS WAF Control. Only the check of the settings knows the prefix that a release candidate had.
+found=$(git grep -n -i -E 'oas[-_ ]waf[-_ ]ui|oas_ui_' -- . ':!src/oas_waf_control/config.py' ':!tests/test_config.py' \
+  ':!.github/scripts/names.sh' || true)
+if [ -n "$found" ]; then
+  echo "another name of the interface stands here:"
+  echo "$found"
+  exit 1
+fi
