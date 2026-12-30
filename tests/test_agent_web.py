@@ -2,15 +2,15 @@ import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import httpx
 
 from oas_waf_control.agent_status import AgentMonitor
+from oas_waf_control.app_state import app_state
 from oas_waf_control.ingest import LogFollower
 from oas_waf_control.timefmt import to_agent_ts
 from oas_waf_control.tuning import TuningClient
-from oas_waf_control.web.policy_writes import mark_written
+from oas_waf_control.web.policy_writes import note_written
 from support import insert_agent_line
 
 
@@ -272,7 +272,7 @@ def test_a_change_counts_from_when_the_file_was_written(client, policy):
     """An agent that watches the file can load it before the UI has noted the write."""
     written = datetime.now(UTC) - timedelta(seconds=1)
     os.utime(policy, (written.timestamp(), written.timestamp()))
-    mark_written(SimpleNamespace(app=client.app))
+    note_written(app_state(client.app))
     assert client.app.state.store.get_state("policy_written_at") == to_agent_ts(written)
 
 
