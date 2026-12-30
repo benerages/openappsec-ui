@@ -19,6 +19,8 @@ from .db import Store
 PREFIX = "closed:"  # and the user; the value is {key: [mark of the reason, closed until]}
 ALARM = "alarm-"  # the messages on every page, see protection_state.py
 OPEN = "open-to-everybody"
+PAST = "times-unexamined"
+NOBODY_TOLD = "nobody-told"
 SMALL_FOR = timedelta(hours=1)
 CLOSED_FOR = {"warn": timedelta(days=7), "hint": timedelta(days=30), "bad": SMALL_FOR}
 MARK = re.compile(r"[0-9a-f]{16}", re.ASCII)
@@ -48,6 +50,8 @@ MESSAGES: Mapping[str, Message] = {
     "alarm-gap": Message("Requests were not examined"),
     "alarm-countries": Message("Countries may not be in force"),
     OPEN: Message("This interface can be reached from everywhere"),
+    NOBODY_TOLD: Message("Nobody gets a message when the protection is gone", "hint"),
+    PAST: Message("Requests were not examined for a while"),
     "no-trusted": Message("No trusted address is entered"),
     "policy-unread": Message("The policy could not be read", "bad"),
     "policy-waiting": Message("The agent has not loaded the newest policy"),

@@ -91,7 +91,7 @@ def test_the_list_of_sites_shows_the_three_parts(hclient):
     app = text(row(html, 'data-manual="app.conf"').split('data-l="State"')[1].split("</td>")[0])
     assert "Running" in app and all(part in app for part in ("nginx", "Service", "Examined"))
     git = text(row(html, 'data-manual="git.conf"').split('data-l="State"')[1].split("</td>")[0])
-    assert "Not examined" in git and "waf off" in git
+    assert "Running, not examined" in git and "waf off" in git
 
 
 def test_a_name_beside_the_first_one_finds_the_log(hclient):

@@ -66,6 +66,9 @@ KINDS = "Attack types"
 COUNTRIES = "Countries"
 OTHERS = "Others"
 
+NOBODY_TOLD = "Nobody gets a message when the protection is gone"
+NOTIFICATIONS = "Notifications"
+CLOSE = "Close"
 ALL = "All sites"
 POLICY = "Policy"
 LOGS = "Access logs"
@@ -101,9 +104,14 @@ def of_kind(kind: str, n: int) -> str:
     return f"{n:,} {'with errors' if kind == ERRORS else WORDS[kind]}"
 
 
-def protected(blocking: int, reporting: int) -> str:
-    parts = [f"{blocking:,} protected"] if blocking or not reporting else []
-    return ", ".join([*parts, *([only_report(reporting)] if reporting else [])])
+def protected(blocking: int, reporting: int, left_out: int) -> str:
+    """`left_out`: not examined on purpose. There is room for two, and those that only report stand beside the sites."""
+    parts = [f"{blocking:,} protected"] if blocking or not (reporting or left_out) else []
+    if left_out:
+        parts.append(f"{left_out:,} {NOT_CHECKED}")
+    elif reporting:
+        parts.append(only_report(reporting))
+    return ", ".join(parts)
 
 
 def last_answer(at: str) -> str:

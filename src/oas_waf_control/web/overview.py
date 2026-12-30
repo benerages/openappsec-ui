@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
+from ..closed_messages import Standing
 from ..db import EventGroup, OverviewEvents, Unexamined, slot_of
 from ..geoip import GeoIP
 from ..protection import Effective
@@ -24,9 +25,9 @@ HALF = timedelta(minutes=30)
 SLOTS = 48
 HOURS = 24
 LEAST_GAP = timedelta(minutes=1)  # shorter times without examination are not shown
+TASK_GAP = timedelta(minutes=5)  # and shorter ones than this, as after a restart, are only in the charts
 NOW = timedelta(minutes=3)  # one that ended so lately is still going on, if nothing is examined
 SHOWN = 3  # things to do that have a line
-GAP_LINES = 2
 ROWS = 5  # kinds and countries that have a bar of their own
 LEAST_BAR = 1.5  # percent of the height, so that one request is visible
 SPACE = 1.0  # percent between the parts of a bar
@@ -51,6 +52,7 @@ class Todo:
     who: str
     what: str
     href: str
+    closing: Standing | None = None  # what this user can close
 
 
 @dataclass(frozen=True)
@@ -215,6 +217,7 @@ class Sites:
     unclear: int  # they answer, but it is not known whether they are examined
     blocking: int
     reporting: int
+    left_out: int  # they run, and are not examined on purpose
 
 
 def _hours(site: SiteTile, hours: Mapping[str, Mapping[str, tuple[int, int, int]]], names: Sequence[str]) -> list[str]:
@@ -251,18 +254,20 @@ def sites_of(
     names, times = [f"{s:%Y-%m-%dT%H}" for s in starts], hour_times(now, tz)
     away = {n for n, s in enumerate(starts) if any(not g.part and g.start < s + 2 * HALF and g.end > s for g in gaps)}
     lines: list[tuple[tuple[int, int, str], SiteLine]] = []
-    count = dict.fromkeys(("ok", "warn", "bad", "unknown", "unclear", "blocks", "reports"), 0)
+    count = dict.fromkeys(("ok", "warn", "bad", "unknown", "unclear", "blocks", "reports", "off"), 0)
     for site in tiles:
         health, state = site.health, answers(site.health)
         problem = problem_of(site.name, health)
         does: Effective | None = site.row.does
         examined = site.row.examined.state if site.row.examined is not None else ""
-        blocks = does is not None and does.attacks == "prevent"
-        reports = does is not None and not blocks and does.attacks == "detect"
+        is_off = site.row.examined is not None and site.row.examined.meant
+        blocks = does is not None and does.attacks == "prevent" and not is_off
+        reports = does is not None and not blocks and does.attacks == "detect" and not is_off
         count[state] += 1
         count["unclear"] += state == "ok" and examined not in (EXAMINED, NOT_EXAMINED)
         count["blocks"] += blocks
         count["reports"] += reports
+        count["off"] += is_off
         states = _hours(site, hours, names)
         if not closed.isdisjoint(site.row.names):
             states = ["bad" if state == "warn" and n in away else state for n, state in enumerate(states)]
@@ -272,7 +277,7 @@ def sites_of(
             level = state
             word = t.last_answer(_when(health.last, now, zone))
         else:
-            level, word = state, t.ONLY_REPORTS if reports else ""
+            level, word = state, t.ONLY_REPORTS if reports else t.NOT_CHECKED if is_off else ""
         rank = ("bad", "warn", "unknown", "ok").index(level)
         line = SiteLine(
             site.name,
@@ -294,6 +299,7 @@ def sites_of(
         count["unclear"],
         count["blocks"],
         count["reports"],
+        count["off"],
     )
 
 
@@ -352,7 +358,7 @@ def first_tile(whole: Inspection, sites: Sites, is_policy_read: bool) -> Tile:
     elif not is_policy_read:
         css, foot = "calm", t.NO_POLICY
     else:
-        css, foot = "ok", t.protected(sites.blocking, sites.reporting)
+        css, foot = "ok", t.protected(sites.blocking, sites.reporting, sites.left_out)
     sign = "unknown" if css == "calm" else css
     return Tile("sites", css, t.SITES_RUNNING, f"{sites.running:,} / {total:,}", "gate", foot, "/sites", sign)
 
@@ -389,23 +395,36 @@ def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, to_do: int, h
 def problem_lines(whole: Inspection, sites: Sites, gaps: Sequence[Unexamined], now: datetime, tz: str) -> list[Todo]:
     zone = ZoneInfo(tz)
     found = []
-    recent = [g for g in gaps if g.end - g.start >= LEAST_GAP and now - g.end <= timedelta(hours=24)]
     if whole.state == NOT_EXAMINED:
-        going_on = next((g for g in reversed(recent) if not g.part and now - g.end <= NOW), None)
+        going_on = next((g for g in reversed(gaps) if not g.part and now - g.end <= NOW), None)
         since = _when(going_on.start, now, zone) if going_on else ""
         found.append(Todo("bad", t.ALL, t.still_not_examined(since, whole.why), "/agent"))
-        recent = [g for g in recent if g is not going_on]
     for p in sites.problems:
         if p.is_down or whole.state != NOT_EXAMINED:
             href = f"/sites#site-{quote(p.site)}"
             found.append(Todo(p.level, p.site, t.site_since(p.kind, _when(p.since, now, zone)), href))
-    if len(recent) > GAP_LINES:
-        time = sum((g.end - g.start for g in recent), timedelta())
-        found.append(Todo("warn", t.ALL, t.gaps(len(recent), time, _when(recent[-1].start, now, zone)), "/agent#gaps"))
-    else:
-        for g in reversed(recent):
-            found.append(Todo("warn", t.ALL, t.gap(g.end - g.start, _when(g.start, now, zone), g.part), "/agent#gaps"))
     return found
+
+
+def past_gaps(whole: Inspection, gaps: Sequence[Unexamined], now: datetime) -> list[Unexamined]:
+    """The times without examination of the last 24 hours that are over and long enough to be looked at."""
+    return [
+        g
+        for g in gaps
+        if g.end - g.start >= TASK_GAP
+        and now - g.end <= timedelta(hours=24)
+        and not (whole.state == NOT_EXAMINED and not g.part and now - g.end <= NOW)
+    ]
+
+
+def past_line(gaps: Sequence[Unexamined], now: datetime, tz: str, closing: Standing) -> Todo:
+    last = gaps[-1]
+    at = _when(last.start, now, ZoneInfo(tz))
+    if len(gaps) == 1:
+        text = t.gap(last.end - last.start, at, last.part)
+    else:
+        text = t.gaps(len(gaps), sum((g.end - g.start for g in gaps), timedelta()), at)
+    return Todo("warn", t.ALL, text, "/agent#gaps", closing)
 
 
 def group_line(g: EventGroup) -> Todo:

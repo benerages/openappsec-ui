@@ -101,7 +101,7 @@ def test_the_other_hide_posts_without_csrf_are_refused(client, policy, path):
     assert r.status_code == 403 and s.hides() == before
 
 
-def test_the_overview_leaves_hidden_groups_out(client, policy):
+def test_the_overview_leaves_hidden_groups_out(client, policy, told):
     a = ev(path="/a")
     add(client, a, ev(path="/b", ref_id="r-2"))
     html = client.get("/dashboard").text
@@ -447,7 +447,7 @@ def words(html):
     return " ".join(re.sub(r"<[^>]+>", "", html).split())
 
 
-def test_hidden_requests_are_not_called_covered(client, policy):
+def test_hidden_requests_are_not_called_covered(client, policy, told):
     a = ev(path="/a")
     add(client, a, ev(path="/b", ref_id="r-2"))
     csrf_post(client, "/events/hides", {"only": key(a), "reason": "noise"})

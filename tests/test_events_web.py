@@ -447,7 +447,7 @@ def older_kept(html):
     return html_unescape(re.search(r'<a href="([^"]+)">(?:Single events|Grouped)</a>', html)[1])
 
 
-def test_requests_without_a_finding_do_not_count_as_open(client, policy):
+def test_requests_without_a_finding_do_not_count_as_open(client, policy, told):
     add(client, ev(path="/attack"), *(ev(path=f"/fine{i}", **HARMLESS) for i in range(3)))
     assert 'Open <span class="n">1</span>' in client.get("/events?open=1").text
     overview = client.get("/dashboard").text
@@ -705,7 +705,7 @@ def test_a_check_from_this_server_is_called_one(client, policy):
     assert rows(client.get("/events?view=list").text) == 4
 
 
-def test_a_check_is_not_an_attack_on_the_overview(client, policy):
+def test_a_check_is_not_an_attack_on_the_overview(client, policy, told):
     add(client, check("/.env"), check("/"))
     html = client.get("/dashboard").text
     assert "Nothing open" in html and "<li data-todo" not in html

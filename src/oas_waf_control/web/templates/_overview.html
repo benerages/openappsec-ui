@@ -50,7 +50,8 @@
 </div>
 {% if o.todo %}
 <section class="box todo" id="todo" aria-label="{{ t.TO_DO }}"><ul>
-  {% for x in o.todo %}<li data-todo="{{ x.level }}"><a href="{{ x.href }}">{{ sign(x.level) }}<span class="who">{{ x.who }}</span> <span class="what">{{ x.what }}</span>{{ chevron() }}</a></li>
+  {% for x in o.todo %}<li data-todo="{{ x.level }}"{% if x.closing %} class="closes"{% endif %}><a href="{{ x.href }}">{{ sign(x.level) }}<span class="who">{{ x.who }}</span> <span class="what">{{ x.what }}</span>{{ chevron() }}</a>
+    {%- if x.closing %}<form class="cross" method="post" action="/settings/messages/close"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ x.closing.key }}"><input type="hidden" name="mark" value="{{ x.closing.mark }}"><input type="hidden" name="back" value="/dashboard"><button type="submit" aria-label="{{ t.CLOSE }}: {{ x.closing.title }}" title="{{ t.CLOSE }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>{% endif %}</li>
   {% endfor %}
   {% if o.more %}<li class="more"><a href="{{ o.more.href }}">{{ o.more.what }}{{ chevron() }}</a></li>{% endif %}
 </ul></section>

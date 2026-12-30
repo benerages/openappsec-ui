@@ -81,6 +81,7 @@ class Inspection:
 class SiteState:
     state: str
     why: str = ""
+    meant: bool = False  # not examined on purpose: somebody switched it off for this site
 
 
 def _count(value: Any) -> int:
@@ -252,9 +253,9 @@ def site_state(
     if own:
         return SiteState(NOT_EXAMINED, "OAS WAF Control itself, so that you never lock yourself out")
     if waf == "off":
-        return SiteState(NOT_EXAMINED, "switched off in nginx (waf off;)")
+        return SiteState(NOT_EXAMINED, "switched off in nginx (waf off;)", True)
     if does is not None and does.attacks == does.known == "inactive" and not (does.limits or does.countries):
-        return SiteState(NOT_EXAMINED, "its protection is off")
+        return SiteState(NOT_EXAMINED, "its protection is off", True)
     if whole.state != EXAMINED:
         return SiteState(whole.state, whole.why)
     if in_nginx and not waf:

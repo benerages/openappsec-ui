@@ -29,7 +29,7 @@ BCRYPT_PREFIXES = ("$2y$", "$2b$", "$2a$")
 # htpasswd and crypt() use only the first 72 bytes of a password; bcrypt 5 refuses longer ones
 BCRYPT_MAX_BYTES = 72
 _GENERATION_KEY = "session_generation:"
-_SSO = "oidc:"  # before the name in the sessions of the provider's users: htpasswd names have no colon
+SSO_PREFIX = "oidc:"  # before the name in the sessions of the provider's users: htpasswd names have no colon
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,7 @@ class Session:
     @property
     def account(self) -> str:
         """Tells a user of the provider and a local one of the same name apart."""
-        return (_SSO if self.sso else "") + self.user
+        return (SSO_PREFIX if self.sso else "") + self.user
 
 
 class AuthError(Exception):
@@ -294,6 +294,10 @@ class Authenticator:
                     self._users = {}
             return self._users
 
+    def names(self) -> set[str]:
+        """Who can sign in with a password. Empty if the file cannot be read now."""
+        return set(self._current_users())
+
     def check_password(self, user: str, password: str) -> str | None:
         """Fingerprint of the hash the password matched, to pass to issue(); None if it did not."""
         if not self.passwords:
@@ -325,7 +329,7 @@ class Authenticator:
 
     def issue_sso(self, user: str) -> str:
         """A session token for somebody the provider vouched for and oidc.py let in."""
-        return self.issue(_SSO + user, self._sso)
+        return self.issue(SSO_PREFIX + user, self._sso)
 
     def seal(self, purpose: str, text: str, seconds: int) -> str:
         """A text the browser keeps for us and cannot change, valid for a while."""
@@ -365,7 +369,7 @@ class Authenticator:
             return None
         if self._now() >= expires:
             return None
-        sso = user.startswith(_SSO)
+        sso = user.startswith(SSO_PREFIX)
         if sso:
             expected = self._sso
         else:
@@ -375,4 +379,4 @@ class Authenticator:
             return None
         if generation != str(self.sessions.current(user)):  # signed out since
             return None
-        return Session(user.removeprefix(_SSO) if sso else user, sso)
+        return Session(user.removeprefix(SSO_PREFIX) if sso else user, sso)

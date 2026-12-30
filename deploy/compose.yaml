@@ -7,7 +7,7 @@
 #   nginx/sites/                      the sites that the UI writes
 #   nginx/certs/live/<name>/          fullchain.pem and privkey.pem of each certificate
 #
-# compose.learning.yaml adds the learning service.
+# compose.learning.yaml adds the learning service, compose.notify.yaml a way out for the messages of the UI.
 name: oas-waf
 
 services:

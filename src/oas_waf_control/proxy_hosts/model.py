@@ -120,6 +120,22 @@ def certificates(settings: Settings) -> list[Certificate]:
     return result
 
 
+def certificate_lives(settings: Settings) -> list[tuple[str, tuple[str, ...], float, float]]:
+    """Name, host names, first and last second of each certificate whose times can be read."""
+    decode = getattr(getattr(ssl, "_ssl", None), "_test_decode_cert", None)
+    if decode is None:
+        return []
+    found = []
+    for c in certificates(settings):
+        try:
+            data = decode(os.path.join(settings.proxy_cert_dir, c.name, "fullchain.pem"))
+            start, end = (float(ssl.cert_time_to_seconds(data[key])) for key in ("notBefore", "notAfter"))
+        except (OSError, ssl.SSLError, ValueError, KeyError):
+            continue
+        found.append((c.name, tuple(c.names), start, end))
+    return found
+
+
 def _certificate_names(path: str) -> list[str]:
     """The DNS names a PEM certificate is for. Python has no public function for this; it decodes the
     file with the one its own tests use (tests/test_proxy_hosts.py fails if a Python drops it).

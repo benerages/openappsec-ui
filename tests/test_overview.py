@@ -37,7 +37,7 @@ def site(html, name):
 
 
 @pytest.fixture
-def good(hclient, policy, tmp_path):  # noqa: F811
+def good(hclient, policy, tmp_path, told):  # noqa: F811
     """All three sites answer and are examined. One of them blocks."""
     rule = '"app.example.com"\n      mode: '
     policy.write_text(policy.read_text().replace(rule + "detect-learn", rule + "prevent-learn", 1))
@@ -94,12 +94,18 @@ def test_it_is_never_green_if_that_is_not_known(good):
     assert summary(html) == "Sites 2 running 2 only report 1 not known" and todo(html) == []
 
 
-def test_a_site_that_is_not_examined_makes_it_yellow(hclient):  # noqa: F811
-    for name in ("app.example.com", "git.example.org", "quiet.example.net"):
-        answered(hclient, name, (20, 200))
-    html = hclient.get("/").text
-    assert tile(html, "sites") == ("warn", "Sites running 3 / 3 1 not examined")
-    assert "not examined" in text(site(html, "git.example.org"))
+def test_a_site_that_is_not_examined_on_purpose_is_no_problem(good, tmp_path):
+    """`waf off;` in nginx, or its protection is off in the policy."""
+    path = tmp_path / "extra" / "git.conf"
+    path.write_text(path.read_text().replace("waf on", "waf off"))
+    html = good.get("/").text
+    assert tile(html, "sites") == ("ok", "Sites running 3 / 3 1 protected, 1 not examined")
+    assert todo(html) == [] and summary(html) == "Sites 3 running 1 only reports"
+    assert "not examined" in text(site(html, "git.example.org")) and 'class="ov-site ok"' in site(
+        html, "git.example.org"
+    )
+    good.app.state.store.set_state("agent_running", "stopped")  # then all of them are
+    assert tile(good.get("/").text, "sites")[0] == "bad"
 
 
 def test_a_site_of_which_nothing_is_known_says_when_it_answered_last(good):
@@ -142,9 +148,36 @@ def test_a_time_without_examination_is_hatched_and_stays_to_be_seen_for_a_day(go
     now = datetime.now(UTC)
     good.app.state.store.add_unexamined(now - timedelta(hours=5, minutes=30), now - timedelta(hours=5))
     html = good.get("/").text
-    assert re.fullmatch(r"All sites 30 minutes not examined, \d\d:\d\d", todo(html)[0])
+    assert re.match(r"All sites 30 minutes not examined, \d\d:\d\d", todo(html)[0])
     assert 'fill="url(#hatch-requests)"' in html and 'class="k-gap"' in html
     assert tile(html, "sites")[0] == "ok"  # it is over
+
+
+def test_a_short_time_without_examination_is_hatched_and_nothing_to_do(good):
+    now = datetime.now(UTC)
+    good.app.state.store.add_unexamined(now - timedelta(hours=5, minutes=4), now - timedelta(hours=5))
+    html = good.get("/").text
+    assert todo(html) == [] and 'class="k-gap"' in html
+
+
+def closing(html, key):
+    line = next(x for x in re.findall(r"<li data-todo.*?</li>", html, re.S) if f'value="{key}"' in x)
+    fields = dict(re.findall(r'name="(key|mark|back)" value="([^"]*)"', line))
+    assert fields["back"] == "/dashboard"  # also in the part that an open page asks for
+    return fields
+
+
+def test_what_is_over_can_be_closed_until_it_happens_again(good):
+    from conftest import csrf_post
+
+    store, now = good.app.state.store, datetime.now(UTC)
+    store.add_unexamined(now - timedelta(hours=5), now - timedelta(hours=4))
+    fields = closing(good.get("/_status/overview").text, "times-unexamined")
+    assert csrf_post(good, "/settings/messages/close", fields).headers["location"] == "/dashboard"
+    html = good.get("/").text
+    assert todo(html) == [] and "To do 0" in tile(html, "todo")[1] and 'class="k-gap"' in html
+    store.add_unexamined(now - timedelta(hours=2), now - timedelta(hours=1))
+    assert todo(good.get("/").text)[0].startswith("All sites 2 times not examined")
 
 
 def test_what_is_open_stands_below_the_problems_and_three_lines_are_enough(good):
@@ -155,6 +188,17 @@ def test_what_is_open_stands_below_the_problems_and_three_lines_are_enough(good)
     assert len(lines) == 3 and lines[0].startswith("quiet.example.net")
     assert lines[1] == "app.example.com 1 request reported, SQL Injection"
     assert "3 more" in text(html) and tile(html, "todo")[1].startswith("To do 6")
+
+
+def test_that_nobody_hears_of_a_lost_protection_is_a_line_that_can_be_closed(good, monkeypatch):
+    from conftest import csrf_post
+
+    monkeypatch.setattr(good.app.state.notifier, "somebody_hears", lambda: False)
+    html = good.get("/").text
+    assert todo(html)[0].startswith("Notifications Nobody gets a message when the protection is gone")
+    assert 'href="/account#notify"' in html and tile(html, "sites")[0] == "ok"
+    csrf_post(good, "/settings/messages/close", closing(html, "nobody-told"))
+    assert todo(good.get("/").text) == []
 
 
 def test_an_unreadable_policy_and_an_open_door_are_things_to_do(good, policy):

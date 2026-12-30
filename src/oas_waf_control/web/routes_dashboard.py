@@ -12,7 +12,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
-from ..closed_messages import OPEN, Closed
+from ..closed_messages import NOBODY_TOLD, OPEN, PAST, Closed
 from ..csrf import verify_csrf
 from ..db import OverviewEvents, Unexamined
 from ..policy import PolicySnapshot
@@ -85,12 +85,22 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
     slots = overview.slots_of(now, settings.tz, requests, events, gaps)
 
     lines = overview.problem_lines(whole, sites, gaps, now, settings.tz)
+    messages = Closed(store, getattr(request.state, "user", ""), now)
+    past = overview.past_gaps(whole, gaps, now)
+    said = messages.standing(PAST, past[-1].start.isoformat() if past else "")
+    if said is not None and not said.closed:
+        lines.append(overview.past_line(past, now, settings.tz, said))
     if policy is None:
         lines.append(Todo("bad", overview_texts.POLICY, overview_texts.POLICY_UNREAD, "/agent"))
     if logs_unread:
         lines.append(Todo("warn", overview_texts.LOGS, overview_texts.LOGS_UNREAD, "/events/numbers"))
-    if await in_thread(_warns_of_open_door, request):
-        lines.append(Todo("warn", overview_texts.CONTROL, overview_texts.OPEN_TO_EVERYBODY, "/settings"))
+    said = messages.standing(OPEN, await in_thread(open_to_everybody, app))
+    if said is not None and not said.closed:
+        lines.append(Todo("warn", overview_texts.CONTROL, overview_texts.OPEN_TO_EVERYBODY, "/settings", said))
+    said = messages.standing(NOBODY_TOLD, not await in_thread(app.notifier.somebody_hears))
+    if said is not None and not said.closed:
+        lines.append(Todo("look", overview_texts.NOTIFICATIONS, overview_texts.NOBODY_TOLD, "/account#notify", said))
+    await in_thread(messages.settle)
     waiting = await open_summary(request, default_since(request))
     to_do = len(lines) + waiting.total
     shown = [*lines, *map(overview.group_line, waiting.groups[: overview.SHOWN])][: overview.SHOWN]
@@ -129,15 +139,6 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
         [e for host, e in does.items() if host not in {r.host for r in rules if r.own}],
         bool(by_site or events.sites),
     )
-
-
-def _warns_of_open_door(request: Request) -> bool:
-    """Unless this user has closed that message."""
-    app = state(request)
-    if not open_to_everybody(app):
-        return False
-    said = Closed(app.store, getattr(request.state, "user", "")).standing(OPEN, True)
-    return said is not None and not said.closed
 
 
 @router.get("/_status/overview")

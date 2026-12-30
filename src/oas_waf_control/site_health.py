@@ -277,7 +277,8 @@ def _examined(examined: SiteState | None, own: bool) -> Mark:
     if examined.state == EXAMINED:
         return Mark(name, "ok", "requests are examined" + (f", {examined.why}" if examined.why else ""))
     if examined.state == NOT_EXAMINED:
-        return Mark(name, "bad", f"requests are not examined: {examined.why}")
+        text = f"requests are not examined: {examined.why}"
+        return Mark(name, "off" if examined.meant else "bad", text)
     return Mark(name, "unknown", f"not known whether requests are examined: {examined.why}")
 
 
@@ -313,8 +314,11 @@ def health(
     marks = (nginx, Mark("Service", {"closed": "unknown"}.get(service.state, service.state), service.why), checked)
     if service.state == "ok" and checked.state == "bad":
         why = f"It runs, but its {checked.text}."
-        todo = "If that is not meant to be, switch it on at the site; the page Agent says whether OAS WAF works."
+        todo = "The page Agent says whether OAS WAF works."
         return Health("not-examined", "warn", STATES["not-examined"], why, marks, None, todo, _at(a.answer))
+    if service.state == "ok" and checked.state == "off" and not own:  # on purpose, so nothing is wrong
+        why = f"{service.why} Its {checked.text}."
+        return Health("not-examined", "ok", "Running, not examined", why, marks, last=_at(a.answer))
     if service.state == "ok" and checked.state == "unknown":
         why = f"{service.why} But it is {checked.text}."
         return Health("unknown", "unknown", "Running, but not known whether examined", why, marks, last=_at(a.answer))

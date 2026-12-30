@@ -83,6 +83,9 @@ stored list, never these addresses.</div>
 {% else %}<p class="muted">Switched off. The state of a site is not known if nobody has visited it for an hour.</p>{% endif %}
 <form method="post" action="/settings/asking"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ '' if asking.on else '1' }}"><button type="submit" class="quiet">{{ 'Switch off' if asking.on else 'Switch on' }}</button></form>
 
+<h2>Notifications</h2>
+<p>What sending needs, and when an attack is a larger one, is on the page <a href="/settings/notifications">Notifications</a>. What you are told, and where, you choose on the <a href="/account#notify">account page</a>.</p>
+
 {% if backup_error %}<h2>Database backups</h2>{% endif %}
 {% call closable(messages, 'backup-failed', backup_error) %}The last daily copy of the database failed: {{ backup_error }}. The UI tries again every hour.{% endcall %}
 

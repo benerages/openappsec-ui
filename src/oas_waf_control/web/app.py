@@ -47,6 +47,7 @@ from . import (
     routes_exceptions,
     routes_hides,
     routes_messages,
+    routes_notify,
     routes_numbers,
     routes_plain_exception,
     routes_protection,
@@ -62,6 +63,7 @@ from . import (
 from .common import STATIC_DIR, asset, make_templates, standing_marks
 from .countries import place_of
 from .errors import install_error_pages
+from .notifications import make_notifier
 from .open_events import default_since, open_summary
 from .own_rule import keep_own_site
 from .security import SecurityHeadersMiddleware
@@ -238,9 +240,11 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         keep_one_agent(store, settings.agent_container)
         app_state(app).auth.sessions.attach(store)  # sign-outs are kept there
         app.state.site_asker = SiteAsker(settings, store, lambda: askable(app_state(app)))
+        app.state.notifier = make_notifier(app, store)
         tasks: list[asyncio.Task] = []
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
+            tasks.append(asyncio.create_task(app_state(app).notifier.run()))
             tasks.append(asyncio.create_task(_own_site_loop(app)))
             tasks.append(asyncio.create_task(_messages_loop(app)))
             tasks.append(asyncio.create_task(_open_loop(app)))
@@ -309,6 +313,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.own_site_error = ""
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
+    app.include_router(routes_notify.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_status.router)
     app.include_router(routes_messages.router)

@@ -2,7 +2,8 @@
 somebody about a problem can do the same.
 
 The state itself comes from site_health.py, and the time after which an error counts as one too: a short restart of a
-service is no problem. That a site only reports attacks is none either, and neither is that nothing is known of it."""
+service is no problem. That a site only reports attacks is none either, nor that its examination was switched off for
+it, nor that nothing is known of it."""
 
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ class Problem:
 
 def problem_of(site: str, health: Health) -> Problem | None:
     found = _KINDS.get(health.key)
-    return Problem(site, *found, health.since) if found else None
+    return Problem(site, *found, health.since) if found and health.level != "ok" else None
 
 
 def problems(sites: Iterable[tuple[str, Health]]) -> list[Problem]:

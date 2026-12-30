@@ -49,6 +49,12 @@ def unreachable(request):
 
 
 @pytest.fixture
+def told(monkeypatch):
+    """Somebody gets the message that the protection is gone, so the overview does not ask for that."""
+    monkeypatch.setattr("oas_waf_control.notify.service.Notifier.somebody_hears", lambda self: True)
+
+
+@pytest.fixture
 def make_client(settings):
     """Start the app for a client at `ip`; keyword arguments override settings."""
     from oas_waf_control.web.app import create_app
