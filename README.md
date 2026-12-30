@@ -319,6 +319,8 @@ The overview and the list of sites say for each site whether it is online, and s
 | Online, but not known whether checked | The app answers, but the numbers of OAS WAF are missing or old, or the nginx file of the site does not say `waf on;`. It does not count as online. |
 | Not known yet | Nobody has visited the site for an hour, and OAS WAF Control could not ask it. |
 
+A `waf off;` in a file that the nginx file of a site includes counts too, if OAS WAF Control has the file: in the folders of `OAS_CONTROL_PROXY_ACCESS_DIR` and `OAS_CONTROL_PROXY_EXTRA_CONF_DIR`. For any other file, the list of sites names it and says that it can say otherwise.
+
 A change shows within about 15 seconds after the visit that proves it, and an open overview asks again every minute. An error 503 that the app sends itself, for example during its own maintenance, cannot be told from one of nginx.
 
 The bars of a site on the overview are its last 24 hours by the same rules: an hour in which the app was offline is yellow, one in which nginx reached nobody red, and one without any answer grey. What happened while OAS WAF Control was not running is read from the logs later, and what nobody knows stays grey: it is never shown as an outage.

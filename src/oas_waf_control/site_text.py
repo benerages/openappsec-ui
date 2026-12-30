@@ -50,33 +50,48 @@ def without(text: str, start: int, end: int, removed: Sequence[Statement]) -> st
     return normalize_custom_config(textwrap.dedent("\n".join(tidy)))
 
 
-def included_text(argument: str, settings: Settings) -> str | None:
-    """The text of an included file, if it is a file in OAS_CONTROL_PROXY_ACCESS_DIR. None for any other, for a
-    link and for a pattern: the UI does not know what nginx reads there."""
+def _text_in(argument: str, own_dir: str, nginx_dir: str) -> str | None:
+    """`own_dir`: where the UI has the folder that is `nginx_dir` for nginx, "" for nowhere."""
     directory, name = posixpath.split(posixpath.normpath(argument))
-    root = posixpath.normpath(settings.proxy_access_path) if settings.proxy_access_dir else ""
+    root = posixpath.normpath(nginx_dir) if own_dir else ""
     # nginx takes a relative path from the folder of nginx.conf, which the UI does not know
     same = directory == root if argument.startswith("/") else bool(directory) and root.endswith("/" + directory)
     if not root or not same or any(c in argument for c in "*?[$\0"):
         return None
-    path = os.path.join(settings.proxy_access_dir, name)
-    text = read_file(path, MAX_SNIPPET)
+    text = read_file(os.path.join(own_dir, name), MAX_SNIPPET)
     return None if text is None or "\0" in text else normalize_custom_config(text)
 
 
-def expanded(statements: Sequence[Statement], settings: Settings, seen: tuple[str, ...] = ()) -> list[Statement]:
+def included_text(argument: str, settings: Settings) -> str | None:
+    """The text of an included file, if it is a file in OAS_CONTROL_PROXY_ACCESS_DIR. None for any other, for a
+    link and for a pattern: the UI does not know what nginx reads there."""
+    return _text_in(argument, settings.proxy_access_dir, settings.proxy_access_path)
+
+
+def visible_text(argument: str, settings: Settings) -> str | None:
+    """The same, also for a file in OAS_CONTROL_PROXY_EXTRA_CONF_DIR."""
+    text = included_text(argument, settings)
+    return _text_in(argument, settings.proxy_extra_conf_dir, settings.proxy_extra_conf_path) if text is None else text
+
+
+def expanded(
+    statements: Sequence[Statement],
+    settings: Settings,
+    seen: tuple[str, ...] = (),
+    read: Callable[[str, Settings], str | None] = included_text,
+) -> list[Statement]:
     """These directives, also those in blocks inside, with the lines of included files in their place as
     far as the UI can read them. Their places in the text are not meaningful."""
     result = []
     for s in statements:
         if s.body is not None:
-            result.append(replace(s, children=expanded(s.children, settings, seen)))
+            result.append(replace(s, children=expanded(s.children, settings, seen, read)))
             continue
         if s.values[0] == "include" and len(s.values) == 2 and s.values[1] not in seen:
-            inner = included_text(s.values[1], settings)
+            inner = read(s.values[1], settings)
             try:
                 if inner is not None:
-                    result += expanded(parse(inner), settings, (*seen, s.values[1]))
+                    result += expanded(parse(inner), settings, (*seen, s.values[1]), read)
                     continue
             except ParseError:
                 pass

@@ -95,6 +95,7 @@ class ManualConfig:
     is_symlink: bool = False
     regex_names: list[str] = field(default_factory=list)
     waf: str = ""  # whether nginx asks the agent: on, off, "some" for a part of it, "" if the file does not say
+    waf_unread: list[str] = field(default_factory=list)  # included files that can say more and cannot be read here
     serves: bool = True  # whether it may answer visitors with an app or files, see text.may_serve()
     outdated: list[str] = field(default_factory=list)  # what nginx or the UI does not know any more, see older.py
 

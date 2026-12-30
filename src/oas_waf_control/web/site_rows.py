@@ -6,12 +6,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlencode
 
+from ..config import Settings
 from ..own_site import Place
 from ..policy import DEFAULT_HOST, rule_for_host
 from ..protection import Effective
 from ..protection_state import SiteState
 from ..proxy_hosts import ManualConfig, ProxyHost
 from ..site_health import Health
+from .site_form import checked
 
 SITES_MAX = 200  # site names in one address
 URL_MAX = 2000  # characters of a link that names the sites it lists
@@ -42,16 +44,13 @@ class Site:
     examined: SiteState | None = None
     health: Health | None = None  # whether it runs, see site_states.py
     logs: tuple[str, ...] = ()  # the names under which its answers are kept
+    waf: str = ""  # whether nginx asks the agent about its requests, see ManualConfig.waf
+    waf_unread: tuple[str, ...] = ()
 
     @property
     def open_groups(self) -> int:
         """A group with events for several names counts once."""
         return len(set().union(*self.open.values()))
-
-    @property
-    def waf(self) -> str:
-        """Whether nginx asks the agent about its requests, see ManualConfig.waf."""
-        return self.entry.waf if self.entry is not None else ""
 
     def links(self, **params: str) -> list[str]:
         """The event lists for this row: the host names counted in it, with the rule if other events of
@@ -114,9 +113,15 @@ def rows_of(nginx: list[Site], rules) -> list[Site]:
 
 def nginx_sites(files) -> list[Site]:
     """The server blocks in the files of nginx."""
-    return blocks_of(files.entries(), files.manual_entries())
+    return blocks_of(files.entries(), files.manual_entries(), files.settings)
 
 
-def blocks_of(entries, manual: list[ManualConfig]) -> list[Site]:
-    sites = [Site(h.host, [h.host], "form", h, version) for h, version in entries]
-    return sites + [Site((m.server_names or ["_"])[0], m.server_names or ["_"], "file", m, m.version) for m in manual]
+def blocks_of(entries, manual: list[ManualConfig], settings: Settings) -> list[Site]:
+    sites = []
+    for h, version in entries:
+        waf, unread = checked(h, settings)
+        sites.append(Site(h.host, [h.host], "form", h, version, waf=waf, waf_unread=tuple(unread)))
+    for m in manual:
+        names = m.server_names or ["_"]
+        sites.append(Site(names[0], names, "file", m, m.version, waf=m.waf, waf_unread=tuple(m.waf_unread)))
+    return sites

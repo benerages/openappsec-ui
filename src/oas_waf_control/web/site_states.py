@@ -138,7 +138,9 @@ def tiles(
     found += [r for r in rows_of([Site(n, [n], "log") for n in sorted(names)], rules) if r.kind]
     for row in found:
         row.does = does.get(row.rule)
-        row.examined = site_state(states.whole, row.waf, row.does, own=row.own, in_nginx=row.kind != "log")
+        row.examined = site_state(
+            states.whole, row.waf, row.does, own=row.own, in_nginx=row.kind != "log", unread=row.waf_unread
+        )
     states.fill(found)
     blocks: dict[int, list[Site]] = {}
     for row in found:

@@ -4,6 +4,7 @@ or is the default server, and what the nginx page shows for a hand-written file.
 from __future__ import annotations
 
 import logging
+import posixpath
 import re
 from collections.abc import Sequence
 
@@ -13,7 +14,7 @@ from .. import before_1_0
 from ..config import Settings
 from ..nginx_syntax import TOKEN, ParseError, Statement, marks_default, parse
 from ..policy import name_matches
-from ..site_text import expanded, included_text
+from ..site_text import expanded, included_text, visible_text
 from .model import (
     MARKER,
     MARKER_CONT,
@@ -187,14 +188,31 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
     return CUSTOM_ACCESS if unreadable else "Public"
 
 
-def manual_waf(text: str, *, with_files: bool = False) -> str:
-    """Whether nginx asks the agent about the requests of a hand-written file, as far as the file says so: "on"
-    or "off" for all server blocks that pass requests on, "some" if it differs, "" if one of them does not say.
+# files with parameters that come with nginx, whatever folder they are in
+_OF_NGINX = frozenset(("proxy_params", "fastcgi_params", "uwsgi_params", "scgi_params", "fastcgi.conf", "mime.types"))
+
+
+def _unread(statements: Sequence[Statement], in_server: bool = False) -> list[str]:
+    """The files that are still included in server blocks which pass requests on."""
+    found = []
+    for s in statements:
+        if s.body is not None:
+            inside = in_server or (s.values[0] == "server" and bool(_names(s.children) & {*_PASS_DIRECTIVES}))
+            found += _unread(s.children, inside)
+        elif in_server and s.values[0] == "include" and len(s.values) == 2:
+            found += [s.values[1]] if posixpath.basename(s.values[1]) not in _OF_NGINX else []
+    return list(dict.fromkeys(found))
+
+
+def manual_waf(text: str, settings: Settings, *, with_files: bool = False) -> tuple[str, list[str]]:
+    """Whether nginx asks the agent about the requests of a hand-written file, as far as the file and those that it
+    includes say so: "on" or "off" for all server blocks that pass requests on, "some" if it differs, "" if one of
+    them does not say. And the included files that cannot be read here, so they can say something else.
     `with_files`: also for the locations that pass nothing on, unless they only have a fixed answer."""
     try:
-        top = parse(text)
+        top = expanded(parse(text), settings, read=visible_text)
     except ParseError:
-        return ""
+        return "", []
 
     def walk(statements: Sequence[Statement], around: str, block: str = "") -> set[str]:
         own = next((s.values[1].lower() for s in statements if s.values[0] == "waf" and len(s.values) == 2), "")
@@ -205,10 +223,10 @@ def manual_waf(text: str, *, with_files: bool = False) -> str:
         found = {said} if counts else set()
         return found.union(*(walk(s.children, said, s.values[0]) for s in statements if s.body is not None))
 
-    found = walk(top, "")
+    found, unread = walk(top, ""), _unread(top)
     if not found or "" in found:
-        return ""
-    return found.pop() if len(found) == 1 else "some"
+        return "", unread
+    return found.pop() if len(found) == 1 else "some", unread
 
 
 _NO_SERVERS = (
@@ -307,6 +325,7 @@ def parse_manual_config(
         snippet_labels = {a.lines: a.label for a in access_choices(settings) if a.lines.startswith("include ")}
     access = manual_access(text, settings, snippet_labels, bool(upstreams))
 
+    waf, waf_unread = manual_waf(text, settings)
     return ManualConfig(
         filename=filename,
         server_names=names,
@@ -319,7 +338,8 @@ def parse_manual_config(
         editable_encoding=_is_valid_utf8(text),
         is_default_server=is_default,
         regex_names=rx_names,
-        waf=manual_waf(text),
+        waf=waf,
+        waf_unread=waf_unread,
         serves=bool(upstreams or rx_names) or may_serve(text, settings),
         outdated=outdated(text),
     )

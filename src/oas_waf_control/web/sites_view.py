@@ -244,7 +244,7 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     unsettled = await in_thread(files.unsettled) if not files.applying else None
     host = ui_host(request)
     old, quiet = await in_thread(plan, files, OLD), await in_thread(plan, files, SILENT)
-    return blocks_of(entries, manual), {
+    return blocks_of(entries, manual, settings), {
         "enabled": True,
         "ui_host": host,
         "ui_files": {m.filename for m in manual if manual_covers_ui(m, host)},
@@ -288,7 +288,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     whole = await in_thread(inspection, state(request).store)
     for row in rows:
         row.does = done.get(row.rule)
-        row.examined = site_state(whole, row.waf, row.does, own=row.own, in_nginx=bool(row.kind))
+        row.examined = site_state(whole, row.waf, row.does, own=row.own, in_nginx=bool(row.kind), unread=row.waf_unread)
     try:
         states = await in_thread(site_states, state(request), whole)
         states.fill(rows)

@@ -8,7 +8,7 @@ that no request reaches the agent. A log that can be read says nothing of the ki
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -259,9 +259,16 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
 
 
 def site_state(
-    whole: Inspection, waf: str, does: Effective | None, *, own: bool = False, in_nginx: bool = True
+    whole: Inspection,
+    waf: str,
+    does: Effective | None,
+    *,
+    own: bool = False,
+    in_nginx: bool = True,
+    unread: Sequence[str] = (),
 ) -> SiteState:
-    """`waf`: what the file of nginx says, see ManualConfig.waf. `in_nginx`: whether that file is known here."""
+    """`waf`: what the file of nginx says, see ManualConfig.waf. `in_nginx`: whether that file is known here.
+    `unread`: files it includes that cannot be read here."""
     if own:
         return SiteState(NOT_EXAMINED, "OAS WAF Control itself, so that you never lock yourself out")
     if waf == "off":
@@ -272,7 +279,11 @@ def site_state(
         return SiteState(whole.state, whole.why)
     if in_nginx and not waf:
         return SiteState(UNKNOWN, "its nginx file does not say whether it is checked (waf on;)")
-    return SiteState(EXAMINED, "but not a part of it (waf off;)" if waf == "some" else "")
+    if waf == "some":
+        return SiteState(EXAMINED, "but not a part of it (waf off;)")
+    if unread:
+        return SiteState(EXAMINED, f"unless a file says otherwise that cannot be read here: {', '.join(unread)}")
+    return SiteState(EXAMINED)
 
 
 def answered_with_503(texts: Iterable[str]) -> list[str]:

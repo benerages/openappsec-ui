@@ -8,8 +8,9 @@ from typing import Any
 
 from fastapi import Request
 
+from ..config import Settings
 from ..nginx_syntax import ParseError, Statement, parse
-from ..proxy_hosts import ProxyHost, directives, lifted
+from ..proxy_hosts import ProxyHost, lifted
 from ..proxy_hosts.text import manual_waf
 
 # what is true whatever these lines do; for all that they can change and nobody looked into
@@ -92,14 +93,14 @@ def _capital(words: list[str], usual: str) -> str:
     return said[:1].upper() + said[1:] if said else usual
 
 
-def checked(h: ProxyHost) -> str:
-    """Whether the requests of a site are checked: "on", "off", "some" of them, or "" where nginx.conf says it.
-    The switch of the form says it for the site, and a `waf` in its own lines says it anew for what stands there.
-    A file these lines include is not read, see _includes()."""
+def checked(h: ProxyHost, settings: Settings) -> tuple[str, list[str]]:
+    """Whether the requests of a site are checked: "on", "off", "some" of them, or "" where nginx.conf says it; and
+    the files that its own lines include and that cannot be read here. The switch of the form says it for the site,
+    and a `waf` in these lines or files says it anew for what stands there."""
     switch = f"waf {h.waf};" if h.waf else ""
     text = f"server {{\n{switch}\n{h.custom_server}\nlocation / {{\n{h.custom_location}\nproxy_pass http://app;\n}}\n}}"
-    found = manual_waf(text, with_files=True)
-    return found if found in ("on", "off", "some") else h.waf
+    found, unread = manual_waf(text, settings, with_files=True)
+    return found if found in ("on", "off", "some") else h.waf, unread
 
 
 def _own_statements(h: ProxyHost) -> list[Statement] | None:
@@ -110,18 +111,13 @@ def _own_statements(h: ProxyHost) -> list[Statement] | None:
         return None
 
 
-def _includes(h: ProxyHost) -> bool:
-    """Whether a file that the own lines include can say anew what is checked."""
-    return any(line[0] == "include" for line in directives(f"{h.custom_server}\n{h.custom_location}"))
+def _waf(h: ProxyHost, settings: Settings) -> str:
+    state, unread = checked(h, settings)
+    said = _waf_said(h, state)
+    return said + UNLESS if unread and state in ("on", "off") else said
 
 
-def _waf(h: ProxyHost, written: Mapping[str, str]) -> str:
-    said = _waf_said(h)
-    return said + UNLESS if _includes(h) and checked(h) in ("on", "off") else said
-
-
-def _waf_said(h: ProxyHost) -> str:
-    state = checked(h)
+def _waf_said(h: ProxyHost, state: str) -> str:
     if state == "some":
         return "Requests are partly not checked: see nginx lines of your own"
     if state != h.waf:
@@ -191,7 +187,7 @@ def _own(h: ProxyHost, written: Mapping[str, str]) -> str:
     return f"{lines} line{'' if lines == 1 else 's'} of your own" if lines else "None"
 
 
-SAID = {"waf": _waf, "browser": _browser, "app": _app, "own": _own}
+SAID = {"browser": _browser, "app": _app, "own": _own}
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -250,9 +246,10 @@ def _who(h: ProxyHost, labels: dict[str, str]) -> Fact:
     return Fact("Who may open it", said, "warn" if gone and keys != ["public"] else "")
 
 
-def facts(h: ProxyHost, labels: dict[str, str]) -> list[Fact]:
+def facts(h: ProxyHost, labels: dict[str, str], settings: Settings) -> list[Fact]:
     """What a site is, at a glance."""
-    unless = UNLESS if _includes(h) else ""
+    state, unread = checked(h, settings)
+    unless = UNLESS if unread else ""
     requests = {
         "on": Fact("Requests", f"Checked by OAS WAF{unless}", "" if unless else "ok"),
         "off": Fact("Requests", f"Not checked{unless}", "warn"),
@@ -262,7 +259,7 @@ def facts(h: ProxyHost, labels: dict[str, str]) -> list[Fact]:
         Fact("App", h.upstream, mono=True),
         _who(h, labels),
         Fact("Certificate", h.cert or "None"),
-        requests.get(checked(h), Fact("Requests", "As nginx.conf says")),
+        requests.get(state, Fact("Requests", "As nginx.conf says")),
     ]
 
 
@@ -272,6 +269,7 @@ NEW = ProxyHost(host="", upstream="", cert="", access="", hsts="on")
 
 def view(
     h: ProxyHost,
+    settings: Settings,
     errors: Sequence[str] = (),
     stored: ProxyHost | None = None,
     labels: dict[str, str] | None = None,
@@ -290,10 +288,11 @@ def view(
     for key, name, names in GROUPS:
         wrong = sum(len(found) for at_name, found in at.items() if at_name in names)
         changed = before is not None and _differs(h, before, names)
-        groups[key] = Group(key, name, SAID[key](h, written or {}), bool(wrong or changed), wrong)
+        said = _waf(h, settings) if key == "waf" else SAID[key](h, written or {})
+        groups[key] = Group(key, name, said, bool(wrong or changed), wrong)
     every = [name for _key, _name, names in GROUPS for name in names]
     unsaved = _differs(h, stored, (*ALWAYS, *every)) if stored is not None else sent
-    return SiteForm(groups, at, unsaved, facts(stored, labels or {}) if stored is not None else [])
+    return SiteForm(groups, at, unsaved, facts(stored, labels or {}, settings) if stored is not None else [])
 
 
 def site_form(
@@ -305,11 +304,11 @@ def site_form(
     written: Mapping[str, str] | None = None,
 ) -> SiteForm:
     """For the template: the form of `h` on the page that answers `request`."""
-    stored, sent = None, request.method == "POST"
+    stored, sent, settings = None, request.method == "POST", request.app.state.settings
     files = request.app.state.proxy_files
     if editing and not sent:
         stored = h
     elif editing and files is not None:
         entry = files.entry(h.host)
-        stored = lifted(entry[0], request.app.state.settings) if entry else None
-    return view(h, errors, stored, {a.key: a.label for a in accesses}, sent, written)
+        stored = lifted(entry[0], settings) if entry else None
+    return view(h, settings, errors, stored, {a.key: a.label for a in accesses}, sent, written)

@@ -161,3 +161,34 @@ def test_the_browser_does_not_put_an_old_choice_on_another_site(hclient):
     boxes = re.findall(r'<input type="checkbox" class="choose"[^>]*>', html)
     assert boxes and all('autocomplete="off"' in box for box in boxes)
     assert re.search(r'<form id="several"[^>]* autocomplete="off"', html)
+
+
+def test_an_included_file_of_nginx_says_whether_a_site_is_checked(hclient, tmp_path):
+    from oas_waf_control.proxy_hosts import parse_manual_config
+
+    settings = hclient.app.state.settings  # /etc/nginx/conf.d is the folder "extra", and no other one is known
+
+    def checked(lines, included=None, around="waf on;"):
+        if included is not None:
+            (tmp_path / "extra" / "part.inc").write_text(included)
+        text = f"server {{ server_name a.example.com; {around} location / {{ {lines} proxy_pass http://a:1; }} }}"
+        m = parse_manual_config(text, "a.conf", True, settings)
+        return m.waf, m.waf_unread
+
+    include = "include /etc/nginx/conf.d/part.inc;"
+    assert checked(include, "waf off;") == ("off", [])
+    assert checked(include, "gzip off;") == ("on", [])
+    assert checked(include, "waf on;", around="") == ("on", [])
+    assert checked(include, "waf {") == ("on", ["/etc/nginx/conf.d/part.inc"])  # no nginx text
+    assert checked("include /etc/nginx/other/*.conf;") == ("on", ["/etc/nginx/other/*.conf"])
+    # these come with nginx
+    assert checked("include /etc/nginx/proxy_params; include fastcgi_params;") == ("on", [])
+
+
+def test_only_what_surely_holds_is_said_about_a_file_that_cannot_be_read(hclient, tmp_path):
+    text = VHOST.format(names="app.example.com", waf="on").replace("location /", "include other/x.conf; location /")
+    (tmp_path / "extra" / "app.conf").write_text(text)
+    answered(hclient, "app.example.com", (5, 200))
+    row = hclient.get("/sites").text.split('data-manual="app.conf"')[1].split("</tr>")[0]
+    assert "Checked, unless a file says otherwise that cannot be read here: other/x.conf" in row
+    assert "Online" in row  # it is no fault of the site
