@@ -41,6 +41,7 @@ CHECKS = {
     ),
 }
 LOOPBACK = ("127.0.0.1", "::1")
+PASSED_ON = frozenset({"forwarded", "x-forwarded-for", "x-real-ip"})  # headers of a program that passes requests on
 
 
 def is_check(
@@ -70,7 +71,10 @@ def is_check(
     if not isinstance(port, int) or port <= 0 or data.get("proxyIP"):
         return False
     headers = data.get("httpRequestHeaders")  # only if the policy asks for them
-    return headers is None or CHECK_AGENT in str(headers).strip("[]").split("; ")
+    if headers is None:
+        return True
+    lines = str(headers).strip("[]").split("; ")
+    return CHECK_AGENT in lines and PASSED_ON.isdisjoint(line.partition(":")[0].lower() for line in lines)
 
 
 @dataclass

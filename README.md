@@ -289,7 +289,7 @@ for path in '/.env' '/?q=%3Cscript%3Ealert(1)%3C/script%3E'; do
 done
 ```
 
-Events shows them as "Check" and says whether they were blocked. They do not count as attacks on the overview and do not wait for a decision. The address of the connection decides, never a header: a request that nginx got through another proxy, or whose address nginx took from a header, is an ordinary event.
+Events shows them as "Check" and says whether they were blocked. They do not count as attacks on the overview and do not wait for a decision. Only the address of the connection can make a request a check, never a header. A request whose address nginx took from a header is an ordinary event, and so is one whose headers in the event say that another program passed it on.
 
 ### Whether a site runs
 

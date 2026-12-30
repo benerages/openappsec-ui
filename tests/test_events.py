@@ -129,6 +129,9 @@ UA = "Mozilla/5.0 (oas livetest)"
         ({"query": ""}, True),  # the policy decides whether it is logged
         ({"data": {"httpRequestHeaders": f"[host: a.example.com; user-agent: {UA}; accept: */*]"}}, True),
         ({"data": {"httpRequestHeaders": "[host: a.example.com; user-agent: curl/8]"}}, False),
+        # another program on this server has passed it on
+        ({"data": {"httpRequestHeaders": f"[user-agent: {UA}; x-forwarded-for: 127.0.0.1, 203.0.113.9]"}}, False),
+        ({"data": {"httpRequestHeaders": f"[Forwarded: for=127.0.0.1; user-agent: {UA}]"}}, False),
         # only the address of the connection counts
         ({"source_ip": "203.0.113.9"}, False),
         ({"source_ip": "127.0.0.2"}, False),

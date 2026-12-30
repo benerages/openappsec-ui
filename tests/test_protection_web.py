@@ -68,6 +68,7 @@ def test_long_texts(client, policy):
     assert '<option value="2048" selected>2 MiB' in choices and '<option value="files" selected>Block it<' in html
     assert re.findall(r">(8 MiB|16 MiB): needs more memory<", choices) == ["8 MiB", "16 MiB"]
     assert "1088 MiB" in html and "1280 MiB" in html
+    assert "<code>mem_limit</code> and <code>memswap_limit</code>" in html  # Docker refuses one without the other
     assert "Pictures, videos and other files are not meant" in html and "Block it, also" not in html
     r = save(client, policy, "texts", up_to="8192", longer="check-start")
     assert r.status_code == 303, r.text
