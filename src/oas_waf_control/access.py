@@ -233,7 +233,8 @@ class AccessMiddleware(BaseHTTPMiddleware):
             state(request).notifier.saw(str(ip))
         if not audit.concerns(request):
             return await call_next(request)
-        status, writes = 500, []  # an error on the way: something may have been changed before it
+        status = 500  # an error on the way: something may have been changed before it
+        writes: list[tuple[str | None, str]] = []
         token = WRITES.set(writes)
         try:
             response = await call_next(request)
