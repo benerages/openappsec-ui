@@ -15,16 +15,62 @@ POLICY_REFUSED = "Web AppSec Policy Not Loaded"
 MAX_PROBLEMS = 100  # of a policy that are kept
 # Types of events that are not about what is in the request
 GEO_FILTER = "Geo Filter"
+INSPECTION_LIMIT = "Inspection limit"
 NOT_AN_ATTACK = frozenset(
     {
         GEO_FILTER,
         "Request Rate Limit",
-        "Inspection limit",
+        INSPECTION_LIMIT,
         "Http limit violation",
         "Illegal http method violation",
         "Schema Validation",
     }
 )
+
+
+# The requests with which an operator checks from the server itself whether requests are examined, with the program
+# that sends them. Path -> how the query can stand in the log, what was found, in which parameter and value.
+CHECK_AGENT = "user-agent: Mozilla/5.0 (oas livetest)"
+CHECKS = {
+    "/.env": (("",), "Vulnerability Scanning", "", ""),
+    "/": (
+        ("", "q=%3cscript%3ealert(1)%3c/script%3e", "q=<script>alert(1)</script>"),
+        "Cross Site Scripting",
+        "q",
+        "<script>alert(1)</script>",
+    ),
+}
+LOOPBACK = ("127.0.0.1", "::1")
+
+
+def is_check(
+    source_ip: str,
+    method: str,
+    path: str,
+    query: str,
+    action: str,
+    override: str,
+    incident_type: str,
+    parameter: str,
+    sample: str,
+    raw: str,
+) -> bool:
+    """Whether the server itself sent one of CHECKS and the agent found it. Only the address of the connection makes
+    it one; what else is in the event can only speak against it."""
+    if source_ip not in LOOPBACK or method != "GET" or path not in CHECKS or override not in ("", "None"):
+        return False
+    queries, *found = CHECKS[path]
+    if query.lower() not in queries or found != [incident_type, parameter, sample] or not action:
+        return False
+    doc = _load(raw)
+    data = doc.get("eventData") if isinstance(doc, dict) else None
+    if not isinstance(data, dict):
+        return False
+    port = data.get("sourcePort")  # 0: nginx has taken the address from a header, not from the connection
+    if not isinstance(port, int) or port <= 0 or data.get("proxyIP"):
+        return False
+    headers = data.get("httpRequestHeaders")  # only if the policy asks for them
+    return headers is None or CHECK_AGENT in str(headers).strip("[]").split("; ")
 
 
 @dataclass
@@ -75,6 +121,32 @@ class Event:
             and self.severity == "Info"
             and self.override in ("Accept", "None")
         )
+
+    @property
+    def is_check(self) -> bool:
+        """A check from this server, see is_check()."""
+        return is_check(
+            self.source_ip,
+            self.method,
+            self.path,
+            self.query,
+            self.action,
+            self.override,
+            self.incident_type,
+            self.matched_parameter,
+            self.matched_sample,
+            self.raw,
+        )
+
+    @property
+    def is_long_text(self) -> bool:
+        """The body was longer than the site examines."""
+        return self.incident_type == INSPECTION_LIMIT and "(inspection-limit-kb)" in self.details
+
+    @property
+    def lacked_memory(self) -> bool:
+        """The agent did not have the memory to examine the request."""
+        return self.incident_type == INSPECTION_LIMIT and self.details == "memory"
 
     @property
     def by_country_or_limit(self) -> bool:

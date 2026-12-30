@@ -121,6 +121,34 @@ def ev(minutes_ago=5, **kw):
     return Event(**base)
 
 
+# what the agent writes about the two requests with which an operator checks a site from the server itself
+CHECKS = {
+    "/.env": {
+        "query": "",
+        "incident_type": "Vulnerability Scanning",
+        "severity": "High",
+        "matched_location": "url",
+        "matched_parameter": "",
+        "matched_sample": "",
+        "signature": "base-env",
+    },
+    "/": {
+        "query": "q=%3Cscript%3Ealert(1)%3C/script%3E",
+        "incident_type": "Cross Site Scripting",
+        "matched_parameter": "q",
+        "matched_sample": "<script>alert(1)</script>",
+    },
+}
+
+
+def check(path="/.env", data=None, **kw):
+    """`data`: further fields in the line of the agent."""
+    source = kw.setdefault("source_ip", "127.0.0.1")
+    raw = {"eventName": "Web Request", "eventData": {"sourceIP": source, "sourcePort": 40856, **(data or {})}}
+    kw.setdefault("ref_id", f"check{source}{kw.get('http_host')}")
+    return ev(path=path, override="None", raw=json.dumps(raw), **{**CHECKS[path], **kw})
+
+
 def add(client, *events):
     store = client.app.state.store
     ids = []

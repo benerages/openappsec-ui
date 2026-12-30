@@ -9,7 +9,7 @@ import pytest
 from oas_waf_control.crowdsec import CrowdSecClient
 from oas_waf_control.events import Event
 from oas_waf_control.timefmt import to_agent_ts
-from support import add, ev
+from support import add, check, ev
 
 
 def rows(html):
@@ -645,3 +645,101 @@ def test_the_comment_of_an_exception_has_the_time_of_the_page(client, policy):
     data = {"event": i, "sha256": sha, "fields": ["hostName", "url", "paramName"], "action": "auto", "auto": "1"}
     csrf_post(client, "/exceptions", data)
     assert "From event 29.12.2026 19:20:37" in policy.read_text()  # Europe/Zurich
+
+
+# --- a text that is longer than the site examines --------------------------------------------
+LONGER = {"incident_type": "Inspection limit", "matched_parameter": "", "details": "body (inspection-limit-kb)"}
+
+
+def test_an_event_of_a_long_text_leads_to_the_setting(make_client, policy, tmp_path):
+    (tmp_path / "new.example.com.access.log").touch()
+    client = make_client(nginx_log_dir=str(tmp_path))
+    shop, other = "shop.example.com", "new.example.com"
+    line = "      minimum-confidence: high\n"
+    for limit, wanted in ((2048, 4096), (3000, 4096), (8192, 16384)):
+        policy.write_text(re.sub(r"      inspection-limit-kb: \d+\n", "", policy.read_text()))
+        policy.write_text(policy.read_text().replace(line, f"{line}      inspection-limit-kb: {limit}\n"))
+        html = client.get(f"/events/{add(client, ev(host=shop, http_host=shop, **LONGER))[0]}").text
+        assert f'href="/sites/protection?host={shop}&amp;up_to={wanted}#texts">This site needs longer texts</a>' in html
+        assert "False alarm?" not in html and "limit in the policy file" not in html
+    policy.write_text(policy.read_text().replace("inspection-limit-kb: 8192", "inspection-limit-kb: 16384"))
+    html = client.get(f"/events/{add(client, ev(host=shop, http_host=shop, **LONGER))[0]}").text
+    assert "This site needs longer texts" not in html and "16 MiB" in html and "#texts" in html
+    # a site without settings of its own can get them first
+    policy.write_text(policy.read_text().replace("inspection-limit-kb: 16384", "inspection-limit-kb: 2048"))
+    ids = add(client, ev(host="Any", http_host=other, path="/other", **LONGER))
+    event = next(i for i in ids if client.app.state.store.get_event(i).path == "/other")
+    html = client.get(f"/events/{event}").text
+    form = re.search(r'<form class="inline" method="post" action="/rules/new">.*?</form>', html, re.S)[0]
+    assert 'name="host" value="new.example.com"' in form and 'name="up_to" value="4096"' in form
+
+
+def test_an_event_of_too_little_memory_says_so(client, policy):
+    event = ev(incident_type="Inspection limit", matched_parameter="", details="memory")
+    html = client.get(f"/events/{add(client, event)[0]}").text
+    assert "did not have the memory" in html and 'href="/sites/protection?host=app.example.com#texts"' in html
+    assert "limit in the policy file" not in html and "False alarm?" not in html
+
+
+# --- our own checks --------------------------------------------------------------------------
+def test_a_check_from_this_server_is_called_one(client, policy):
+    checks = [check("/.env"), check("/"), check("/.env", action="Detect", http_host="shop.example.com")]
+    ids = add(client, ev(path="/attack"), *checks)
+    store = client.app.state.store
+    pages = {(e.path, e.action): client.get(f"/events/{i}").text for i in ids if (e := store.get_event(i)).is_check}
+    assert len(pages) == 3
+    for (path, action), html in pages.items():
+        assert re.search(r"<h1>Check on ", html), path
+        said = "It was blocked, so everything works." if action == "Prevent" else "This site only reports"
+        assert "A check from this server." in html and said in html
+        assert "False alarm?" not in html and "Hide this source" not in html
+        assert re.search(r'<details[^>]*><summary>More options</summary>.*?href="/exceptions/new\?', html, re.S)
+    for address in ("/events", "/events?open=1"):
+        html = client.get(address).text
+        assert "/attack" in html and "/.env" not in html and "3 checks from this server" in html
+    link = html_unescape(re.search(r'<a href="([^"]+)">Show the checks</a>', html)[1])
+    html = client.get(link).text
+    assert rows(html) == 3 and html.count(">Check</a>") == 3 and "/attack" not in html
+    assert rows(client.get("/events?view=list").text) == 4
+
+
+def test_a_check_is_not_an_attack_on_the_overview(client, policy):
+    add(client, check("/.env"), check("/"))
+    html = client.get("/dashboard").text
+    assert "Nothing needs you" in html and "1 thing to look at" not in html
+    add(client, ev(path="/attack"))
+    html = client.get("/dashboard").text
+    assert "1 thing to look at" in html and "/attack" in html and "<code>/.env</code>" not in html
+
+
+# --- refused by nginx itself -------------------------------------------------------------------
+NGINX_TOO = "nginx itself can refuse a visitor too"
+
+
+def test_a_search_without_a_result_says_that_nginx_can_refuse_too(client, policy):
+    assert NGINX_TOO in client.get("/dashboard").text
+    for address in ("/events?ref=0f8b3c1e", "/events?open=1&ip=203.0.113.200", "/events?view=list&ip=203.0.113.200"):
+        assert NGINX_TOO in client.get(address).text, address
+    add(client, ev())
+    for address in ("/events", "/events?open=1", "/events?ip=192.0.2.7", "/events?view=list"):
+        assert NGINX_TOO not in client.get(address).text, address
+
+
+def test_it_leads_to_the_site_and_its_access_list(make_client, policy, tmp_path):
+    for name in ("form", "conf.d", "lists"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "lists" / "office.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")
+    (tmp_path / "conf.d" / "shop.conf").write_text(
+        "server {\n    listen 443 ssl;\n    server_name shop.example.com;\n"
+        "    include /etc/nginx/snippets/office.conf;\n    location / { proxy_pass http://192.0.2.5; }\n}\n"
+    )
+    c = make_client(
+        proxy_conf_dir=str(tmp_path / "form"),
+        proxy_extra_conf_dir=str(tmp_path / "conf.d"),
+        proxy_access_dir=str(tmp_path / "lists"),
+    )
+    html = c.get("/events?site=shop.example.com&view=list").text
+    assert '<a href="/nginx/files/edit?name=shop.conf">shop.example.com</a>' in html
+    assert '<a href="/nginx/access/edit?name=office">office</a>' in html
+    html = c.get("/events?ip=203.0.113.200").text
+    assert '<a href="/sites">' in html and '<a href="/nginx/access">' in html

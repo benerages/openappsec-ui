@@ -61,6 +61,54 @@ def test_limits(client, policy):
     assert policy.read_text() == before
 
 
+def test_long_texts(client, policy):
+    html = page(client)
+    choices = re.search(r'<select name="up_to">(.*?)</select>', html, re.S)[1]
+    assert re.findall(r">(\d+ MiB)", choices) == ["2 MiB", "4 MiB", "8 MiB", "16 MiB"]
+    assert '<option value="2048" selected>2 MiB' in choices and '<option value="files" selected>Block it<' in html
+    assert re.findall(r">(8 MiB|16 MiB): needs more memory<", choices) == ["8 MiB", "16 MiB"]
+    assert "1088 MiB" in html and "1280 MiB" in html
+    assert "Pictures, videos and other files are not meant" in html and "Block it, also" not in html
+    r = save(client, policy, "texts", up_to="8192", longer="check-start")
+    assert r.status_code == 303, r.text
+    done = client.get(r.headers["location"]).text
+    assert "Long texts saved." in done and '<option value="8192" selected>' in done
+    assert "Examine only the start and let it pass</option>" in done
+    assert "inspection-limit-kb: 8192" in policy.read_text()
+    before = policy.read_text()
+    assert save(client, policy, "texts", up_to="many", longer="files").status_code == 400
+    assert policy.read_text() == before
+
+
+def test_a_policy_with_other_values_for_long_texts_keeps_them(client, policy):
+    line = "      minimum-confidence: high\n"
+    policy.write_text(
+        policy.read_text().replace(line, line + "      large-body: block\n      inspection-limit-kb: 512\n")
+    )
+    html = page(client)
+    assert '<option value="512" selected>512 KiB</option>' in html
+    assert '<option value="block" selected>Block it, also pictures, videos and other files</option>' in html
+    before = policy.read_text()
+    assert save(client, policy, "texts", up_to="512", longer="block").status_code == 303
+    assert policy.read_text() == before
+
+
+def test_the_page_can_open_with_a_longer_text_chosen(client, policy):
+    before = policy.read_text()
+    html = client.get("/sites/protection", params={"host": APP, "up_to": "4096"}).text
+    assert '<option value="4096" selected>4 MiB</option>' in html and "4 MiB is chosen and not saved yet" in html
+    assert policy.read_text() == before
+    for wrong in ("1", "x", "2048"):  # nothing that the page offers, or what is there already
+        html = client.get("/sites/protection", params={"host": APP, "up_to": wrong}).text
+        assert "not saved yet" not in html and '<option value="2048" selected>' in html
+
+
+def test_own_settings_first_keep_the_chosen_length(client, policy):
+    r = csrf_post(client, "/rules/new", {"host": "new.example.com", "sha256": sha(policy), "up_to": "4096"})
+    assert r.status_code == 303 and r.headers["location"].endswith("&up_to=4096#texts")
+    assert "4 MiB is chosen and not saved yet" in client.get(r.headers["location"]).text
+
+
 def test_countries_and_sources(client, policy):
     assert save(client, policy, "countries", mode="prevent", allow="ch, de", deny="").status_code == 303
     assert "allow: [CH, DE]" in policy.read_text() and 'value="CH DE"' in page(client)
@@ -100,10 +148,11 @@ def test_a_rule_of_its_own_for_a_site(client, policy):
         assert csrf_post(client, "/rules/new", {"host": wrong, "sha256": sha(policy)}).status_code == 400
 
 
-@pytest.mark.parametrize("section", ["rules", "limits", "countries", "sources"])
+@pytest.mark.parametrize("section", ["rules", "texts", "limits", "countries", "sources"])
 def test_saving_what_is_shown_writes_nothing(client, policy, section):
     data = {
         "rules": {"base": "", "confidence": "high"},
+        "texts": {"up_to": "2048", "longer": "files"},
         "limits": {
             "mode": "",
             "uri": ["", ""],

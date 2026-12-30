@@ -86,6 +86,7 @@
         <label for="ref">The reference number on the page that they see</label>
         <div><input id="ref" name="ref" class="mono" autocomplete="off" spellcheck="false" required><button type="submit" class="quiet">Find</button></div>
       </form>
+      <p class="muted small-text">No event? {% include "_refused_by_nginx.html" %}</p>
     </section>
     {% if top_ips %}
     <section aria-labelledby="addresses">

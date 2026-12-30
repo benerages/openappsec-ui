@@ -20,7 +20,17 @@ from oas_waf_control.exception_builder import FIELDS, OFFERED_ACTIONS, build_exc
 from oas_waf_control.own_site import PATHS, ensure
 from oas_waf_control.plain_exception import build_plain
 from oas_waf_control.policy import OFFERED_MODES, PolicyException, PolicyFile
-from oas_waf_control.protection import BLOCK_MODES, CONFIDENCES, COUNTS, RULE_MODES, UNITS, Limit, ProtectionFile
+from oas_waf_control.protection import (
+    BLOCK_MODES,
+    CONFIDENCES,
+    COUNTS,
+    LONG_TEXT_CHOICES,
+    RULE_MODES,
+    TEXTS_CHOICES,
+    UNITS,
+    Limit,
+    ProtectionFile,
+)
 from oas_waf_control.service_exception import conditions, url_pattern
 from oas_waf_control.switching import modes_set, rule_removed
 from oas_waf_control.trusted import build_trusted, read_network
@@ -107,6 +117,9 @@ def samples(new: Callable[[str], PolicyFile]) -> None:
             protect(f"base-{host}-{base or 'site'}", "rules", host, base=base)
         for confidence in CONFIDENCES:
             protect(f"confidence-{host}-{confidence}", "rules", host, confidence=confidence)
+        for longer in LONG_TEXT_CHOICES:
+            for kb in TEXTS_CHOICES:
+                protect(f"texts-{host}-{longer}-{kb}", "texts", host, long_texts=longer, texts_kb=kb)
         for mode in BLOCK_MODES:
             limits = [Limit(f"/{unit}/{count}/*", 7, unit, count, "why: so") for unit in UNITS for count in COUNTS]
             protect(f"limits-{host}-{mode or 'site'}", "limits", host, limits=limits, limits_mode=mode)

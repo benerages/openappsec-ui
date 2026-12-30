@@ -1,10 +1,13 @@
 import json
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from oas_waf_control.db import EventFilter, Store
 from oas_waf_control.events import Event, PolicyLoaded
-from support import classify_line, parse_line
+from support import check, classify_line, insert_event, parse_line
 
 NAMES = ["web_request", "policy_loaded", "other_service", "broken"]
 
@@ -111,3 +114,46 @@ def test_a_rule_or_a_country_as_the_reason():
     assert event(waapIncidentType="Geo Filter", waapIncidentDetails="CH").country == "CH"
     assert event(waapIncidentType="Geo Filter", waapIncidentDetails="unknown").country == ""
     assert event(waapIncidentType="Request Rate Limit", waapIncidentDetails="CH").country == ""
+
+
+UA = "Mozilla/5.0 (oas livetest)"
+
+
+@pytest.mark.parametrize("path", ["/.env", "/"])
+@pytest.mark.parametrize(
+    ("change", "wanted"),
+    [
+        ({}, True),
+        ({"source_ip": "::1"}, True),
+        ({"action": "Detect"}, True),
+        ({"query": ""}, True),  # the policy decides whether it is logged
+        ({"data": {"httpRequestHeaders": f"[host: a.example.com; user-agent: {UA}; accept: */*]"}}, True),
+        ({"data": {"httpRequestHeaders": "[host: a.example.com; user-agent: curl/8]"}}, False),
+        # only the address of the connection counts
+        ({"source_ip": "203.0.113.9"}, False),
+        ({"source_ip": "127.0.0.2"}, False),
+        ({"source_ip": "203.0.113.9", "data": {"proxyIP": "127.0.0.1"}}, False),
+        ({"data": {"proxyIP": "203.0.113.9"}}, False),  # somebody else, through a program on this server
+        ({"data": {"sourcePort": 0}}, False),  # nginx has the address from a header
+        ({"data": {"sourcePort": "40856"}}, False),
+        ({"raw": "no json"}, False),
+        # and only exactly these requests
+        ({"method": "POST"}, False),
+        ({"query": "a=1"}, False),
+        ({"matched_parameter": "p"}, False),
+        ({"incident_type": "SQL Injection"}, False),
+        ({"override": "Accept"}, False),  # an exception decided, so it says nothing
+    ],
+)
+def test_a_check_from_the_server_itself(tmp_path, path, change, wanted):
+    raw = change.get("raw")
+    event = check(path, **{k: v for k, v in change.items() if k not in ("raw", "override")})
+    event = replace(event, raw=raw or event.raw, override=change.get("override", event.override))
+    assert event.is_check is wanted
+    # the database says the same
+    store = Store(str(tmp_path / "e.db"))
+    insert_event(store, "t", "h", event)
+    assert store.count_checks(EventFilter(None, None)) == int(wanted)
+    assert store.query_events(EventFilter(None, None, without_checks=True))[1] == int(not wanted)
+    assert store.dashboard_events(datetime(2026, 1, 1, tzinfo=UTC)).totals["events"] == int(not wanted)
+    store.close()

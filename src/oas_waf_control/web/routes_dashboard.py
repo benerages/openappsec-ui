@@ -35,6 +35,7 @@ from .listing import Query as ListQuery
 from .open_events import OpenSummary, open_summary
 from .overview_charts import ADDRESSES, Slow, compared, countries_chart, kinds_chart, sparkline
 from .overview_charts import Tile as Number
+from .refused import refused_by_nginx
 from .site_rows import SITES_MAX
 from .site_states import Tile, tiles, traffic_status
 from .sites_view import effects
@@ -505,6 +506,7 @@ async def dashboard(request: Request) -> Response:
             "steps": steps,
             "no_site": no_site,
             "waiting": waiting,
+            "refused": await in_thread(refused_by_nginx, request),
             "happened": what_happened(
                 ev.totals, requests if traffic_read else None, len(by_site), RANGES[range_key][0]
             ),

@@ -304,6 +304,28 @@ def test_the_bar_names_the_sites_that_nobody_reaches(make_client, tmp_path):
     assert "Visitors of a.example.com get an error page (503)" in client.get("/settings").text
 
 
+def test_without_a_connection_nobody_is_told_that_the_sites_are_reachable(client):
+    """nginx may be stopped, and then nobody reaches them."""
+    store = client.app.state.store
+    working(store, datetime.now(UTC), connections=0)
+    html = client.get("/settings").text
+    assert "If nginx is stopped, nobody reaches your sites." in html
+    assert "Your sites stay reachable" not in html
+    store.set_state("agent_running", "stopped")
+    assert "Your sites stay reachable, and attacks get through." in client.get("/settings").text
+
+
+def test_a_part_of_nginx_without_a_connection_is_named(store):
+    store.set_state("agent_stats", numbers(why=["connections"]))
+    assert "not every worker of nginx" in inspection(store, NOW).alarms[0].text
+    said = {}
+    for word in ("sender_work", "connections", "no_nginx"):
+        verdict, _checks = health_of(container(health_output=f"degraded ({word}): x"), inspection(store, NOW))
+        said[word] = " ".join(text for _level, text in verdict.issues)
+        assert f"The agent reports: {word}" not in said[word]
+    assert "Request Rate Limit" in said["sender_work"] and "worker" in said["connections"]
+
+
 def test_the_overview_says_in_one_line_that_requests_are_examined(client, policy):
     store = client.app.state.store
     working(store, now=datetime.now(UTC))
