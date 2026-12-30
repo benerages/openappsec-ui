@@ -16,7 +16,11 @@
   <a class="brand" href="/">{{ logo(24) }}OAS WAF Control</a>
   <nav aria-label="Main">
     {% for item in nav %}
-    <a href="{{ item.href }}"{% if item == current %} aria-current="page"{% endif %}>{{ icon(item.icon) }}{{ item.label }}{% if item.icon == 'events' %}<span class="badge" data-open-count></span>{% endif %}</a>
+    <a href="{{ item.href }}"{% if item == current and not current_below %} aria-current="page"{% endif %}>{{ icon(item.icon) }}{{ item.label }}{% if item.icon == 'events' %}<span class="badge" data-open-count></span>{% endif %}{% if item.icon == 'learning' and inspection.state == 'examined' %}<span class="badge on">{{ learning_on }}</span>{% endif %}</a>
+    {% if item.below %}<div class="below" role="group" aria-label="{{ item.label }}">
+      {% for page in item.below %}<a href="{{ page.href }}"{% if page == current_below %} aria-current="page"{% endif %}>{{ page.label }}</a>
+      {% endfor %}
+    </div>{% endif %}
     {% endfor %}
   </nav>
   <a class="close" href="#main">Close menu</a>

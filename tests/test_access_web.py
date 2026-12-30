@@ -394,7 +394,7 @@ def test_options_for_a_moved_site(make_client, dirs):
         "custom_location": h.custom_location,
         "version": file_version(path.read_text()),
     }
-    preview = csrf_post(c, "/nginx/preview", {**form, "hsts": "on"}).text
+    preview = csrf_post(c, "/nginx/preview", {**form, "hsts": "on"}, headers={"HX-Request": "true"}).text
     assert "max-age=63072000" in preview and "max-age=9" not in preview
     # an error keeps the choice as it was made
     r = csrf_post(c, "/nginx/edit", {**form, "hsts": "off", "max_body": "x"})

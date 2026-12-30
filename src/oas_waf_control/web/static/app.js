@@ -249,24 +249,24 @@ window.addEventListener("pageshow", sendAgain);
 
 // The settings: a form with data-watch says "Not saved" as soon as a field differs from what the page came with, and
 // also after the server refused it. Leaving the page then brings the question of the browser.
+function fieldDiffers(field) {
+  if (!field.name || field.type === "hidden" || field.autocomplete === "current-password") {
+    return false; // a browser fills in the present password by itself
+  }
+  if (field.type === "checkbox" || field.type === "radio") {
+    return field.checked !== field.defaultChecked;
+  }
+  if (field.options) {
+    var options = Array.from(field.options);
+    var first = Math.max(0, options.findIndex(function (option) { return option.defaultSelected; }));
+    return field.selectedIndex !== first;
+  }
+  return "defaultValue" in field && field.value !== field.defaultValue;
+}
 (function () {
   var leaving = null; // the row whose form is being sent, or was given up
-  function differs(field) {
-    if (!field.name || field.type === "hidden" || field.autocomplete === "current-password") {
-      return false; // a browser fills in the present password by itself
-    }
-    if (field.type === "checkbox" || field.type === "radio") {
-      return field.checked !== field.defaultChecked;
-    }
-    if (field.options) {
-      var options = Array.from(field.options);
-      var first = Math.max(0, options.findIndex(function (option) { return option.defaultSelected; }));
-      return field.selectedIndex !== first;
-    }
-    return "defaultValue" in field && field.value !== field.defaultValue;
-  }
   function isOpen(form) {
-    return form.hasAttribute("data-refused") || Array.from(form.elements).some(differs);
+    return form.hasAttribute("data-refused") || Array.from(form.elements).some(fieldDiffers);
   }
   function tell(form) {
     var row = form.closest(".set-row"), open = isOpen(form);
@@ -490,6 +490,70 @@ document.addEventListener("click", function (event) {
     stopAuto(effect);
   }
 });
+
+// The form of a site, and that of a file of nginx: it says "Unsaved changes" as soon as a field differs from what the
+// page came with, also when the server sent it back, and leaving the page then brings the question of the browser.
+(function () {
+  var form = document.querySelector("form[data-guard]");
+  if (!form) {
+    return;
+  }
+  var sign = form.querySelector("[data-unsaved]"), came = sign && !sign.hidden, sent = false;
+  function open() {
+    return came || Array.from(form.elements).some(fieldDiffers);
+  }
+  function tell() {
+    if (sign) {
+      sign.hidden = !open();
+    }
+  }
+  // the word about https:// stands there only for an address with https://
+  var upstream = form.elements.upstream, word = form.querySelector('[data-when="https"]');
+  function https() {
+    if (upstream && word) {
+      word.hidden = !/^\s*https:/i.test(upstream.value);
+    }
+  }
+  // A field is described by the explanations that show with its choice: one that is hidden would be read out too.
+  function describe() {
+    form.querySelectorAll("[data-maybe]").forEach(function (field) {
+      var maybe = field.dataset.maybe.split(" ");
+      var ids = (field.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (id) {
+        return id && maybe.indexOf(id) < 0;
+      });
+      maybe.forEach(function (id) {
+        var word = document.getElementById(id);
+        if (word && !word.hidden && getComputedStyle(word).display !== "none") {
+          ids.push(id);
+        }
+      });
+      if (ids.length) {
+        field.setAttribute("aria-describedby", ids.join(" "));
+      } else {
+        field.removeAttribute("aria-describedby");
+      }
+    });
+  }
+  function look() {
+    tell();
+    https();
+    describe();
+  }
+  form.addEventListener("input", look);
+  // after the handlers of the document: one of them unticks the other choices of who may open the site
+  form.addEventListener("change", function () { setTimeout(look, 0); });
+  form.addEventListener("submit", function (event) { sent = !event.defaultPrevented; });
+  window.addEventListener("pageshow", function () { // a browser may have put back what was entered before
+    sent = false;
+    look();
+  });
+  window.addEventListener("beforeunload", function (event) {
+    if (!sent && open()) {
+      event.preventDefault();
+    }
+  });
+  look();
+})();
 
 // Proxy host form: until a certificate is picked, suggest the one whose names cover the host.
 document.addEventListener("input", function (event) {

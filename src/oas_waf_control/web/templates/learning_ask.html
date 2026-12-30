@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ back }}">{{ icon('back') }}Back, change nothing</a>
+<h1>{{ title }}</h1>
+{% for line in said if line %}<p>{{ line }}</p>{% endfor %}
+<form method="post" action="{{ action }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for name, value in fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <div class="actions"><button type="submit" class="danger">{{ button }}</button> <a class="button quiet" href="{{ back }}">{{ t.CHANGE_NOTHING }}</a></div>
+</form>
+{% endblock %}

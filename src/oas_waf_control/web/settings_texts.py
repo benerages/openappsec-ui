@@ -14,7 +14,6 @@ USERS = "Users"
 VERSION = "Version"
 BACKUPS = "Backups"
 AUDIT = "Audit log"
-LEARNING = "Learning questions"
 HIDDEN = "Hidden notices"
 
 HELP = "Help"
@@ -47,8 +46,6 @@ UP_TO_DATE = "Up to date"
 NOT_LOOKED = "Does not look for new ones"
 NOT_LOOKED_YET = "Not looked for new ones yet"
 NO_COPY = "None yet"
-UNDER_SITES = "On the page Sites"
-SERVICE_MISSING = "Optional, not installed"
 
 # --- admin devices
 DEVICE = "Device or network"
@@ -283,24 +280,6 @@ WHO, FROM_ADDRESS, WHAT, RESULT = "User", "Address", "What", "Result"
 RESULTS = {"done": "done", "refused": "refused", "failed": "failed"}
 NO_AUDIT = "Nothing was changed yet."
 IN_24_HOURS = "in 24 hours"
-
-# --- learning questions
-LEARNING_ON = "The questions are on the page"
-LEARNING_OFF = (
-    "The learning service is not installed. OAS WAF learns without it too: each site by itself, by the same rules. "
-    "The service adds three things:"
-)
-LEARNING_ADDS = (
-    ("Questions", "It asks you about what it is not sure of. Your answer guides what is learned."),
-    ("Progress", "It shows for each site how far the learning is, and what to do next."),
-    ("Learning together", "Several OAS WAF in front of the same sites share what they learn."),
-)
-LEARNING_COSTS = "It needs two more containers, one of them a database, with up to 1.3 GB of memory together."
-LEARNING_HELP = (
-    "OAS WAF learns what is ordinary for each site by itself. With the extra service it also asks about what it is not "
-    "sure of.",
-    Markup("<code>compose.learning.yaml</code> adds the service, see the README."),
-)
 
 # --- hidden notices
 HIDDEN_HELP = (

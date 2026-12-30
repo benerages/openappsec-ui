@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,18 +30,23 @@ from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
 from ..field_names import visible
-from ..policy import DEFAULT_HOST, PolicyFile
+from ..policy import DEFAULT_HOST, HostRule, PolicyFile
+from ..protection import Effective, ProtectionFile, effective
 from ..protection_state import NOT_EXAMINED, Alarm, Inspection, answered_with_503, inspection
 from ..service_profile import ProfileError, read_site
 from ..textfiles import read_regular
 from ..threads import in_thread
 from ..timefmt import fmt_agent_time, parse_agent_time
 from ..traffic import site_of
+from . import learning_texts
 from .countries import place
 from .display import short_path
+from .site_form import field_of, site_form
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
+log = logging.getLogger(__name__)
+
 STATIC_DIR = HERE / "static"
 
 
@@ -50,6 +56,7 @@ class NavItem:
     label: str
     icon: str
     paths: tuple[str, ...]  # the item is marked as current on these pages and those below them
+    below: tuple[NavItem, ...] = ()  # pages of its own in the menu; the last one that covers a page is the current one
 
     def covers(self, path: str) -> bool:
         return any(path == p or path.startswith(p + "/") for p in self.paths)
@@ -58,8 +65,19 @@ class NavItem:
 NAV = (
     NavItem("/dashboard", "Overview", "home", ("/dashboard",)),
     NavItem("/events?open=1", "Events", "events", ("/events",)),
-    NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/tuning", "/hosts", "/rules", "/services")),
+    NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/hosts", "/rules", "/services")),
     NavItem("/exceptions", "Exceptions", "exceptions", ("/exceptions",)),
+    NavItem(
+        "/learning",
+        learning_texts.TITLE,
+        "learning",
+        ("/learning", "/tuning"),
+        (
+            NavItem("/learning", learning_texts.BY_SITE, "", ("/learning",)),
+            NavItem("/learning/words", learning_texts.WORDS_PAGE, "", ("/learning/words",)),
+            NavItem("/learning/model", learning_texts.MODEL_PAGE, "", ("/learning/model",)),
+        ),
+    ),
     NavItem("/agent", "Status", "agent", ("/agent",)),
     NavItem("/settings", "Settings", "settings", ("/settings", "/account")),
 )
@@ -176,6 +194,8 @@ def make_templates(tz: str) -> Jinja2Templates:
     templates.env.globals["asset"] = asset
     templates.env.globals["load_hint"] = LOAD_HINT
     templates.env.globals["place"] = place
+    templates.env.globals["site_form"] = site_form
+    templates.env.globals["field_of"] = field_of
     templates.env.globals["country"] = lambda ip: None  # create_app puts the OAS_CONTROL_GEOIP_DB lookup here
     return templates
 
@@ -185,7 +205,6 @@ def site_tabs(app: AppState) -> list[tuple[str, str, str]]:
     files = app.proxy_files
     tabs = [
         ("sites", "Sites", "/sites"),
-        *([("learning", "Learning questions", "/tuning")] if app.tuning.configured else []),
         *([("access", "Access lists", "/nginx/access")] if files is not None and files.access_dir else []),
         *([("services", "Apps", "/services")] if features.SERVICES else []),
     ]
@@ -196,12 +215,15 @@ def header_context(request: Request) -> dict[str, Any]:
     store = state(request).store
     path = "/dashboard" if request.url.path == "/" else request.url.path
     current = next((item for item in NAV if item.covers(path)), None)
+    current_below = next((item for item in reversed(current.below) if item.covers(path)), None) if current else None
     user = getattr(request.state, "user", "")
     messages = Closed(store, user, csrf=csrf_token(request), back=_way_back(request))
     return {
         "nav": NAV,
         "bar": NAV[:BAR_ITEMS],
         "current": current,
+        "current_below": current_below,
+        "learning_on": learning_texts.ON,
         "site_tabs": site_tabs(state(request)),
         "policy": policy_status(store),
         "messages": messages,
@@ -242,6 +264,16 @@ def site_label(host: str) -> str:
 
 def policy_file(request: Request) -> PolicyFile:
     return policy_of(state(request).settings)
+
+
+def effects(request: Request, rules: Iterable[HostRule]) -> dict[str, Effective]:
+    """Rule -> what happens at its sites in the end."""
+    try:
+        found = ProtectionFile(policy_file(request)).read()
+    except Exception:  # the pages are of use without it
+        log.exception("could not read what the rules of the policy say besides their mode")
+        return {}
+    return {r.host: effective(r.mode, found[r.host]) for r in rules if r.host in found}
 
 
 def policy_of(settings: Settings) -> PolicyFile:

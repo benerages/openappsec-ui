@@ -187,7 +187,7 @@ def delete_device(request: Request, network: list[str] = Form([]), csrf: str | N
     return _save(request, left, "removed")
 
 
-# --- find outages, countries, version, learning questions
+# --- find outages, countries, version
 @router.get(OUTAGES)
 def outages_page(request: Request) -> Response:
     app = state(request)
@@ -223,13 +223,6 @@ def countries_page(request: Request) -> Response:
 @router.get("/settings/version")
 def version_page(request: Request) -> Response:
     return settings_page(request, "settings_version.html", "version")
-
-
-@router.get("/settings/learning")
-def learning_page(request: Request) -> Response:
-    return settings_page(
-        request, "settings_learning.html", "learning", {"learning_on": state(request).tuning.configured}
-    )
 
 
 # --- audit log

@@ -1,0 +1,6 @@
+{# what the pages about the learning share; `t`: learning_texts.py #}
+{% macro way(row) %}<span class="way s{{ row.bars }}{{ ' few' if row.state == 'few' }}"><i></i><i></i><i></i><b>{{ row.word }}</b></span>{% endmacro %}
+{% macro words(entry) %}{% for w, name in entry.words %}<span class="wd"{% if name != w %} title="{{ name|visible }}"{% endif %}>{{ w|visible }}</span> {% endfor %}{% if entry.more %}<span class="muted">+{{ entry.more }}</span>{% endif %}{% endmacro %}
+{% macro field(entry) %}{% if entry.is_all_html %}{{ entry.field }}{% else %}<code>{{ entry.field|visible }}</code>{% endif %}{% endmacro %}
+{% macro state_tag(entry) %}<span class="tag{{ ' good' if entry.state == 1 }}">{{ entry.word }}</span>{% endmacro %}
+{% macro told(model, said, silent_since) %}{% if model and model.is_older %}<p class="panel">{{ t.TOLD_BEFORE if said else t.TOO_OLD }}</p>{% elif not said %}<p class="panel">{{ t.NOTHING_SAID }}</p>{% elif silent_since %}<p class="panel">{{ t.silent_since(silent_since) }}</p>{% endif %}{% endmacro %}

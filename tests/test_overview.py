@@ -12,6 +12,7 @@ from oas_waf_control.site_health import PREFIX, Answers
 from oas_waf_control.timefmt import to_agent_ts
 from oas_waf_control.web.open_events import OpenSummary
 from oas_waf_control.web.overview import Todo, lines_of
+from oas_waf_control.web.overview_texts import all_sites
 from support import add, ev
 from test_site_states_web import EXAMINED, answered, hclient  # noqa: F401 - the fixture
 from test_site_states_web import text as words
@@ -330,3 +331,65 @@ def test_what_is_open_is_looked_up_before_somebody_asks(make_client, policy):
 
     client.portal.call(lambda: asyncio.wait_for(once(), 5))
     assert client.app.state.open_cache
+
+
+def choose(client, *shown):
+    """Save the page with a tick at these sites only."""
+    from conftest import csrf_post
+
+    names = re.findall(r'name="site" value="([^"]+)"', client.get("/dashboard/sites").text)
+    assert csrf_post(client, "/dashboard/sites", {"site": names, "shown": list(shown)}).status_code == 303
+    return names
+
+
+def test_a_hidden_site_does_not_count_and_is_no_problem(good):
+    answered(good, "quiet.example.net", (90, 502), (10, 502))
+    assert tile(good.get("/").text, "sites") == ("warn", "Sites online 2 / 3 1 app offline")
+    assert choose(good, "app.example.com", "git.example.org") == [
+        "app.example.com",
+        "git.example.org",
+        "quiet.example.net",
+    ]
+    html = good.get("/").text
+    assert tile(html, "sites") == ("ok", "Sites online 2 / 2 1 protected, 1 watch only")
+    assert summary(html) == "Sites 2 online 1 watch only 1 hidden"
+    assert todo(html) == [] and 'data-site="quiet.example.net"' not in html
+    assert re.search(r'<a class="small" href="/sites">([^<]*)</a>', html)[1] == all_sites(3)
+    page = good.get("/dashboard/sites").text
+    assert len(re.findall(r'name="shown"[^>]* checked', page)) == 2
+    choose(good, "app.example.com", "git.example.org", "quiet.example.net")
+    assert tile(good.get("/").text, "sites")[1].startswith("Sites online 2 / 3")
+
+
+def test_the_choice_is_in_the_audit_log_and_nothing_is_if_it_stays(good):
+    choose(good, "app.example.com", "git.example.org")
+    choose(good, "app.example.com", "git.example.org")
+    choose(good, "app.example.com", "quiet.example.net")
+    found = [(x.action, x.details) for x in reversed(good.app.state.store.audit(9))]
+    assert found == [
+        ("Sites on the overview chosen", "hidden: quiet.example.net"),
+        ("Sites on the overview chosen", "hidden: git.example.org\nshown again: quiet.example.net"),
+    ]
+
+
+def test_all_hidden_and_a_site_that_came_since(good):
+    from conftest import csrf_post
+
+    choose(good)
+    html = good.get("/").text
+    assert tile(html, "sites") == ("calm", "Sites online 0 / 0 3 hidden") and 'href="/dashboard/sites"' in html
+    csrf_post(good, "/dashboard/sites", {"site": ["app.example.com"], "shown": ["app.example.com"]})
+    assert tile(good.get("/").text, "sites")[1].startswith("Sites online 1 / 1")  # the others stay hidden
+
+
+def test_a_removed_site_is_not_hidden_later(good):
+    from oas_waf_control.app_state import app_state
+    from oas_waf_control.web.overview_hidden import KEY, hidden_sites
+    from oas_waf_control.web.unused_rules import forget
+
+    store = good.app.state.store
+    choose(good, "app.example.com", "git.example.org")
+    forget(app_state(good.app), {"quiet.example.net"})
+    assert hidden_sites(store) == frozenset()
+    store.set_state(KEY, "{broken")
+    assert hidden_sites(store) == frozenset() and good.get("/").status_code == 200

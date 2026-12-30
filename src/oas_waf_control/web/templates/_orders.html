@@ -1,0 +1,5 @@
+{# what was asked for and is not done yet, see begin_again.py; `orders`, and `t`: learning_texts.py #}
+{% if orders.unfinished %}<div id="orders" class="note{{ '' if orders.is_waiting else ' warn' }}" role="status"{% if orders.is_open %} hx-get="{{ orders.url }}" hx-trigger="every {{ '3s' if orders.is_waiting else '10s' }}" hx-swap="outerHTML"{% endif %}>
+  {% for one in orders.unfinished %}<p><strong>{{ one.said }}:</strong> {% if one.how == 'waits' %}{{ t.WAITING_FOR }}{% elif one.how == 'refused' %}{{ t.REFUSED }}{% else %}{{ t.late(orders.path) }} <a href="/agent">Status</a>{% endif %}</p>
+  {% endfor %}
+</div>{% endif %}

@@ -3,8 +3,8 @@
 {% from "_macros.html" import learn %}
 {% block title %}Learning questions{% endblock %}
 {% block content %}
-<div class="head"><h1>Sites</h1></div>
-{% with tab = 'learning' %}{% include "_sites_tabs.html" %}{% endwith %}
+<a class="back" href="/learning">{{ icon('back') }}Learning</a>
+<h1>Learning questions</h1>
 
 {% if not configured %}
 <p class="panel">OAS WAF learns what is ordinary for each site by itself, and needs nothing for that. Questions for you appear here with the extra learning service. <code>compose.learning.yaml</code> adds it, see the README.</p>

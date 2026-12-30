@@ -1,0 +1,11 @@
+{# whether another program is behind a site now, see programs_view.py; `t`: learning_texts.py #}
+{% macro ask_program(questions) %}{% for q in questions %}<section class="program" data-program aria-labelledby="program-{{ q.mark }}">
+  <h2 id="program-{{ q.mark }}">{% for name in q.names %}{{ name }}{% if not loop.last %}, {% endif %}{% endfor %}: {{ t.IS_ANOTHER }}</h2>
+  <p>{{ t.send_to(q.place) }} <code>{{ q.old }}</code> <span aria-hidden="true">→</span><span class="sr-only">, now</span> <code>{{ q.new }}</code></p>
+  <p>{{ q.why }}{% for said in q.shared %} {{ said }}{% endfor %} {{ q.also }}</p>
+  <form method="post" action="/learning/program" class="actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mark" value="{{ q.mark }}">{% for host in q.hosts %}<input type="hidden" name="host" value="{{ host }}">{% endfor %}
+    <button type="submit" name="answer" value="another program">{{ q.yes }}</button>
+    <button type="submit" name="answer" value="same program" class="quiet">{{ t.NO }}</button>
+  </form>
+</section>{% endfor %}{% endmacro %}

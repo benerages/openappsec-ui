@@ -44,6 +44,7 @@ from ..proxy_hosts import (
 from ..threads import in_thread
 from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
+from .programs_view import look
 from .site_removal import remove_site
 from .sites_view import DONE, manual_covers_ui, sites_page
 
@@ -170,8 +171,10 @@ async def _form(
     picked: bool = False,
     tested: str = "",
     risk: str = "",
+    preview_text: str = "",
 ) -> Response:
-    """version: the file the edit is based on. picked: the user chose the certificate, do not suggest one."""
+    """version: the file the edit is based on. picked: the user chose the certificate, do not suggest one.
+    preview_text: the preview for a browser without scripts, it stands below the form."""
     ctx = await in_thread(_context, request)
     if h.adopted:
         ctx.update(
@@ -197,6 +200,7 @@ async def _form(
             "picked": picked,
             "tested": tested,
             "risk": risk,
+            "preview_text": preview_text,
             "is_ui_host": editing and h.host == ui_host(request),
         },
         status_code=status_code,
@@ -271,6 +275,7 @@ async def _save(
         except ValueError as exc:
             raise ChangeRefused(str(exc)) from exc
 
+    await in_thread(look, state(request))  # what is there before the change
     guard = _keeps_client(h, settings, request.state.client_ip, confirmed) if h.host == ui_host(request) else None
     result = await attempt(
         files,
@@ -368,7 +373,15 @@ async def delete(
 
 
 @router.post("/nginx/preview")
-async def preview(request: Request, h: ProxyHost = Depends(host_form), csrf: str | None = Form(None)) -> Response:
+async def preview(
+    request: Request,
+    h: ProxyHost = Depends(host_form),
+    cert_picked: str = Form(""),
+    version: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    """The text alone for the form that asks with a script. Without scripts the button sends the form, and the
+    answer is the whole page with the preview below it."""
     verify_csrf(request, csrf)
     settings, files = state(request).settings, proxy_files(request)
     existing = await in_thread(files.get, h.host) if files is not None else None
@@ -381,7 +394,9 @@ async def preview(request: Request, h: ProxyHost = Depends(host_form), csrf: str
             text = await in_thread(render, h, settings)
         except ValueError as exc:
             errors = [str(exc)]
-    return await render_async(request, "_proxy_preview.html", {"errors": errors, "text": text})
+    if "HX-Request" in request.headers:
+        return await render_async(request, "_proxy_preview.html", {"errors": errors, "text": text})
+    return await _form(request, h, bool(version), errors, version=version, picked=cert_picked == "1", preview_text=text)
 
 
 async def _file(request: Request, name: str) -> tuple[ManualConfig, str]:
@@ -460,6 +475,7 @@ async def manual_edit(
     if errors:
         return await again(400, errors)
     files = required_files(request)
+    await in_thread(look, state(request))  # what is there before the change
     result = await attempt(
         files,
         apply_manual_change(

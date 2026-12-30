@@ -1,192 +1,240 @@
 {% extends "base.html" %}
+{% from "_signs.html" import chevron, sign %}
 {% block title %}{{ 'Edit ' ~ h.host if editing else 'Add a site' }}{% endblock %}
 {% block content %}
+{# What the fields say beside themselves, see site_form.py: `f.groups` the heads of what is folded in, `f.at` the
+   messages at each field, `f.facts` the saved site at a glance. Every field has one place: its name, the field and
+   below it its own word. An explanation that needs a choice shows with that choice only, see style.css and app.js;
+   without them all of them show. #}
+{% set written = written or {} %}
+{% set f = site_form(request, h, errors, accesses, editing, written) %}
+{% macro help(about) %}<details class="help"><summary aria-label="Help: {{ about }}">?</summary><div>{{ caller() }}</div></details>{% endmacro %}
+{# for the field `name`: whether it is wrong, and where its message and its explanation `hint` stand. `maybe`: the
+   explanations that hold for some choices only, `now` those of them that hold for the present one. A description is
+   read out even when it is hidden, so only what applies is named; app.js keeps that in step with the choice. #}
+{% macro told(name, hint='', maybe='', now='') %}{% set wrong = f.at.get(name) %}{% set by = [('e-' ~ name) if wrong, hint, now]|select|join(' ') %}{% if wrong %} aria-invalid="true"{% endif %}{% if by %} aria-describedby="{{ by }}"{% endif %}{% if maybe %} data-maybe="{{ maybe }}"{% endif %}{% endmacro %}
+{% macro wrong(name) %}{% for e in f.at.get(name, []) %}<p class="sf-error"{% if loop.first %} id="e-{{ name }}"{% endif %}>{{ e }}</p>{% endfor %}{% endmacro %}
+{# a field: `label` names the field with the id `i-<name>`; without a label the caller brings a checkbox #}
+{% macro field(name, label='') %}<div class="sf{{ ' sf-check' if not label }}{{ ' sf-wrong' if f.at.get(name) }}" id="f-{{ name }}">
+  {% if label %}<label class="sf-n" for="i-{{ name }}">{{ label }}</label>{% endif %}
+  <div class="sf-c">{{ caller() }}{{ wrong(name) }}</div>
+</div>{% endmacro %}
+{% macro group(key) %}{% set g = f.groups[key] %}<details class="set-row" data-group="{{ key }}"{% if g.open %} open{% endif %}>
+  <summary><span class="n">{{ g.name }}</span><span class="val">{% if g.errors %}{{ sign('bad') }}{% endif %}<span>{{ g.said }}</span></span>{{ chevron() }}</summary>
+  <div class="set-body">{{ caller() }}</div></details>{% endmacro %}
+<div class="ov site-page">
 <a class="back" href="/sites">{{ icon('back') }}Sites</a>
 <h1>{% if editing %}Edit {{ h.host }}{% else %}Add a site{% endif %}</h1>
+{% if f.facts %}<dl class="site-facts">
+  {% for x in f.facts %}<div><dt>{{ x.name }}</dt><dd{% if x.mono %} class="mono"{% endif %}>{% if x.level %}{{ sign(x.level) }}{% endif %}{{ x.said }}</dd></div>
+  {% endfor %}</dl>{% endif %}
 
 {% if is_ui_host %}<div class="note warn" role="status">This host serves this UI. A change that denies your address ({{ client_ip }}) is refused, but a wrong upstream, or a sign-in that does not work, can still lock you out.</div>{% endif %}
 {% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
-{% for e in errors %}<div class="note error" role="alert">{{ e }}</div>{% endfor %}
-{% if nginx_output %}<h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre>{% endif %}
+{% if preview_text %}<div class="note" role="status">Nothing was changed. <a href="#preview">The preview</a> stands below the form.</div>{% endif %}
+{% for e in errors %}{% set at = field_of(e) %}<div class="note error" role="alert">{% if at %}<a href="#{{ 'access-choices' if at == 'access' else 'f-' ~ at }}">{{ e }}</a>{% else %}{{ e }}{% endif %}</div>{% endfor %}
+{% if nginx_output %}<div><h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre></div>{% endif %}
 
-<form id="proxy-form" method="post" action="{{ '/nginx/edit' if editing else '/nginx' }}">
+<form id="proxy-form" class="site-form" data-guard method="post" action="{{ '/nginx/edit' if editing else '/nginx' }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if editing %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
   <input type="hidden" name="cert_picked" value="{{ '1' if picked }}">
-  {% if risk %}<div class="note warn" role="alert">{{ risk }}
+  {% if risk %}<div class="note warn across" role="alert">{{ risk }}
     <label class="check"><input type="checkbox" name="confirmed" value="1"> Save it anyway</label></div>{% endif %}
-  <fieldset>
-    <div class="form-stack beside">
-    <label>Host name
-      <input name="host" value="{{ h.host }}" class="mono" size="40" required autocomplete="off"
-             placeholder="app.example.com"{% if editing %} readonly{% endif %}>
-    </label>
-    <label>Address of the app (upstream)
-      <input name="upstream" value="{{ h.upstream }}" class="mono" size="40" required autocomplete="off"
-             placeholder="http://127.0.0.1:3000">
-    </label>
-    <p class="muted">With <code>https://</code>, nginx encrypts the connection but does not check the certificate of the
-      upstream unless you set that up. The README says how.</p>
-    <label>Certificate
-      <select name="cert" required{% if picked %} data-picked="1"{% endif %}>
+
+  <div class="stack">
+  <section class="box" aria-labelledby="site-head">
+    <div class="box-head"><h2 id="site-head">Site</h2>
+      {% if h.adopted %}<span class="mark">Moved from a file</span>
+      {% call help('a site that was moved from a file') %}<p>This host was moved here from an existing file. Its listeners, headers and log files are under “nginx lines of your own”, as they were written.</p>
+        <p>An option you choose here takes the place of the same setting there. If that stands in an included file, the UI copies the other lines of the file into
+        this site, and later changes to the file no longer reach it. The preview shows the result.</p>{% endcall %}{% endif %}
+    </div>
+    {% call field('host', 'Host name') %}
+      <input id="i-host" name="host" value="{{ h.host }}" class="mono" required autocomplete="off"
+             placeholder="app.example.com"{% if editing %} readonly{% endif %}{{ told('host', 'h-host') }}>
+      {% if editing %}<p class="sf-hint" id="h-host">The name stays. For another name, add a site.</p>
+      {% else %}<p class="sf-hint" id="h-host">The name visitors type, such as <code>app.example.com</code>.</p>
+      {% call help('host name') %}<p>If a server block with a wildcard (such as <code>*.example.com</code>) or a regular expression serves this name today, the new host takes over its traffic.</p>{% endcall %}{% endif %}
+    {% endcall %}
+    {% call field('upstream', 'Address of the app') %}
+      <input id="i-upstream" name="upstream" value="{{ h.upstream }}" class="mono" required autocomplete="off"
+             placeholder="http://127.0.0.1:3000"{{ told('upstream', maybe='h-upstream', now='h-upstream' if h.upstream.strip().lower().startswith('https:') else '') }}>
+      <p class="sf-hint" id="h-upstream" data-when="https">With <code>https://</code>, nginx encrypts the connection but does not check the certificate of the
+        upstream unless you set that up. The README says how.</p>
+    {% endcall %}
+    {% call field('cert', 'Certificate') %}
+      <select id="i-cert" name="cert" required{% if picked %} data-picked="1"{% endif %}{{ told('cert') }}>
         <option value=""{% if not h.cert %} selected{% endif %}>Pick a certificate</option>
         {% for c in certs %}<option value="{{ c.name }}" data-names="{{ c.names|join(' ') }}"{% if c.name == h.cert %} selected{% endif %}>{{ c.name }}{% if c.names %} ({{ c.names|join(', ') }}){% endif %}</option>{% endfor %}
       </select>
-    </label>
-    {% if not certs %}<p class="note warn">No certificates found in <code>OAS_CONTROL_PROXY_CERT_DIR</code>.</p>{% endif %}
-    <div class="field-group" id="access-choices" role="group" aria-labelledby="access-label">
-      <span class="field-label" id="access-label">Who may open the site</span>
-      <div class="access-picks">
-        {% for a in accesses %}
-        <label class="check">
-          <input type="checkbox" name="access" value="{{ a.key }}"{% if a.key in h.accesses %} checked{% endif %}{% if not a.combinable %} data-exclusive="1"{% endif %}>
-          <span>{{ a.label }}{% if a.key == 'public' %} <span class="muted">(no IP restriction)</span>{% elif not a.combinable %} <span class="muted">(single choice only)</span>{% endif %}</span>
-        </label>
-        {% endfor %}
+      {% if not certs %}<p class="sf-hint warn">No certificates found in <code>OAS_CONTROL_PROXY_CERT_DIR</code>.</p>{% endif %}
+    {% endcall %}
+  </section>
+
+  <section class="box" aria-labelledby="access-label">
+    <div class="box-head"><h2 id="access-label">Who may open the site</h2>
+      {% call help('who may open the site') %}<p>With an access list, such as Private networks, everybody else gets the answer 403, also visitors from the internet.</p>
+        <p>Of several lists, each lets its addresses in, and an address that one of them denies stays out.</p>{% endcall %}
+    </div>
+    {% set lists = accesses|rejectattr('key', 'equalto', 'public')|list %}
+    {# many lists: the chosen ones first, so that nobody has to look for them #}
+    {% if lists|length > 8 %}{% set lists = (lists|selectattr('key', 'in', h.accesses)|list) + (lists|rejectattr('key', 'in', h.accesses)|list) %}{% endif %}
+    <fieldset class="who{{ ' sf-wrong' if f.at.get('access') }}" id="access-choices" aria-labelledby="access-label"{% if f.at.get('access') %} aria-describedby="e-access"{% endif %}>
+      {% for a in accesses if a.key == 'public' %}
+      <label class="check who-all">
+        <input type="checkbox" name="access" value="{{ a.key }}"{% if a.key in h.accesses %} checked{% endif %} data-exclusive="1">
+        <span><strong>Everybody</strong> <span class="muted">{{ a.label }}, no access list</span></span>
+      </label>
+      {% endfor %}
+      <p class="who-or" id="who-or">Or only the addresses of these access lists</p>
+      <div class="who-lists" role="group" aria-labelledby="who-or">
         {% for missing in h.accesses if missing not in accesses|map(attribute='key') %}
         <label class="check">
           <input type="checkbox" name="access" value="{{ missing }}" checked>
-          <span>{{ missing }} <span class="muted">(not available any more)</span></span>
+          <span>{{ missing|replace('file:', '', 1) }} <span class="muted">(not available any more)</span></span>
+        </label>
+        {% endfor %}
+        {% for a in lists %}
+        <label class="check">
+          <input type="checkbox" name="access" value="{{ a.key }}"{% if a.key in h.accesses %} checked{% endif %}{% if not a.combinable %} data-exclusive="1"{% endif %}>
+          <span>{{ a.label }}{% if not a.combinable %} <span class="muted">(single choice only)</span>{% endif %}</span>
         </label>
         {% endfor %}
       </div>
-    </div>
-      <p class="muted">With an access list, such as Private networks, everybody else gets the answer 403, also visitors from the internet. Of several lists, each lets its addresses in, and an address that one of them denies stays out.</p>
+      {{ wrong('access') }}
+    </fieldset>
     {% if sign_ins or h.sign_in %}
-    <label>Sign-in
-      <select name="sign_in">
+    {% call field('sign_in', 'Sign-in') %}
+      <select id="i-sign_in" name="sign_in"{{ told('sign_in', 'h-sign_in') }}>
         <option value="">None</option>
         {% for s in sign_ins %}<option value="{{ s.key }}"{% if s.key == h.sign_in %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
         {% if h.sign_in and h.sign_in not in sign_ins|map(attribute='key') %}<option value="{{ h.sign_in }}" selected>{{ h.sign_in }} (not in OAS_CONTROL_PROXY_SIGN_IN any more)</option>{% endif %}
       </select>
-    </label>
-    <p class="muted">Holds for the whole site, also for locations added under Advanced, and in addition to Access. The app gets the name of
-      the user in headers. A location of your own that sets headers itself has to set these too, otherwise a client can send its own.</p>
+      <p class="sf-hint" id="h-sign_in">Holds for the whole site and in addition to the access lists.</p>
+      {% call help('sign-in') %}<p>Holds for the whole site, also for locations added under “nginx lines of your own”, and in addition to the access lists.</p>
+        <p>The app gets the name of the user in headers. A location of your own that sets headers itself has to set these too, otherwise a client can send its own.</p>{% endcall %}
+    {% endcall %}
     {% endif %}
     {% if client_cas or h.client_ca %}
-    <label>Client certificate
-      <select name="client_ca">
+    {% call field('client_ca', 'Client certificate') %}
+      <select id="i-client_ca" name="client_ca"{{ told('client_ca') }}>
         <option value="">Not asked for</option>
         {% for c in client_cas %}<option value="{{ c.key }}"{% if c.key == h.client_ca %} selected{% endif %}>From {{ c.label }}</option>{% endfor %}
         {% if h.client_ca and h.client_ca not in client_cas|map(attribute='key') %}<option value="{{ h.client_ca }}" selected>{{ h.client_ca }} (not in OAS_CONTROL_PROXY_CLIENT_CA any more)</option>{% endif %}
       </select>
-    </label>
-    <label class="check"><input type="checkbox" name="client_cert_optional" value="1"{% if h.client_cert_optional %} checked{% endif %}> Also let requests without a client certificate through; the app decides</label>
-    <p class="muted">The app gets the result in headers. The same applies to them as to those of the sign-in: a location of your own that
-      sets headers itself has to set these too.</p>
+      <label class="check when-ca"><input type="checkbox" name="client_cert_optional" value="1"{% if h.client_cert_optional %} checked{% endif %}> Also let requests without a client certificate through; the app decides</label>
+      {% call help('client certificate') %}<p>The app gets the result in headers. The same applies to them as to those of the sign-in: a location of your own that
+        sets headers itself has to set these too.</p>{% endcall %}
+    {% endcall %}
     {% endif %}
-    </div>
-    {% if h.adopted %}<p class="muted">This host was moved here from an existing file. Its listeners, headers and log files are under Advanced, as they were written.
-      An option you choose here takes the place of the same setting there. If that stands in an included file, the UI copies the other lines of the file into
-      this site, and later changes to the file no longer reach it. The preview shows the result.</p>{% endif %}
-  </fieldset>
-  {% set written = written or {} %}
-  <details class="settings"{% if editing or errors %} open{% endif %}>
-  <summary>More settings <span class="muted">for the browser, the app and the time when OAS WAF is away</span></summary>
-  <fieldset>
-    <legend>OAS WAF</legend>
-    <div class="form-stack beside">
-    <label>Requests
-      <select name="waf">
-        {% if h.adopted %}<option value=""{% if not h.waf %} selected{% endif %}>As nginx.conf says</option>{% endif %}
-        <option value="on"{% if h.waf == 'on' %} selected{% endif %}>Checked by OAS WAF</option>
-        <option value="off"{% if h.waf == 'off' %} selected{% endif %}>Not checked</option>
-      </select>
-    </label>
-    <p class="muted">What happens to an attack is chosen in the list of sites.</p>
-    <label>If OAS WAF does not answer
-      <select name="agent_down">
-        {% if h.adopted %}<option value=""{% if not h.agent_down %} selected{% endif %}>As nginx.conf says</option>{% endif %}
-        <option value="pass"{% if h.agent_down == 'pass' %} selected{% endif %}>Let requests through without a check</option>
-        <option value="block"{% if h.agent_down == 'block' %} selected{% endif %}>Answer them with 503</option>
-      </select>
-    </label>
-    <p class="muted">This counts while OAS WAF starts again or is stopped. Choose 503 where protection comes before being reachable.</p>
-    </div>
-  </fieldset>
-  <fieldset>
-    <legend>Browser</legend>
-    <div class="form-stack beside">
-    {% if not h.adopted %}<label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>{% endif %}
-    {% if http3_ready or written.http3 or h.http3 %}
-    <label>HTTP/3
-      <select name="http3">
-        {% if written.http3 %}<option value="">As written: {{ written.http3 }}</option>{% endif %}
-        <option value="{{ 'off' if written.http3 }}"{% if h.http3 == 'off' %} selected{% endif %}>Off</option>
-        {% if not written.http3 %}<option value="on"{% if h.http3 == 'on' %} selected{% endif %}>On{{ ' (OAS_CONTROL_PROXY_HTTP3 is not set any more)' if not http3_ready }}</option>{% endif %}
-      </select>
-    </label>
-    <p class="muted">Browsers open the first page as before and then change to HTTP/3 by themselves, if UDP port 443 reaches this server.
-      A change of any site here reloads nginx, and that can stop uploads that run over HTTP/3.</p>
-    {% endif %}
-    <label>HTTPS only (HSTS)
-      <select name="hsts">
-        {% if written.hsts %}<option value="">As written: {{ written.hsts }}</option>{% endif %}
-        <option value="{{ 'off' if written.hsts }}"{% if h.hsts == 'off' %} selected{% endif %}>Off</option>
-        <option value="on"{% if h.hsts == 'on' %} selected{% endif %}>This site, for two years</option>
-        <option value="preload"{% if h.hsts == 'preload' %} selected{% endif %}>With all subdomains, and for the browsers' preload list</option>
-      </select>
-    </label>
-    <p class="muted">A browser that has seen this opens the site only with HTTPS for two years, even after you turn it off here. The
-      second choice does the same for every subdomain, also those this server does not serve, and a place on the preload list takes months to undo.</p>
-    <label>Show inside other pages (X-Frame-Options)
-      <select name="frame">
-        {% if written.frame %}<option value="">As written: {{ written.frame }}</option>{% endif %}
-        <option value="{{ 'off' if written.frame }}"{% if h.frame == 'off' %} selected{% endif %}>As the app says</option>
-        <option value="SAMEORIGIN"{% if h.frame == 'SAMEORIGIN' %} selected{% endif %}>Only in its own pages</option>
-        <option value="DENY"{% if h.frame == 'DENY' %} selected{% endif %}>Never</option>
-      </select>
-    </label>
-    <label class="check"><input type="checkbox" name="noindex" value="1"{% if h.noindex %} checked{% endif %}> Ask search engines not to list this site</label>
-    {% if written.noindex and not h.noindex %}<p class="muted">The site already sends X-Robots-Tag: {{ written.noindex }}</p>{% endif %}
-    </div>
-  </fieldset>
-  <fieldset>
-    <legend>Connection to the app</legend>
-    <div class="form-stack beside">
-    <label>Maximum request body (optional)
-      <input name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m">
-    </label>
-    {% if not h.adopted %}<label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>{% endif %}
-    <label class="check"><input type="checkbox" name="upstream_host" value="1"{% if h.upstream_host %} checked{% endif %}> Send the host name of the upstream instead of this site's</label>
-    {% if written.upstream_host and not h.upstream_host %}<p class="muted">Now sent as Host: {{ written.upstream_host }}</p>{% endif %}
-    <label class="check"><input type="checkbox" name="no_request_buffering" value="1"{% if not h.request_buffering %} checked{% endif %}> Pass uploads on while they arrive (no request buffering)</label>
-    {% if written.request_buffering and h.request_buffering %}<p class="muted">Set now: proxy_request_buffering {{ written.request_buffering }}</p>{% endif %}
-    <label class="check"><input type="checkbox" name="no_response_buffering" value="1"{% if not h.response_buffering %} checked{% endif %}> Pass answers on at once, for live output (no response buffering)</label>
-    {% if written.response_buffering and h.response_buffering %}<p class="muted">Set now: proxy_buffering {{ written.response_buffering }}</p>{% endif %}
-    </div>
-  </fieldset>
-  {% set missing = [('a sign-in through Authelia, authentik and the like' if not (sign_ins or h.sign_in)), ('client certificates' if not (client_cas or h.client_ca)), ('HTTP/3' if not (http3_ready or written.http3 or h.http3))]|select|list %}
-  {% if missing %}<p class="muted">Not set up, and explained in the README: {{ missing|join(', ') }}.</p>{% endif %}
-  </details>
-  <details class="advanced"{% if h.custom_location or h.custom_server %} open{% endif %}>
-    <summary>Advanced: custom nginx configuration</summary>
-    <div class="advanced-body">
-      <p class="muted">Optional raw nginx directives merged into this host's HTTPS server block.</p>
+  </section>
+  </div>
+
+  <div class="stack">
+  <section class="box" aria-labelledby="more-head">
+    <div class="box-head"><h2 id="more-head">More settings</h2><span class="small">Seldom needed</span></div>
+    {% call group('waf') %}
+      {% call field('waf', 'Requests') %}
+        <select id="i-waf" name="waf"{{ told('waf', 'h-waf') }}>
+          {% if h.adopted %}<option value=""{% if not h.waf %} selected{% endif %}>As nginx.conf says</option>{% endif %}
+          <option value="on"{% if h.waf == 'on' %} selected{% endif %}>Checked by OAS WAF</option>
+          <option value="off"{% if h.waf == 'off' %} selected{% endif %}>Not checked</option>
+        </select>
+        <p class="sf-hint" id="h-waf">What happens to an attack is chosen in the list of sites.</p>
+      {% endcall %}
+      {% call field('agent_down', 'If OAS WAF does not answer') %}
+        <select id="i-agent_down" name="agent_down" aria-describedby="h-agent_down">
+          {% if h.adopted %}<option value=""{% if not h.agent_down %} selected{% endif %}>As nginx.conf says</option>{% endif %}
+          <option value="pass"{% if h.agent_down == 'pass' %} selected{% endif %}>Let requests through without a check</option>
+          <option value="block"{% if h.agent_down == 'block' %} selected{% endif %}>Answer them with 503</option>
+        </select>
+        <p class="sf-hint" id="h-agent_down">This counts while OAS WAF starts again or is stopped. Choose 503 where protection comes before being reachable.</p>
+      {% endcall %}
+    {% endcall %}
+    {% call group('browser') %}
+      {% if not h.adopted %}{% call field('redirect_http') %}<label class="check"><input type="checkbox" name="redirect_http" value="1"{% if h.redirect_http %} checked{% endif %}> Redirect HTTP to HTTPS</label>{% endcall %}{% endif %}
+      {% if http3_ready or written.http3 or h.http3 %}
+      {% call field('http3', 'HTTP/3') %}
+        <select id="i-http3" name="http3"{{ told('http3', 'h-http3') }}>
+          {% if written.http3 %}<option value="">As written: {{ written.http3 }}</option>{% endif %}
+          <option value="{{ 'off' if written.http3 }}"{% if h.http3 == 'off' %} selected{% endif %}>Off</option>
+          {% if not written.http3 %}<option value="on"{% if h.http3 == 'on' %} selected{% endif %}>On{{ ' (OAS_CONTROL_PROXY_HTTP3 is not set any more)' if not http3_ready }}</option>{% endif %}
+        </select>
+        <p class="sf-hint" id="h-http3">Needs UDP port 443 to reach this server.</p>
+        {% call help('HTTP/3') %}<p>Browsers open the first page as before and then change to HTTP/3 by themselves, if UDP port 443 reaches this server.</p>
+          <p>A change of any site here reloads nginx, and that can stop uploads that run over HTTP/3.</p>{% endcall %}
+      {% endcall %}
+      {% endif %}
+      {% call field('hsts', 'HTTPS only (HSTS)') %}
+        <select id="i-hsts" name="hsts"{{ told('hsts', maybe='h-hsts h-preload', now={'on': 'h-hsts', 'preload': 'h-hsts h-preload'}.get(h.hsts, '')) }}>
+          {% if written.hsts %}<option value="">As written: {{ written.hsts }}</option>{% endif %}
+          <option value="{{ 'off' if written.hsts }}"{% if h.hsts == 'off' %} selected{% endif %}>Off</option>
+          <option value="on"{% if h.hsts == 'on' %} selected{% endif %}>This site, for two years</option>
+          <option value="preload"{% if h.hsts == 'preload' %} selected{% endif %}>With all subdomains, and for the browsers' preload list</option>
+        </select>
+        <p class="sf-hint when-hsts" id="h-hsts">A browser that has seen this opens the site only with HTTPS for two years, even after you turn it off here.</p>
+        <p class="sf-hint when-preload" id="h-preload">This holds for every subdomain, also those this server does not serve, and a place on the preload list takes months to undo.</p>
+      {% endcall %}
+      {% call field('frame', 'Show inside other pages (X-Frame-Options)') %}
+        <select id="i-frame" name="frame">
+          {% if written.frame %}<option value="">As written: {{ written.frame }}</option>{% endif %}
+          <option value="{{ 'off' if written.frame }}"{% if h.frame == 'off' %} selected{% endif %}>As the app says</option>
+          <option value="SAMEORIGIN"{% if h.frame == 'SAMEORIGIN' %} selected{% endif %}>Only in its own pages</option>
+          <option value="DENY"{% if h.frame == 'DENY' %} selected{% endif %}>Never</option>
+        </select>
+      {% endcall %}
+      {% call field('noindex') %}<label class="check"><input type="checkbox" name="noindex" value="1"{% if h.noindex %} checked{% endif %}> Ask search engines not to list this site</label>
+        {% if written.noindex and not h.noindex %}<p class="sf-hint">The site already sends X-Robots-Tag: {{ written.noindex }}</p>{% endif %}{% endcall %}
+    {% endcall %}
+    {% call group('app') %}
+      {% call field('max_body', 'Maximum request body (optional)') %}
+        <input id="i-max_body" name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m"{{ told('max_body') }}>
+      {% endcall %}
+      {% if not h.adopted %}{% call field('websockets') %}<label class="check"><input type="checkbox" name="websockets" value="1"{% if h.websockets %} checked{% endif %}> Websockets</label>{% endcall %}{% endif %}
+      {% call field('upstream_host') %}<label class="check"><input type="checkbox" name="upstream_host" value="1"{% if h.upstream_host %} checked{% endif %}> Send the host name of the upstream instead of this site's</label>
+        {% if written.upstream_host and not h.upstream_host %}<p class="sf-hint">Now sent as Host: {{ written.upstream_host }}</p>{% endif %}{% endcall %}
+      {% call field('no_request_buffering') %}<label class="check"><input type="checkbox" name="no_request_buffering" value="1"{% if not h.request_buffering %} checked{% endif %}> Pass uploads on while they arrive (no request buffering)</label>
+        {% if written.request_buffering and h.request_buffering %}<p class="sf-hint">Set now: proxy_request_buffering {{ written.request_buffering }}</p>{% endif %}{% endcall %}
+      {% call field('no_response_buffering') %}<label class="check"><input type="checkbox" name="no_response_buffering" value="1"{% if not h.response_buffering %} checked{% endif %}> Pass answers on at once, for live output (no response buffering)</label>
+        {% if written.response_buffering and h.response_buffering %}<p class="sf-hint">Set now: proxy_buffering {{ written.response_buffering }}</p>{% endif %}{% endcall %}
+    {% endcall %}
+    {% set missing = [('a sign-in through Authelia, authentik and the like' if not (sign_ins or h.sign_in)), ('client certificates' if not (client_cas or h.client_ca)), ('HTTP/3' if not (http3_ready or written.http3 or h.http3))]|select|list %}
+    {% if missing %}<p class="set-said small">Not set up, and explained in the README: {{ missing|join(', ') }}.</p>{% endif %}
+  </section>
+  </div>
+
+  <section class="box across" aria-label="{{ f.groups.own.name }}">
+    {% call group('own') %}
+      <p class="sf-hint">Optional raw nginx directives merged into this host's HTTPS server block.</p>
       {% if not supports_custom_location or not supports_custom_server %}
       <div class="note warn">Your custom <code>OAS_CONTROL_PROXY_TEMPLATE</code> does not include
         {% if not supports_custom_location and not supports_custom_server %}<code>{% raw %}{{ custom_location }}{% endraw %}</code> or <code>{% raw %}{{ custom_server }}{% endraw %}</code>{% elif not supports_custom_location %}<code>{% raw %}{{ custom_location }}{% endraw %}</code>{% else %}<code>{% raw %}{{ custom_server }}{% endraw %}</code>{% endif %}.
         Add the variable(s) to your template to use these fields.</div>
       {% endif %}
-      <label><span>Directives inside <code>location /</code> (optional)</span>
-        <textarea name="custom_location" class="conf-editor" rows="5" spellcheck="false"
-                  placeholder="proxy_read_timeout 300s;&#10;proxy_buffering off;">{% if h.custom_location %}{{ '\n' ~ h.custom_location }}{% endif %}</textarea>
-      </label>
-      <label><span>Directives or extra <code>location</code> blocks inside <code>server</code> (optional)</span>
-        <textarea name="custom_server" class="conf-editor" rows="6" spellcheck="false"
-                  placeholder="location /api/ {&#10;    allow 10.0.0.0/8;&#10;    deny all;&#10;    proxy_pass http://127.0.0.1:4000;&#10;}">{% if h.custom_server %}{{ '\n' ~ h.custom_server }}{% endif %}</textarea>
-      </label>
-      <p class="muted">Note: the <strong>Access</strong> rule above is placed inside <code>location /</code> only. Any extra <code>location</code> block added at <code>server</code> level does not inherit it and needs its own access directives (<code>allow</code>/<code>deny</code> or snippet <code>include</code>).</p>
-    </div>
-  </details>
-  <div class="actions">
+      {% call field('custom_location', 'Directives inside <code>location /</code> (optional)'|safe) %}
+        <textarea id="i-custom_location" name="custom_location" class="conf-editor" rows="{{ [h.custom_location.splitlines()|length + 1, 3]|max }}" spellcheck="false"
+                  placeholder="proxy_read_timeout 300s;&#10;proxy_buffering off;"{{ told('custom_location') }}>{% if h.custom_location %}{{ '\n' ~ h.custom_location }}{% endif %}</textarea>
+      {% endcall %}
+      {% call field('custom_server', 'Directives or extra <code>location</code> blocks inside <code>server</code> (optional)'|safe) %}
+        <textarea id="i-custom_server" name="custom_server" class="conf-editor" rows="{{ [h.custom_server.splitlines()|length + 1, 5]|max }}" spellcheck="false"
+                  placeholder="location /api/ {&#10;    allow 10.0.0.0/8;&#10;    deny all;&#10;    proxy_pass http://127.0.0.1:4000;&#10;}"{{ told('custom_server', 'h-custom_server') }}>{% if h.custom_server %}{{ '\n' ~ h.custom_server }}{% endif %}</textarea>
+        <p class="sf-hint" id="h-custom_server">Who may open the site is placed inside <code>location /</code> only. An extra <code>location</code> block at <code>server</code> level does not inherit it and needs its own access directives (<code>allow</code>/<code>deny</code> or snippet <code>include</code>).</p>
+      {% endcall %}
+    {% endcall %}
+  </section>
+
+  {% set how = 'nginx tests the change first. If the test fails, nothing is changed and its message is shown here.' %}
+  <div class="save-bar across">
     <button type="submit">{{ 'Save and reload nginx' if editing else 'Add and reload nginx' }}</button>
+    <a class="cancel" href="/sites">Cancel</a>
+    <p class="save-said"><span class="saving un" role="status"><span data-unsaved{% if not f.unsaved %} hidden{% endif %}>Unsaved changes</span></span>
+      <span class="how">{{ how }}</span></p>
     <button type="submit" class="quiet" name="test" value="1">Test only</button>
-    <button type="button" class="quiet" hx-post="/nginx/preview" hx-include="#proxy-form" hx-target="#preview" hx-disabled-elt="this">Preview configuration</button>
-    <a href="/sites">Cancel</a>
+    <button type="submit" class="quiet" formaction="/nginx/preview" hx-post="/nginx/preview" hx-include="#proxy-form" hx-target="#preview" hx-swap="innerHTML show:top" hx-disabled-elt="this">Preview</button>
   </div>
+  <p class="save-how across">{{ how }}</p>{# where the bar has no room for it #}
 </form>
-<p class="muted">nginx tests the change in a copy of its configuration before any file is written. If the test fails, nothing is changed and nginx's message is shown here.</p>
-{% if not editing %}<p class="muted">If a server block with a wildcard (such as <code>*.example.com</code>) or a regular expression serves this name today, the new host takes over its traffic.</p>{% endif %}
-<div id="preview"></div>
+<div id="preview">{% if preview_text %}<h2>Configuration</h2><pre class="raw">{{ preview_text }}</pre>{% endif %}</div>
+</div>
 {% endblock %}

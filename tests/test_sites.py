@@ -216,7 +216,7 @@ def test_one_menu_item_is_current(client, policy):
     for path, label in (
         ("/", "Overview"),
         ("/events", "Events"),
-        ("/tuning", "Sites"),
+        ("/tuning", "Learning"),
         ("/nginx/access", "Sites"),
         ("/settings/backups", "Settings"),
     ):
@@ -520,3 +520,81 @@ def test_each_row_says_whether_the_site_is_examined(sclient, tmp_path):
     html = sclient.get("/sites").text
     assert "Not checked: OAS WAF is stopped" in row(html, 'data-manual="app.conf"')
     assert "Not checked: switched off in nginx" in row(html, 'data-manual="git.conf"')
+
+
+def test_nginx_files_without_a_site_are_not_in_the_list(sclient):
+    extra = Path(sclient.app.state.settings.proxy_extra_conf_dir)
+    (extra / "00-default.conf").write_text(
+        "server {\n    listen 443 ssl default_server;\n    server_name _;\n    return 444;\n}\n"
+    )
+    (extra / "maps.conf").write_text("map $uri $known {\n    default 0;\n}\n")
+    (extra / "all.conf").write_text(VHOST.format(names="_"))  # it hands every name on, so it is a site
+    html = sclient.get("/sites").text
+    table, _, other = html.partition('id="other-files"')
+    assert "00-default.conf" not in table and "maps.conf" not in table and "all.conf" in table
+    assert "Other nginx files (2)" in other
+    first, second = re.findall(r'<tr data-manual="(?:00-default|maps).conf">.*?</tr>', other, re.S)
+    assert "Keep it" in first and "Remove" not in first and "Edit" in first
+    assert "Settings for nginx without a site" in second and 'action="/nginx/files/delete"' in second
+    assert "nobody asked nginx" not in other  # no state of a site
+
+
+LISTEN = "listen 443 ssl default_server; server_name _;"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "server { listen 443 ssl; server_name ~^(.+)\\.example\\.com$; location / { fastcgi_pass php:9000; } }",
+        "server { listen 80; server_name ~^www\\.; return 301 https://example.com; }",
+        f"server {{ {LISTEN} root /var/www/html; }}",
+        f"server {{ {LISTEN} }}",  # nginx has a folder of its own for that
+        f"server {{ {LISTEN} location / {{ grpc_pass grpc://app; }} }}",
+        f"server {{ {LISTEN} location / {{ return 404; }} location /files {{ root /srv; }} }}",
+        f"server {{ {LISTEN} location /a {{ return 404; }} }}",
+        f"server {{ {LISTEN} location / {{ return 404; location /a {{ root /srv; }} }} }}",
+        f"server {{ {LISTEN} location / {{ return 404; }} location ~ /.well-known/acme-challenge|/a {{ root /srv; }} }}",
+        f"server {{ {LISTEN} location / {{ return 404; }} location /.well-known/acme-challenge {{ include /x; }} }}",
+        f"server {{ {LISTEN} include /etc/nginx/more.conf; return 444; }}",
+        f"server {{ {LISTEN} rewrite ^/a /b last; return 444; location /b {{ root /srv; }} }}",
+        f"server {{ {LISTEN} return 503; error_page 503 @later; location @later {{ root /srv; }} }}",
+        "server { listen 80; listen 443 ssl; ssl_reject_handshake on; }",
+        "include /etc/nginx/more/*.conf;",
+        "stream { server { listen 1; proxy_pass a:1; } }",
+        "server { listen 80; ",
+    ],
+)
+def test_a_file_that_may_serve_something_is_a_site(sclient, text):
+    extra = Path(sclient.app.state.settings.proxy_extra_conf_dir)
+    (extra / "other.conf").write_text(text)
+    html = sclient.get("/sites").text
+    assert 'data-manual="other.conf"' in html.partition('id="other-files"')[0] and 'id="other-files"' not in html
+
+
+def test_a_link_may_be_a_site(sclient, tmp_path):
+    extra = Path(sclient.app.state.settings.proxy_extra_conf_dir)
+    (tmp_path / "linked").write_text(VHOST.format(names="x.example.com"))
+    (extra / "link.conf").symlink_to(tmp_path / "linked")
+    html = sclient.get("/sites").text
+    assert "symlink" in row(html, 'data-manual="link.conf"') and 'id="other-files"' not in html
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "# nothing\n",
+        "geoip2 /etc/nginx/country.mmdb { $country country iso_code; }\n",
+        "upstream app { server 192.0.2.1; }\nlog_format a '$uri';\ngeo $x { default 0; }\n",
+        "server { listen 80 default_server; return 301 https://$host$request_uri; }",
+        "server { listen 443 ssl default_server; listen 443 quic; ssl_reject_handshake on; }",
+        """server { listen 80 default_server; server_name _;
+            location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }
+            location = /healthz { default_type text/plain; return 200 "ok"; }
+            location / { return 301 https://$host$request_uri; } }""",
+    ],
+)
+def test_a_file_that_serves_nothing_is_no_site(sclient, text):
+    extra = Path(sclient.app.state.settings.proxy_extra_conf_dir)
+    (extra / "other.conf").write_text(text)
+    table, _, other = sclient.get("/sites").text.partition('id="other-files"')
+    assert "other.conf" in other and "other.conf" not in table

@@ -15,11 +15,12 @@ def read_file(path: str, max_size: int | None = None) -> str | None:
     """The text of a regular file, not of one a link points to, in strict UTF-8. None if there is
     none to read: missing, a link, larger than `max_size` bytes, unreadable or not UTF-8."""
     try:
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or (max_size is not None and st.st_size > max_size):
-            return None
-        with open(path, encoding="utf-8", newline="") as fh:
-            return fh.read()
+        # what is opened counts, also if it is replaced meanwhile; a pipe would wait for somebody who writes
+        with open(path, "rb", opener=lambda p, how: os.open(p, how | os.O_NOFOLLOW | os.O_NONBLOCK)) as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return None
+            content = fh.read(-1 if max_size is None else max_size + 1)
+            return None if max_size is not None and len(content) > max_size else content.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 

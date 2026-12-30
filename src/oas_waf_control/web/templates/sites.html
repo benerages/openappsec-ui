@@ -3,6 +3,7 @@
 {% from "_macros.html" import does, learn, state_marks, state_word %}
 {% from "_listing.html" import list_bar, list_head, list_chips, none_left %}
 {# further parts of a list with more site names than fit in one address #}
+{% from "_program.html" import ask_program with context %}
 {% macro more(links) %}{% for link in links[1:] %}{% if loop.first %}, continued:{% endif %} <a href="{{ link }}">part {{ loop.index + 1 }}</a>{% endfor %}{% endmacro %}
 {% block title %}Sites{% endblock %}
 {% block content %}
@@ -23,6 +24,7 @@
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if done %}<div class="note ok" role="status">{% if done_host %}<code>{{ done_host }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
+{{ ask_program(questions) }}
 {% if policy_error %}<div class="note error" role="alert">{{ policy_error }}</div>{% endif %}
 {% if left_over %}<div class="note error" role="alert">
   <p><code>{{ left_over.name }}</code> was removed, nginx does not serve it any more. Its protection settings are still there. {{ left_over.why }}</p>
@@ -228,6 +230,30 @@
     <button type="submit" class="quiet">Remove all {{ unused|length }}</button>
   </form>
   {% endif %}
+  </div>
+</details>
+{% endif %}
+
+{% if other_files %}
+<details class="more" id="other-files">
+  <summary>Other nginx files ({{ other_files|length }})</summary>
+  <div class="advanced-body">
+  <p>These are no sites, so nothing is checked here.</p>
+  <table class="tb">
+    <thead><tr><th>File</th><th>What it is for</th><th></th></tr></thead>
+    <tbody>
+    {% for f in other_files %}<tr data-manual="{{ f.filename }}">
+      <td class="wide"><code>{{ f.filename }}</code>{% if f.is_symlink %} <span class="tag">symlink</span>{% elif not f.writable %} <span class="tag">read-only</span>{% endif %}</td>
+      <td class="wide" data-l="What it is for">{% if f.is_default_server %}Answers every name that no site has. Keep it: without it, nginx would show one of your sites there.{% elif f.server_names %}Answers names that no site has.{% else %}Settings for nginx without a site, such as values that sites use.{% endif %}</td>
+      <td><div class="links">{% if f.is_symlink %}<span class="muted">not editable</span>{% else %}<a href="/nginx/files/edit?name={{ f.filename|urlencode }}">{{ 'Edit' if f.writable and f.editable_encoding else 'View' }}</a>
+        {% if f.writable and not f.is_default_server %}<form class="inline" method="post" action="/nginx/files/delete">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ f.filename }}"><input type="hidden" name="version" value="{{ f.version }}">
+          <button type="submit" class="link danger">Remove</button>
+        </form>{% endif %}{% endif %}</div></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
   </div>
 </details>
 {% endif %}

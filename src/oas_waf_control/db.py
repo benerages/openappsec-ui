@@ -17,8 +17,19 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
+from . import learned
 from .attack_names import NAMES, searched
-from .events import GEO_FILTER, NOT_AN_ATTACK, RATE_LIMIT, Event, country_of, exception_ids, is_check, rule_id
+from .events import (
+    GEO_FILTER,
+    NOT_AN_ATTACK,
+    RATE_LIMIT,
+    Event,
+    country_of,
+    exception_ids,
+    is_check,
+    read_line,
+    rule_id,
+)
 from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
@@ -311,6 +322,16 @@ def _audit(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS audit_at ON audit(at)")
 
 
+def _learned(db: sqlite3.Connection) -> None:
+    """Version 12: what the agent has learned about each site, see learned.py."""
+    learned.create_tables(db)
+
+
+def _learning_orders(db: sqlite3.Connection) -> None:
+    """Version 13: what was forgotten because a person said so."""
+    learned.add_orders(db)
+
+
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _baseline,
     _indexes_and_unique_admin_list,
@@ -323,6 +344,8 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _notifications,
     _hours_and_times,
     _audit,
+    _learned,
+    _learning_orders,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -696,6 +719,7 @@ class Store:
         try:
             self._migrate()
             self._fill_override()
+            self._take_learned()
             self._cleaned = self._mask_credentials()
             self._make_private()  # the files beside a database of somebody else are ours
             # Every request reads the admin list and the state. On a connection of its own that does not
@@ -775,6 +799,18 @@ class Store:
         except BaseException:
             self._rollback()
             raise
+
+    def _take_learned(self) -> None:
+        """A version before kept the lines about the learning in the log of the agent."""
+        if not self._db.execute(f"SELECT 1 FROM agent_log WHERE {learned.IN_THE_LOG} LIMIT 1").fetchone():
+            return
+        now = datetime.now(UTC)
+        with self.change() as db:
+            for row in learned.lines_to_take(db, now):
+                said = read_line(db.execute("SELECT raw FROM agent_log WHERE id = ?", (row,)).fetchone()["raw"])[1]
+                if isinstance(said, learned.LearnedLine) and said.said is not None:
+                    learned.take(db, said.said, to_agent_ts(now + learned.CLOCK_TOLERANCE))
+            db.execute(f"DELETE FROM agent_log WHERE {learned.IN_THE_LOG}")
 
     def _mask_credentials(self) -> bool:
         """Versions before 0.27.1 stored the headers with sessions and tokens. Rows are looked at once; those an older
@@ -885,6 +921,10 @@ class Store:
     def short(self, sql: str, params: tuple = ()) -> list[tuple]:
         """The same for the parts beside this one, for what a page asks. A page never uses aside()."""
         return self._q_small(sql, params)
+
+    def longer(self, sql: str, params: tuple = ()) -> list[tuple]:
+        """What a page asks that may take longer, so that no other request waits for its short reads."""
+        return [tuple(row) for row in self._q(sql, params)]
 
     def aside(self, sql: str, params: tuple | list = ()) -> list[tuple]:
         """A read for the background that may take longer, of what is committed, see __init__."""
@@ -1499,12 +1539,16 @@ class Store:
         agent_lines: list[tuple[str, str, str, str, str, str, str]],
         events: list[tuple[str, str, Event]],
         state: dict[str, str],
+        said: Sequence[learned.Learned] = (),
+        horizon: str = "",
     ) -> None:
         """Store what the log follower read from one chunk in one transaction: agent lines (docker_ts,
-        line_hash, log_time, kind, name, severity, raw), events (docker_ts, line_hash, event) and its
-        read position in `state`. Either all of it is stored or nothing, so the position never moves
-        past lines that were not stored. Lines stored before are ignored by their hash."""
+        line_hash, log_time, kind, name, severity, raw), events (docker_ts, line_hash, event), what the agent
+        `said` about its learning, with the time after which no clock is right, and its read position in `state`.
+        Either all of it is stored or nothing, so the position never moves past lines that were not stored.
+        Lines stored before are ignored by their hash."""
         cols = ["docker_ts", "line_hash", *_EVENT_COLUMNS]
+        horizon = horizon or to_agent_ts(datetime.now(UTC) + learned.CLOCK_TOLERANCE)
         with self._lock:
             self._db.execute("BEGIN")
             try:
@@ -1520,6 +1564,8 @@ class Store:
                         for docker_ts, line_hash, e in events
                     ],
                 )
+                for one in said:
+                    learned.take(self._db, one, horizon)
                 self._db.executemany(
                     "INSERT INTO state (key, value) VALUES (?, ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",

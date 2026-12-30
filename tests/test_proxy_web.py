@@ -60,7 +60,7 @@ def test_create_writes_and_reloads(pclient, conf):
 
 def test_create_invalid_shows_errors_and_writes_nothing(pclient, conf):
     r = csrf_post(pclient, "/nginx", form(upstream="http://x:1; deny all"))
-    assert r.status_code == 400 and "Upstream:" in r.text
+    assert r.status_code == 400 and "Address of the app:" in r.text
     assert list(conf.iterdir()) == [] and pclient.app.state.reloader.calls == 0
     assert 'value="app.example.com"' in r.text  # input kept
 
@@ -324,7 +324,7 @@ def test_list_shows_existing_manual_configs_and_marks_ui_host(mclient, extra_con
     assert "git.example.com.conf" in html and "http://127.0.0.1:3003" in html
     assert "LAN only" in html and "max. body 512m" in html
     assert "ui.conf" in html and "this interface" in html
-    assert "00-default.conf" in html and "default server" in html
+    assert "00-default.conf" in html.split('id="other-files"')[1] and "Keep it" in html
     assert 'action="/nginx/reload"' in html
 
 
@@ -519,9 +519,9 @@ def test_create_preview_and_edit_with_advanced_custom_config(pclient, conf):
     loc_cfg = "proxy_read_timeout 300s;\nproxy_buffering off;"
     srv_cfg = "location /ws/ {\n    proxy_pass http://192.0.2.1:3001;\n}"
 
-    # New form has collapsed Advanced section
+    # New form has the own lines folded in
     new_html = pclient.get("/nginx/new").text
-    assert '<details class="advanced">' in new_html
+    assert '<details class="set-row" data-group="own">' in new_html
     assert 'name="custom_location"' in new_html and 'name="custom_server"' in new_html
 
     # Preview includes custom directives and catches unbalanced braces
@@ -539,9 +539,9 @@ def test_create_preview_and_edit_with_advanced_custom_config(pclient, conf):
     list_html = pclient.get("/nginx").text
     assert "custom location" in list_html and "custom server (own access rules)" in list_html
 
-    # Edit form auto-opens Advanced section and preserves directives + access scope note
+    # Edit form says how many own lines there are and preserves directives + access scope note
     edit_html = pclient.get("/nginx/edit?host=app.example.com").text
-    assert '<details class="advanced" open>' in edit_html
+    assert "5 lines of your own" in edit_html
     assert "does not inherit" in edit_html
     assert "proxy_read_timeout 300s;" in edit_html and "location /ws/ {" in edit_html
 

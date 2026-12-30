@@ -136,6 +136,7 @@ class Overview:
     has_gap: bool
     sites: list[SiteLine]
     counts: list[tuple[str, str]]  # sign and words
+    hidden: int  # sites that are left out here
     hours: list[str] = field(default_factory=list)
     kinds: list[Row] = field(default_factory=list)
     countries: list[Row] = field(default_factory=list)
@@ -334,7 +335,7 @@ def counts_of(sites: Sites) -> list[tuple[str, str]]:
 # --- tiles ----------------------------------------------------------------------------------------------
 
 
-def first_tile(whole: Inspection, sites: Sites, is_policy_read: bool) -> Tile:
+def first_tile(whole: Inspection, sites: Sites, is_policy_read: bool, hidden: int = 0) -> Tile:
     """Green only if every site answers and is examined, and if both are known."""
     total = len(sites.lines)
     keys = {alarm.key for alarm in whole.alarms}
@@ -345,7 +346,7 @@ def first_tile(whole: Inspection, sites: Sites, is_policy_read: bool) -> Tile:
         same = sum(p.kind == worst.kind for p in sites.problems)
         css, foot = worst.level, t.of_kind(worst.kind, same)
     elif not total:
-        css, foot = "calm", t.NO_SITE
+        css, foot = "calm", t.hidden(hidden) if hidden else t.NO_SITE
     elif whole.state != EXAMINED:
         css, foot = "calm", t.MAYBE_EXAMINED
     elif "alarm-refused" in keys:

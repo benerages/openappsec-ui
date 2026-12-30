@@ -14,6 +14,7 @@ from ..policy import DEFAULT_HOST, HostRule, RulePlace, name_matches
 from ..proxy_hosts import covers_host_config
 from ..site_health import FORGOTTEN, PREFIX, Answers
 from .common import policy_of
+from .overview_hidden import show_again
 from .site_rows import Site, nginx_sites
 
 log = logging.getLogger(__name__)
@@ -120,4 +121,5 @@ def forget(app: AppState, names: Collection[str]) -> None:
         rules = {site: rule for site, rule in common.rules.items() if site.lower() not in names}
         if len(rules) != len(common.rules):
             store.set_state(STATE, replace(common, rules=rules).dump())
+    show_again(store, names)
     app.site_asker.look_again()

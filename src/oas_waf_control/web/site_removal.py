@@ -13,6 +13,7 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse, Response
 from ruamel.yaml.comments import CommentedMap
 
+from .. import programs
 from ..app_state import state
 from ..audit import did
 from ..policy import (
@@ -27,7 +28,9 @@ from ..policy_changes import exception_title
 from ..site_health import stored
 from ..switching import rule_removed
 from ..threads import in_thread
+from .begin_again import site_removed
 from .common import policy_file, render_async
+from .learning_texts import MAY_STILL_COUNT, removed_but
 from .nginx_changes import attempt, required_files
 from .policy_writes import CONFLICT, mark_written, write_error
 from .site_rows import Site, nginx_sites
@@ -120,6 +123,15 @@ def forget_names(request: Request, names: set[str]) -> None:
         log.warning("could not forget the state of a removed site: %s", exc)
 
 
+def forget_programs(request: Request, names: set[str]) -> None:
+    """What was behind them. Only if nothing of theirs stays: otherwise there is something to ask about when they come
+    back."""
+    try:
+        programs.forget(state(request).store, names)
+    except sqlite3.Error as exc:
+        log.warning("could not forget the addresses behind a removed site: %s", exc)
+
+
 async def ask(
     request: Request, what: str, action: str, fields: list[tuple[str, str]], going: Going, again: bool, **more: object
 ) -> Response:
@@ -163,5 +175,10 @@ async def remove_site(
         status, reason = await policy_refused(request, going)
         if status:
             return await sites_page(request, status, left_over={"name": name, "hosts": going.hosts, "why": reason})
+    if going.rules and (reason := await in_thread(site_removed, request, going.rules)):
+        did(request, [MAY_STILL_COUNT])
+        return await sites_page(request, 500, message=removed_but(name, reason))
+    if not going.unread:
+        await in_thread(forget_programs, request, going.names)
     done = "removed-all" if going.rules else "removed"
     return RedirectResponse("/sites?" + urlencode({"done": done, "host": name}), status_code=303)

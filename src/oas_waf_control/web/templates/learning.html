@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_learning.html" import field, told, way, words with context %}
+{% from "_listing.html" import list_bar, list_chips, list_head, none_left %}
+{% from "_signs.html" import chevron %}
+{% from "_program.html" import ask_program with context %}
+{% set symbols = {
+  "known": '<path d="M4 12.5 9.5 18 20 7"/>',
+  "words": '<path d="m2.5 9.5 9.5-5 9.5 5-9.5 5zM6.5 12v4.3c2.2 2 8.8 2 11 0V12"/>',
+  "avoided": '<path d="M12 3 4.5 6v5.5c0 4.6 3.1 7.8 7.5 9.5 4.4-1.7 7.5-4.9 7.5-9.5V6zM9 12h6"/>',
+  "model": '<circle cx="12" cy="12" r="3"/><circle cx="4.5" cy="6" r="1.8"/><circle cx="19.5" cy="6" r="1.8"/><circle cx="4.5" cy="18" r="1.8"/><circle cx="19.5" cy="18" r="1.8"/><path d="m6 7 3.6 3M18 7l-3.6 3M6 17l3.6-3M18 17l-3.6-3"/>',
+} %}
+{% block title %}{{ t.TITLE }}{% endblock %}
+{% block content %}
+<div class="ov learning">
+<div class="ov-head"><h1>{{ t.TITLE }}</h1><span class="small">{{ now }}</span></div>
+<p class="lead">{{ t.LEAD }}{% if has_questions %} <a href="/tuning">{{ t.QUESTIONS }}</a>{% endif %}</p>
+{% if found.error %}<div class="note error" role="alert">{{ found.error }}</div>{% endif %}
+{{ told(model, found.said, found.silent_since) }}
+{{ ask_program(questions) }}
+<div class="tiles{{ ' three' if tiles|length == 3 }}">
+{% for x in tiles %}
+<a class="ov-tile {{ x.css }}" data-tile="{{ x.key }}" href="{{ x.href }}"><span class="lab">{{ x.label }}</span>
+  <span class="num">{{ x.number }}{% if x.small %} <small>{{ x.small }}</small>{% endif %}</span><svg class="sym" viewBox="0 0 24 24" aria-hidden="true">{{ symbols[x.key]|safe }}</svg>
+  <span class="foot"><span>{{ x.foot }}</span>{{ chevron() }}</span></a>
+{% endfor %}
+</div>
+{% if tiles|length > 3 %}<p class="small avoided" id="avoided"><strong>{{ t.AVOIDED }}:</strong> {{ avoided_help }}</p>{% endif %}
+<section class="box" aria-labelledby="sites">
+  <div class="box-head"><h2 id="sites">{{ t.HOW_WELL }}</h2>{% if not listed.order %}<span class="small">{{ t.LEAST_FIRST }}</span>{% endif %}</div>
+  {% if listed.total > 10 or listed.query.is_narrowed %}<div class="box-body set-list">{{ list_bar(listed) }}{{ list_chips(listed) }}</div>{% endif %}
+  {{ none_left(listed) }}
+  {% if listed.rows %}
+  <table class="lt sites-known">
+    <thead><tr>{{ list_head(listed, 'name') }}{{ list_head(listed, 'state') }}{{ list_head(listed, 'visitors', true) }}{{ list_head(listed, 'learned', true) }}{{ list_head(listed, 'new', true) }}<td></td></tr></thead>
+    <tbody>
+    {% for row in listed.rows %}<tr data-site="{{ row.name }}"><td><a class="to" href="/learning/site?host={{ row.asset|urlencode }}">{{ row.name|visible }}</a>{% if row.note %}<span class="under">{{ row.note }}</span>{% endif %}</td>
+      <td class="how">{{ way(row) }}</td>
+      <td class="num">{% if row.visitors is not none %}{{ t.visitors_short(row.visitors, row.site.visitors_full) }}{% else %}{{ t.NOTHING }}{% endif %}</td>
+      <td class="num">{{ t.number(row.site.learned) if row.site else t.NOTHING }}</td>
+      <td class="num">{{ t.NOTHING if row.new is none else t.number(row.new) }}</td>
+      <td class="end">{{ chevron() }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif not listed.total %}<p class="set-said">{{ t.NO_SITE }}</p>{% endif %}
+  {% if off or found.has_own %}<p class="set-said small">{{ off }}{% if found.has_own %} {{ t.OWN_SITE }}{% endif %}</p>{% endif %}
+</section>
+{% if found.said %}
+<section class="box" id="last" aria-labelledby="last-title">
+  <div class="box-head"><h2 id="last-title">{{ t.LAST }}</h2><a class="small" href="/learning/words">{{ t.ALL }}</a></div>
+  {% if last %}<ul class="feed">
+  {% for x in last %}<li><span class="muted">{{ x.at }}</span><a href="/learning/site?host={{ x.asset|urlencode }}">{{ x.name|visible }}</a>
+    <span>{{ t.sentence(x.kinds, x.is_all_html) }} {{ field(x) }}{% if x.words %}: {{ words(x) }}{% endif %}</span></li>
+  {% endfor %}</ul>
+  {% else %}<p class="set-said">{{ t.NOTHING_NEW }} <a href="/learning/words">{{ t.WORDS_PAGE }}</a>.</p>{% endif %}
+</section>
+{% endif %}
+</div>
+{% endblock %}

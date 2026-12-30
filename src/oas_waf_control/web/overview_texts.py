@@ -48,6 +48,16 @@ NO_LOGS = (
 )
 
 SITES = "Sites"
+CHOOSE = "Choose sites"
+CHOOSE_TITLE = "Sites on the overview"
+CHOOSE_LEAD = (
+    "Take the tick away from a site that should not count under “Sites online”, for example an internal one or one that "
+    "hardly anybody visits. This is the same for all users."
+)
+CHOOSE_SAME = "The site stays protected, its events are counted, and notifications about it come as before."
+CHOOSE_SHOWN, CHOOSE_STATE, CHOOSE_REQUESTS = "Site", "Now", "Requests in 24 hours"
+CHOOSE_SAVE, CHOOSE_BACK = "Save", "Overview"
+CHOOSE_NEW = "A new site is on the overview until you take it away here."
 SITES_HELP = (
     "Each bar is one hour, the last one on the right.",
     "Green: online. Yellow: the app behind nginx is offline. Red: the site is offline, visitors do not reach it at all. "
@@ -83,6 +93,10 @@ HELP = "Help"
 
 def all_sites(n: int) -> str:
     return f"All {n}"
+
+
+def hidden(n: int) -> str:
+    return f"{n:,} hidden"
 
 
 def running(n: int) -> str:

@@ -31,16 +31,15 @@
   one is first. Give one site <code>default_server</code> in its <code>listen</code> lines to settle that.</div>
 {% endif %}
 {% if item.writable %}
-<form method="post" action="/nginx/files/move" class="actions">
+<form method="post" action="/nginx/files/move" class="save-bar">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="name" value="{{ item.filename }}">
   <input type="hidden" name="version" value="{{ item.version }}">
   <button type="submit">Move to the form and reload nginx</button>
+  <a class="cancel" href="/sites">Cancel</a>
+  <p class="save-said">nginx tests the change first. The old file is removed once the new one is in place, and comes back if nginx does not load it.</p>
   <button type="submit" class="quiet" name="test" value="1">Test only</button>
-  <a href="/sites">Cancel</a>
 </form>
-<p class="muted">nginx tests the change in a copy of its configuration before any file is written. The old file is removed
-  once the new one is in place, and comes back if nginx does not load it.</p>
 {% else %}
 <div class="note">This file is read-only for the UI, so it cannot be moved.</div>
 {% endif %}

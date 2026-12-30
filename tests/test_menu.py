@@ -12,7 +12,7 @@ def tabs(client, page="/sites"):
 
 def test_tabs_show_only_what_is_set_up(make_client, policy, tmp_path):
     assert tabs(make_client(tuning_url="")) == []  # one page needs no tabs
-    assert tabs(make_client()) == ["Sites", "Learning questions"]
+    assert tabs(make_client()) == []
     for name in ("sites", "access", "certs"):
         (tmp_path / name).mkdir()
     nginx = {"proxy_conf_dir": str(tmp_path / "sites"), "proxy_cert_dir": str(tmp_path / "certs")}
@@ -25,11 +25,6 @@ def test_a_page_that_is_not_set_up_says_so_without_an_error(make_client, policy,
     html = make_client(tuning_url="").get(page).text
     main = html.split("<main")[1]
     assert "README" in main and "OAS_CONTROL_" not in main and "note error" not in main
-
-
-def test_the_settings_say_what_else_there_is(make_client, policy):
-    main = make_client(tuning_url="").get("/settings/learning").text.split("<main")[1]
-    assert "learns what is ordinary for each site by itself" in main
 
 
 def test_services_are_not_offered_yet(client, policy):

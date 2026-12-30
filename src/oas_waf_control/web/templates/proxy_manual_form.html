@@ -22,21 +22,23 @@
 {% if nginx_output %}<h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre>{% endif %}
 
 {% if item.writable and item.editable_encoding %}
-<form method="post" action="/nginx/files/edit" id="manual-proxy-form">
+<form method="post" action="/nginx/files/edit" id="manual-proxy-form" data-guard>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="name" value="{{ item.filename }}">
   <input type="hidden" name="version" value="{{ version }}">
   <label>nginx configuration
-    <textarea name="content" rows="{{ [content.splitlines()|length + 2, 18]|max }}" class="mono conf-editor" spellcheck="false" required>
+    <textarea name="content" rows="{{ [content.splitlines()|length + 2, 18]|max }}" class="mono conf-editor" spellcheck="false" required aria-describedby="content-said">
 {{ content }}</textarea>
   </label>
-  <div class="actions">
+  <p class="muted small-text" id="content-said">Saved files use Unix (LF) line endings.</p>
+  <div class="save-bar">
     <button type="submit">Save and reload nginx</button>
+    <a class="cancel" href="/sites">Cancel</a>
+    <p class="save-said"><span class="saving un" role="status"><span data-unsaved{% if request.method != 'POST' %} hidden{% endif %}>Unsaved changes</span></span>
+      <span>nginx tests the change first. If it then does not confirm the reload, the previous file is restored.</span></p>
     <button type="submit" class="quiet" name="test" value="1">Test only</button>
-    <a href="/sites">Cancel</a>
   </div>
 </form>
-<p class="muted">nginx tests the change in a copy of its configuration before the file is written. If nginx then does not confirm the reload, the previous file is restored automatically. Saved files use Unix (LF) line endings.</p>
 {% else %}
 {% if not item.editable_encoding %}
 <div class="note warn" role="status">This file is not valid UTF-8 and cannot be edited in the browser.</div>
