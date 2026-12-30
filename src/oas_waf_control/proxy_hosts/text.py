@@ -4,7 +4,6 @@ or is the default server, and what the nginx page shows for a hand-written file.
 from __future__ import annotations
 
 import logging
-import posixpath
 import re
 from collections.abc import Sequence
 
@@ -188,7 +187,7 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
     return CUSTOM_ACCESS if unreadable else "Public"
 
 
-# files with parameters that come with nginx, whatever folder they are in
+# files with parameters that come with nginx, where it puts them. In another folder they are somebody's own.
 _OF_NGINX = frozenset(("proxy_params", "fastcgi_params", "uwsgi_params", "scgi_params", "fastcgi.conf", "mime.types"))
 
 
@@ -200,7 +199,7 @@ def _unread(statements: Sequence[Statement], in_server: bool = False) -> list[st
             inside = in_server or (s.values[0] == "server" and bool(_names(s.children) & {*_PASS_DIRECTIVES}))
             found += _unread(s.children, inside)
         elif in_server and s.values[0] == "include" and len(s.values) == 2:
-            found += [s.values[1]] if posixpath.basename(s.values[1]) not in _OF_NGINX else []
+            found += [s.values[1]] if s.values[1].removeprefix("/etc/nginx/") not in _OF_NGINX else []
     return list(dict.fromkeys(found))
 
 

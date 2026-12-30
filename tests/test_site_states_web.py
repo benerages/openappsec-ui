@@ -183,6 +183,8 @@ def test_an_included_file_of_nginx_says_whether_a_site_is_checked(hclient, tmp_p
     assert checked("include /etc/nginx/other/*.conf;") == ("on", ["/etc/nginx/other/*.conf"])
     # these come with nginx
     assert checked("include /etc/nginx/proxy_params; include fastcgi_params;") == ("on", [])
+    # and a file of that name in another folder does not
+    assert checked("include /etc/nginx/custom/proxy_params;") == ("on", ["/etc/nginx/custom/proxy_params"])
 
 
 def test_only_what_surely_holds_is_said_about_a_file_that_cannot_be_read(hclient, tmp_path):

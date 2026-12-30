@@ -245,7 +245,7 @@ async def nginx_context(request: Request) -> tuple[list[Site], dict]:
     unsettled = await in_thread(files.unsettled) if not files.applying else None
     host = ui_host(request)
     old, quiet = await in_thread(plan, files, OLD), await in_thread(plan, files, SILENT)
-    return blocks_of(entries, manual, settings), {
+    return await in_thread(blocks_of, files, entries, manual), {
         "enabled": True,
         "ui_host": host,
         "ui_files": {m.filename for m in manual if manual_covers_ui(m, host)},

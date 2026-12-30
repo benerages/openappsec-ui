@@ -12,7 +12,7 @@ from fastapi import Request
 
 from ..config import Settings
 from ..nginx_syntax import ParseError, Statement, parse
-from ..proxy_hosts import ProxyHost, lifted
+from ..proxy_hosts import ProxyHost, lifted, render
 from ..proxy_hosts.text import manual_waf
 
 if TYPE_CHECKING:
@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 
 # what is true whatever these lines do; for all that they can change and nobody looked into
 UNLESS = ", unless nginx lines of your own say otherwise"
+# what says it if the lines of the site do not
+ELSEWHERE = "an included file or the template"
+OWN = "nginx lines of your own"
 # the groups that are folded in: key, name, and the fields of the site
 GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("waf", "Checks by OAS WAF", ("waf", "agent_down")),
@@ -99,14 +102,23 @@ def _capital(words: list[str], usual: str) -> str:
     return said[:1].upper() + said[1:] if said else usual
 
 
-def checked(h: ProxyHost, settings: Settings) -> tuple[str, list[str]]:
-    """Whether the requests of a site are checked: "on", "off", "some" of them, or "" where nginx.conf says it; and
-    the files that its own lines include and that cannot be read here. The switch of the form says it for the site,
-    and a `waf` in these lines or files says it anew for what stands there."""
+def _own_text(h: ProxyHost) -> str:
+    """The site without what the template and the choices of the form add."""
     switch = f"waf {h.waf};" if h.waf else ""
-    text = f"server {{\n{switch}\n{h.custom_server}\nlocation / {{\n{h.custom_location}\nproxy_pass http://app;\n}}\n}}"
-    found, unread = manual_waf(text, settings, with_files=True)
-    return found if found in ("on", "off", "some") else h.waf, unread
+    return f"server {{\n{switch}\n{h.custom_server}\nlocation / {{\n{h.custom_location}\nproxy_pass http://app;\n}}\n}}"
+
+
+def checked(h: ProxyHost, settings: Settings, text: str | None) -> tuple[str, list[str]]:
+    """Whether the requests of a site are checked, by its file: "on", "off", "some" of them, or "" where nginx.conf
+    says it; and the files that it includes and that cannot be read here, so they can say something else. `text`: the
+    file, None for a site that is not saved like this. It goes by what would be written then."""
+    if text is None:
+        try:
+            parse(text := render(h, settings))
+        except (ValueError, LookupError):  # the form says why it cannot be saved
+            state, unread = manual_waf(_own_text(h), settings, with_files=True)
+            return state or h.waf, unread
+    return manual_waf(text, settings, with_files=True)
 
 
 def _own_statements(h: ProxyHost) -> list[Statement] | None:
@@ -117,17 +129,33 @@ def _own_statements(h: ProxyHost) -> list[Statement] | None:
         return None
 
 
-def _waf(h: ProxyHost, settings: Settings) -> str:
-    state, unread = checked(h, settings)
-    said = _waf_said(h, state)
-    return said + UNLESS if unread and state in ("on", "off") else said
+def _unless(h: ProxyHost, settings: Settings, unread: list[str]) -> str:
+    """What the end of a sentence says about files that nobody could look into."""
+    others = [name for name in unread if name not in manual_waf(_own_text(h), settings)[1]]
+    if others:
+        return f", unless {' or '.join(others)} says otherwise, which cannot be read here"
+    return UNLESS if unread else ""
 
 
-def _waf_said(h: ProxyHost, state: str) -> str:
+def _who_says(h: ProxyHost, settings: Settings, state: str) -> str:
+    """Where to look for what differs from the switch of the form."""
+    return OWN if manual_waf(_own_text(h), settings, with_files=True)[0] == state else ELSEWHERE
+
+
+def _waf(h: ProxyHost, settings: Settings, text: str | None) -> str:
+    state, unread = checked(h, settings, text)
+    said = _waf_said(h, state, _who_says(h, settings, state))
+    return said + _unless(h, settings, unread) if state in ("on", "off") else said
+
+
+def _waf_said(h: ProxyHost, state: str, by: str) -> str:
     if state == "some":
-        return "Requests are partly not checked: see nginx lines of your own"
+        return f"Requests are partly not checked: see {by}"
+    if not state and h.waf:
+        return "The template leaves this out, so it is as nginx.conf says"
     if state != h.waf:
-        return f"Requests are {'' if state == 'on' else 'not '}checked: nginx lines of your own turn the checks {state}"
+        turn = "turn" if by == OWN else "turns"
+        return f"Requests are {'' if state == 'on' else 'not '}checked: {by} {turn} the checks {state}"
     if not h.waf and not h.agent_down:
         return "As nginx.conf says"
     words = [{"on": "requests are checked", "off": "requests are not checked"}.get(h.waf, "checks as nginx.conf says")]
@@ -252,14 +280,15 @@ def _who(h: ProxyHost, labels: dict[str, str]) -> Fact:
     return Fact("Who may open it", said, "warn" if gone and keys != ["public"] else "")
 
 
-def facts(h: ProxyHost, labels: dict[str, str], settings: Settings) -> list[Fact]:
-    """What a site is, at a glance."""
-    state, unread = checked(h, settings)
-    unless = UNLESS if unread else ""
+def facts(h: ProxyHost, labels: dict[str, str], settings: Settings, text: str | None = None) -> list[Fact]:
+    """What a site is, at a glance. `text`: its file."""
+    state, unread = checked(h, settings, text)
+    unless, by = _unless(h, settings, unread), _who_says(h, settings, state)
+    off = f": {by} turns the checks off" if h.waf != "off" and by == ELSEWHERE else unless
     requests = {
         "on": Fact("Requests", f"Checked by OAS WAF{unless}", "" if unless else "ok"),
-        "off": Fact("Requests", f"Not checked{unless}", "warn"),
-        "some": Fact("Requests", "Partly not checked: see nginx lines of your own", "warn"),
+        "off": Fact("Requests", f"Not checked{off}", "warn"),
+        "some": Fact("Requests", f"Partly not checked: see {by}", "warn"),
     }
     return [
         Fact("App", h.upstream, mono=True),
@@ -282,9 +311,10 @@ def view(
     sent: bool = False,
     written: Mapping[str, str] | None = None,
     check: Check | None = None,
+    text: str | None = None,
 ) -> SiteForm:
-    """`check`: the check address, which is no part of the file of nginx. `stored`: the site as it is saved, None for a new one. `sent`: the form came back from the server, so what
-    it holds is not saved. `labels`: the names of the access choices by their keys. `written`: what the file of a
+    """`check`: the check address, which is no part of the file of nginx. `stored`: the site as it is saved, None for a
+    new one, and `text` its file. `sent`: the form came back from the server, so what it holds is not saved. `labels`: the names of the access choices by their keys. `written`: what the file of a
     site that was moved here says about the options of the form."""
     before = stored if stored is not None else NEW if sent else None  # a new site: what was entered stays in sight
     at: dict[str, list[str]] = {}
@@ -295,7 +325,7 @@ def view(
     for key, name, names in GROUPS:
         wrong = sum(len(found) for at_name, found in at.items() if at_name in names)
         changed = before is not None and _differs(h, before, names)
-        said = _waf(h, settings) if key == "waf" else SAID[key](h, written or {})
+        said = _waf(h, settings, text if h == stored else None) if key == "waf" else SAID[key](h, written or {})
         if key == "app" and check is not None:
             said = _app(h, written or {}, check.value)
             wrong += len(at.get("check_path", ()))
@@ -304,7 +334,7 @@ def view(
     every = [name for _key, _name, names in GROUPS for name in names]
     unsaved = _differs(h, stored, (*ALWAYS, *every)) if stored is not None else sent
     unsaved = unsaved or (check is not None and check.unsaved)
-    return SiteForm(groups, at, unsaved, facts(stored, labels or {}, settings) if stored is not None else [])
+    return SiteForm(groups, at, unsaved, facts(stored, labels or {}, settings, text) if stored is not None else [])
 
 
 def site_form(
@@ -324,4 +354,5 @@ def site_form(
     elif editing and files is not None:
         entry = files.entry(h.host)
         stored = lifted(entry[0], settings) if entry else None
-    return view(h, settings, errors, stored, {a.key: a.label for a in accesses}, sent, written, check)
+    text = files.read_raw(h.host) if stored is not None and files is not None else None
+    return view(h, settings, errors, stored, {a.key: a.label for a in accesses}, sent, written, check, text)

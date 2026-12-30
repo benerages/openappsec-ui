@@ -6,7 +6,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlencode
 
-from ..config import Settings
 from ..own_site import Place
 from ..policy import DEFAULT_HOST, rule_for_host
 from ..protection import Effective
@@ -113,13 +112,13 @@ def rows_of(nginx: list[Site], rules) -> list[Site]:
 
 def nginx_sites(files) -> list[Site]:
     """The server blocks in the files of nginx."""
-    return blocks_of(files.entries(), files.manual_entries(), files.settings)
+    return blocks_of(files, files.entries(), files.manual_entries())
 
 
-def blocks_of(entries, manual: list[ManualConfig], settings: Settings) -> list[Site]:
+def blocks_of(files, entries, manual: list[ManualConfig]) -> list[Site]:
     sites = []
     for h, version in entries:
-        waf, unread = checked(h, settings)
+        waf, unread = checked(h, files.settings, files.read_raw(h.host))
         sites.append(Site(h.host, [h.host], "form", h, version, waf=waf, waf_unread=tuple(unread)))
     for m in manual:
         names = m.server_names or ["_"]

@@ -548,6 +548,66 @@ def test_a_file_that_the_lines_of_a_site_include_is_read_too(full, dirs):
     assert "Checked, unless a file says otherwise that cannot be read here: /etc/nginx/snippets/quiet.conf" in said
 
 
+def listed(c, host):
+    return c.get("/sites").text.split(f'data-host="{host}"')[1].split("</tr>")[0]
+
+
+def test_the_file_behind_the_chosen_access_is_read_too(full, dirs):
+    settings = full.app.state.settings
+    lists = f"Special={settings.proxy_access_path}/special.conf; Other=/etc/nginx/elsewhere/o.conf"
+    object.__setattr__(settings, "proxy_access", lists)
+    (dirs / "snippets" / "special.conf").write_text("allow 192.0.2.0/24;\ndeny all;\nwaf off;\n")
+    working(full.app.state.store, datetime.now(UTC))
+    saved(full, dirs, access="special")
+    html = full.get("/nginx/edit?host=cloud.example.com").text
+    assert facts(html)["Requests"] == "Not checked: an included file or the template turns the checks off"
+    assert "Requests are not checked: an included file or the template turns the checks off" in html
+    assert "waf off" in listed(full, "cloud.example.com")
+
+    assert csrf_post(full, "/nginx", site(host="b.example.com", access="other")).status_code == 303
+    html = full.get("/nginx/edit?host=b.example.com").text
+    unless = "unless /etc/nginx/elsewhere/o.conf says otherwise, which cannot be read here"
+    assert facts(html)["Requests"] == f"Checked by OAS WAF, {unless}"
+    assert f"Requests are checked, {unless}" in html
+    assert "that cannot be read here: /etc/nginx/elsewhere/o.conf" in listed(full, "b.example.com")
+
+    # what is not saved yet goes by the file that would be written
+    r = csrf_post(full, "/nginx", site(host="c.example.com", access="special", test="1"))
+    assert r.status_code == 200 and "an included file or the template turns the checks off" in r.text
+    # and a value that nobody can choose is no fault of the server
+    assert csrf_post(full, "/nginx", site(host="c.example.com", hsts="x", frame='"; }')).status_code == 400
+    # a list of the UI itself is no file that nobody can read
+    assert csrf_post(full, "/nginx", site(host="d.example.com")).status_code == 303
+    assert facts(full.get("/nginx/edit?host=d.example.com").text)["Requests"] == "Checked by OAS WAF"
+
+
+def test_a_template_of_ones_own_is_read_too(full, dirs, tmp_path):
+    template = tmp_path / "own.j2"
+    object.__setattr__(full.app.state.settings, "proxy_template", str(template))
+    text = "server {{ listen 443 ssl; server_name {{{{ host }}}}; {} location / {{ {{{{ access }}}} proxy_pass {{{{ upstream }}}}; }} }}\n"
+
+    def said(line):
+        template.write_text(text.format(line))
+        assert (
+            csrf_post(
+                full, "/nginx", site(host=f"{said.n}.example.com", custom_location="", http3="", hsts="")
+            ).status_code
+            == 303
+        )
+        html = full.get(f"/nginx/edit?host={said.n}.example.com").text
+        said.n += 1
+        return facts(html)["Requests"]
+
+    said.n = 1
+    assert said("{{ server_options }}") == "Checked by OAS WAF"
+    assert said("{{ server_options }} location /a { waf off; proxy_pass http://a:1; }") == (
+        "Partly not checked: see an included file or the template"
+    )
+    assert said("{{ server_options }} include /etc/nginx/ssl/x.conf;") == (
+        "Checked by OAS WAF, unless /etc/nginx/ssl/x.conf says otherwise, which cannot be read here"
+    )
+
+
 def test_the_heads_of_a_moved_site_name_what_the_file_sets():
     h = host(redirect_http=False, websockets=False, adopted=True)
     file = {"http3": "On", "hsts": "max-age=300", "frame": "DENY", "noindex": "noindex"}
