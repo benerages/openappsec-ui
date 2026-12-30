@@ -3,13 +3,14 @@
 import re
 from datetime import UTC, datetime, timedelta
 from html import unescape
+from types import SimpleNamespace
 
 import pytest
 from fastapi.routing import APIRoute
 
 from conftest import ADMIN_IP, TEST_PASSWORD, TEST_USER, csrf_post
 from oas_waf_control import audit
-from oas_waf_control.policy import PolicyFile
+from oas_waf_control.policy import WRITES, PolicyFile
 
 
 def lines(client):
@@ -30,13 +31,12 @@ def posts(router):
             yield from posts(inner)
 
 
-def test_every_form_has_a_word_or_is_left_out_on_purpose(client):
+def test_every_form_has_a_word_or_is_left_out_on_purpose(with_services, client):
     found = set(posts(client.app.router))
     assert len(found) > 50
     known = set(audit.ACTIONS) | audit.NOTHING_CHANGES
-    assert found - known == set()
-    # a page that is switched off has its words already
-    assert {p for p in known - found if not p.startswith("/services")} == {"/login/oidc/callback"}
+    assert found - known == set() and not [path for path in found if "{" in path]
+    assert known - found == {"/login/oidc/callback"}
     assert not set(audit.ACTIONS) & audit.NOTHING_CHANGES
 
 
@@ -69,7 +69,6 @@ def test_a_failure_on_the_way_is_a_line(client, monkeypatch):
     def broken(*_args, **_kw):
         raise RuntimeError("no")
 
-    monkeypatch.setattr(client.app.state.store, "admin_list", client.app.state.store.admin_list)
     monkeypatch.setattr("oas_waf_control.web.routes_settings.set_on", broken)
     with pytest.raises(RuntimeError):
         csrf_post(client, "/settings/asking", {"on": "1"})
@@ -79,11 +78,11 @@ def test_a_failure_on_the_way_is_a_line(client, monkeypatch):
 def test_sign_ins_and_no_password(make_client, settings, caplog):
     c = make_client()
     c.cookies.clear()
+    caplog.set_level("INFO")
     c.get("/login")
     for name, password in ((TEST_USER, "wrong-secret-1"), ("typed-password-2", "wrong-secret-3")):
         assert csrf_login(c, name, password).status_code == 401
-    with caplog.at_level("INFO"):
-        assert csrf_login(c, TEST_USER, TEST_PASSWORD).status_code == 303
+    assert csrf_login(c, TEST_USER, TEST_PASSWORD).status_code == 303
     assert f"audit: {TEST_USER} from {ADMIN_IP}: Sign-in, done" in caplog.text
     csrf_post(c, "/account/password", {"current": "x-secret-4", "new": "x-secret-5", "confirm": "x-secret-5"})
     csrf_post(c, "/logout")
@@ -95,7 +94,8 @@ def test_sign_ins_and_no_password(make_client, settings, caplog):
         (TEST_USER, "Password changed", "refused"),
         (TEST_USER, "Sign-out", "done"),
     ]
-    assert "secret" not in str(found) and "typed-password" not in str(found)
+    for text in (str(found), caplog.text):
+        assert "secret" not in text and "typed-password" not in text
 
 
 def csrf_login(client, name, password):
@@ -129,10 +129,12 @@ def test_the_page(client, policy):
     assert "/settings/audit/" not in main  # nothing to change or delete
 
 
-def test_control_characters_and_long_texts(client):
+def test_control_characters_and_long_texts(client, caplog):
+    caplog.set_level("INFO")
     csrf_post(client, "/settings/admin/delete", {"network": "a\nb\x1b[31m" + "c" * 500})
     (line,) = lines(client)
     assert "\n" not in line.details and "\x1b" not in line.details and len(line.details) == audit.VALUE_MAX
+    assert "\x1b" not in caplog.text and "a b" in caplog.text
 
 
 def test_old_lines_go(client):
@@ -140,3 +142,90 @@ def test_old_lines_go(client):
     store.add_audit("a", "", "Site added", "", "done", now - timedelta(days=366))
     store.add_audit("b", "", "Site added", "", "done", now - timedelta(days=364))
     assert store.purge_audit_older_than(365) == 1 and [x.user for x in store.audit(9)] == ["b"]
+
+
+def test_requests_without_a_session_do_not_fill_it(make_client):
+    c = make_client()
+    c.cookies.clear()
+    for _n in range(5):
+        c.get("/login/oidc/callback?code=x&state=y")  # no sign-in with OpenID is set up, and none was begun
+        c.post("/login", data={"username": TEST_USER, "password": "x"}, headers={"Origin": str(c.base_url)})
+        c.post("/settings/asking", data={"on": "1"})
+    assert lines(c) == []
+    for _n in range(audit.REFUSED_AN_HOUR + 5):
+        c.app.state.auth.limiter.success(ADMIN_IP, TEST_USER)  # as if they came slowly
+        csrf_login(c, TEST_USER, "wrong")
+    found = lines(c)
+    assert len(found) == audit.REFUSED_AN_HOUR and "are not listed" in found[0].details
+    assert not any("not listed" in x.details for x in found[1:])
+
+
+def test_a_locked_sign_in_is_said(make_client):
+    c = make_client()
+    c.cookies.clear()
+    for _n in range(30):
+        if csrf_login(c, TEST_USER, "wrong").status_code == 429:
+            break
+    first, second = lines(c)[:2]
+    assert (first.user, first.result) == (TEST_USER, "refused") and "locked for a while" in first.details
+    assert (second.user, second.result, second.details) == (TEST_USER, "refused", "")
+
+
+def test_only_what_this_request_wrote_is_in_its_line(client, policy, monkeypatch):
+    """Somebody else writes between the change and its line."""
+    from oas_waf_control.web import routes_switch
+
+    file = PolicyFile(str(policy), client.app.state.settings.data_dir + "/policy-backups")
+    kept = routes_switch.mark_written
+
+    def and_somebody_else(request):
+        kept(request)
+        token = WRITES.set(None)  # another request has a list of its own
+        file.set_mode("shop.example.com", "inactive", file.sha256())
+        WRITES.reset(token)
+
+    monkeypatch.setattr(routes_switch, "mark_written", and_somebody_else)
+    data = {"host": "app.example.com", "mode": "prevent-learn", "sha256": sha(policy), "confirmed": "1"}
+    csrf_post(client, "/rules/mode", data)
+    assert [x.details for x in lines(client)] == ["app.example.com set to “Block attacks”"]
+
+
+def test_a_form_with_what_is_there_already_changes_nothing(client, policy):
+    data = {"host": "app.example.com", "mode": "detect-learn", "sha256": sha(policy), "confirmed": "1"}
+    assert csrf_post(client, "/rules/mode", data).status_code == 303
+    assert lines(client) == []
+
+
+def test_the_length_of_texts_names_the_site(client, policy):
+    data = {"host": "app.example.com", "up_to": "4096", "longer": "check-start", "sha256": sha(policy)}
+    r = csrf_post(client, "/sites/protection/texts", data)
+    found = [(x.details, x.result) for x in lines(client)]
+    assert found == [("long texts at app.example.com", "done")], (r.status_code, found)
+
+
+def test_a_rule_that_could_not_be_written_is_a_failure(client, policy):
+    policy.write_text("policies: [unclosed\n")
+    assert csrf_post(client, "/rules/own").status_code == 303
+    assert [(x.action, x.result) for x in lines(client)] == [("This interface is never checked", "failed")]
+
+
+def test_a_refused_user_name_is_not_kept(client):
+    data = {
+        "current": TEST_PASSWORD,
+        "as_user": TEST_USER,
+        "name": "pasted!Secret 1",
+        "new": "abcdefgh-1234",
+        "confirm": "abcdefgh-1234",
+    }
+    assert csrf_post(client, "/account/users/add", data).status_code == 400
+    assert [(x.action, x.details, x.result) for x in lines(client)] == [("User added", "", "refused")]
+
+
+def test_a_test_by_nginx_is_no_change(client):
+    class State:
+        audit_form = {"test": ["1"]}
+
+    request = SimpleNamespace(url=SimpleNamespace(path="/nginx/edit"), method="POST", state=State())
+    assert [audit.result_of(request, status, False) for status in (200, 400, 409, 502)] == [""] * 4
+    request.state = SimpleNamespace(audit_form={"test": [""]})
+    assert audit.result_of(request, 400, False) == "refused"

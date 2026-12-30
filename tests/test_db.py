@@ -57,7 +57,7 @@ def test_filter_host_action_incident(store):
     )
     rows, total = store.query_events(EventFilter(None, None, host="a.example.com"))
     assert total == 2 and {r.host for r in rows} == {"a.example.com"}
-    rows, total = store.query_events(EventFilter(None, None, action="Prevent"))
+    rows, total = store.query_events(EventFilter(None, None, outcome="blocked"))
     assert total == 2
     rows, total = store.query_events(EventFilter(None, None, incident="sql injection"))
     assert total == 2
@@ -253,7 +253,7 @@ def test_host_totals_counts_groups_and_events_under_filter(store):
         gev("2026-12-13T12:00:00.000", host="b.example.com", path="/x", action="Detect"),
     )
     assert store.host_totals(EventFilter(since=None, until=None)) == {"a.example.com": (2, 3), "b.example.com": (2, 2)}
-    assert store.host_totals(EventFilter(since=None, until=None, action="Prevent")) == {"b.example.com": (1, 1)}
+    assert store.host_totals(EventFilter(since=None, until=None, outcome="blocked")) == {"b.example.com": (1, 1)}
 
 
 def test_groups_recent_order_ignores_hosts(store):
@@ -343,7 +343,7 @@ def test_groups_are_the_same_as_with_the_query_before(store, seed):
     key = "site, path, incident_type, matched_parameter"
     for f in (
         EventFilter(since=None, until=None),
-        EventFilter(since=None, until=None, action="Prevent"),
+        EventFilter(since=None, until=None, outcome="blocked"),
         EventFilter(since=None, until=None, source_ip="192.0.2.2"),
     ):
         clause, params = _where(f)

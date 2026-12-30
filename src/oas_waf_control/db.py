@@ -357,7 +357,7 @@ class EventFilter:
     source_ip: str = ""
     incident: str = ""
     severity: str = ""
-    action: str = ""
+    outcome: str = ""  # blocked, detected or by_exception, as they are counted, see _OUTCOME
     path: str | None = None  # None: no filter; "" matches only events without a path
     param: str | None = None  # matched parameter, same rule
     incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
@@ -518,6 +518,11 @@ _GROUPS_OF_M = f"""
 
 
 # Event.settled in SQL
+# what happened to a request: every count and the filter for it take this
+_OUTCOME = (
+    "CASE WHEN action = 'Prevent' THEN 'blocked' WHEN override IN ('Accept', 'Ignore') THEN 'by_exception' "
+    "ELSE 'detected' END"
+)
 _SETTLED = "(override IN ('Accept', 'Drop') OR (override = 'Ignore' AND incident_type = ''))"
 # Event.harmless in SQL
 _HARMLESS = (
@@ -580,7 +585,7 @@ def _where(f: EventFilter) -> tuple[str, list]:
     if f.until:
         where.append("event_time <= ?")
         params.append(to_agent_ts(f.until))
-    for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity), ("action", f.action)):
+    for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity)):
         if value:
             where.append(f"{col} = ?")
             params.append(value)
@@ -593,6 +598,9 @@ def _where(f: EventFilter) -> tuple[str, list]:
         if exact is not None:
             where.append(f"{col} = ?")
             params.append(exact)
+    if f.outcome:
+        where.append(f"{_OUTCOME} = ?")
+        params.append(f.outcome)
     if f.sites is not None:
         where.append(f"site IN ({', '.join('?' * len(f.sites))})")
         params.extend(f.sites)
@@ -1711,9 +1719,7 @@ class Store:
             WITH m AS MATERIALIZED (
                 SELECT site, host, source_ip, incident_type,
                        substr(event_time, 1, 13) AS hour,
-                       CASE WHEN action = 'Prevent' THEN 'blocked'
-                            WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
-                            ELSE 'detected' END AS kind
+                       {_OUTCOME} AS kind
                 FROM events WHERE event_time >= ? AND NOT {_HARMLESS} AND NOT {_CHECK})
             SELECT 'hour', hour, '', kind, count(*) FROM m GROUP BY hour, kind
             UNION ALL
@@ -1878,8 +1884,7 @@ class Store:
         if self._q("SELECT 1 FROM events WHERE event_time <= ? LIMIT 1", (first,)):
             events = {"blocked": 0, "detected": 0, "by_exception": 0}
             rows = self._q(
-                f"""SELECT CASE WHEN action = 'Prevent' THEN 'blocked'
-                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception' ELSE 'detected' END, count(*)
+                f"""SELECT {_OUTCOME}, count(*)
                         FROM events WHERE event_time >= ? AND event_time < ? AND NOT {_HARMLESS} AND NOT {_CHECK}
                         GROUP BY 1""",
                 (first, end),
@@ -2084,11 +2089,20 @@ class Store:
 
     def audit(self, limit: int) -> list[AuditLine]:
         """The newest first."""
-        rows = self._q("SELECT id, at, user, ip, action, details, result FROM audit ORDER BY id DESC LIMIT ?", (limit,))
+        rows = self._q_small(
+            "SELECT id, at, user, ip, action, details, result FROM audit ORDER BY id DESC LIMIT ?", (limit,)
+        )
         return [AuditLine(*row) for row in rows]
 
     def audit_since(self, since: datetime) -> int:
-        return self._q("SELECT count(*) FROM audit WHERE at >= ?", (to_agent_ts(since),))[0][0]
+        return self._q_small("SELECT count(*) FROM audit WHERE at >= ?", (to_agent_ts(since),))[0][0]
+
+    def audit_count(self, since: datetime, ip: str, action: str) -> int:
+        """Those from this address that did not succeed."""
+        return self._q_small(
+            "SELECT count(*) FROM audit WHERE at >= ? AND ip = ? AND action = ? AND result != 'done'",
+            (to_agent_ts(since), ip, action),
+        )[0][0]
 
     def purge_audit_older_than(self, days: int, now: datetime | None = None) -> int:
         cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))

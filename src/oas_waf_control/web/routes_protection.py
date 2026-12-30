@@ -11,6 +11,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
+from ..audit import FAILED, came_out
 from ..csrf import verify_csrf
 from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyInvalid, PolicyWriteError
 from ..protection import (
@@ -273,6 +274,8 @@ def take_over_own_rule(request: Request, csrf: str | None = Form(None)) -> Respo
     """Put the rule for this interface in the place of one by hand that could block it."""
     verify_csrf(request, csrf)
     write_own_site(state(request), take_over=True)
+    if state(request).own_site_error:
+        came_out(request, FAILED)
     return RedirectResponse("/sites", status_code=303)
 
 

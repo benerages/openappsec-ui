@@ -233,7 +233,8 @@ def learning_page(request: Request) -> Response:
 
 
 # --- audit log
-AUDIT_SHOWN = 2000  # lines on the page, the newest; the search and the filters look at these
+AUDIT_SEARCHED = 2000  # the newest lines: the search and the filters look at these
+AUDIT_SHOWN = 200  # of what was found
 AUDIT_COLUMNS = [
     Column[AuditLine]("time", t.CHANGED_AT, lambda line: line.id, falling=True),
     Column[AuditLine]("user", t.WHO, lambda line: line.user.lower()),
@@ -243,8 +244,8 @@ AUDIT_COLUMNS = [
 
 @router.get("/settings/audit")
 def audit_page(request: Request) -> Response:
-    lines = state(request).store.audit(AUDIT_SHOWN + 1)
-    cut, lines = len(lines) > AUDIT_SHOWN, lines[:AUDIT_SHOWN]
+    lines = state(request).store.audit(AUDIT_SEARCHED + 1)
+    cut, lines = len(lines) > AUDIT_SEARCHED, lines[:AUDIT_SEARCHED]
     facets = [
         Facet[AuditLine]("user", t.WHO, {u: u for u in sorted({x.user for x in lines})}, lambda line: [line.user]),
         Facet[AuditLine]("action", t.WHAT, {a: a for a in sorted({x.action for x in lines})}, lambda x: [x.action]),
@@ -263,7 +264,12 @@ def audit_page(request: Request) -> Response:
         request,
         "audit.html",
         "audit",
-        {"listed": listed, "cut": cut and AUDIT_SHOWN, "days": state(request).settings.audit_retention_days},
+        {
+            "listed": listed,
+            "cut": cut and AUDIT_SEARCHED,
+            "most": AUDIT_SHOWN,
+            "days": state(request).settings.audit_retention_days,
+        },
     )
 
 

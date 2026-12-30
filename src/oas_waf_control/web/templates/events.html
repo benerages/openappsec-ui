@@ -80,8 +80,7 @@
   <label>Result
     <select name="action">
       <option value="">All</option>
-      <option value="blocked"{% if filters.action == 'blocked' %} selected{% endif %}>Blocked</option>
-      <option value="detected"{% if filters.action == 'detected' %} selected{% endif %}>Found, not blocked</option>
+      {% for value, text in outcomes.items() %}<option value="{{ value }}"{% if filters.action == value %} selected{% endif %}>{{ text }}</option>{% endfor %}
     </select>
   </label>
   <label>Found by

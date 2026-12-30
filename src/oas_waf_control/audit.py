@@ -6,15 +6,16 @@ Only the fields named here are kept. Passwords, tokens, the text of files and th
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from datetime import UTC, datetime, timedelta
 
 from starlette.requests import Request
 
 from .app_state import state
 from .oidc import CALLBACK_PATH
 from .policy import DEFAULT_HOST, MODES
+from .policy_changes import what_changed
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ UNKNOWN_USER = "unknown name"  # what was typed as a name can be a password
 class Action:
     words: str
     fields: tuple[str, ...] = ()  # what the form says about it
+    policy: bool = False  # it only writes the protection settings: without a write, nothing was changed
 
 
 SIGN_IN, SIGN_OUT = "Sign-in", "Sign-out"
@@ -55,25 +57,25 @@ ACTIONS: Mapping[str, Action] = {
     "/settings/admin/update": Action("Admin device changed", ("was", "network", "label")),
     "/settings/admin/delete": Action("Admin device removed", ("network",)),
     "/settings/asking": Action("Finding outages switched", ("on",)),
-    "/settings/backups/restore": Action("Backup restored", ("name",)),
-    "/rules/mode": Action("Protection switched", ("host", "mode")),
-    "/hosts/mode": Action("Protection switched", ("host", "mode")),
-    "/rules/modes": Action("Protection switched", ("host", "mode")),
-    "/rules/remove": Action("Protection settings removed", ("host",)),
-    "/rules/unused/remove": Action("Protection settings removed", ("host",)),
-    "/rules/own": Action("This interface is never checked"),
-    "/rules/new": Action("Protection settings added", ("host", "mode")),
-    "/sites/protection/rules": Action("Protection settings changed", ("host", "base", "confidence")),
-    "/sites/protection/texts": Action("Protection settings changed", ("host", "up_to", "longer")),
-    "/sites/protection/limits": Action("Request limits changed", ("host", "mode")),
-    "/sites/protection/countries": Action("Countries changed", ("host", "mode", "allow", "deny")),
-    "/sites/protection/sources": Action("Addresses to learn from changed", ("host",)),
-    "/exceptions": Action("Exception added", ("action", "comment")),
-    "/exceptions/plain": Action("Exception changed"),
-    "/exceptions/edit": Action("Exception changed", ("name", "action", "comment")),
-    "/exceptions/delete": Action("Exception removed", ("name",)),
-    "/exceptions/apply": Action("Exceptions of the default given to all sites"),
-    "/exceptions/trusted": Action("Address trusted", ("address", "site", "comment")),
+    "/settings/backups/restore": Action("Backup restored", ("name",), policy=True),
+    "/rules/mode": Action("Protection switched", ("host", "mode"), policy=True),
+    "/hosts/mode": Action("Protection switched", ("host", "mode"), policy=True),
+    "/rules/modes": Action("Protection switched", ("host", "mode"), policy=True),
+    "/rules/remove": Action("Protection settings removed", ("host",), policy=True),
+    "/rules/unused/remove": Action("Protection settings removed", ("host",), policy=True),
+    "/rules/own": Action("This interface is never checked", policy=True),
+    "/rules/new": Action("Protection settings added", ("host", "mode"), policy=True),
+    "/sites/protection/rules": Action("Protection settings changed", ("host", "base", "confidence"), policy=True),
+    "/sites/protection/texts": Action("Protection settings changed", ("host", "up_to", "longer"), policy=True),
+    "/sites/protection/limits": Action("Request limits changed", ("host", "mode"), policy=True),
+    "/sites/protection/countries": Action("Countries changed", ("host", "mode", "allow", "deny"), policy=True),
+    "/sites/protection/sources": Action("Addresses to learn from changed", ("host",), policy=True),
+    "/exceptions": Action("Exception added", ("action", "comment"), policy=True),
+    "/exceptions/plain": Action("Exception changed", policy=True),
+    "/exceptions/edit": Action("Exception changed", ("name", "action", "comment"), policy=True),
+    "/exceptions/delete": Action("Exception removed", ("name",), policy=True),
+    "/exceptions/apply": Action("Exceptions of the default given to all sites", policy=True),
+    "/exceptions/trusted": Action("Address trusted", ("address", "site", "comment"), policy=True),
     "/events/hides": Action("Events hidden", ("reason",)),
     "/events/hides/source": Action("Events of an address hidden", ("source_ip", "reason")),
     "/events/hides/remove": Action("Hidden events shown again"),
@@ -95,7 +97,7 @@ ACTIONS: Mapping[str, Action] = {
     "/services/answer": Action("Program of a site changed", ("site",)),
     "/services/report": Action("Report about a program made", ("site",)),
     "/services/remove": Action("Program of a site removed", ("site",)),
-    "/services/field": Action("Exception added", ("site", "route", "param")),
+    "/services/field": Action("Exception added", ("site", "route", "param"), policy=True),
 }
 # These change nothing for anybody else: a preview, or what one user hides on the own pages.
 NOTHING_CHANGES = {
@@ -111,22 +113,37 @@ NOTHING_CHANGES = {
 }
 
 
+TEST = "test"  # the button that only lets nginx test a form
+REFUSED_AN_HOUR = 30  # sign-ins from one address that were refused: more of them say nothing new
+LINES_MAX = 60  # of the details
+
+
 async def keep_form(request: Request) -> None:
-    """A dependency of every route: note the form for the line afterwards. It is read once, for the route and for this."""
-    if request.method == "POST" and request.url.path in ACTIONS:
-        request.state.audit_form = await request.form()
+    """A dependency of every route: note what the line afterwards needs of the form, and nothing else. It is read once,
+    for the route and for this."""
+    action = ACTIONS.get(request.url.path)
+    if request.method != "POST" or action is None:
+        return
+    form = await request.form()
+    named = [*action.fields, TEST, *(("username",) if request.url.path == LOGIN_PATH else ())]
+    request.state.audit_form = {
+        field: [v[: VALUE_MAX + 1] for v in form.getlist(field)[:VALUES_MAX] if isinstance(v, str)] for field in named
+    }
 
 
-def did(request: Request, words: list[str] | None = None) -> None:
-    """Say that something was changed, for an answer that does not lead to another page. `words`: what it was, better
-    than the form says it."""
-    request.state.audit_did = True
-    if words:
-        request.state.audit_words = words
+def did(request: Request) -> None:
+    """Say that something was changed, for an answer that does not lead to another page."""
+    request.state.audit_result = DONE
+
+
+def came_out(request: Request, result: str, user: str = "") -> None:
+    """Say how it ended, where the answer does not tell. `user`: who signed in."""
+    request.state.audit_result, request.state.audit_user = result, user
 
 
 def concerns(request: Request) -> bool:
-    return request.url.path in ACTIONS and (request.method == "POST" or request.url.path == CALLBACK_PATH)
+    path = request.url.path
+    return request.method == ("GET" if path == CALLBACK_PATH else "POST") and path in ACTIONS
 
 
 def _clean(text: str) -> str:
@@ -144,53 +161,72 @@ def _shown(field: str, value: str) -> str:
     return _clean(value)
 
 
-def details(action: Action, form: Any) -> list[str]:
+def details(action: Action, form: Mapping[str, list[str]]) -> list[str]:
     found = []
     for field in action.fields:
-        values = form.getlist(field) if form is not None else []
+        values = form.get(field, [])
         if field == "on" and not values:
             values = [""]
-        found += [shown for v in values[:VALUES_MAX] if isinstance(v, str) and (shown := _shown(field, v))]
+        found += [shown for value in values if (shown := _shown(field, value))]
     return [", ".join(found)] if found else []
 
 
-def result_of(request: Request, status: int) -> str:
-    """ "" if nothing was changed: a page that asks first, or a test of nginx. A refused form comes with a status."""
-    if getattr(request.state, "audit_did", False):  # also if a second step was refused, or its answer failed
+def result_of(request: Request, status: int, wrote: bool) -> str:
+    """ "" if nothing was changed: a page that asks first, a test of nginx, or a form with what is there already. A
+    refused form comes with a status."""
+    path = request.url.path
+    if said := getattr(request.state, "audit_result", ""):
+        return said
+    if wrote:  # also if a second step was refused, or the answer failed
         return DONE
+    if path == CALLBACK_PATH or getattr(request.state, "audit_form", {}).get(TEST, [""])[-1:] == ["1"]:
+        return ""
+    if path == LOGIN_PATH and status == 403:  # no form of ours, so nobody tried a password
+        return ""
     if status >= 500:
         return FAILED
     if status >= 400:
         return REFUSED
-    return DONE if status >= 300 else ""
+    return DONE if status >= 300 and not ACTIONS[path].policy else ""
 
 
-def note(request: Request, status: int) -> None:
-    """Runs in a worker thread, after the answer is made. What fails here does not touch the change."""
+def _who(request: Request, form: Mapping[str, list[str]]) -> str:
+    session = getattr(request.state, "session", None)
+    if session is not None:
+        return session.account  # tells a user of the sign-in service from a local one
+    if user := getattr(request.state, "audit_user", ""):
+        return user
+    typed = "".join(form.get("username", [])[:1])
+    return typed if typed and typed in state(request).auth.names() else UNKNOWN_USER
+
+
+def note(request: Request, status: int, writes: Sequence[tuple[str | None, str]]) -> None:
+    """Runs in a worker thread, after the answer is made. What fails here does not touch the change. `writes`: what this
+    request wrote to the protection settings, so nobody else's change is ever in its line."""
     app, path = state(request), request.url.path
-    result = result_of(request, status)
-    user = getattr(request.state, "user", "") or ""
-    form = getattr(request.state, "audit_form", None)
-    words = getattr(request.state, "audit_words", None)
-    if path in SIGN_INS:
-        if status == 429:
-            return  # the first ones have a line each
-        user = getattr(request.state, "audit_user", "")
-        if path == CALLBACK_PATH:
-            result = DONE if user else REFUSED
-        elif not user:
-            typed = form.get("username", "") if form is not None else ""
-            user = typed if isinstance(typed, str) and typed in app.auth.names() else ""
-        user = user or UNKNOWN_USER
+    result = result_of(request, status, bool(writes))
     if not result:
         return
-    action = ACTIONS[path]
+    form = getattr(request.state, "audit_form", {})
+    action, user = ACTIONS[path], _clean(_who(request, form))
+    ip = str(getattr(request.state, "client_ip", "") or "")
+    before = 0
+    if path in SIGN_INS and result != DONE:
+        before = app.store.audit_count(datetime.now(UTC) - timedelta(hours=1), ip, action.words)
+        if before >= REFUSED_AN_HOUR:
+            return
+    words = [word for old, new in writes if old is not None for word in what_changed(old, new)]
     # the words are about the protection settings, and a site or an nginx file has a name of its own
     said = details(action, form) if not words or path.startswith("/nginx") else []
-    said += [_clean(word) for word in words or ()]
-    ip = str(getattr(request.state, "client_ip", "") or "")
+    if path.startswith("/account/") and result != DONE:
+        said = []  # what was refused as a name can be a password in the wrong field
+    said += [_clean(word) for word in words]
+    if path == LOGIN_PATH and status == 429:
+        said.append("too many wrong tries: locked for a while")
+    if before == REFUSED_AN_HOUR - 1:
+        said.append("more of them from this address are not listed for up to an hour")
+    if len(said) > LINES_MAX:
+        said = [*said[: LINES_MAX - 1], f"and {len(said) - LINES_MAX + 1} more"]
     # also in the log of the container, which nobody can change from these pages
-    log.info(
-        "audit: %s from %s: %s, %s%s", _clean(user), ip, action.words, result, f": {'; '.join(said)}" if said else ""
-    )
-    app.store.add_audit(_clean(user), ip, action.words, "\n".join(said), result)
+    log.info("audit: %s from %s: %s, %s%s", user, ip, action.words, result, f": {'; '.join(said)}" if said else "")
+    app.store.add_audit(user, ip, action.words, "\n".join(said), result)

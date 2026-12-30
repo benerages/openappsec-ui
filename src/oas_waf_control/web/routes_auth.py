@@ -13,7 +13,8 @@ from fastapi.responses import RedirectResponse, Response
 
 from ..access import LOGIN_PATH, reopen
 from ..app_state import state
-from ..auth import SESSION_COOKIE, Authenticator
+from ..audit import DONE, FAILED, REFUSED, came_out
+from ..auth import SESSION_COOKIE, SSO_PREFIX, Authenticator
 from ..csrf import verify_csrf
 from ..oidc import CALLBACK_PATH, FLOW_SECONDS, START_PATH, Flow, NotAllowed, OidcClient, OidcError
 from ..threads import in_thread
@@ -95,9 +96,9 @@ def login(
         auth.limiter.fail(ip, username)
         return _form(request, target, username, WRONG, status_code=401)
     auth.limiter.success(ip, username)
-    request.state.audit_user = username
     response = RedirectResponse(target, status_code=303)
     set_session_cookie(response, auth.issue(username, fingerprint))
+    came_out(request, DONE, username)
     return response
 
 
@@ -150,19 +151,22 @@ async def oidc_callback(
     if error or not code:
         log.warning("OpenID Connect: the provider answered with %r", error[:200])
         response = _failed("refused" if error == "access_denied" else "failed", target)
+        came_out(request, REFUSED if error == "access_denied" else FAILED)
     else:
         try:
             user = await client.finish(flow, code, iss)
         except NotAllowed as exc:
             log.warning("OpenID Connect: refused a sign-in from %s: %s", request.state.client_ip, exc)
             response = _failed("denied", target)
+            came_out(request, REFUSED)
         except OidcError as exc:
             log.warning("OpenID Connect: %s", exc)
             response = _failed("failed", target)
+            came_out(request, FAILED)
         else:
             response = reopen(target)
-            request.state.audit_user = user
             set_session_cookie(response, await in_thread(auth.issue_sso, user))
+            came_out(request, DONE, SSO_PREFIX + user)
     response.delete_cookie(FLOW_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
     return response
 

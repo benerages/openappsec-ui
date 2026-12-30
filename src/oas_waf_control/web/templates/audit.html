@@ -11,7 +11,7 @@
 <table class="tb audit">
   <thead><tr>{{ list_head(listed, 'time') }}{{ list_head(listed, 'user') }}<th>{{ t.FROM_ADDRESS }}</th>{{ list_head(listed, 'what') }}<th>{{ t.RESULT }}</th></tr></thead>
   <tbody>
-  {% for x in listed.rows %}{% set more = x.details.split('\n') if x.details else [] %}
+  {% for x in listed.rows[:most] %}{% set more = x.details.split('\n') if x.details else [] %}
   <tr data-audit="{{ x.id }}">
     <td data-l="{{ t.CHANGED_AT }}"><strong>{{ x.at|agenttime }}</strong></td>
     <td data-l="{{ t.WHO }}">{{ x.user }}</td>
@@ -26,6 +26,7 @@
   </tbody>
 </table>
 </div>
+{% if listed.rows|length > most %}<p class="set-said muted">{{ t.audit_more(listed.rows|length - most) }}</p>{% endif %}
 {% elif not listed.total %}
 <p class="set-said">{{ t.NO_AUDIT }}</p>
 {% endif %}

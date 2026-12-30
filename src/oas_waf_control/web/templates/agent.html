@@ -118,13 +118,13 @@
   <section class="metric-card">
     <h2 class="metric-label">Activity (last 24 hours)</h2>
     <div class="metric-value">
-      {% if events_24h.events %}{{ compact(events_24h.events) }} events{% else %}Quiet{% endif %}
+      {% if events_24h.events %}<a href="{{ events_url }}">{{ compact(events_24h.events) }} events</a>{% else %}Quiet{% endif %}
     </div>
     <div class="metric-sub">
       {% if events_24h.events %}
-      <span class="v blocked">{{ compact(events_24h.blocked) }} blocked</span>
-      <span class="v detected">{{ compact(events_24h.detected) }} found, not blocked</span>
-      {% if events_24h.by_exception %}<span class="v exception">{{ compact(events_24h.by_exception) }} by exception</span>{% endif %}
+      <a class="v blocked" href="{{ events_url }}&amp;action=blocked">{{ compact(events_24h.blocked) }} blocked</a>
+      <a class="v detected" href="{{ events_url }}&amp;action=detected">{{ compact(events_24h.detected) }} found, not blocked</a>
+      {% if events_24h.by_exception %}<a class="v exception" href="{{ events_url }}&amp;action=by_exception">{{ compact(events_24h.by_exception) }} by exception</a>{% endif %}
       {% else %}
       Nothing suspicious was found
       {% endif %}

@@ -20,6 +20,7 @@ from .config import Settings
 from .csrf import COOKIE as CSRF_COOKIE
 from .db import Store
 from .oidc import CALLBACK_PATH, START_PATH
+from .policy import WRITES
 from .site_asker import note_peer
 from .threads import in_thread
 
@@ -232,18 +233,20 @@ class AccessMiddleware(BaseHTTPMiddleware):
             state(request).notifier.saw(str(ip))
         if not audit.concerns(request):
             return await call_next(request)
-        status = 500  # an error on the way: something may have been changed before it
+        status, writes = 500, []  # an error on the way: something may have been changed before it
+        token = WRITES.set(writes)
         try:
             response = await call_next(request)
             status = response.status_code
             return response
         finally:
-            await in_thread(_noted, request, status)
+            WRITES.reset(token)
+            await in_thread(_noted, request, status, writes)
 
 
-def _noted(request: Request, status: int) -> None:
+def _noted(request: Request, status: int, writes: list[tuple[str | None, str]]) -> None:
     try:
-        audit.note(request, status)
+        audit.note(request, status, writes)
     except Exception:  # the change is made, and its answer has to arrive
         log.exception("could not write the line for the audit log")
 

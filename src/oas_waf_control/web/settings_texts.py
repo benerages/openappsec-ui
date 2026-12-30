@@ -396,6 +396,10 @@ def audit_kept(days: int) -> str:
     return f"Kept for {days} days."
 
 
+def audit_more(n: int) -> str:
+    return f"{n:,} older lines are not shown. Search or filter to find them."
+
+
 def audit_cut(n: int) -> str:
     return f"These are the newest {n:,} lines. The search looks only at them."
 

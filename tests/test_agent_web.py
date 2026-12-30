@@ -2,6 +2,7 @@ import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
+from html import unescape
 
 import httpx
 
@@ -11,7 +12,7 @@ from oas_waf_control.ingest import LogFollower
 from oas_waf_control.timefmt import to_agent_ts
 from oas_waf_control.tuning import TuningClient
 from oas_waf_control.web.policy_writes import note_written
-from support import insert_agent_line
+from support import add, check, ev, insert_agent_line
 
 
 def line(client, n, minutes_ago, kind="system", name="Web AppSec Policy Loaded Successfully", raw=None):
@@ -328,3 +329,32 @@ def test_the_log_is_closed_until_somebody_wants_it(client, policy):
 
     assert not is_open("/agent") and not is_open("/agent?refresh=1")
     assert is_open("/agent?page=1") and is_open("/agent?kind=issues")
+
+
+def test_the_numbers_of_the_events_lead_to_just_these(client):
+    """The list has as many as the number says: without older ones of the same day and without checks."""
+    found = {"blocked": {"action": "Prevent"}, "detected": {}, "by_exception": {"override": "Accept"}}
+    n = 0
+    for kind, how_many in (("blocked", 3), ("detected", 2), ("by_exception", 1)):
+        for minutes in [*range(10, 10 + how_many), 24 * 60 + 1]:  # the last one is a minute too old
+            n += 1
+            given = {"action": "Detect", "override": "None"} | found[kind]
+            add(client, ev(path=f"/{kind}/{n}", ref_id=f"n{n}", minutes_ago=minutes, **given))
+    add(client, check("/.env"))
+    html = client.get("/agent").text
+    links = dict(re.findall(r'<a class="v \w+" href="([^"]+)">(\d+) ', html))
+    assert [int(x) for x in links.values()] == [3, 2, 1]
+    for (link, number), kind in zip(links.items(), found, strict=True):
+        page = client.get(unescape(link)).text
+        paths = set(re.findall(r"/(?:blocked|detected|by_exception)/\d+", page))
+        assert len(paths) == int(number) and all(path.startswith(f"/{kind}/") for path in paths)
+    everything = unescape(re.search(r'<a href="(/events\?[^"]+)">6 events', html)[1])
+    page = client.get(everything).text
+    assert len(set(re.findall(r"/(?:blocked|detected|by_exception)/\d+", page))) == 6 and "/.env" not in page
+    assert "Since: " in page  # a filter that can be taken away
+
+
+def test_a_start_that_is_none_is_left_out(client):
+    for start in ("x", "0001-01-01T00:00:00", "9999-12-31T23:59:59"):
+        r = client.get("/events", params={"start": start, "view": "list"})
+        assert r.status_code == 200 and "Since: " not in r.text

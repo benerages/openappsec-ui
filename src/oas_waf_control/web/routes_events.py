@@ -31,7 +31,7 @@ from ..open_groups import (
 )
 from ..policy import DEFAULT_HOST
 from ..threads import in_thread
-from ..timefmt import parse_agent_time
+from ..timefmt import fmt_agent_time, parse_agent_time, to_agent_ts
 from .common import known_sites, policy_file, render, render_async
 from .display import pretty_json
 from .exception_views import back_param, quick_form, safe_back, stored_event
@@ -51,7 +51,7 @@ ANY_SITE = "*"  # in the filter form; an empty name is that of events without on
 SEGMENTS = (("open", "Open", "1"), ("covered", "With exception", "0"), ("hidden", "Hidden", "h"), ("all", "All", ""))
 SEGMENT_OF = {value: key for key, _label, value in SEGMENTS if value}
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
-ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
+OUTCOMES = {"blocked": "Blocked", "detected": "Found, not blocked", "by_exception": "Let through by an exception"}
 
 FOUND_BY = {"model": "the model", "rule": "a rule", "limit": "a limit", "country": "a country", "check": "a self-test"}
 # the titles of the single events that sort; what the rows are is known to the database only
@@ -79,6 +79,7 @@ FILTER_LABELS = {
     "param": "Parameter",
     "itype": "Attack type",
     "asset": "Settings of",
+    "start": "Since",
 }
 
 DETAIL_FIELDS = [
@@ -154,9 +155,13 @@ async def events_page(request: Request, page: int = 1) -> Response:
     tz = ZoneInfo(settings.tz)
     today = datetime.now(tz).date()
     default_from = today - timedelta(days=DEFAULT_DAYS)
-    day_from = _day(q.get("from", ""), default_from)
+    # a number of another page counts from a moment on, and the list behind it shows the same events
+    start = parse_agent_time(q.get("start", ""))
+    if start is not None and not FIRST_DAY < start.date() < LAST_DAY:
+        start = None
+    day_from = start.astimezone(tz).date() if start else _day(q.get("from", ""), default_from)
     day_to = _day(q.get("to", ""), today)
-    since = datetime.combine(day_from, time.min, tz).astimezone(UTC)
+    since = start or datetime.combine(day_from, time.min, tz).astimezone(UTC)
     # Up to today means no end, as for the menu's number: both use one check. Else up to the start of the
     # next day: where the clock is set back at midnight, the last hour of a day comes twice.
     next_day = datetime.combine(day_to + timedelta(days=1), time.min, tz).astimezone(UTC)
@@ -168,9 +173,11 @@ async def events_page(request: Request, page: int = 1) -> Response:
         "ip": q.get("ip", "").strip(),
         "type": q.get("type", "").strip(),
         "severity": q.get("severity", "") if q.get("severity", "") in SEVERITIES else "",
-        "action": q.get("action", "") if q.get("action", "") in ACTIONS else "",
+        "action": q.get("action", "") if q.get("action", "") in OUTCOMES else "",
         "found": q.get("found", "") if q.get("found", "") in FOUND_BY else "",
     }
+    if start:
+        filters["start"] = to_agent_ts(start)
     if q.get("harmless") == "1":
         filters["harmless"] = "1"  # also the requests in which the agent found nothing
     view = "list" if q.get("view") == "list" or matching else "groups"
@@ -207,7 +214,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         source_ip=filters["ip"],
         incident=filters["type"],
         severity=filters["severity"],
-        action=ACTIONS.get(filters["action"], ""),
+        outcome=filters["action"],
         path=path,
         param=param,
         incident_exact=itype,
@@ -215,7 +222,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
         flagged_only="harmless" not in filters,
         sites=tuple(sites) if sites else None,
         found=filters["found"],
-        without_checks=view != "list" and filters["found"] != "check",  # the menu counts without them too
+        # the menu counts without them too, as does the page with a number since a moment
+        without_checks=(view != "list" or start is not None) and filters["found"] != "check",
     )
     by, falling = order.sort or "time", order.falling or not order.sort
     per_page = PER_PAGE
@@ -333,7 +341,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     def days_url(start: str | None) -> str:
         """The same filters from another day on; None: the days the list starts with."""
         days = [("from", start), ("to", filters["to"])] if start else []
-        others = [(k, v) for k, v in base if k not in ("from", "to")]
+        others = [(k, v) for k, v in base if k not in ("from", "to", "start")]
         # the older single events follow on the last page, or on the next one if that is full
         follow = total // per_page + 1
         place = [("page", str(follow))] if start and view == "list" and follow > 1 and by == "time" and falling else []
@@ -363,7 +371,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
     ]
     searched = bool(reference or any(k in FILTER_LABELS for k, _v in [*base, *narrowed]))
     names: dict[str, dict[str, str]] = {
-        "action": {"blocked": "Blocked", "detected": "Found, not blocked"},
+        "action": OUTCOMES,
         "found": FOUND_BY,
     }
     chips = []
@@ -372,6 +380,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             shown = ", ".join(v or "(none)" for v in value) if isinstance(value, list) else value
             if isinstance(value, str):
                 shown = attack_names(value) if key in ("type", "itype") else names.get(key, {}).get(shown, shown)
+                shown = fmt_agent_time(value, settings.tz) if key == "start" else shown
             chips.append(Chip(FILTER_LABELS[key], shown, url(without(key))))
 
     def site_events_url(name: str) -> str:
@@ -498,6 +507,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "by_time": by == "time" and falling,
             "only_url": only_url,
             "found_by": FOUND_BY,
+            "outcomes": OUTCOMES,
             "advanced": any(filters[k] for k in ("type", "severity", "action", "found")),
             "grouped_url": url([*base, *narrowed]),
             "list_url": url([("view", "list"), *base, *narrowed]),

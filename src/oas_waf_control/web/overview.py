@@ -18,6 +18,7 @@ from ..protection import Effective
 from ..protection_state import EXAMINED, NOT_EXAMINED, Inspection
 from ..site_health import Health, hour_state
 from ..site_problems import Problem, answers, problem_of, problems
+from ..timefmt import to_agent_ts
 from . import overview_texts as t
 from .site_states import Tile as SiteTile
 
@@ -363,15 +364,15 @@ def first_tile(whole: Inspection, sites: Sites, is_policy_read: bool) -> Tile:
     return Tile("sites", css, t.SITES_RUNNING, f"{sites.running:,} / {total:,}", "gate", foot, "/sites", sign)
 
 
-def _dates(slots: Sequence[Slot]) -> list[tuple[str, str]]:
-    """The lists of events know whole days."""
-    return [("from", slots[0].start.date().isoformat()), ("to", slots[-1].start.date().isoformat())]
+def _since(slots: Sequence[Slot]) -> tuple[str, str]:
+    """So that the list has the events that were counted."""
+    return "start", to_agent_ts(slots[0].start)
 
 
 def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, open_events: int | None) -> list[Tile]:
     requests, blocked = sum(s.requests for s in slots), sum(s.blocked for s in slots)
     share = f"{100 * blocked / requests:.1f} %" if is_counted and requests >= blocked > 0 else ""
-    url = "/events?" + urlencode([("view", "list"), ("action", "blocked"), *_dates(slots)])
+    url = "/events?" + urlencode([("view", "list"), ("action", "blocked"), _since(slots)])
     return [
         first,
         Tile(
@@ -484,7 +485,7 @@ def kind_rows(events: OverviewEvents, slots: Sequence[Slot]) -> list[Row]:
     for text, n in events.kinds.items():
         for name in dict.fromkeys(attack_types(text)):
             counts[(name, "")] = counts.get((name, ""), 0) + n
-    return _rows(counts, 0, "/events?" + urlencode([("view", "list"), *_dates(slots)]))
+    return _rows(counts, 0, "/events?" + urlencode([("view", "list"), _since(slots)]))
 
 
 def country_rows(events: OverviewEvents, geoip: GeoIP) -> list[Row]:
