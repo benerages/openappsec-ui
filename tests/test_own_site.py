@@ -220,11 +220,11 @@ def test_a_file_that_cannot_be_written_is_a_warning_and_no_crash(client, setting
         client.portal.call(keep_own_site, client.app)
         for page in ("/dashboard", "/sites", "/settings"):
             assert client.get(page).status_code == 200
-        assert "could not write the rule" in client.get("/sites").text
+        assert "could not write the protection settings" in client.get("/sites").text
     finally:
         policy.parent.chmod(0o755)
     client.portal.call(keep_own_site, client.app)
-    assert "could not write the rule" not in client.get("/sites").text
+    assert "could not write the protection settings" not in client.get("/sites").text
 
 
 def test_a_host_that_another_program_has_too_is_a_warning(make_client, policy, tmp_path):

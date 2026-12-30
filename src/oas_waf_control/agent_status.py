@@ -666,22 +666,22 @@ class AgentMonitor:
 # What oas-agent says about itself in its health check: "degraded (policy, geo): ..."
 _OWN_STATE = re.compile(r"(ready|degraded|not_ready|failed)(?: \(([a-z_, ]*)\))?(?::|$)")
 _WHY = {
-    "policy": "The agent refused the policy file or did not find it; the last good one is in force.",
-    "geo": "The policy needs countries, and the agent's database for them is missing, refused or older than 45 days.",
-    "rules": "A rule pack was refused, or the version that the policy asks for is missing.",
-    "services": "A learning service did not answer the agent three times in a row. It goes on with what it has.",
-    "state": "The agent could not save what it has learned, for example because the disk is full.",
-    "connections": "Within the last minute, a worker of nginx had no connection to the agent, so its requests were not "
-    "examined. The log of the agent and the one of nginx say why.",
-    "no_nginx": "No worker of nginx is connected to the agent, so no request is examined.",
-    "module": "nginx decided about a request without the agent within the last minute.",
-    "late": "A request was not examined to its end within the last minute.",
-    "sender_work": "A request was not examined within the last minute, because its sender took too much work while "
-    "others waited. The event Request Rate Limit has the address.",
+    "policy": "OAS WAF refused the protection settings or did not find them; the last good ones are in force.",
+    "geo": "The protection settings need countries, and the database for them is missing, refused or older than 45 days.",
+    "rules": "A rule pack was refused, or the version that the protection settings ask for is missing.",
+    "services": "A learning service did not answer three times in a row. OAS WAF goes on with what it has.",
+    "state": "OAS WAF could not save what it has learned, for example because the disk is full.",
+    "connections": "Within the last minute, a worker of nginx had no connection to OAS WAF, so its requests were not "
+    "checked. The log of OAS WAF and the one of nginx say why.",
+    "no_nginx": "No worker of nginx is connected to OAS WAF, so no request is checked.",
+    "module": "nginx decided about a request without OAS WAF within the last minute.",
+    "late": "A request was not checked to its end within the last minute.",
+    "sender_work": "A request was not checked within the last minute, because its sender took too much work while "
+    "others waited. The event “Too many requests” has the address.",
     "one_sender": "Requests wait, and nearly all of them come from one address. Behind another proxy, nginx has to be "
     "told the address of the client.",
-    "loading": "The agent has been loading a file for more than a minute. What was in force before stays.",
-    "sandbox": "The kernel has no Landlock, one part of the agent's sandbox.",
+    "loading": "OAS WAF has been loading a file for more than a minute. What was in force before stays.",
+    "sandbox": "The kernel has no Landlock, one part of the sandbox of OAS WAF.",
 }
 
 
@@ -696,18 +696,18 @@ def own_state(output: str) -> tuple[str, list[str]]:
 def _assess_own_state(output: str, checks: list[HealthCheck], issues: list[tuple[str, str]]) -> None:
     state, why = own_state(output)
     if state == "ready":
-        checks.append(HealthCheck("What the agent says", "ok", "Ready", output))
+        checks.append(HealthCheck("What OAS WAF says", "ok", "Ready", output))
     elif state == "degraded":
-        checks.append(HealthCheck("What the agent says", "warn", "Requests are decided, something needs you", output))
-        issues.extend(("warn", _WHY.get(word, f"The agent reports: {word}.")) for word in why)
+        checks.append(HealthCheck("What OAS WAF says", "warn", "Requests are decided, something needs you", output))
+        issues.extend(("warn", _WHY.get(word, f"OAS WAF says: {word}.")) for word in why)
 
 
 def _assess_requests(found: Inspection, away: bool, checks: list[HealthCheck], issues: list[tuple[str, str]]) -> None:
     if away:  # the container says so itself, and maybe earlier
-        checks.append(HealthCheck("Requests", "bad", "Not examined", "OAS WAF does not run"))
+        checks.append(HealthCheck("Requests", "bad", "Not checked", "OAS WAF does not run"))
         return
     if found.state != EXAMINED or found.numbers is None:
-        summary = "Not examined" if found.state == NOT_EXAMINED else "Not known whether they are examined"
+        summary = "Not checked" if found.state == NOT_EXAMINED else "Not known whether they are checked"
         checks.append(HealthCheck("Requests", found.level, summary, found.why))
         issues.extend((a.level, f"{a.title}. {a.text}") for a in found.alarms[:1] if a.level != "info")
         return
@@ -716,16 +716,14 @@ def _assess_requests(found: Inspection, away: bool, checks: list[HealthCheck], i
     details += [f"{n.not_judged} not to their end"] if n.not_judged else []
     details += [f"{n.events_lost} events lost"] if n.events_lost else []
     checks.append(
-        HealthCheck(
-            "Requests", "ok", f"{n.requests} examined since the start, {n.blocked} blocked", " · ".join(details)
-        )
+        HealthCheck("Requests", "ok", f"{n.requests} checked since the start, {n.blocked} blocked", " · ".join(details))
     )
 
 
 def _assess_container(
     info: ContainerInfo, now: datetime, checks: list[HealthCheck], issues: list[tuple[str, str]]
 ) -> None:
-    title = "Agent container"
+    title = "Container"
     # order matches container_badge
     uptime = format_uptime(info.started_at, now)
     recent_restart = info.restart_count > 0 and started_recently(info.started_at, now)
@@ -734,39 +732,41 @@ def _assess_container(
         issues.append(("bad", f"{info.error}."))
     elif info.error:
         checks.append(HealthCheck(title, "warn", "Docker status unavailable", info.error))
-        issues.append(("warn", f"Could not inspect the agent container via Docker: {info.error}."))
+        issues.append(("warn", f"Could not ask Docker about the container of OAS WAF: {info.error}."))
     elif info.restarting or info.status == "restarting":
         detail = f"{info.restart_count} restart{'s' if info.restart_count != 1 else ''}" if info.restart_count else ""
         checks.append(HealthCheck(title, "bad", "Crash-looping (restarting)", detail))
-        issues.append(("bad", "The agent container is stuck in a restart loop."))
+        issues.append(("bad", "The container of OAS WAF is stuck in a restart loop."))
     elif info.status == "paused":
-        checks.append(HealthCheck(title, "bad", "Paused", "Not inspecting traffic while paused"))
-        issues.append(("bad", "The agent container is paused and cannot inspect traffic."))
+        checks.append(HealthCheck(title, "bad", "Paused", "No request is checked while it is paused"))
+        issues.append(("bad", "The container of OAS WAF is paused, so no request is checked."))
     elif info.status == "dead" or not info.running:
         state_word = info.status or "stopped"
         if info.oom_killed:
             detail = f"Out of memory (exit code {info.exit_code})" if info.exit_code else "Out of memory (OOM)"
             checks.append(HealthCheck(title, "bad", f"Stopped after out-of-memory ({state_word})", detail))
             issues.append(
-                ("bad", f"The agent container stopped because it ran out of memory (OOM, status: {state_word}).")
+                ("bad", f"The container of OAS WAF stopped because it ran out of memory (OOM, status: {state_word}).")
             )
         else:
             detail = f"Exit code {info.exit_code}" if info.exit_code else ""
             checks.append(HealthCheck(title, "bad", f"Not running ({state_word})", detail))
-            issues.append(("bad", f"The agent container is not running (status: {state_word})."))
+            issues.append(("bad", f"The container of OAS WAF is not running (status: {state_word})."))
     elif info.health == "unhealthy":
         detail = info.health_output or f"{info.health_streak} failed checks"
         checks.append(HealthCheck(title, "bad", "Running, but health check failed", detail))
-        msg = "The agent container is marked unhealthy"
+        msg = "The container of OAS WAF is marked unhealthy"
         if info.health_output:
             msg += f" (last check: {info.health_output})"
         issues.append(("bad", msg + "."))
     elif info.oom_killed:
         checks.append(HealthCheck(title, "bad", "Process ran out of memory (OOM)", f"Up {uptime}" if uptime else ""))
-        issues.append(("bad", "A process inside the agent container was killed because it ran out of memory (OOM)."))
+        issues.append(
+            ("bad", "A process inside the container of OAS WAF was killed because it ran out of memory (OOM).")
+        )
     elif info.health == "starting":
         checks.append(HealthCheck(title, "warn", "Starting up", f"Up {uptime}" if uptime else ""))
-        issues.append(("warn", "The agent container is still starting up."))
+        issues.append(("warn", "The container of OAS WAF is still starting up."))
     else:
         summary = "Running & healthy" if info.health == "healthy" else "Running"
         parts = [p for p in (f"Up {uptime}" if uptime else "", short_image(info.image)) if p]
@@ -777,7 +777,7 @@ def _assess_container(
             issues.append(
                 (
                     "warn",
-                    f"The agent container restarted recently ({info.restart_count} "
+                    f"The container of OAS WAF restarted recently ({info.restart_count} "
                     f"restart{'s' if info.restart_count != 1 else ''} total, up {uptime or '< 1m'}).",
                 )
             )
@@ -789,7 +789,7 @@ def _assess_container(
             issues.append(
                 (
                     "bad",
-                    f"Agent memory usage is critical: {format_bytes(info.stats.mem_used)} "
+                    f"OAS WAF uses nearly all its memory: {format_bytes(info.stats.mem_used)} "
                     f"of {format_bytes(info.stats.mem_limit)} ({info.stats.mem_pct:.0f}%).",
                 )
             )
@@ -797,7 +797,7 @@ def _assess_container(
             issues.append(
                 (
                     "warn",
-                    f"Agent memory usage is high: {format_bytes(info.stats.mem_used)} "
+                    f"OAS WAF uses much memory: {format_bytes(info.stats.mem_used)} "
                     f"of {format_bytes(info.stats.mem_limit)} ({info.stats.mem_pct:.0f}%).",
                 )
             )
@@ -809,7 +809,7 @@ def _assess_log(ingest_status: str, last_line: str, checks: list[HealthCheck], i
         checks.append(HealthCheck(title, "ok", "Connected", last_line))
     elif ingest_status == "not started":
         checks.append(HealthCheck(title, "warn", "Not connected yet", "Waiting for the log follower to start"))
-        issues.append(("warn", "Log collection has not connected to the agent yet."))
+        issues.append(("warn", "Log collection has not connected to OAS WAF yet."))
     else:
         checks.append(HealthCheck(title, "bad", "Disconnected", ingest_status))
         issues.append(("bad", f"Log collection is disconnected ({ingest_status}): new events are not being recorded."))
@@ -860,27 +860,28 @@ def assess_health(
     # 2. Policy check
     pstate = policy_state.get("state", "unknown")
     if not policy_summary.readable:
-        checks.append(HealthCheck("Policy", "bad", "Cannot read policy file", policy_summary.error))
-        issues.append(("bad", f"The policy file could not be read: {policy_summary.error}."))
+        checks.append(HealthCheck("Protection settings", "bad", "Cannot be read", policy_summary.error))
+        issues.append(("bad", f"The protection settings could not be read: {policy_summary.error}."))
     elif pstate == "refused":
         first = policy_state["refused"]
         detail = f"{first['at']}: {first['text']}" if first["at"] else first["text"]
-        checks.append(HealthCheck("Policy", "bad", "Refused by the agent", detail))
+        checks.append(HealthCheck("Protection settings", "bad", "Refused by OAS WAF", detail))
         with contextlib.suppress(ValueError):  # the agent says the same in its health check
             issues.remove(("warn", _WHY["policy"]))
-        issues.append(("bad", "The agent refused the policy file, so the policy before it stays in force."))
+        issues.append(("bad", "OAS WAF refused the new protection settings, so the ones before stay in force."))
     elif pstate == "unconfirmed":
-        checks.append(
-            HealthCheck("Policy", "warn", "Reload not confirmed yet", "Written, waiting for agent confirmation")
-        )
-        issues.append(("warn", "The last policy change has not been confirmed by the agent yet."))
+        checks.append(HealthCheck("Protection settings", "warn", "Not confirmed yet", "Written, waiting for OAS WAF"))
+        issues.append(("warn", "OAS WAF has not confirmed the last change of the protection settings yet."))
     elif pstate == "waiting":
-        checks.append(HealthCheck("Policy", "warn", "Reloading policy…", "Usually confirmed within 10 seconds"))
+        checks.append(HealthCheck("Protection settings", "warn", "Reloading…", "Usually confirmed within 10 seconds"))
     elif away:
         loaded_ago = format_ago(policy_state.get("loaded_at", ""), now)
         checks.append(
             HealthCheck(
-                "Policy", "warn", "Not in force: the agent does not run", f"loaded {loaded_ago}" if loaded_ago else ""
+                "Protection settings",
+                "warn",
+                "Not in force: OAS WAF does not run",
+                f"loaded {loaded_ago}" if loaded_ago else "",
             )
         )
     else:
@@ -888,12 +889,12 @@ def assess_health(
         detail_parts = [f"Default: {policy_summary.default_mode_label}"]
         if policy_summary.total_rules:
             detail_parts.append(
-                f"{policy_summary.total_rules} site rule{'s' if policy_summary.total_rules != 1 else ''}"
+                f"{policy_summary.total_rules} site{'s' if policy_summary.total_rules != 1 else ''} with settings of {'their' if policy_summary.total_rules != 1 else 'its'} own"
             )
         if loaded_ago:
             detail_parts.append(f"loaded {loaded_ago}")
         summary = "Loaded & active" if pstate == "loaded" else "Readable (no load logged yet)"
-        checks.append(HealthCheck("Policy", "ok", summary, " · ".join(detail_parts)))
+        checks.append(HealthCheck("Protection settings", "ok", summary, " · ".join(detail_parts)))
 
     # 3. Learning service, if there is one
     if tuning is not None and tuning.ok:
@@ -903,7 +904,7 @@ def assess_health(
         issues.append(
             (
                 "warn",
-                f"The learning service could not be reached ({tuning.detail}): its suggestions are unavailable.",
+                f"The learning service could not be reached ({tuning.detail}): its questions are missing.",
             )
         )
 
@@ -911,7 +912,7 @@ def assess_health(
     if log_summary.errors_24h > 0:
         n = log_summary.errors_24h
         issues.append(
-            ("warn", f"{n} error line{'s' if n != 1 else ''} appeared in the agent log in the last 24 hours.")
+            ("warn", f"{n} error line{'s' if n != 1 else ''} appeared in the log of OAS WAF in the last 24 hours.")
         )
     if recent_gaps_count > 0:
         issues.append(
@@ -924,7 +925,7 @@ def assess_health(
 
     # 5. Companion stack containers
     if siblings_error:
-        issues.append(("warn", f"Could not list companion stack containers: {siblings_error}."))
+        issues.append(("warn", f"Could not list the other containers: {siblings_error}."))
     unhealthy_siblings = [s for s in siblings if s.level != "ok"]
     if unhealthy_siblings:
         names = ", ".join(f"{s.service} ({s.health or s.state})" for s in unhealthy_siblings[:4])
@@ -932,7 +933,7 @@ def assess_health(
         issues.append(
             (
                 sev,
-                f"{len(unhealthy_siblings)} companion service{'s' if len(unhealthy_siblings) != 1 else ''} "
+                f"{len(unhealthy_siblings)} other container{'s' if len(unhealthy_siblings) != 1 else ''} "
                 f"{'need' if len(unhealthy_siblings) != 1 else 'needs'} attention: {names}.",
             )
         )
@@ -942,26 +943,30 @@ def assess_health(
     has_warn = any(lvl == "warn" for lvl, _ in issues)
     if has_bad:
         level = "bad"
-        headline = "Agent needs attention"
+        headline = "OAS WAF needs attention"
     elif info.error:
         level = "warn"
-        headline = "Agent status is unknown"
+        headline = "The status of OAS WAF is unknown"
     elif has_warn:
         level = "warn"
-        headline = "Agent is running, with something to check"
+        headline = "OAS WAF is running, with something to look at"
     else:
         level = "ok"
-        headline = "Agent is running normally"
+        headline = "OAS WAF is running normally"
 
     summary_parts = [_container_summary(info, now)]
     loaded_ago = format_ago(policy_state.get("loaded_at", ""), now)
     if loaded_ago:
-        summary_parts.append(f"policy loaded {loaded_ago}")
+        summary_parts.append(f"protection settings loaded {loaded_ago}")
     if log_summary.errors_24h == 0:
-        summary_parts.append("no agent errors in the last 24h")
+        summary_parts.append("no errors in the last 24h")
     else:
         n = log_summary.errors_24h
         summary_parts.append(f"{n} error{'s' if n != 1 else ''} in the last 24h")
-    summary_text = " · ".join(summary_parts) if summary_parts else "Live status from Docker, policy, learning and logs."
+    summary_text = (
+        " · ".join(summary_parts)
+        if summary_parts
+        else "Live status from Docker, protection settings, learning and logs."
+    )
 
     return HealthVerdict(level=level, headline=headline, summary=summary_text, issues=issues), checks

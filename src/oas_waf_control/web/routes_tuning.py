@@ -21,7 +21,7 @@ router = APIRouter()
 OVERVIEW_SECONDS = 5.0  # the overview waits this long for all hosts together
 OVERVIEW_PARALLEL = 4  # suggestion requests at a time, so a long host list does not flood the service
 
-DECISION_LABELS = {"benign": "Benign", "malicious": "Malicious", "dismiss": "Dismiss", "undecided": "Undecided"}
+DECISION_LABELS = {"benign": "Harmless", "malicious": "Attack", "dismiss": "Hidden", "undecided": "Undecided"}
 
 
 async def _rule_problem(request: Request, host: str) -> str:
@@ -31,7 +31,7 @@ async def _rule_problem(request: Request, host: str) -> str:
     if policy_error:
         return policy_error
     if host not in hosts:
-        return f"The rule {host or '(none)'} is not in the policy."
+        return f"The rule {host or '(none)'} has no protection settings."
     return ""
 
 

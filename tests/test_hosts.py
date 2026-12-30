@@ -67,7 +67,7 @@ def test_hosts_lists_rules_with_labels(client, policy):
     with_tuning(client, stats_handler)
     html = client.get("/hosts").text
     app_row = row(html, "app.example.com")
-    assert '<option value="detect-learn" selected>Detect</option>' in app_row
+    assert '<option value="detect-learn" selected>Watch only</option>' in app_row
     # the agent takes "prevent" and "prevent-learn" for the same, so each is offered once
     assert re.findall(r'<option value="([^"]*)"', app_row) == ["prevent-learn", "detect-learn", "inactive"]
     assert "Kindergarten" in app_row and "Keep learning" in app_row
@@ -81,7 +81,7 @@ def test_a_mode_written_in_the_other_way_stays_as_it_is(client, policy):
     policy.write_text(policy.read_text().replace("mode: detect-learn", "mode: prevent"))
     app_row = row(client.get("/hosts").text, "app.example.com")
     assert re.findall(r'<option value="([^"]*)"', app_row) == ["prevent", "detect-learn", "inactive"]
-    assert '<option value="prevent" selected>Prevent</option>' in app_row
+    assert '<option value="prevent" selected>Block attacks</option>' in app_row
 
 
 def test_hosts_counts_events(client, policy):
@@ -125,7 +125,7 @@ def test_switch_mode_conflict_message(client, policy):
         client, "/rules/mode", {"host": "shop.example.com", "mode": "prevent", "confirmed": "1", "sha256": old}
     )
     assert r.status_code == 409
-    assert "The policy was changed in the meantime. Reload the page." in r.text
+    assert "The protection settings were changed in the meantime. Reload the page." in r.text
     assert "mode: prevent\n" not in policy.read_text()
 
 
@@ -163,7 +163,7 @@ def test_hosts_page_without_policy(client):
     with_tuning(client, stats_handler)
     r = client.get("/hosts")
     assert r.status_code == 200
-    assert "Policy file could not be read" in r.text
+    assert "The protection settings could not be read" in r.text
 
 
 # --- policy status --------------------------------------------------------
@@ -182,11 +182,11 @@ def test_status_waiting_then_loaded(client):
         policy_written_at=to_agent_ts(now - timedelta(seconds=5)),
     )
     r = client.get("/_status")
-    assert "Waiting for the agent" in r.text
+    assert "Waiting for OAS WAF" in r.text
     assert 'hx-trigger="every 3s"' in r.text
     _set(client, policy_loaded_at=to_agent_ts(now))
     r = client.get("/_status")
-    assert "Policy loaded" in r.text and 'class="dot ok"' in r.text
+    assert "Protection settings loaded" in r.text and 'class="dot ok"' in r.text
     assert "hx-trigger" not in r.text
 
 
@@ -197,7 +197,7 @@ def test_status_still_waiting_at_25_seconds(client):
         policy_loaded_at=to_agent_ts(now - timedelta(minutes=10)),
         policy_written_at=to_agent_ts(now - timedelta(seconds=25)),
     )
-    assert "Waiting for the agent" in client.get("/_status").text
+    assert "Waiting for OAS WAF" in client.get("/_status").text
 
 
 def test_status_timeout_warning(client):
@@ -208,8 +208,8 @@ def test_status_timeout_warning(client):
         policy_written_at=to_agent_ts(now - timedelta(seconds=120)),
     )
     r = client.get("/_status")
-    assert "The agent has not confirmed the policy." in r.text
-    assert "The agent has not confirmed the policy" in r.text
+    assert "OAS WAF has not confirmed the protection settings." in r.text
+    assert "OAS WAF has not confirmed the protection settings" in r.text
     assert 'href="/settings/backups"' in r.text
     assert "hx-trigger" not in r.text
 
@@ -258,7 +258,7 @@ def test_write_error_shows_reason(client, policy):
     finally:
         os.chmod(policy.parent, 0o755)
     assert r.status_code == 500
-    assert "Could not write the policy" in r.text and "Permission denied" in r.text
+    assert "Could not write the protection settings" in r.text and "Permission denied" in r.text
     assert "UID 10001" in r.text
 
 

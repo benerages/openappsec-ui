@@ -68,8 +68,8 @@ def test_each_site_has_its_state_in_words(hclient):
     answered(hclient, "app.example.com", (20, 200))
     answered(hclient, "git.example.org", (90, 502), (10, 502))
     html = hclient.get("/dashboard").text
-    assert "only reports" in text(tile(html, "app.example.com"))
-    assert "no answer" in text(tile(html, "git.example.org"))
+    assert "watch only" in text(tile(html, "app.example.com"))
+    assert "app offline" in text(tile(html, "git.example.org"))
     assert "not known" in text(tile(html, "quiet.example.net"))
     assert "1 / 3" in text(html)
 
@@ -81,7 +81,7 @@ def test_what_is_broken_comes_first_and_says_what_to_do(hclient):
     order = re.findall(r'data-site="([^"]+)"', html)
     assert order[0] == "quiet.example.net" and order[-1] == "app.example.com"
     html = hclient.get("/sites").text
-    assert "Check that the service runs" in text(html) and "2 answers were errors (504)" in text(html)
+    assert "Check that the app runs" in text(html) and "2 answers were errors (504)" in text(html)
 
 
 def test_the_list_of_sites_shows_the_three_parts(hclient):
@@ -89,14 +89,14 @@ def test_the_list_of_sites_shows_the_three_parts(hclient):
     answered(hclient, "git.example.org", (20, 401))
     html = hclient.get("/sites").text
     app = text(row(html, 'data-manual="app.conf"').split('data-l="State"')[1].split("</td>")[0])
-    assert "Running" in app and all(part in app for part in ("nginx", "Service", "Examined"))
+    assert "Online" in app and all(part in app for part in ("nginx", "App", "Checked"))
     git = text(row(html, 'data-manual="git.conf"').split('data-l="State"')[1].split("</td>")[0])
-    assert "Running, not examined" in git and "waf off" in git
+    assert "Online, not checked" in git and "waf off" in git
 
 
 def test_a_name_beside_the_first_one_finds_the_log(hclient):
     answered(hclient, "www.app.example.com", (20, 200))
-    assert "only reports" in text(tile(hclient.get("/dashboard").text, "app.example.com"))
+    assert "watch only" in text(tile(hclient.get("/dashboard").text, "app.example.com"))
 
 
 def test_names_that_nobody_serves_are_no_sites(hclient):
@@ -130,14 +130,14 @@ def test_an_open_page_gets_the_new_state(hclient):
     answered(hclient, "app.example.com", (20, 200))
     r = hclient.get("/_status/overview")
     assert r.status_code == 200 and "<html" not in r.text
-    assert "only reports" in text(tile(r.text, "app.example.com"))
+    assert "watch only" in text(tile(r.text, "app.example.com"))
 
 
 def test_a_stopped_agent_turns_running_sites_yellow(hclient):
     answered(hclient, "app.example.com", (20, 200))
     hclient.app.state.store.set_state("agent_running", "stopped")
     found = text(tile(hclient.get("/dashboard").text, "app.example.com"))
-    assert "not examined" in found and "only reports" not in found
+    assert "not checked" in found and "watch only" not in found
 
 
 def test_a_log_without_a_server_block_is_a_site_only_with_a_host_name(hclient):
@@ -151,8 +151,8 @@ def test_a_log_without_a_server_block_is_a_site_only_with_a_host_name(hclient):
 def test_old_numbers_of_the_agent_make_nothing_green(hclient):
     answered(hclient, "app.example.com", (20, 200))
     hclient.app.state.store.set_state(STATS, f"{to_agent_ts(datetime.now(UTC) - timedelta(hours=1))} {EXAMINED}")
-    assert "Running, but not known whether examined" in hclient.get("/sites").text
-    assert "Examination not known" in text(hclient.get("/dashboard").text)
+    assert "Online, but not known whether checked" in hclient.get("/sites").text
+    assert "Not known if checked" in text(hclient.get("/dashboard").text)
 
 
 def test_the_browser_does_not_put_an_old_choice_on_another_site(hclient):

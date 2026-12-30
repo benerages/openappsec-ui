@@ -85,7 +85,7 @@ def test_the_exception_goes_to_the_rule_of_the_event(client, settings, rule):
     assert csrf_post(client, "/exceptions", data).status_code == 303
     text = path.read_text()
     assert f"host: '{rule}', mode: prevent-learn, exceptions: [ui-" in text
-    assert "Covered by" in client.get(f"/events/{event}").text
+    assert "With an exception" in client.get(f"/events/{event}").text
 
 
 def test_two_rules_that_an_event_cannot_tell_apart_both_get_it(client, settings):

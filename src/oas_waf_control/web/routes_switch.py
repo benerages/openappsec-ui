@@ -37,7 +37,7 @@ async def _change(
         change = mutate(file)
         asked = question(what_happens(file, change))
         if asked is not None and file.sha256() != sha256:
-            raise PolicyConflict("the policy changed since the page was loaded")
+            raise PolicyConflict("the protection settings changed since the page was loaded")
         return change, asked
 
     try:
@@ -76,7 +76,7 @@ async def set_mode(
         if confirmed or not (plan.block_attacks or plan.block_known):
             return None
         fields = [("host", host), ("mode", mode), ("sha256", sha256), ("confirmed", "1")]
-        return Question(f"Set {_label(host)} to {MODES[mode]}?", f"Set to {MODES[mode]}", "/rules/mode", fields, plan)
+        return Question(f"Set {_label(host)} to “{MODES[mode]}”?", MODES[mode], "/rules/mode", fields, plan)
 
     def mutate(file: PolicyFile) -> Mutation:
         change = modes_set(file, [host], mode)
@@ -110,11 +110,12 @@ async def set_modes(
         fields = [("all", "1")] if everywhere else [("host", one) for one in host]
         fields += [("mode", mode), ("sha256", sha256), ("confirmed", "1")]
         what = "all sites" if everywhere else f"{len(host)} site{'' if len(host) == 1 else 's'}"
-        # with the mode Detect one expects that nothing is blocked any more
-        choice = bool(plan.still_block) if everywhere and MODES[mode] == "Detect" else None
+        title = f"{MODES[mode]} everywhere" if everywhere else f"Set {what} to “{MODES[mode]}”"
+        # with the mode detect one expects that nothing is blocked any more
+        choice = bool(plan.still_block) if everywhere and mode.startswith("detect") else None
         return Question(
-            f"Set {what} to {MODES[mode]}?",
-            f"Set {what} to {MODES[mode]}",
+            f"{title}?",
+            title,
             "/rules/modes",
             fields,
             plan,

@@ -59,7 +59,7 @@ def test_fields_order_and_labels():
         ("paramName", "Parameter"),
         ("paramValue", "Value"),
         ("protectionName", "Rule"),
-        ("sourceIp", "Source address"),
+        ("sourceIp", "Address"),
         ("countryCode", "Country"),
     ]
 
@@ -376,7 +376,7 @@ def test_build_exception_with_overrides(ev):
 
 
 def test_build_exception_rejects_empty_or_invalid_override(ev):
-    with pytest.raises(ValueError, match="Path is checked but has no value"):
+    with pytest.raises(ValueError, match="Path is ticked but has no value"):
         build_exception(ev, {"url"}, "accept", "", NOW, overrides={"url": ["", "  "]})
     with pytest.raises(ValueError, match="not a valid regular expression"):
         build_exception(ev, {"url"}, "accept", "", NOW, overrides={"url": ["^(/bad$"]})
@@ -756,7 +756,7 @@ def test_events_of_one_group_ask_only_once_what_they_have_in_common(ev):
 
 
 def test_a_skip_covers_only_what_the_agent_leaves_out(ev):
-    """Rules, countries and limits still count with it, unless it names the rule (behaviour/exceptions.md)."""
+    """Rules, countries and the request limit still count with it, unless it names the rule (behaviour/exceptions.md)."""
     from oas_waf_control.exception_builder import matches
 
     def exc(action, **conditions):

@@ -51,11 +51,6 @@ def short_path(path: str, limit: int = 60) -> str:
     return path[:limit] + ELLIPSIS
 
 
-def attack_types(text: str) -> list[str]:
-    """The attack types of an event; the agent joins several with commas."""
-    return [part.strip() for part in text.split(",") if part.strip()]
-
-
 # the agent's learning levels, lowest first
 LEVELS = ("kindergarten", "primary school", "high school", "graduate", "phd")
 

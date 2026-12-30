@@ -41,12 +41,12 @@ PAGE = "/sites/protection"
 BLANK_ROWS = 2  # for new limits
 KEPT = " What you entered is still here."
 SAVED = {
-    "rules": "Known bad paths and confidence saved.",
+    "rules": "Saved.",
     "texts": "Long texts saved.",
-    "limits": "Limits saved.",
+    "limits": "Request limit saved.",
     "countries": "Countries saved.",
-    "sources": "Sources saved.",
-    "added": "The site has a rule of its own now.",
+    "sources": "Addresses saved.",
+    "added": "The site has protection settings of its own now.",
 }
 
 
@@ -70,7 +70,7 @@ def _page(
     except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file, the page says so
         return render(request, "protection.html", {"host": host, "p": None, "message": str(exc)}, status_code=500)
     if host not in found:
-        raise HTTPException(404, "The policy has no such rule.")
+        raise HTTPException(404, "There are no such protection settings.")
     p = shown or found[host]
     known = found[host].texts_kb
     if shown is None and up_to in TEXTS_CHOICES and up_to != known:
@@ -135,7 +135,7 @@ def _save(
     try:
         found = file.read().get(host)
         if found is None:
-            raise PolicyInvalid("the policy has no such rule any more")
+            raise PolicyInvalid("there are no such protection settings any more")
         shown = enter(found)
         new_sha = file.change(shown, [section], sha256)
     except PolicyConflict:
@@ -186,7 +186,7 @@ def save_rules(
             ]
             place = "all other sites" if host == DEFAULT_HOST else host
             back = f"{PAGE}?{urlencode({'host': host})}#rules"
-            title = f"Block known bad paths at {place}?"
+            title = f"Protect private files at {place}?"
             return ask(request, Question(title, "Block them", f"{PAGE}/rules", fields, plan, back))
     return _save(request, host, "rules", sha256, csrf, enter)
 

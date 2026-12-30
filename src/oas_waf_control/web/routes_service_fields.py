@@ -37,10 +37,10 @@ from .services_view import PAGE, event_sources, service_source, site_events, sto
 router = APIRouter()
 
 FIELD_PAGE = "/services/field"
-CHANGED = "The policy, the profile or the events changed in the meantime. This is how it looks now; check it again."
+CHANGED = "The protection settings, the profile or the events changed in the meantime. This is how it looks now; check it again."
 PATH_RULE = (
-    "It is not clear which rule of the policy decides for this site: several fit, or a scheme, path or port of it has a rule "
-    "of its own. Create the exception from an event instead."
+    "It is not clear which protection settings decide for this site: several fit, or a scheme, path or port of it has "
+    "some of its own. Create the exception from an event instead."
 )
 TUNING_SECONDS = 2.5
 MAX_GROUPS = 50  # shown
@@ -90,7 +90,7 @@ def _review(request: Request, site: str, route: str, param: str) -> _Review:
     wanted = conditions(site, param, offer.urls)
     found.known = active(wanted, found.rule, snapshot.exceptions)
     if found.known:
-        found.refused = "An exception in the policy already allows this field here."
+        found.refused = "An exception already allows this field here."
         return found
     now = datetime.now(ZoneInfo(state(request).settings.tz))
     name = exception_name("field " + param, now, {e.name for e in snapshot.exceptions})
@@ -117,7 +117,7 @@ async def _learned(request: Request, rule: str, param: str) -> str:
     try:
         decisions = await asyncio.wait_for(tuning.reviewed(rule), TUNING_SECONDS)
     except (TuningUnavailable, TimeoutError):
-        return "The Learning page could not be checked for a decision about this field."
+        return "The learning questions could not be looked at for a decision about this field."
     for item in decisions:
         if (
             str(item.get("eventType")).lower() == "parametername"
@@ -125,7 +125,7 @@ async def _learned(request: Request, rule: str, param: str) -> str:
             and item.get("decision") == "benign"
         ):
             return (
-                'On the Learning page this field is marked "Benign", so it is learned everywhere on the site. '
+                "In the learning questions this field is marked “Harmless”, so it is learned everywhere on the site. "
                 'Undo that first with "Reopen".'
             )
     return ""

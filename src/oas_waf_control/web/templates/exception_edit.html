@@ -3,13 +3,13 @@
 {% block content %}
 <a class="back" href="/exceptions">{{ icon('back') }}Exceptions</a>
 <h1>Edit exception <code>{{ exc.name }}</code></h1>
-<p class="muted">Attached to
-{% for h in exc.hosts %}{{ 'the default rule' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no rule{% endfor %}.
-Name and attachment stay as they are.</p>
+<p class="muted">It belongs to
+{% for h in exc.hosts %}{{ 'the default' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no site{% endfor %}.
+Its name and place stay as they are.</p>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
-{% if extra %}<div class="note">This exception also uses {{ extra|join(', ') }}. That stays as it is; change it in the policy file.</div>{% endif %}
-{% if multiline %}<div class="note warn">A value of {{ multiline|join(', ') }} spans several lines, which the UI cannot edit. Change it in the policy file.</div>{% endif %}
+{% if extra %}<div class="note">This exception also uses {{ extra|join(', ') }}. That stays as it is; change it in the file with the protection settings.</div>{% endif %}
+{% if multiline %}<div class="note warn">A value of {{ multiline|join(', ') }} spans several lines, which the UI cannot edit. Change it in the file with the protection settings.</div>{% endif %}
 
 <form method="post" action="/exceptions/edit" id="exception-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -20,9 +20,9 @@ Name and attachment stay as they are.</p>
   <fieldset>
     <legend>All filled-in fields must match</legend>
     <p class="muted">Site, path, parameter, value and rule are regular expressions matched against the whole value;
-    the UI writes them escaped and anchored, for example <code>^/search\.php$</code>. To cover a pattern, write
-    one yourself, for example <code>^/api/containers/[0-9a-f]+/logs/stream$</code>. Source address takes an address
-    or a network, and country a code of two letters. One value per line; any line may match. Leave a field empty to drop it.</p>
+    the UI writes them escaped and anchored, for example <code>^/search\.php$</code>. For more than one text, write a pattern
+    one yourself, for example <code>^/api/containers/[0-9a-f]+/logs/stream$</code>. Address takes an address
+    or a network, and country a code of two letters. One value per line; any line may match. Leave a field empty to take it out.</p>
     <div class="conditions">
     {% for r in rows %}
       <div class="cond-row">
@@ -37,7 +37,7 @@ Name and attachment stay as they are.</p>
     <legend>Effect</legend>
     {% for a in actions %}
     <label class="check"><input type="radio" name="action" value="{{ a }}"{% if a == action %} checked{% endif %}>
-      {{ choices.get(a) or (a ~ ' (set in the policy file)') }}</label>
+      {{ choices.get(a) or (a ~ ' (set in the file)') }}</label>
     {% endfor %}
   </fieldset>
   </div>

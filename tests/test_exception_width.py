@@ -34,7 +34,7 @@ def note(action="skip", **more):
 
 
 # seen with a running agent: a field that is skipped is still compared with the rules
-STILL = " Rules, countries and limits still count."
+STILL = " Rules, countries and the request limit still count."
 
 
 def doubts(e, exception=None, seen=None):
@@ -204,32 +204,31 @@ def test_events_that_an_exception_covers(pattern, event, covered):
     [
         (
             note(paramName="^comment$"),
-            "Whatever is sent as comment to /notes/save on blog.example.com is not examined any more, attacks included."
+            "Whatever is sent as comment to /notes/save on blog.example.com is not checked any more, attacks included."
             + STILL,
         ),
         (
             exc(paramName=["^a$", "^b$"], hosts=("https://shop.example.com",)),
-            "Whatever is sent as a or b to https://shop.example.com is not examined any more, attacks included."
-            + STILL,
+            "Whatever is sent as a or b to https://shop.example.com is not checked any more, attacks included." + STILL,
         ),
         (
             exc(paramName="^item.*$", url="^/a/.*$"),
-            "Whatever is sent as a parameter like ^item.*$ to paths like ^/a/.*$ on every site is not examined any more, "
+            "Whatever is sent as a parameter like ^item.*$ to paths like ^/a/.*$ on every site is not checked any more, "
             "attacks included." + STILL,
         ),
         (
             exc(paramName="^.*$", url="^.*$"),
-            "Whatever is sent as any parameter to any path on every site is not examined any more, attacks included."
+            "Whatever is sent as any parameter to any path on every site is not checked any more, attacks included."
             + STILL,
         ),
         (
             note(paramName="^/notes/save$"),
-            "Whatever is sent in a body without parameter names to /notes/save on blog.example.com is not examined any "
+            "Whatever is sent in a body without parameter names to /notes/save on blog.example.com is not checked any "
             "more, attacks included. Neither is this path itself, nor a parameter named like it." + STILL,
         ),
         (
             note(paramName="^/notes/save$", paramValue="^1' or 1$"),
-            "The text 1' or 1 is not examined any more when it is sent in a body without parameter names, as the path or "
+            "The text 1' or 1 is not checked any more when it is sent in a body without parameter names, as the path or "
             "as a parameter named like it to /notes/save on blog.example.com." + STILL,
         ),
         (
@@ -239,13 +238,11 @@ def test_events_that_an_exception_covers(pattern, event, covered):
         ),
         (
             note(paramName="^q$", paramValue="^1' or 1$"),
-            "The text 1' or 1 is not examined any more when it is sent as q to /notes/save on blog.example.com."
-            + STILL,
+            "The text 1' or 1 is not checked any more when it is sent as q to /notes/save on blog.example.com." + STILL,
         ),
         (
             note(paramValue="^1' or 1$"),
-            "The text 1' or 1 is not examined any more, wherever it is sent to /notes/save on blog.example.com."
-            + STILL,
+            "The text 1' or 1 is not checked any more, wherever it is sent to /notes/save on blog.example.com." + STILL,
         ),
         (
             note(protectionName="^base-env$"),
@@ -257,8 +254,8 @@ def test_events_that_an_exception_covers(pattern, event, covered):
         ),
         (
             note(),
-            "Nothing that is sent to /notes/save on blog.example.com is examined for attacks any more. "
-            "Rules, countries and limits still count.",
+            "Nothing that is sent to /notes/save on blog.example.com is checked for attacks any more. "
+            "Rules, countries and the request limit still count.",
         ),
         (
             note("accept"),
@@ -267,16 +264,16 @@ def test_events_that_an_exception_covers(pattern, event, covered):
         (
             note("accept", paramName="^q$"),
             "Every request to /notes/save on blog.example.com with the parameter q passes, attacks in other parameters "
-            "included. Countries and limits still count.",
+            "included. Countries and the request limit still count.",
         ),
         (
             note("accept", protectionName="^base-env$"),
             "Every request to /notes/save on blog.example.com with a finding of the rule base-env passes, attacks "
-            "included. Countries and limits still count.",
+            "included. Countries and the request limit still count.",
         ),
         (
             note("suppressLog"),
-            "Requests to /notes/save on blog.example.com are not logged any more. Whether they are blocked does not change.",
+            "Requests to /notes/save on blog.example.com are not recorded any more. Whether they are blocked does not change.",
         ),
         (
             note("drop"),
@@ -338,7 +335,7 @@ def test_the_exact_conditions():
         "Site": (HOST,),
         "Path": ("^/notes/save$",),
         "Parameter": ("^comment$",),
-        "Place": ("address, body, headers and cookies, with every method",),
+        "Place": ("URL, body, headers and cookies, with every method",),
     }
     assert "Place" not in dict(width(note()).exact)
     assert "Place" not in dict(width(note(paramName="^/notes/save$")).exact)  # it is a place
@@ -376,7 +373,7 @@ def test_a_finding_outside_of_address_and_body(location):
     e = ev(matched_location=location, matched_parameter="x-note", severity="High")
     assert doubts(e) == [
         f"It was found in {'the referer' if 'referer' in location else 'a ' + location}, but it also counts for a "
-        "parameter x-note in the address and in the body, with every method."
+        "parameter x-note in the URL and in the body, with every method."
     ]
     assert doubts(e, note()) == []  # the whole request: no parameter is named
 

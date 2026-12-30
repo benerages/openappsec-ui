@@ -163,7 +163,7 @@ def test_that_it_goes_on_is_for_those_who_heard_of_it_and_the_others_get_the_beg
     notifier.tell([replace(ATTACK, state="news", key="attack:1:news-2"), ATTACK], AT)
     send(notifier)
     titles = {t: [w[1]["title"].split(":")[0] for w in lines.web if w[1]["topic"] == t] for t in ("t1", "t2")}
-    assert titles == {"t1": ["Larger attack", "The attack goes on"], "t2": ["Larger attack"]}
+    assert titles == {"t1": ["Attack wave", "The attack wave goes on"], "t2": ["Attack wave"]}
     assert {w[1]["priority"] for w in lines.web} == {4}
 
 
@@ -176,14 +176,14 @@ def test_that_it_goes_on_never_overtakes_a_beginning_that_waits(notifier, lines)
     lines.web.clear()
     notifier.tell([replace(ATTACK, state="news", key="attack:1:news-2"), ATTACK], AT + 1)
     send(notifier, AT + 1)
-    assert [w[1]["title"].split(":")[0] for w in lines.web] == ["Larger attack", "The attack goes on"]
+    assert [w[1]["title"].split(":")[0] for w in lines.web] == ["Attack wave", "The attack wave goes on"]
 
 
 def test_quiet_hours_hold_back_what_does_not_come_through(notifier, lines):
     user(notifier, mail="", quiet=True, quiet_from="12:00", quiet_to="14:00")  # it is 13:00 in Zurich
     notifier.tell([ATTACK, GONE], AT)
     send(notifier)
-    assert [w[1]["title"] for w in lines.web] == ["Protection is gone"]
+    assert [w[1]["title"] for w in lines.web] == ["Protection down"]
     send(notifier, AT + 3600)
     assert len(lines.web) == 2
 
@@ -225,7 +225,7 @@ def test_a_look_stores_the_messages_and_what_was_said_together(notifier, lines):
     notifier.look(NOW)
     notifier.look(NOW)
     send(notifier)
-    assert len(lines.web) == 1 and "Larger attack" in lines.web[0][1]["title"]
+    assert len(lines.web) == 1 and "Attack wave" in lines.web[0][1]["title"]
 
 
 def test_a_summary_comes_once_at_its_time(notifier, lines):
@@ -302,7 +302,7 @@ def test_the_end_never_overtakes_a_beginning_that_waits(notifier, lines):
     lines.error = None
     notifier.tell([replace(GONE, state="end", key="gone:down:1:end", at=AT + 310)], AT + 310)
     send(notifier, AT + 310)
-    assert [w[1]["title"] for w in lines.web] == ["Protection is gone", "Protection is back"]
+    assert [w[1]["title"] for w in lines.web] == ["Protection down", "Protection is back"]
     lines.web.clear()
     send(notifier, AT + 7200)
     assert not lines.web

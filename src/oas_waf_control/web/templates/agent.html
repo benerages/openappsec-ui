@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_message.html" import closable %}
 {% from "_listing.html" import list_bar, list_chips, list_head %}
-{% block title %}Agent{% endblock %}
+{% block title %}Status{% endblock %}
 {% block content %}
 <div class="head">
-  <h1>Agent</h1>
+  <h1>Status</h1>
   <div class="head-actions push">
     <a class="button quiet small" href="{{ refresh_url }}">Refresh</a>
   </div>
@@ -27,7 +27,7 @@
   {% endif %}
 </section>
 
-<div class="metric-grid" role="group" aria-label="Agent metrics">
+<div class="metric-grid" role="group" aria-label="Numbers of OAS WAF">
   <section class="metric-card">
     <h2 class="metric-label">Container</h2>
     <div class="metric-value">
@@ -80,12 +80,12 @@
     <div class="metric-sub">{{ resources.error }}</div>
     {% else %}
     <div class="metric-value muted">Unavailable</div>
-    <div class="metric-sub">Live CPU &amp; memory appear while the agent container is running and Docker is reachable.</div>
+    <div class="metric-sub">Live CPU &amp; memory appear while the container of OAS WAF is running and Docker is reachable.</div>
     {% endif %}
   </section>
 
   <section class="metric-card">
-    <h2 class="metric-label">Policy</h2>
+    <h2 class="metric-label">Protection settings</h2>
     <div class="metric-value">
       {% if not policy_summary.readable %}
       <span class="dot bad" aria-hidden="true"></span>Unreadable
@@ -104,11 +104,11 @@
       {% endif %}
     </div>
     <div class="metric-sub">
-      Last policy load: {% if status.policy_loaded_at %}{{ status.policy_loaded_at|agenttime }}{% if status.policy_loaded_ago %} ({{ status.policy_loaded_ago }}){% endif %}{% else %}–{% endif %}
+      Last loaded: {% if status.policy_loaded_at %}{{ status.policy_loaded_at|agenttime }}{% if status.policy_loaded_ago %} ({{ status.policy_loaded_ago }}){% endif %}{% else %}–{% endif %}
     </div>
     <div class="metric-meta">
       {% if policy_summary.readable %}
-      Default: {{ policy_summary.default_mode_label }}{% if policy_summary.total_rules %} · {{ policy_summary.prevent_rules }} prevent, {{ policy_summary.detect_rules }} detect{% if policy_summary.inactive_rules %}, {{ policy_summary.inactive_rules }} inactive{% endif %}{% endif %}
+      Default: {{ policy_summary.default_mode_label }}{% if policy_summary.total_rules %} · with own settings: {{ policy_summary.prevent_rules }} block attacks, {{ policy_summary.detect_rules }} watch only{% if policy_summary.inactive_rules %}, {{ policy_summary.inactive_rules }} off{% endif %}{% endif %}
       {% else %}
       <span class="danger-text">{{ policy_summary.error }}</span>
       {% endif %}
@@ -123,10 +123,10 @@
     <div class="metric-sub">
       {% if events_24h.events %}
       <span class="v blocked">{{ compact(events_24h.blocked) }} blocked</span>
-      <span class="v detected">{{ compact(events_24h.detected) }} reported only</span>
+      <span class="v detected">{{ compact(events_24h.detected) }} found, not blocked</span>
       {% if events_24h.by_exception %}<span class="v exception">{{ compact(events_24h.by_exception) }} by exception</span>{% endif %}
       {% else %}
-      Nothing blocked or reported in 24h
+      Nothing suspicious was found
       {% endif %}
     </div>
     <div class="metric-meta">
@@ -141,7 +141,7 @@
 <div class="two">
   <div>
     <section aria-labelledby="health-checks">
-      <div class="section-head"><h2 id="health-checks">Health checks</h2></div>
+      <div class="section-head"><h2 id="health-checks">Health</h2></div>
       <div class="list">
         {% for chk in checks %}
         <div class="check-row">
@@ -159,9 +159,9 @@
 
 
     {%- if report.problems or report.left_out %}
-    <section id="policy-problems" aria-label="Problems in the policy">
-      <div class="section-head"><h2>Problems in the policy</h2></div>
-      <p class="muted small-text">{% if refused_at %}The agent refused the policy {{ refused_at|agenttime }}. The one before it stays in force.{% else %}The agent loaded the policy {{ status.policy_loaded_at|agenttime }} and says this about it.{% endif %}</p>
+    <section id="policy-problems" aria-label="Problems in the protection settings">
+      <div class="section-head"><h2>Problems in the protection settings</h2></div>
+      <p class="muted small-text">{% if refused_at %}OAS WAF refused the protection settings {{ refused_at|agenttime }}. The ones before stay in force.{% else %}OAS WAF loaded the protection settings {{ status.policy_loaded_at|agenttime }} and says this about them.{% endif %}</p>
       <div class="list">
         {% for p in report.problems %}
         <div class="check-row">
@@ -179,7 +179,7 @@
     {%- endif %}
     {%- if unexamined %}
     <section aria-labelledby="gaps">
-      <div class="section-head"><h2 id="gaps">Times without examination</h2><span class="muted small-text">last 30 days</span></div>
+      <div class="section-head"><h2 id="gaps">Times without a check</h2><span class="muted small-text">last 30 days</span></div>
       <div class="list">
         {% for g in unexamined %}
         <div class="check-row">
@@ -194,18 +194,18 @@
     {%- if stats %}
     <section aria-label="Numbers">
       <div class="section-head"><h2>Numbers</h2></div>
-      <details class="agent-line"><summary>As the agent wrote them {{ stats[0]|agenttime }}</summary><pre class="raw">{{ stats[1] }}</pre></details>
+      <details class="agent-line"><summary>As OAS WAF wrote them {{ stats[0]|agenttime }}</summary><pre class="raw">{{ stats[1] }}</pre></details>
     </section>
     {%- endif %}
 
     {% if siblings or siblings_error %}
     <section aria-labelledby="stack-services">
       <div class="section-head">
-        <h2 id="stack-services">Stack services</h2>
+        <h2 id="stack-services">Other containers</h2>
         {% if info.compose_project %}<span class="tag">{{ info.compose_project }}</span>{% endif %}
       </div>
       {% if siblings_error %}
-      <div class="note warn">Could not list companion containers: {{ siblings_error }}.</div>
+      <div class="note warn">Could not list the other containers: {{ siblings_error }}.</div>
       {% else %}
       <div class="list">
         {% for s in siblings %}
@@ -255,17 +255,17 @@
       {% else %}
       <div class="panel">
         <p class="flush-p"><span class="dot ok" aria-hidden="true"></span><strong>No errors or warnings in the last 24 hours</strong></p>
-        <p class="muted small-text">System events and stdout output look clean. Blocked and reported requests are listed separately under <a href="/events">Events</a>.</p>
+        <p class="muted small-text">Suspicious requests are listed under <a href="/events">Events</a>.</p>
       </div>
       {% endif %}
     </section>
   </div>
 </div>
 
-{% call closable(messages, 'agent-gap', (gaps|first)[1] if gaps) %}{% for start, end in gaps %}<div>Gap in reading the agent's log {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>{% endfor %}{% endcall %}
+{% call closable(messages, 'agent-gap', (gaps|first)[1] if gaps) %}{% for start, end in gaps %}<div>Gap in reading the log of OAS WAF {{ start|agenttime }} – {{ end|agenttime }}. Lines from this period are missing.</div>{% endfor %}{% endcall %}
 
 <details class="agent-log" id="log"{% if log_open %} open{% endif %}>
-<summary><h2 class="flush">Log</h2> <span class="muted">every line that the agent wrote</span></summary>
+<summary><h2 class="flush">Log</h2> <span class="muted">every line that OAS WAF wrote</span></summary>
 <div class="head">
   <nav class="seg push" aria-label="Kind of line">
     <a href="{{ kind_urls[''] }}#log"{% if not kind %} aria-current="page"{% endif %}>All</a>
@@ -291,9 +291,9 @@ Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} day
         <summary>{% if l.name %}{{ l.name }}{% if about.path %}: <code>{{ about.path|short_path }}</code>{% endif %}{% else %}<code>{{ l.raw|truncate(120) }}</code>{% endif %}</summary>
         <pre class="raw">{{ pretty }}</pre>
       </details>
-      {% if about.site or about.type %}<div class="muted small-text">{{ [about.site, about.type]|select|join(', ') }}</div>{% endif %}
+      {% if about.site or about.type %}<div class="muted small-text"{% if about.type %} title="{{ about.type }}"{% endif %}>{{ [about.site, about.type|attack_names]|select|join(', ') }}</div>{% endif %}
     </td>
-    <td data-l="Severity">{{ l.severity or '–' }}{% if about.action %}<div><span class="v {{ 'blocked' if about.action == 'Prevent' else 'detected' }}">{{ 'blocked' if about.action == 'Prevent' else 'reported' }}</span></div>{% endif %}</td>
+    <td data-l="Severity">{{ l.severity or '–' }}{% if about.action %}<div><span class="v {{ 'blocked' if about.action == 'Prevent' else 'detected' }}">{{ 'blocked' if about.action == 'Prevent' else 'not blocked' }}</span></div>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>
@@ -304,9 +304,9 @@ Lines are kept for {{ request.app.state.settings.agent_log_retention_days }} day
 {% elif kind %}
 <p class="panel">No lines of this kind in the last {{ request.app.state.settings.agent_log_retention_days }} days. <a href="/agent">Show all lines</a></p>
 {% elif status.ingest == 'connected' %}
-<p class="panel">The log stream is connected; the agent has not written a line in the last {{ request.app.state.settings.agent_log_retention_days }} days.</p>
+<p class="panel">The log stream is connected; OAS WAF has not written a line in the last {{ request.app.state.settings.agent_log_retention_days }} days.</p>
 {% else %}
-<p class="panel">No lines from the agent yet. They appear here once the log stream is connected.</p>
+<p class="panel">No lines from OAS WAF yet. They appear here once the log stream is connected.</p>
 {% endif %}
 
 {% if prev_url or next_url %}

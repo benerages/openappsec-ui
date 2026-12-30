@@ -50,10 +50,10 @@ def good(hclient, policy, tmp_path, told):  # noqa: F811
 
 def test_a_good_day_is_green_and_folded_in(good):
     html = good.get("/").text
-    assert tile(html, "sites") == ("ok", "Sites running 3 / 3 1 protected, 2 only report")
+    assert tile(html, "sites") == ("ok", "Sites online 3 / 3 1 protected, 2 watch only")
     assert tile(html, "todo") == ("calm", "To do 0 Nothing open")
     assert '<details class="fold" id="sites-fold">' in html  # not open
-    assert summary(html) == "Sites 3 running 2 only report"
+    assert summary(html) == "Sites 3 online 2 watch only"
     assert todo(html) == []
 
 
@@ -65,12 +65,12 @@ def test_the_sites_stay_open_if_the_browser_says_so(good):
 def test_a_service_without_an_answer(good):
     answered(good, "quiet.example.net", (7300, 200), (90, 502), (10, 502))
     html = good.get("/").text
-    assert tile(html, "sites") == ("warn", "Sites running 2 / 3 1 no answer")
+    assert tile(html, "sites") == ("warn", "Sites online 2 / 3 1 app offline")
     assert tile(html, "todo")[0] == "calm" and tile(html, "todo")[1].startswith("To do 1")
-    assert re.fullmatch(r"quiet\.example\.net The service does not answer since \d\d:\d\d", todo(html)[0])
-    assert summary(html) == "Sites 2 running 1 no answer 2 only report"
+    assert re.fullmatch(r"quiet\.example\.net App offline since \d\d:\d\d", todo(html)[0])
+    assert summary(html) == "Sites 2 online 1 offline 2 watch only"
     assert re.findall(r'data-site="([^"]+)"', html)[0] == "quiet.example.net"  # problems first
-    assert "no answer" in text(site(html, "quiet.example.net"))
+    assert "app offline" in text(site(html, "quiet.example.net"))
 
 
 def test_it_is_never_green_if_requests_are_not_examined(good):
@@ -78,20 +78,20 @@ def test_it_is_never_green_if_requests_are_not_examined(good):
     now = datetime.now(UTC)
     good.app.state.store.add_unexamined(now - timedelta(minutes=30), now)
     html = good.get("/").text
-    assert tile(html, "sites") == ("bad", "Sites running 3 / 3 Nothing is examined")
+    assert tile(html, "sites") == ("bad", "Sites online 3 / 3 Nothing is checked")
     assert 'class="alarm bad"' in html  # above everything
-    assert len(todo(html)) == 1 and todo(html)[0].startswith("All sites Not examined since")
+    assert len(todo(html)) == 1 and todo(html)[0].startswith("All sites Not checked since")
 
 
 def test_it_is_never_green_if_that_is_not_known(good):
     store = good.app.state.store
     store.set_state(STATS, f"{to_agent_ts(datetime.now(UTC) - timedelta(hours=1))} {EXAMINED}")
-    assert tile(good.get("/").text, "sites") == ("calm", "Sites running 3 / 3 Examination not known")
+    assert tile(good.get("/").text, "sites") == ("calm", "Sites online 3 / 3 Not known if checked")
     store.set_state(STATS, f"{to_agent_ts(datetime.now(UTC))} {EXAMINED}")
     store.set_state(PREFIX + "quiet.example.net", "")
     html = good.get("/").text
-    assert tile(html, "sites") == ("calm", "Sites running 2 / 3 1 not known")
-    assert summary(html) == "Sites 2 running 2 only report 1 not known" and todo(html) == []
+    assert tile(html, "sites") == ("calm", "Sites online 2 / 3 1 not known")
+    assert summary(html) == "Sites 2 online 2 watch only 1 not known" and todo(html) == []
 
 
 def test_a_site_that_is_not_examined_on_purpose_is_no_problem(good, tmp_path):
@@ -99,9 +99,9 @@ def test_a_site_that_is_not_examined_on_purpose_is_no_problem(good, tmp_path):
     path = tmp_path / "extra" / "git.conf"
     path.write_text(path.read_text().replace("waf on", "waf off"))
     html = good.get("/").text
-    assert tile(html, "sites") == ("ok", "Sites running 3 / 3 1 protected, 1 not examined")
-    assert todo(html) == [] and summary(html) == "Sites 3 running 1 only reports"
-    assert "not examined" in text(site(html, "git.example.org")) and 'class="ov-site ok"' in site(
+    assert tile(html, "sites") == ("ok", "Sites online 3 / 3 1 protected, 1 not checked")
+    assert todo(html) == [] and summary(html) == "Sites 3 online 1 watch only"
+    assert "not checked" in text(site(html, "git.example.org")) and 'class="ov-site ok"' in site(
         html, "git.example.org"
     )
     good.app.state.store.set_state("agent_running", "stopped")  # then all of them are
@@ -127,7 +127,7 @@ def test_the_bars_of_a_site_have_its_hours_and_those_before_are_not_known(good):
     )
     bars = site(good.get("/").text, "app.example.com")
     assert re.search(r'data-h="(\w+)"', bars)[1] == "u" * 21 + "bwo"
-    assert "no answer" in re.search(r'aria-label="(24 hours[^"]*)"', bars)[1]
+    assert "app offline" in re.search(r'aria-label="(24 hours[^"]*)"', bars)[1]
 
 
 def test_requests_and_findings_per_half_hour(good):
@@ -138,7 +138,7 @@ def test_requests_and_findings_per_half_hour(good):
     html = unescape(good.get("/").text)
     assert tile(html, "requests")[1].startswith("Requests in 24 hours 1,200")
     assert tile(html, "blocked")[1].startswith("Blocked 1 0.1 %")
-    assert "1,199 passed, 1 blocked" in html and "1 blocked, 1 only reported" in html
+    assert "1,199 passed, 1 blocked" in html and "1 blocked, 1 found, not blocked" in html
     assert html.count('data-chart="requests"') == 1 and "NaN" not in html
     link = re.search(r'data-tile="blocked" href="([^"]+)"', html)[1]
     assert good.get(link).status_code == 200
@@ -148,7 +148,7 @@ def test_a_time_without_examination_is_hatched_and_stays_to_be_seen_for_a_day(go
     now = datetime.now(UTC)
     good.app.state.store.add_unexamined(now - timedelta(hours=5, minutes=30), now - timedelta(hours=5))
     html = good.get("/").text
-    assert re.match(r"All sites 30 minutes not examined, \d\d:\d\d", todo(html)[0])
+    assert re.match(r"All sites 30 minutes not checked, \d\d:\d\d", todo(html)[0])
     assert 'fill="url(#hatch-requests)"' in html and 'class="k-gap"' in html
     assert tile(html, "sites")[0] == "ok"  # it is over
 
@@ -177,7 +177,7 @@ def test_what_is_over_can_be_closed_until_it_happens_again(good):
     html = good.get("/").text
     assert todo(html) == [] and "To do 0" in tile(html, "todo")[1] and 'class="k-gap"' in html
     store.add_unexamined(now - timedelta(hours=2), now - timedelta(hours=1))
-    assert todo(good.get("/").text)[0].startswith("All sites 2 times not examined")
+    assert todo(good.get("/").text)[0].startswith("All sites 2 times not checked")
 
 
 def test_what_is_open_stands_below_the_problems_and_three_lines_are_enough(good):
@@ -186,7 +186,7 @@ def test_what_is_open_stands_below_the_problems_and_three_lines_are_enough(good)
     html = good.get("/").text
     lines = todo(html)
     assert len(lines) == 3 and lines[0].startswith("quiet.example.net")
-    assert lines[1] == "app.example.com 1 request reported, SQL Injection"
+    assert lines[1] == "app.example.com 1 request found, not blocked, Database attack"
     assert "3 more" in text(html) and tile(html, "todo")[1].startswith("To do 6")
 
 
@@ -195,7 +195,7 @@ def test_that_nobody_hears_of_a_lost_protection_is_a_line_that_can_be_closed(goo
 
     monkeypatch.setattr(good.app.state.notifier, "somebody_hears", lambda: False)
     html = good.get("/").text
-    assert todo(html)[0].startswith("Notifications Nobody gets a message when the protection is gone")
+    assert todo(html)[0].startswith("Notifications Nobody is notified when the protection is down")
     assert 'href="/account#notify"' in html and tile(html, "sites")[0] == "ok"
     csrf_post(good, "/settings/messages/close", closing(html, "nobody-told"))
     assert todo(good.get("/").text) == []
@@ -206,7 +206,7 @@ def test_an_unreadable_policy_and_an_open_door_are_things_to_do(good, policy):
     good.app.state.store.replace_admin_list([("0.0.0.0/0", "")])
     html = good.get("/").text
     assert tile(html, "sites")[0] == "calm"
-    assert [line.split()[0] for line in todo(html)] == ["Policy", "OAS"]
+    assert [line.split()[0] for line in todo(html)] == ["Protection", "OAS"]
 
 
 def test_without_logs_the_page_works_and_says_why(make_client, policy):
@@ -284,7 +284,7 @@ def test_the_page_agent_has_the_times_without_examination(good):
 
 def test_the_page_events_helps_somebody_who_is_blocked_and_leads_to_the_numbers(good):
     html = good.get("/events?open=1").text
-    assert "Somebody is blocked?" in html and 'href="/events/numbers"' in html
+    assert "Visitor blocked?" in html and 'href="/events/numbers"' in html
 
 
 def test_what_is_open_is_looked_up_before_somebody_asks(make_client, policy):

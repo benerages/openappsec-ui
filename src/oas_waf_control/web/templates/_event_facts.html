@@ -6,10 +6,10 @@
   <dt>From</dt><dd><code>{{ e.source_ip or '–' }}</code>{{ country_name(e.source_ip) }}
     {%- set sh = pane.source_hide %}
     {%- if sh and not sh.expired %}
-    <span class="hide-note">Source hidden ({{ reason_labels[sh.reason] }})
+    <span class="hide-note">Address hidden ({{ reason_labels[sh.reason] }})
       <form class="inline" method="post" action="/events/hides/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Show again</button></form></span>
     {%- elif sh %}
-    <span class="hide-note">Source hide ended: not blocked again
+    <span class="hide-note">Address no longer hidden: it was not blocked
       <form class="inline" method="post" action="/events/hides/again"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Hide again</button></form>
       <form class="inline" method="post" action="/events/hides/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="hide_id" value="{{ sh.id }}"><button type="submit" class="link">Remove</button></form></span>
     {%- endif %}</dd>

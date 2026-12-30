@@ -8,37 +8,37 @@ from ..site_problems import ERROR_PAGE, ERRORS, GONE, NO_ANSWER, NOT_EXAMINED
 
 TITLE = "Overview"
 TODAY = "Today"
-SITES_RUNNING = "Sites running"
+SITES_RUNNING = "Sites online"
 REQUESTS = "Requests in 24 hours"
 BLOCKED = "Blocked"
 TO_DO = "To do"
-ALL_NUMBERS = "All numbers"
+ALL_NUMBERS = "Statistics"
 SHOW_BLOCKED = "Show blocked"
 SHOW_OPEN = "Show open"
 NOTHING_OPEN = "Nothing open"
 NOT_COUNTED = "Not counted"
 
 NO_SITE = "No site yet"
-NOTHING_EXAMINED = "Nothing is examined"
-MAYBE_EXAMINED = "Examination not known"
-SOME_NOT_EXAMINED = "Some not examined"
-REFUSED = "Policy was refused"
+NOTHING_EXAMINED = "Nothing is checked"
+MAYBE_EXAMINED = "Not known if checked"
+SOME_NOT_EXAMINED = "Some not checked"
+REFUSED = "Protection settings refused"
 NO_POLICY = "Protection not known"
 
 PASSED = "passed"
 WAS_BLOCKED = "blocked"
-REPORTED = "only reported"
-NOT_CHECKED = "not examined"
-PART_NOT_CHECKED = "partly not examined"
+REPORTED = "found, not blocked"
+NOT_CHECKED = "not checked"
+PART_NOT_CHECKED = "partly not checked"
 
 REQUESTS_HELP = (
     "Each bar is 30 minutes: passed requests below, blocked ones above.",
-    "Hatched is a time in which nginx let requests pass without an examination.",
+    "Hatched is a time in which nginx let requests pass without a check.",
 )
-FOUND = "Blocked and reported"
+FOUND = "Suspicious requests"
 FOUND_HELP = (
     "The same 24 hours with a scale of their own, because these requests are hardly visible above.",
-    "Only reported: a site that does not block yet, or a finding that is too weak for it.",
+    "Found, not blocked: the site is set to “Watch only”, or it is not sure enough that it is an attack.",
 )
 NO_LOGS = (
     "Requests are counted from the access logs of nginx. Set OAS_CONTROL_NGINX_LOG_DIR and give each site a file "
@@ -48,29 +48,29 @@ NO_LOGS = (
 SITES = "Sites"
 SITES_HELP = (
     "Each bar is one hour, the last one on the right.",
-    "Green: the site runs and the service behind it answers. Yellow: the service does not answer. Red: visitors do not "
-    "reach the site at all. Grey: not known.",
-    "“only reports” means: attacks are reported, but not blocked yet.",
+    "Green: online. Yellow: the app behind nginx is offline. Red: the site is offline, visitors do not reach it at all. "
+    "Grey: not known.",
+    "“watch only” means: attacks are found, but not blocked yet.",
 )
-HOUR = {"ok": "answers", "warn": "no answer", "bad": "down", "unknown": "not known"}
-ONLY_REPORTS = "only reports"
+HOUR = {"ok": "online", "warn": "app offline", "bad": "offline", "unknown": "not known"}
+ONLY_REPORTS = "watch only"
 WORDS = {
-    NO_ANSWER: "no answer",
+    NO_ANSWER: "app offline",
     ERRORS: "some errors",
     ERROR_PAGE: "error page",
-    GONE: "down",
-    NOT_EXAMINED: "not examined",
+    GONE: "offline",
+    NOT_EXAMINED: "not checked",
 }
 
 KINDS = "Attack types"
 COUNTRIES = "Countries"
 OTHERS = "Others"
 
-NOBODY_TOLD = "Nobody gets a message when the protection is gone"
+NOBODY_TOLD = "Nobody is notified when the protection is down"
 NOTIFICATIONS = "Notifications"
-CLOSE = "Close"
+CLOSE = "Hide"
 ALL = "All sites"
-POLICY = "Policy"
+POLICY = "Protection settings"
 LOGS = "Access logs"
 CONTROL = "OAS WAF Control"
 POLICY_UNREAD = "Cannot be read, so what is open is not known"
@@ -84,15 +84,15 @@ def all_sites(n: int) -> str:
 
 
 def running(n: int) -> str:
-    return f"{n:,} running"
+    return f"{n:,} online"
 
 
 def no_answer(n: int) -> str:
-    return f"{n:,} no answer"
+    return f"{n:,} offline"
 
 
 def only_report(n: int) -> str:
-    return f"{n:,} only report{'s' if n == 1 else ''}"
+    return f"{n:,} {ONLY_REPORTS}"
 
 
 def not_known(n: int) -> str:
@@ -138,11 +138,11 @@ def hours_said(times: dict[str, list[str]]) -> str:
 
 def site_since(kind: str, at: str) -> str:
     text = {
-        NO_ANSWER: "The service does not answer",
+        NO_ANSWER: "App offline",
         ERRORS: "Some requests fail",
         ERROR_PAGE: "Visitors get an error page",
-        GONE: "nginx does not answer",
-        NOT_EXAMINED: "Its requests are not examined",
+        GONE: "Site offline",
+        NOT_EXAMINED: "Its requests are not checked",
     }[kind]
     return f"{text} since {at}" if at else text
 
@@ -163,11 +163,11 @@ def gaps(n: int, time: timedelta, at: str) -> str:
 
 
 def still_not_examined(at: str, why: str) -> str:
-    return f"Not examined since {at}" if at else f"Not examined: {why}"
+    return f"Not checked since {at}" if at else f"Not checked: {why}"
 
 
 def group(count: int, blocked: bool, kind: str) -> str:
-    what = f"{count:,} request{'' if count == 1 else 's'} {'blocked' if blocked else 'reported'}"
+    what = f"{count:,} request{'' if count == 1 else 's'} {WAS_BLOCKED if blocked else REPORTED}"
     return f"{what}, {kind}" if kind else what
 
 
@@ -176,7 +176,7 @@ def requests_chart(total: int) -> str:
 
 
 def found_chart(blocked: int, reported: int) -> str:
-    return f"Blocked and only reported per half hour, {blocked:,} and {reported:,}"
+    return f"Suspicious requests per half hour, {blocked:,} blocked and {reported:,} not blocked"
 
 
 def clock(at: datetime) -> str:

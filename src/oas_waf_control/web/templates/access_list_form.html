@@ -23,7 +23,7 @@
     <label>Description (optional)
       <textarea name="description" rows="2" cols="60">{% if access.description %}{{ '\n' ~ access.description }}{% endif %}</textarea>
     </label>
-    <label class="check"><input type="checkbox" name="follow" value="1"{% if access.follows_admins %} checked{% endif %}> Follow the admin list of this UI (Settings): the same addresses, everyone else is denied</label>
+    <label class="check"><input type="checkbox" name="follow" value="1"{% if access.follows_admins %} checked{% endif %}> Linked to the admin devices (Settings): the same addresses, everyone else is denied</label>
     </div>
     <div class="follow-only">
       <p class="muted">Allowed today:</p>

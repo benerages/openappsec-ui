@@ -221,7 +221,7 @@ def test_sources_that_teach(pf):
         ("sources", {"sources": ["192.0.2.1"], "min_sources": 0}, "from 1 on"),
         ("sources", {"sources": ["192.0.2.1"], "min_sources": 2}, "never be 2"),
         ("rules", {"base": "block"}, "mode"),
-        ("rules", {"confidence": "low"}, "confidence"),
+        ("rules", {"confidence": "low"}, "Block an attack when"),
     ],
 )
 def test_what_the_agent_refuses_is_not_written(pf, section, values, said):

@@ -73,7 +73,7 @@ def first_steps(
             "site",
             has_site,
             "Add your first site",
-            "nginx then asks the agent about each of its requests."
+            "OAS WAF then checks each of its requests."
             if form
             else "Write “waf on;” into its server block in nginx. The README says more.",
             "/nginx/new" if form else "/sites",
@@ -85,14 +85,14 @@ def first_steps(
             "Trust the address you work from",
             f"Your own work can look like an attack. What comes from a trusted address is not blocked. You are at {ip}.",
             f"/exceptions?{urlencode({'trust': ip})}#trusted",
-            "Trust an address",
+            "Add address",
         ),
         Step(
             "block",
             any("prevent" in (e.attacks, e.known) for e in effects),
             "Let a site block",
-            "New sites only report. Look at the events for some days, make exceptions for false alarms, then switch "
-            "the site to Prevent.",
+            "New sites are set to “Watch only”. Look at the events for some days, create exceptions for false alarms, then "
+            "set the site to “Block attacks”.",
             "/sites",
             "Sites",
         ),

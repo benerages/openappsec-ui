@@ -259,7 +259,7 @@ def test_the_tab_counts_do_not_depend_on_the_tab(client, policy, monkeypatch):
         assert 'Open <span class="n">2</span>' in html, tab
         assert 'Hidden <span class="n">1</span>' in html, tab
         assert 'All <span class="n">3</span>' in html, tab
-        assert "Only the newest 1 groups were checked" in html, tab
+        assert "Only the newest 1 groups were compared" in html, tab
     listed = client.get("/events").text
     assert listed.count('<div class="grp') == 3
     assert listed.count("Hidden: Noise") == 1  # the older group, by its group hide
@@ -281,10 +281,10 @@ def test_the_note_on_unchecked_groups_follows_the_tab(only_an_older_group_hidden
     checked the older groups, hidden or not."""
     client = only_an_older_group_hidden
     html = client.get("/events?open=1").text
-    assert "Only the newest 1 groups were checked" not in html and "Show older events" in html
+    assert "Only the newest 1 groups were compared" not in html and "Show older events" in html
     for tab in ("0", "h"):
         html = client.get(f"/events?open={tab}").text
-        assert "Only the newest 1 groups were checked" in html, tab
+        assert "Only the newest 1 groups were compared" in html, tab
         assert "Show older events" not in html, tab  # that check ends before them
 
 
@@ -297,9 +297,9 @@ def test_the_hidden_tab_explains_older_hidden_groups(only_an_older_group_hidden)
     html = only_an_older_group_hidden.get("/events?open=h").text
     assert 'Hidden <span class="n">1</span>' in html
     assert "No group of this period is hidden" not in html
-    assert "1 older hidden group was not checked; it is listed under Other hidden groups." in html
-    assert "older hidden groups that were not checked are listed below" in html
-    assert "older ones that were not checked" in html  # the caption of the table
+    assert "1 older hidden group was not compared with the exceptions; it is listed under Other hidden groups." in html
+    assert "the older hidden groups are listed below" in html
+    assert "older ones that were not compared with the exceptions" in html  # the caption of the table
     table = html[html.index("<h2>Other hidden groups</h2>") :]
     assert "/older" in table
 
@@ -369,7 +369,7 @@ def test_the_event_offers_to_hide_its_source(client, policy):
     [i] = add(client, ev(source_ip="203.0.113.5"))
     for url in (f"/events/{i}", f"/events/{i}/pane"):
         html = client.get(url).text
-        assert "Hide this source" in html and 'name="source_ip" value="203.0.113.5"' in html
+        assert "Hide this address" in html and 'name="source_ip" value="203.0.113.5"' in html
 
 
 def test_the_events_page_checks_the_end_of_hides_once(client, policy, monkeypatch):
@@ -381,12 +381,12 @@ def test_the_events_page_checks_the_end_of_hides_once(client, policy, monkeypatc
     real = s.expire_hides
     monkeypatch.setattr(s, "expire_hides", lambda: calls.append(1) or real())
     html = client.get("/events?open=h").text
-    assert "Source hidden (Bad actor)" in html and len(calls) == 1
+    assert "Address hidden (Bad actor)" in html and len(calls) == 1
 
 
 def test_an_event_without_a_source_offers_nothing(client, policy):
     [i] = add(client, ev(source_ip=""))
-    assert "Hide this source" not in client.get(f"/events/{i}").text
+    assert "Hide this address" not in client.get(f"/events/{i}").text
 
 
 def test_a_hidden_source_shows_show_again_on_the_event(client, policy):
@@ -394,8 +394,8 @@ def test_a_hidden_source_shows_show_again_on_the_event(client, policy):
     assert hide_source(client).status_code == 303
     for url in (f"/events/{i}", f"/events/{i}/pane"):
         html = client.get(url).text
-        assert "Source hidden (Bad actor)" in html and "Show again" in html
-        assert "Hide this source" not in html
+        assert "Address hidden (Bad actor)" in html and "Show again" in html
+        assert "Hide this address" not in html
 
 
 def test_an_ended_source_hide_can_be_renewed_from_the_event(client, policy):
@@ -403,7 +403,7 @@ def test_an_ended_source_hide_can_be_renewed_from_the_event(client, policy):
     hide_source(client)
     add(client, ev(path="/other", ref_id="r-2", action="Detect", source_ip="203.0.113.5"))  # got through
     html = client.get(f"/events/{i}").text
-    assert "Hide again" in html and "Remove" in html and "Hide this source" not in html
+    assert "Hide again" in html and "Remove" in html and "Hide this address" not in html
     assert "/events/hides/again" in html and "/events/hides/remove" in html
 
 
@@ -455,7 +455,7 @@ def test_hidden_requests_are_not_called_covered(client, policy, told):
     t = words(client.get("/dashboard").text)
     assert "Nothing open" in t
     t = words(client.get("/events?open=1").text)
-    assert "every group that matches these filters is hidden or covered by an exception, or there is none" in t
+    assert "every group that matches these filters is hidden or has an exception, or there is none" in t
     policy.write_text(
         policy.read_text().replace("  default:\n", "  default:\n    exceptions: [b]\n", 1)
         + "\nexceptions:\n  - name: b\n    action: skip\n    url: [^/b$]\n"
@@ -476,6 +476,6 @@ def test_the_event_that_ended_a_hide_is_linked_only_while_it_exists(client, poli
     store(client).purge_older_than(1)
     add(client, ev(path="/scan"))  # the group is there again
     html = client.get("/events?open=h").text
-    assert f"/events/{ended}?" not in html and html.count("not blocked") == 2
+    assert f"/events/{ended}?" not in html and len(re.findall("came back [^<]*, not blocked", html)) == 2
     html = client.get("/events?open=1").text
     assert "Came back" in html and "Not blocked" in html and f"/events/{ended}?" not in html

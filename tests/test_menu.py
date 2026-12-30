@@ -12,7 +12,7 @@ def tabs(client, page="/sites"):
 
 def test_tabs_show_only_what_is_set_up(make_client, policy, tmp_path):
     assert tabs(make_client(tuning_url="")) == []  # one page needs no tabs
-    assert tabs(make_client()) == ["Sites", "Learning"]
+    assert tabs(make_client()) == ["Sites", "Learning questions"]
     for name in ("sites", "access", "certs"):
         (tmp_path / name).mkdir()
     nginx = {"proxy_conf_dir": str(tmp_path / "sites"), "proxy_cert_dir": str(tmp_path / "certs")}

@@ -40,7 +40,7 @@ def _page(
         snapshot = policy_file(request).read()
         sha256, sites = snapshot.sha256, site_choices(request, [r.host for r in snapshot.rules if not r.own])
     except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file, the page says so
-        message = message or f"The policy could not be read: {exc}"
+        message = message or f"The protection settings could not be read: {exc}"
     context = {"form": form, "sites": sites, "choices": ACTION_CHOICES, "sha256": sha256, "message": message}
     parts: dict[str, Any] = {**context, "meaning": meaning, "sure": sure}
     return render(request, "exception_plain.html", parts, status_code=status_code)
@@ -102,7 +102,7 @@ def save_plain(
     try:
         snapshot = file.read()
         if snapshot.sha256 != sha256:
-            raise PolicyConflict("the policy changed since the form was loaded")
+            raise PolicyConflict("the protection settings changed since the form was loaded")
         exc = _build(request, form, snapshot)
         meaning = width(exc)
         if open_doubts(meaning.doubts, sure):

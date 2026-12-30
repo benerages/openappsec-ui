@@ -52,9 +52,12 @@ log = logging.getLogger(__name__)
 NTFY_REFUSED = {
     (True, 401): "The ntfy server does not take the token that is in the settings (HTTP 401).",
     (False, 401): "The ntfy server wants a token, and the settings have none (HTTP 401).",
-    (True, 403): "The ntfy server refused the message (HTTP 403): the token in the settings may not write to this "
+    (True, 403): "The ntfy server refused the notification (HTTP 403): the token in the settings may not write to this "
     "topic, or an access list of the server does not have the address of OAS WAF Control.",
-    (False, 403): "The ntfy server refused the message (HTTP 403): it wants a token for this topic, or an access list "
+    (
+        False,
+        403,
+    ): "The ntfy server refused the notification (HTTP 403): it wants a token for this topic, or an access list "
     "of the server does not have the address of OAS WAF Control.",
 }
 LOOK_SECONDS = 15
@@ -313,7 +316,7 @@ class Notifier:
             why, final = str(exc), isinstance(exc, Refused)
         except Exception as exc:  # noqa: BLE001 - whatever it is, the next one has its turn; its words may name a target
             log.error("sending a message by %s failed unexpectedly: %s", channel, type(exc).__name__)
-            why = "The message could not be sent."
+            why = "The notification could not be sent."
         done = time.time() if now is None else now
         if why:
             log.warning("a message by %s did not go out: %s", channel, why)
@@ -325,7 +328,7 @@ class Notifier:
     def _deliver(self, row: Row) -> None:
         common, prefs, body = self.common(), self.people.of(row.account), row.body
         if row.channel not in self.ready(row.account, prefs, common) or not self.exists(row.account):
-            raise Refused("There is no target for this message any more.")
+            raise Refused("There is no target for this notification any more.")
         if row.channel == "webhook":
             self._send_web(self.webhook(row.account), self.guard.for_webhooks(), _json(body))
         elif row.channel == "ntfy":
@@ -365,7 +368,7 @@ class Notifier:
             self.life = Life()
             return
         if inspection(self.store, now).state != EXAMINED:
-            self.life = replace(self.life, error="Not sent, because requests are not examined, or nobody knows.")
+            self.life = replace(self.life, error="Not sent, because requests are not checked, or nobody knows.")
             return
         try:
             self._send_web(url, self.guard)

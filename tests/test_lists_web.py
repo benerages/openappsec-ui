@@ -40,7 +40,7 @@ def test_a_state_filters_and_says_how_many(hclient):  # noqa: F811
     html = hclient.get("/sites?state=running&q=APP").text
     assert rows(html) == ["app.conf"]
     chips = text(re.search(r'<p class="chips".*?</p>', html, re.S)[0])
-    assert "2 of 5" in chips and "State: Running" in chips and "Search: APP" in chips and "Remove all" in chips
+    assert "2 of 5" in chips and "State: Online" in chips and "Search: APP" in chips and "Remove all" in chips
     assert "Nothing matches" in hclient.get("/sites?q=nothing-like-this").text
 
 
@@ -56,7 +56,7 @@ def test_the_filters_come_back_after_a_row_was_changed(hclient):  # noqa: F811
     assert r.status_code == 303
     assert "attacks=detect" in r.headers["location"] and "now=detect-learn" in r.headers["location"]
     html = hclient.get(r.headers["location"]).text
-    assert "only reports attacks" in text(html) and "Attacks: reported only" in text(html)
+    assert "is set to “Watch only”" in text(html) and "Attacks: found, not blocked" in text(html)
     hclient.get("/sites")  # opened again without filters: these are gone
     assert hclient.get("/sites?now=detect-learn&host=app.example.com", follow_redirects=False).status_code == 200
 
@@ -67,7 +67,7 @@ def test_only_listed_sites_can_be_chosen(hclient):  # noqa: F811
         "app.example.com",
         "www.app.example.com",
     }
-    assert "Switch all to Detect" in html and "also those that are not listed now" in text(html)
+    assert "Watch only everywhere" in html and "also those that are not listed now" in text(html)
 
 
 def test_the_question_names_the_chosen_sites(hclient):  # noqa: F811

@@ -145,7 +145,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument(
         "--waf-on",
         action="store_true",
-        help='write "waf on;" into server blocks that do not say whether they are examined',
+        help='write "waf on;" into server blocks that do not say whether their requests are checked',
     )
     options = parser.parse_args(arguments)
     try:

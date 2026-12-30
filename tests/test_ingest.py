@@ -502,7 +502,7 @@ def test_a_replaced_agent_ends_a_quiet_stream(store, monkeypatch):
     monkeypatch.setattr(ingest, "HEARTBEAT_SECONDS", 0.01)
     handler, _ = _quiet_docker(["cid1", "cid1", "cid2"])
     asyncio.run(asyncio.wait_for(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
-    assert store.get_state("ingest_status") == "disconnected: the agent container was replaced"
+    assert store.get_state("ingest_status") == "disconnected: the container of OAS WAF was replaced"
     assert store.query_events(EventFilter(None, None))[1] == 1
 
 
@@ -513,7 +513,7 @@ def test_a_failed_check_ends_a_quiet_stream(store, monkeypatch):
     handler, _ = _quiet_docker(["cid1", None])
     asyncio.run(asyncio.wait_for(LogFollower(settings(), store, transport=httpx.MockTransport(handler)).run_once(), 5))
     status = store.get_state("ingest_status")
-    assert status.startswith("disconnected: checking the agent failed") and "refused" in status
+    assert status.startswith("disconnected: asking Docker about OAS WAF failed") and "refused" in status
 
 
 def test_the_agent_counts_as_seen_only_after_a_check(store, monkeypatch):

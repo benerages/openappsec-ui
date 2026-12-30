@@ -140,9 +140,9 @@ def _numbers(patterns: Iterable[str], exc: PolicyException) -> bool:
     return any(stands_for_numbers(p.replace("\\", "")) and not is_body(p, exc) for p in patterns)
 
 
-_NOT_ANY_MORE = " is not examined any more"
-_STILL = " Rules, countries and limits still count."
-_STILL_BEFORE = " Countries and limits still count."  # the agent asks them before it looks for a field
+_NOT_ANY_MORE = " is not checked any more"
+_STILL = " Rules, countries and the request limit still count."
+_STILL_BEFORE = " Countries and the request limit still count."  # the agent asks them before it looks for a field
 _PATH_TOO: Words = ("It also counts for the path itself and for a body without parameter names.",)
 _NUMBERS_TOO: Words = ("_num in the name stands for every number there.",)
 
@@ -170,7 +170,7 @@ def _skipped(exc: PolicyException) -> Words:
     if names:
         path_too = " Neither is this path itself, nor a parameter named like it." if bodies else ""
         return ("Whatever is sent ", *where, *place, _NOT_ANY_MORE, ", attacks included.", path_too, _STILL)
-    return ("Nothing that is sent", *place, " is examined for attacks any more.", _STILL)
+    return ("Nothing that is sent", *place, " is checked for attacks any more.", _STILL)
 
 
 def _with(exc: PolicyException) -> list[str | Quoted]:
@@ -191,11 +191,11 @@ def _passes(exc: PolicyException) -> Words:
         still = _STILL_BEFORE if NARROW_KEYS & exc.conditions.keys() else ""
         return ("Every request", *_place(exc), *_with(exc), f" passes, {rest}.", still)
     if exc.action == "suppressLog":
-        end = " are not logged any more. Whether they are blocked does not change."
+        end = " are not recorded any more. Whether they are blocked does not change."
         return ("Requests", *_place(exc), *_with(exc), end)
     if exc.action == "drop":
         return ("Every request", *_place(exc), *_with(exc), " is blocked, harmless ones included.")
-    return ("What it does is set in the policy file.",)
+    return ("What it does is set in the file with the protection settings.",)
 
 
 def _who(exc: PolicyException) -> Words:
@@ -212,7 +212,7 @@ def _exact(exc: PolicyException) -> tuple[tuple[str, tuple[str, ...]], ...]:
     found = [(labels.get(key, key), tuple(values)) for key, values in exc.conditions.items()]
     names = exc.conditions.get("paramName", []) if exc.action in ("skip", "accept") else []
     if not all(is_body(name, exc) for name in names):  # that one is a place itself
-        found.append(("Place", ("address, body, headers and cookies, with every method",)))
+        found.append(("Place", ("URL, body, headers and cookies, with every method",)))
     return tuple(found)
 
 
@@ -224,7 +224,7 @@ def _place_doubt(exc: PolicyException, event: Event, seen: Seen) -> Words | None
         found = "the referer" if event.matched_location.startswith("referer") else f"a {event.matched_location}"
         return (
             *(f"It was found in {found}, but it also counts for a parameter ", *_listed(names, "like")),
-            " in the address and in the body, with every method.",
+            " in the URL and in the body, with every method.",
         )
     if seen.in_bodies and event.matched_location != "body":
         return (

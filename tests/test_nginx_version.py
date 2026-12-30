@@ -97,7 +97,7 @@ def test_the_page_says_that_a_newer_version_is_out(site):
     assert site.check.due(site.store)
     site.fetch()
     html = site.page()
-    assert "nginx 1.30.10 is available" in html and "You run 1.30.9" in html and "Last checked" in html
+    assert "nginx 1.30.10 is available" in html and "You run 1.30.9" in html and "Last looked" in html
     assert "1.31.11" not in html and "CHANGES-1.30" in html
     assert not site.check.due(site.store)
     request = site.requests[0]
@@ -127,10 +127,10 @@ def test_without_an_answer_the_page_works_and_the_last_one_stays(site, answer, r
     assert not site.check.due(site.store)  # not again at once
     site.answer = good
     site.fetch()
-    assert "the latest check failed" not in site.page()
+    assert "the last look failed" not in site.page()
     site.answer = answer
     site.fetch()
-    assert "1.30.10 is available" in site.page() and "the latest check failed: " in site.page()
+    assert "1.30.10 is available" in site.page() and "the last look failed: " in site.page()
 
 
 def test_when_to_ask_again(site):

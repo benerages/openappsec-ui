@@ -330,9 +330,9 @@ class LogFollower:
                     return f"container {self.container} not found (HTTP {response.status_code})"
                 current = response.json()["Id"]
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                return f"checking the agent failed: {exc.__class__.__name__}: {exc}"
+                return f"asking Docker about OAS WAF failed: {exc.__class__.__name__}: {exc}"
             if current != container_id:
-                return "the agent container was replaced"
+                return "the container of OAS WAF was replaced"
             try:
                 await in_thread(self.state.set, "last_seen_at", self._now())
             except Exception:

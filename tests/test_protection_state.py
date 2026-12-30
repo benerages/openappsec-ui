@@ -156,21 +156,21 @@ def test_every_page_says_that_the_agent_is_stopped(client, make_client):
     working(store, datetime.now(UTC))
     for page in PAGES:
         html = client.get(page).text
-        assert 'class="alarm' not in html and "Requests are examined" in html, page
+        assert 'class="alarm' not in html and "Requests are checked" in html, page
     store.set_state("agent_running", "stopped")
     for page in PAGES:
         html = client.get(page).text
         main = html[html.index("<main") :]
         assert 'class="alarm bad"' in main and "OAS WAF is stopped" in main, page
         assert "waf_agent_down" in main  # what happens to visitors
-        assert "Requests are not examined" in html and "Requests are examined" not in html
+        assert "Requests are not checked" in html and "Requests are checked" not in html
     assert 'class="alarm' not in make_client(signed_in=False).get("/login").text
 
 
 def test_a_log_that_can_be_read_does_not_mean_connected(client):
     client.app.state.store.set_state("ingest_status", "connected")
     html = client.get("/settings").text
-    assert "Agent connected" not in html and "Requests are examined" not in html
+    assert "Agent connected" not in html and "Requests are checked" not in html
 
 
 def test_an_open_page_learns_of_a_change(client):
@@ -255,7 +255,7 @@ def test_nothing_is_green_about_the_policy_of_a_stopped_agent(store):
     # Docker already says so, and the log has not noticed yet
     verdict, checks = health_of(container(status="exited", running=False), inspection(store, NOW))
     assert verdict.level == "bad"
-    assert checks["Policy"].level != "ok" and "active" not in checks["Policy"].summary
+    assert checks["Protection settings"].level != "ok" and "active" not in checks["Protection settings"].summary
     assert checks["Requests"].level == "bad"
 
 
@@ -322,8 +322,8 @@ def test_a_part_of_nginx_without_a_connection_is_named(store):
     for word in ("sender_work", "connections", "no_nginx"):
         verdict, _checks = health_of(container(health_output=f"degraded ({word}): x"), inspection(store, NOW))
         said[word] = " ".join(text for _level, text in verdict.issues)
-        assert f"The agent reports: {word}" not in said[word]
-    assert "Request Rate Limit" in said["sender_work"] and "worker" in said["connections"]
+        assert f"OAS WAF says: {word}" not in said[word]
+    assert "Too many requests" in said["sender_work"] and "worker" in said["connections"]
 
 
 def test_the_numbers_say_whether_the_protection_of_a_site_is_in_force(client, policy):
@@ -331,7 +331,7 @@ def test_the_numbers_say_whether_the_protection_of_a_site_is_in_force(client, po
     working(store, now=datetime.now(UTC))
     add(client, ev())
     html = client.get("/events/numbers").text
-    assert "Requests are examined" in html
+    assert "Requests are checked" in html
     assert "not in force now" not in html
     store.set_state("agent_running", "stopped")
     html = client.get("/events/numbers").text

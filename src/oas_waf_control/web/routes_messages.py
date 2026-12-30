@@ -26,7 +26,7 @@ def _local(back: str, referer: str) -> str:
 
 def _checked(key: str) -> str:
     if key not in MESSAGES:
-        raise HTTPException(status_code=400, detail="There is no such message.")
+        raise HTTPException(status_code=400, detail="There is no such notice.")
     return key
 
 
@@ -49,7 +49,7 @@ def close_message(
     """`mark` stands for the reason that the user saw. If there is another one by now, the message stays."""
     verify_csrf(request, csrf)
     if not MARK.fullmatch(mark):
-        raise HTTPException(status_code=400, detail="There is no such message.")
+        raise HTTPException(status_code=400, detail="There is no such notice.")
     close(state(request).store, getattr(request.state, "user", ""), _checked(key), mark)
     return _answer(request, key, back)
 

@@ -13,12 +13,12 @@
 <p>An access list says which addresses may open a site. Sites use it by its name, so a change counts for all of them at once.</p>
 <p class="panel">Not set up. The README says how to turn them on (“nginx”).</p>
 {% else %}
-{% call closable(messages, 'lists-override', override) %}OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active. Lists that follow the admin list
-  keep following the stored list on the Settings page, not the addresses of the override.{% endcall %}
+{% call closable(messages, 'lists-override', override) %}OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active. Lists linked to the admin devices
+  go on with the stored list on the Settings page, not the addresses of the override.{% endcall %}
 {% if done %}<div class="note ok" role="status">{% if done_name %}<code>{{ done_name }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% call closable(messages, 'lists-failed', failed|list) %}{% for name, output in failed.items() %}
-<div><code>{{ name }}</code> follows the admin list but could not be updated. The UI tries again every minute.
+<div><code>{{ name }}</code> is linked to the admin devices but could not be updated. The UI tries again every minute.
   <details><summary>Why</summary><pre class="raw">{{ output }}</pre></details></div>
 {% endfor %}{% endcall %}
 {% if nginx_output %}<pre class="raw">{{ nginx_output }}</pre>{% endif %}
@@ -33,7 +33,7 @@
   {% for i in items %}
   {% set a = i.access %}
   <tr data-list="{{ a.name }}">
-    <td class="wide"><span class="cell-title">{{ a.name }}</span>{% if a.follows_admins %} <span class="tag">follows the admin list</span>{% endif %}{% if a.name in behind %} <span class="tag warn-text">not up to date</span>{% endif %}{% if not i.writable %} <span class="tag">read-only</span>{% endif %}
+    <td class="wide"><span class="cell-title">{{ a.name }}</span>{% if a.follows_admins %} <span class="tag">linked to the admin devices</span>{% endif %}{% if a.name in behind %} <span class="tag warn-text">not up to date</span>{% endif %}{% if not i.writable %} <span class="tag">read-only</span>{% endif %}
       {% if a.description %}<div class="muted small-text pre-line">{{ a.description }}</div>{% endif %}</td>
     <td class="wide" data-l="Addresses">{% if a.entries|length > 6 %}<details><summary>{{ a.entries|length }} addresses</summary>{% endif %}
       {% for e in a.entries %}<div>{% if e.action == 'deny' %}<span class="warn-text">deny</span> {% endif %}<code>{{ e.address }}</code>{% if e.note %} <span class="muted">{{ e.note }}</span>{% endif %}</div>{% else %}<span class="muted">none</span>{% endfor %}

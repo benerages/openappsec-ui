@@ -193,7 +193,7 @@ def save_source(
             return _page(request, stored, 400, source_error=str(exc), form=form)
         return _list(request, 400, error=str(exc), form=form)
     if stored is not None and not store.set_service_source(*entry):
-        raise HTTPException(status_code=404, detail="No service is entered for this site")
+        raise HTTPException(status_code=404, detail="No app is entered for this site")
     return _back(name)
 
 

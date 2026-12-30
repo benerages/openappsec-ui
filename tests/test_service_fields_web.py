@@ -19,7 +19,7 @@ pytestmark = pytest.mark.usefixtures("with_services")
 
 SITE = "app.example.com"
 EDIT = "/{owner}/{repo}/_edit/{path*}"
-WARNING = "The agent will not inspect this field on this path. An attack in it is not detected."
+WARNING = "OAS WAF does not check this field on this path any more. An attack in it is not found."
 ROW = {"site": SITE, "route": EDIT, "param": "content"}
 
 
@@ -80,7 +80,7 @@ def test_review_shows_what_it_opens(site, policy):
     assert page.status_code == 200 and WARNING in page.text
     text = html.unescape(page.text)
     assert url_pattern(EDIT, False) in text and "+    action: skip" in text.replace('<span class="add">', "")
-    assert 'href="/events/1"' in text and "SQL Injection" in text and "10.0.0.5" in text
+    assert 'href="/events/1"' in text and "Database attack" in text and "10.0.0.5" in text
     assert "This field holds code" in text and "every method" in text
     assert policy.read_bytes() == before
 
@@ -149,7 +149,7 @@ def test_refused_without_a_valid_profile(site):
 
 def test_refused_if_a_part_of_the_site_has_its_own_rule(site, policy):
     policy.write_text(policy.read_text().replace('"shop.example.com"', f'"{SITE}/app"'))
-    refused(site, "a rule of its own")
+    refused(site, "some of its own")
 
 
 def test_refused_if_it_is_there_already(site):
@@ -187,16 +187,16 @@ def test_policy_changed_meanwhile(site, policy):
 
 def test_a_field_learned_as_benign_warns(site):
     with_decisions(site, ("parameterName", "content", "malicious"), ("url", "content", "benign"))
-    assert "Benign" not in review(site).text
+    assert "Harmless" not in review(site).text
     with_decisions(site, ("parametername", "content", "benign"))
-    assert "Benign" in review(site).text and allow(site).status_code == 303
+    assert "Harmless" in review(site).text and allow(site).status_code == 303
 
 
 def test_tuning_down_is_said(site):
     site.app.state.tuning = TuningClient(
         site.app.state.settings, transport=httpx.MockTransport(lambda _r: httpx.Response(500))
     )
-    assert "could not be checked" in review(site).text and allow(site).status_code == 303
+    assert "could not be looked at" in review(site).text and allow(site).status_code == 303
 
 
 def test_a_write_that_fails_is_reported(site, monkeypatch):
@@ -281,11 +281,11 @@ def test_report_of_an_older_version(site):
 def test_table_with_an_unreadable_policy(site, policy):
     policy.write_text("policies: [")
     page = page_text(site)
-    assert ">Review" not in page and "10.0.0.5" in page and "Policy file could not be read" in page
+    assert ">Review" not in page and "10.0.0.5" in page and "The protection settings could not be read" in page
 
 
 def test_notice_only_for_an_exception_that_exists(site):
-    notice = "The agent usually takes the new policy"
+    notice = "OAS WAF usually loads it"
     assert notice not in site.get("/services/site", params={"site": SITE, "allowed": "no-such-exception"}).text
     allow(site)
     name = exceptions(site)[0].name
@@ -330,13 +330,13 @@ def test_a_slow_or_wrong_tuning_service_does_not_stop_the_page(site, monkeypatch
 
     monkeypatch.setattr("oas_waf_control.web.routes_service_fields.TUNING_SECONDS", 0.01)
     site.app.state.tuning = TuningClient(site.app.state.settings, transport=httpx.MockTransport(slow))
-    assert "could not be checked" in review(site).text
+    assert "could not be looked at" in review(site).text
 
     def wrong(_request):
         raise httpx.InvalidURL("bad")
 
     site.app.state.tuning = TuningClient(site.app.state.settings, transport=httpx.MockTransport(wrong))
-    assert "could not be checked" in review(site).text
+    assert "could not be looked at" in review(site).text
 
 
 def test_a_huge_profile_does_not_hold_the_page_up(site, monkeypatch):

@@ -74,7 +74,7 @@ def applied(event: Event, exceptions: Sequence[PolicyException]) -> list[dict[st
     ids = set(event.exceptions.split())
     left_out = rules_left_out(exceptions)
     found = [describe(exc, left_out.get(exc.name, ())) for exc in exceptions if exception_id(exc.name) in ids]
-    gone = {"name": "", "action": "", "label": "Exception", "effect": "It is not in the policy any more.", "scope": ""}
+    gone = {"name": "", "action": "", "label": "Exception", "effect": "It is not there any more.", "scope": ""}
     return found or [gone]
 
 
@@ -121,13 +121,13 @@ QUICK_FIELDS = (
     ("paramName", "Parameter"),
     ("paramValue", "Value"),
     ("protectionName", "Rule"),
-    ("sourceIp", "Source address"),
+    ("sourceIp", "Address"),
 )
 
 
 DOTS = (
-    "The path of this event has a segment “.” or “..”. It stands for another place than the text says, so the agent "
-    "never applies an exception with a path to it, except a block."
+    "The path of this event has a segment “.” or “..”. It stands for another place than the text says, so OAS WAF "
+    "never applies an exception with a path to it, except “Always block”."
 )
 NOT_CONFIRMED = "Not saved yet: tick what stands above the button, or change the exception."
 
@@ -238,12 +238,11 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
 
 
 ACTION_CHOICES = {
-    "skip": "Skip inspection: what is found in the named parameter, or by the named rule, is ignored; the rest of "
-    "the request still counts. Without either of them, everything that is found is ignored. Other rules, countries and "
-    "limits still count. Still logged.",
-    "accept": "Allow: the whole request passes, even an attack in another parameter. Still logged.",
-    "suppressLog": "Stop logging only: the request is no longer logged; whether it is blocked does not change",
-    "drop": "Drop: matching requests are always blocked, also harmless ones",
+    "skip": "Allow only the finding: only what is found in this place passes, and the rest of the request is still "
+    "checked. But an attack in the same place gets through too.",
+    "accept": "Allow whole request: everything in the request passes, so an attack in any other place gets through too.",
+    "suppressLog": "Do not record: the request is no longer in the events; whether it is blocked does not change.",
+    "drop": "Always block: every such request is blocked, also a harmless one.",
 }
 
 
@@ -254,7 +253,7 @@ def check_ui_reachable(request: Request, exc: PolicyException, rule_names: list[
     if rule_names is None and exc.action == "drop" and host:
         rule_names = [rule.host for rule in policy_file(request).read().rules]
     if blocks_ui(exc, host, rule_names):
-        raise ValueError(f"a Drop exception here would also block this UI ({host}). Give it a site that is not {host}.")
+        raise ValueError(f"“Always block” here would also block this UI ({host}). Give it a site that is not {host}.")
 
 
 def site_choices(request: Request, rule_names: list[str]) -> list[str]:

@@ -175,17 +175,17 @@ class Health:
 
 # key -> what a filter calls it, the worst first
 STATES = {
-    "nginx-gone": "nginx does not answer",
-    "unreachable": "Service not reachable",
+    "nginx-gone": "Offline",
+    "unreachable": "App offline",
     "error-page": "Visitors get an error page",
     "failing": "Some requests fail",
-    "not-examined": "Not examined",
+    "not-examined": "Not checked",
     "unknown": "Not known yet",
-    "running": "Running",
+    "running": "Online",
 }
 
 CHECK_SERVICE = (
-    "Check that the service runs, and that the address and port of the site in nginx are right. The error log of nginx "
+    "Check that the app runs, and that the address and port of the site in nginx are right. The error log of nginx "
     "has the reason."
 )
 GET_A_LOG = (
@@ -194,7 +194,7 @@ GET_A_LOG = (
 
 
 LET_IN = (
-    "To let OAS WAF Control ask whether the service runs, allow its address in the access list of the site. The page "
+    "To let OAS WAF Control ask whether the app runs, allow its address in the access list of the site. The page "
     "Settings has the address."
 )
 
@@ -227,7 +227,7 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
             if a.refused == 1
             else f"answered OAS WAF Control ({a.refused})"
         )
-        refused = f"nginx itself {what}, which says nothing about the service. "
+        refused = f"nginx itself {what}, which says nothing about the app. "
     if not last or last > (now + AHEAD).timestamp():
         if refused:
             return unknown(refused.strip(), LET_IN)
@@ -251,7 +251,7 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
             return _Service("closed", "error-page", STATES["error-page"], why, since, todo)
         if long_enough and is_fresh:
             many = f"the last {a.failed}" if a.failed > 1 else f"{failures} of {answers + failures}"
-            why = f"nginx gets no usable answer from the service: {many} answers were errors ({status})."
+            why = f"nginx gets no usable answer from the app: {many} answers were errors ({status})."
             return _Service("bad", "unreachable", STATES["unreachable"], why, since, CHECK_SERVICE)
         if seconds - a.failed_first >= SETTLE:
             when = ago(timedelta(seconds=seconds - last))
@@ -266,25 +266,25 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
         why = (
             f"{failures} of {answers + failures} answers in the last {WINDOW} minutes were errors (502, 503 or 504). "
             + ("" if a.failed else "The last one was not. ")
-            + f"After a restart of the service this goes away by itself within {WINDOW} minutes."
+            + f"After a restart of the app this goes away by itself within {WINDOW} minutes."
         )
         return _Service("warn", "failing", STATES["failing"], why, None, CHECK_SERVICE)
-    why = f"The service answered {ago(timedelta(seconds=max(0, seconds - a.answer)))} ago."
+    why = f"The app answered {ago(timedelta(seconds=max(0, seconds - a.answer)))} ago."
     return _Service("ok", "running", STATES["running"], why, _at(a.since))
 
 
 def _examined(examined: SiteState | None, own: bool) -> Mark:
-    name = "Examined"
+    name = "Checked"
     if own:
-        return Mark(name, "off", "never examined, so that you do not lock yourself out")
+        return Mark(name, "off", "never checked, so that you do not lock yourself out")
     if examined is None:
-        return Mark(name, "unknown", "not known whether requests are examined")
+        return Mark(name, "unknown", "not known whether requests are checked")
     if examined.state == EXAMINED:
-        return Mark(name, "ok", "requests are examined" + (f", {examined.why}" if examined.why else ""))
+        return Mark(name, "ok", "requests are checked" + (f", {examined.why}" if examined.why else ""))
     if examined.state == NOT_EXAMINED:
-        text = f"requests are not examined: {examined.why}"
+        text = f"requests are not checked: {examined.why}"
         return Mark(name, "off" if examined.meant else "bad", text)
-    return Mark(name, "unknown", f"not known whether requests are examined: {examined.why}")
+    return Mark(name, "unknown", f"not known whether requests are checked: {examined.why}")
 
 
 def health(
@@ -316,17 +316,17 @@ def health(
         if service.key == "nginx-gone"
         else "nobody asked nginx for it in the last hour",
     )
-    marks = (nginx, Mark("Service", {"closed": "unknown"}.get(service.state, service.state), service.why), checked)
+    marks = (nginx, Mark("App", {"closed": "unknown"}.get(service.state, service.state), service.why), checked)
     if service.state == "ok" and checked.state == "bad":
-        why = f"It runs, but its {checked.text}."
-        todo = "The page Agent says whether OAS WAF works."
+        why = f"It is online, but its {checked.text}."
+        todo = "The page Status says whether OAS WAF works."
         return Health("not-examined", "warn", STATES["not-examined"], why, marks, None, todo, _at(a.answer))
     if service.state == "ok" and checked.state == "off" and not own:  # on purpose, so nothing is wrong
         why = f"{service.why} Its {checked.text}."
-        return Health("not-examined", "ok", "Running, not examined", why, marks, last=_at(a.answer))
+        return Health("not-examined", "ok", "Online, not checked", why, marks, last=_at(a.answer))
     if service.state == "ok" and checked.state == "unknown":
         why = f"{service.why} But it is {checked.text}."
-        return Health("unknown", "unknown", "Running, but not known whether examined", why, marks, last=_at(a.answer))
+        return Health("unknown", "unknown", "Online, but not known whether checked", why, marks, last=_at(a.answer))
     level = "bad" if service.state == "closed" else service.state
     return Health(service.key, level, service.label, service.why, marks, service.since, service.todo, _at(a.answer))
 

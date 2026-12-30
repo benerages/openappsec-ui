@@ -101,7 +101,7 @@ BASE = "https://appsec.example.com"
 
 def test_a_message_says_site_kind_count_and_time_and_an_address_only_if_wanted():
     title, text = words(ATTACK, "en", ZURICH)
-    for part in ("a.example.com", "b.example.com", "31", "2 addresses", "Vulnerability Scanning", "14:03"):
+    for part in ("a.example.com", "b.example.com", "31", "2 addresses", "Search for weaknesses", "14:03"):
         assert part in title + text
     assert "203.0.113.9" not in title + text
     assert "203.0.113.9" in words(ATTACK, "en", ZURICH, addresses=True)[1]

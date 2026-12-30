@@ -18,11 +18,11 @@ from urllib.parse import urlencode
 from ..db import WINDOW_MINUTES, Store
 from ..policy import name_matches
 from ..protection_state import EXAMINED, inspection
-from ..site_health import Answers, stored
+from ..site_health import NGINX_GONE, Answers, stored
 from ..timefmt import parse_agent_time
 from ..trusted import PRIVATE
 from .prefs import FLOOR, common_of
-from .texts import OTHER, Message
+from .texts import OTHER, SITE_OFFLINE, Message
 
 STATE = "notify_watch"
 LASTS = 60  # seconds until the protection counts as gone
@@ -333,7 +333,14 @@ class Watcher:
             if lasted and not is_away:
                 since = told.sites[site] = float(a.failed_first)
                 yield Message(
-                    "site", "begin", f"site:{site}:{int(since)}:begin", at, "/sites", sites=(site,), since=since
+                    "site",
+                    "begin",
+                    f"site:{site}:{int(since)}:begin",
+                    at,
+                    "/sites",
+                    sites=(site,),
+                    since=since,
+                    why=SITE_OFFLINE if a.status == NGINX_GONE else "",
                 )
         told.sites = {site: since for site, since in told.sites.items() if site in found}
 
