@@ -18,6 +18,7 @@
   <fieldset class="form-stack"><legend>ntfy</legend>
     <label>Address of the server <input name="ntfy" value="{{ f.ntfy }}" class="mono" placeholder="https://ntfy.example.com" spellcheck="false"></label>
     <label>Access token, if it needs one <input type="password" name="ntfy_token" autocomplete="new-password" placeholder="{{ 'kept; enter another one to replace it' if has_token }}"></label>
+    <p class="muted small-text">The token is for all users: it has to be allowed to write to the topic of each. The server may be in your own network.</p>
     {% if has_token %}<label class="check"><input type="checkbox" name="ntfy_token_remove" value="1"> Remove the token</label>{% endif %}
   </fieldset>
   <fieldset class="form-stack"><legend>Mail</legend>
@@ -31,7 +32,7 @@
   </fieldset>
   <fieldset class="form-stack"><legend>Webhooks</legend>
     <label class="check"><input type="checkbox" name="webhooks" value="1"{% if f.webhooks %} checked{% endif %}> Users may enter an address that gets their messages as JSON</label>
-    <p class="muted small-text">OAS WAF Control never contacts itself or the services beside it, and follows no redirect. The README explains it.</p>
+    <p class="muted small-text">A webhook goes to a private address only if <code>OAS_CONTROL_NOTIFY_ALLOW</code> names its network. The README explains it.</p>
   </fieldset>
   <fieldset class="form-stack"><legend>Sign of life</legend>
     <label>Address <input name="life" class="mono" autocomplete="off" spellcheck="false" placeholder="{{ 'kept; enter another one to replace it' if life_host else 'https://' }}"></label>

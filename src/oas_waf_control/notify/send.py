@@ -23,6 +23,14 @@ MAX_TRIED = 3  # addresses of one name
 NO_ANSWER = "There was no usable answer: the server ended the connection or took too long."
 
 
+class Answered(Failed):
+    """With a status that is not a success."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+        super().__init__(f"The server answered with HTTP {status}.")
+
+
 class Addresses(Protocol):
     def addresses(self, host: str, port: int) -> list[str]: ...
 
@@ -95,7 +103,7 @@ def send_web(url: str, guard: Addresses, body: bytes | None = None, headers: Map
     if 300 <= status < 400:
         raise Failed(f"The server answered with a redirect (HTTP {status}), which is not followed.")
     if not 200 <= status < 300:
-        raise Failed(f"The server answered with HTTP {status}.")
+        raise Answered(status)
 
 
 class _Smtp(smtplib.SMTP):

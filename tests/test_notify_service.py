@@ -16,8 +16,9 @@ from oas_waf_control.config import Settings
 from oas_waf_control.db import Store
 from oas_waf_control.notify.outbox import HOURLY
 from oas_waf_control.notify.prefs import CHANNELS, LIFE, MAIL_PASSWORD, NTFY_TOKEN, STATE, Common, Prefs, webhook_of
+from oas_waf_control.notify.send import Answered
 from oas_waf_control.notify.service import Notifier
-from oas_waf_control.notify.targets import Failed
+from oas_waf_control.notify.targets import Failed, Refused
 from oas_waf_control.notify.texts import Message
 from oas_waf_control.timefmt import to_agent_ts
 from support import ev, insert_event
@@ -339,3 +340,39 @@ def test_a_queue_that_cannot_be_prepared_does_not_end_the_sending(notifier, line
 
     asyncio.run(run())
     assert len(lines.web) == 1
+
+
+@pytest.mark.parametrize(
+    ("token", "status", "words"),
+    [
+        ("tk", 401, "does not take the token"),
+        ("", 401, "wants a token"),
+        ("tk", 403, "may not write to this topic, or an access list"),
+        ("", 403, "wants a token for this topic, or an access list"),
+    ],
+)
+def test_a_refusal_of_ntfy_says_what_to_look_at(notifier, lines, token, status, words):
+    user(notifier, mail="")
+    notifier.secrets.set(NTFY_TOKEN, token)
+    lines.error = Answered(status)
+    notifier.tell([GONE], AT)
+    send(notifier)
+    error = notifier.outbox.channels("anna", AT)["ntfy"].error
+    assert words in error and f"HTTP {status}" in error
+
+
+def test_only_a_webhook_is_kept_out_of_private_networks(notifier):
+    used = {}
+    notifier._send_web = lambda url, guard, *rest: used.update({url: guard})
+    notifier._send_mail = lambda guard, *rest, **server: used.update(mail=guard)
+    user(notifier)
+    notifier.secrets.set(webhook_of("anna"), "https://hook.example.com/x")
+    notifier.secrets.set(LIFE, "https://push.example.com/k")
+    examined(notifier.store)
+    notifier.tell([GONE], AT)
+    send(notifier)
+    notifier.sign_of_life(NOW)
+    for name in (ALL.ntfy, "mail", "https://push.example.com/k"):
+        assert used[name].addresses("192.168.7.2", 443)
+    with pytest.raises(Refused):
+        used["https://hook.example.com/x"].addresses("192.168.7.2", 443)

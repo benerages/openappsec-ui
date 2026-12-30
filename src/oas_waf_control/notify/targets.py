@@ -7,12 +7,15 @@ for the very address that is used then:
 - never the API of Docker on any host, by its usual ports;
 - never this machine itself, addresses of one link, and what is no address of a single host;
 - never a network that Control is in, unless OAS_CONTROL_NOTIFY_ALLOW names it;
-- never the services that Control is set up to use, also if their network is allowed.
+- never the services that Control is set up to use, also if their network is allowed;
+- for a webhook, which each user enters alone, also no other private address, unless OAS_CONTROL_NOTIFY_ALLOW names it.
 
-Any other address is allowed, also a private one: many run ntfy in their own network."""
+The servers in the settings (ntfy, mail, sign of life) may have any other address, also a private one: many run ntfy in
+their own network."""
 
 from __future__ import annotations
 
+import copy
 import ipaddress
 import re
 import socket
@@ -21,6 +24,7 @@ from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
 
 from ..config import Settings
+from ..trusted import PRIVATE
 
 MAX_URL = 1000
 DOCKER_API = (2375, 2376)  # whoever reaches it owns the host
@@ -179,6 +183,10 @@ def _is_of_one_machine(address: IPAddress) -> bool:
     )
 
 
+def _is_private(address: IPAddress) -> bool:
+    return any(address.version == network.version and address in network for network in PRIVATE)
+
+
 def _is_in(address: IPAddress, networks: Iterable[str]) -> bool:
     found = (ipaddress.ip_network(network, strict=False) for network in networks)
     return any(address.version == network.version and address in network for network in found)
@@ -193,6 +201,7 @@ class Guard:
         own: Callable[[], list[str]] = own_addresses,
     ) -> None:
         self._allow = settings.notify_allow
+        self.private = True
         self._near, self._resolve, self._own = near, resolve, own
         self._services: list[tuple[str, int]] = [(settings.agent_container, 0)]
         for url in (settings.docker_host, settings.tuning_url, settings.crowdsec_lapi_url):
@@ -202,6 +211,12 @@ class Guard:
                     self._services.append((parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)))
             except ValueError:  # what uses it says so
                 continue
+
+    def for_webhooks(self) -> Guard:
+        """The same, but private addresses only where they are allowed by name."""
+        other = copy.copy(self)
+        other.private = False
+        return other
 
     def _addresses_of(self, host: str) -> list[tuple[str, IPAddress]]:
         host = host.strip("[]")
@@ -227,11 +242,18 @@ class Guard:
             if not _is_of_one_machine(address) or address in own or port in DOCKER_API:
                 return False
             if not _is_in(address, near):
+                if not self.private and _is_private(address) and not _is_in(address, self._allow):
+                    return False
                 return address not in services(port)
             return _is_in(address, self._allow) and address not in services(None)
 
         allowed = [text for text, address in found if may(address)]
         if not allowed:
+            if not self.private and any(_is_private(a) and not _is_in(a, near) for _text, a in found):
+                raise Refused(
+                    "A webhook does not go to a private address, unless OAS_CONTROL_NOTIFY_ALLOW names its network. "
+                    "The README explains it."
+                )
             raise Refused(
                 "This address is not contacted: it is OAS WAF Control itself, beside it, or a port of Docker. "
                 "The README says how to allow a network."

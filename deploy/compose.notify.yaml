@@ -8,7 +8,8 @@ services:
   oas-waf-control:
     networks: [outside]
     environment:
-      # networks beside the UI where a receiver is allowed, for example the one that it shares with an ntfy container
+      # networks beside the UI where a receiver is allowed, for example the one that it shares with an ntfy container,
+      # and private networks where a webhook may go
       OAS_CONTROL_NOTIFY_ALLOW: ${OAS_CONTROL_NOTIFY_ALLOW:-}
 
 networks:

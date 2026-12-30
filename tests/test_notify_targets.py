@@ -10,7 +10,7 @@ import time
 import pytest
 
 from oas_waf_control.config import Settings
-from oas_waf_control.notify.send import Failed, send_mail, send_web
+from oas_waf_control.notify.send import Answered, Failed, send_mail, send_web
 from oas_waf_control.notify.targets import Guard, Refused, read_mail, read_topic, read_url
 
 NEAR = ["172.30.80.0/24", "10.9.0.0/16", "fd00:9::/64"]
@@ -269,3 +269,23 @@ def test_the_time_for_a_mail_ends_also_if_it_took_long_to_connect(monkeypatch):
     with listener, pytest.raises(Failed):
         send_mail(Slow(), "<1@example.com>", "a@example.com", "t", "x", host="mail.example.com", **server)
     assert time.monotonic() - began < 5
+
+
+def test_a_private_address_is_for_the_servers_of_the_settings_and_not_for_a_webhook():
+    ours, theirs = guard(), guard().for_webhooks()
+    assert ours.addresses("lan.example.com", 443) == ["192.168.7.2"]
+    for host in ("lan.example.com", "10.200.0.1", "172.31.0.9", "100.64.0.1", "fd12::1", "::ffff:192.168.7.2"):
+        with pytest.raises(Refused, match="OAS_CONTROL_NOTIFY_ALLOW"):
+            theirs.addresses(host, 443)
+    assert theirs.addresses("ntfy.example.com", 443) == ["203.0.113.9"]
+    allowed = guard(notify_allow=("192.168.7.0/24",)).for_webhooks()
+    assert allowed.addresses("lan.example.com", 443) == ["192.168.7.2"]
+    with pytest.raises(Refused):
+        allowed.addresses("lan.example.com", 2375)
+
+
+def test_a_failure_knows_the_status(web):
+    web.status = 403
+    with pytest.raises(Answered) as failed:
+        send_web(web.url, Here(), b"{}")
+    assert failed.value.status == 403

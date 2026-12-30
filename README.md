@@ -344,10 +344,18 @@ Without it the pages say why nothing can be sent. The same network lets the UI l
 **Which addresses are contacted:** only `http://` and `https://` addresses and mail servers. A redirect is not followed, certificates are checked, and of an answer only the status is kept. Users enter addresses here, and OAS WAF Control shares networks with services that trust whoever reaches them. So before each connection it looks at the address that the name stands for, and uses exactly that one:
 
 - Never contacted: the ports 2375 and 2376 of the Docker API on any host, the container itself, link-local and multicast addresses, and every network that the UI itself is in. There are the agent, the proxy of the Docker API and the learning service, and CrowdSec if you attached it. The gateway of these networks, which is the host, belongs to them.
-- Allowed: every other address, also private ones, such as an ntfy server elsewhere in your network. A server in another container of the same host is reached by the address of the host in your network and its published port.
+- The servers in the settings (ntfy, mail, sign of life) may have every other address, also a private one, such as an ntfy server elsewhere in your network.
+- A webhook, which each user enters alone, goes to public addresses. For a receiver in your own network, name its address or network in `OAS_CONTROL_NOTIFY_ALLOW`, for example `192.168.1.20/32`.
+- A server in another container of the same host is reached by the address of the host in your network and its published port.
 - To send to a container by a network that it shares with the UI, name that network in `OAS_CONTROL_NOTIFY_ALLOW`, for example `172.31.5.0/24`. Use a network that has nothing else in it. The agent, the socket proxy, the learning service and the LAPI of CrowdSec stay refused there too. The same variable is needed if the UI runs without a container, or in the network of the host: then your whole network counts as beside it.
 
-Other services in your network, also published ports of this host, can still get a message if somebody enters them here. Only admins can do that; if it matters to you, leave webhooks off.
+**An ntfy server of your own:** its address may be a private one, and its certificate has to be valid. If it asks for a sign-in, create an access token (`ntfy token add <user>`) and enter it in the settings; a user name with a password is not supported. There is one token for all users, so its ntfy user needs the right to write to the topic of each (`ntfy access <user> <topic> write-only`). If an access list protects the server, it has to allow the address that the messages come from:
+
+- From another machine, that is the address of this host.
+- On the same host, with nginx or ntfy directly on the host, it is the address of the UI in the network `outside`. `docker network inspect oas-waf_outside` shows its subnet.
+- On the same host, with nginx or ntfy in a container behind a published port, it is usually the gateway of that container's own network.
+
+The access log of the server shows the address. If the token or the access list stops a message, the Account page says so.
 
 **Secrets:** the token for ntfy, the password for mail, the addresses of webhooks and the one for the sign of life can be entered and replaced, but no page shows them again. They are in `OAS_CONTROL_DATA_DIR/notify-secrets.json`, readable for the UI only and not encrypted, and not in the daily copies: enter them again after a restore without that file. A token or password is dropped when its server changes. Topics and mail addresses are in the database and so in its copies.
 
@@ -660,7 +668,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | `OAS_CONTROL_PROXY_CLIENT_CA` | empty | Authorities for client certificates as `Label=/path/to/ca.pem; ...`, as nginx sees the files. |
 | `OAS_CONTROL_PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
 | `OAS_CONTROL_UPDATE_CHECK` | `1` | Look for a newer version of OAS WAF on GitHub twice a day; `0` turns it off. See [Updating](#updating). |
-| `OAS_CONTROL_NOTIFY_ALLOW` | empty | Comma-separated networks that the UI is in itself and where messages may go anyway, see [Notifications](#notifications). |
+| `OAS_CONTROL_NOTIFY_ALLOW` | empty | Comma-separated networks where messages may go although the UI is in them itself, and private ones where webhooks may go, see [Notifications](#notifications). |
 | `OAS_CONTROL_NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `OAS_CONTROL_PROXY_CONF_DIR` is set; `0` turns it off. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |
 

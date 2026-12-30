@@ -47,6 +47,15 @@ from .watch import Certificate, Watcher
 
 log = logging.getLogger(__name__)
 
+# (whether a token is set, what ntfy or a server in front of it answered) -> what to look at
+NTFY_REFUSED = {
+    (True, 401): "The ntfy server does not take the token that is in the settings (HTTP 401).",
+    (False, 401): "The ntfy server wants a token, and the settings have none (HTTP 401).",
+    (True, 403): "The ntfy server refused the message (HTTP 403): the token in the settings may not write to this "
+    "topic, or an access list of the server does not have the address of OAS WAF Control.",
+    (False, 403): "The ntfy server refused the message (HTTP 403): it wants a token for this topic, or an access list "
+    "of the server does not have the address of OAS WAF Control.",
+}
 LOOK_SECONDS = 15
 IDLE_SECONDS = 5
 LIFE_SECONDS = 60
@@ -309,7 +318,7 @@ class Notifier:
         if row.channel not in self.ready(row.account, prefs, common) or not self.exists(row.account):
             raise Refused("There is no target for this message any more.")
         if row.channel == "webhook":
-            self._send_web(self.webhook(row.account), self.guard, _json(body))
+            self._send_web(self.webhook(row.account), self.guard.for_webhooks(), _json(body))
         elif row.channel == "ntfy":
             token = self.secrets.get(NTFY_TOKEN)
             data = {
@@ -320,7 +329,10 @@ class Notifier:
                 "click": body["link"],
             }
             headers = {"Authorization": f"Bearer {token}"} if token else {}
-            self._send_web(common.ntfy, self.guard, _json(data), headers)
+            try:
+                self._send_web(common.ntfy, self.guard, _json(data), headers)
+            except send.Answered as exc:
+                raise Failed(NTFY_REFUSED.get((bool(token), exc.status), str(exc))) from exc
         else:
             id = hashlib.sha256(f"{row.account}\0{row.key}\0{row.created}".encode()).hexdigest()[:32]
             self._send_mail(
