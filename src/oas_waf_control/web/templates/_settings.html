@@ -1,0 +1,31 @@
+{# Parts of the pages of the settings. Imported with the context: `t` are the words, see settings_texts.py, and `refused`,
+   `opened`, `message`, `saved_part` and `saved_clock` say what became of a change, see settings_view.py #}
+{% from "_signs.html" import chevron, help, sign with context %}
+
+{# "Saved 14:12" of the row `key`, and "Not saved" as soon as a field differs, see app.js #}
+{% macro state(key) %}{% if saved_part == key %}<span class="saving ok" data-saved>{{ t.saved_at(saved_clock) }}</span>{% endif %}<span class="saving un" data-unsaved{% if refused != key %} hidden{% endif %}>{{ t.NOT_SAVED }}</span>{% endmacro %}
+
+{% macro why(key) %}{% if refused == key and message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}{% endmacro %}
+
+{# a row that folds out: its name, the present value, and inside it the form #}
+{% macro row(key, name, value='', id='', warn=false) %}<details class="set-row" data-row="{{ key }}" name="row"{% if id %} id="{{ id }}"{% endif %}{% if opened == key %} open{% endif %}{% if refused == key %} data-refused{% endif %}>
+  <summary><span class="n">{{ name }}</span>{{ state(key) }}<span class="val">{% if warn %}{{ sign('warn') }}{% endif %}<span>{{ value }}</span></span>{{ chevron() }}</summary>
+  <div class="set-body">{{ why(key) }}{{ caller() }}</div></details>
+{% endmacro %}
+
+{# a row that only says something #}
+{% macro line(name, value='') %}<div class="set-line"><span class="n">{{ name }}</span><span class="val"><span>{% if caller is defined %}{{ caller() }}{% else %}{{ value }}{% endif %}</span></span></div>{% endmacro %}
+
+{# a switch that counts at once #}
+{% macro switch(key, name, on, action, field, part='') %}<form class="set-line" method="post" action="{{ action }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">{% if part %}<input type="hidden" name="part" value="{{ part }}">{% endif %}<input type="hidden" name="{{ field }}" value="{{ '' if on else '1' }}">
+  <span class="n" id="switch-{{ key }}">{{ name }}</span>{{ state(key) }}<span class="val" aria-hidden="true"><span>{{ t.ON if on else t.OFF }}</span></span>
+  <button type="submit" class="sw" role="switch" aria-checked="{{ 'true' if on else 'false' }}" aria-labelledby="switch-{{ key }}"><i></i></button></form>{% endmacro %}
+
+{# the form in the row `key`; below it whether it is saved, and the ways out. `remove`: the id of the form that removes #}
+{% macro form(key, action, back, part='', as_user=false, save='', remove='', danger=false) %}<form method="post" action="{{ action }}" autocomplete="off" data-watch{% if refused == key %} data-refused{% endif %}><input type="hidden" name="csrf" value="{{ csrf }}">{% if part %}<input type="hidden" name="part" value="{{ part }}">{% endif %}{% if as_user %}<input type="hidden" name="as_user" value="{{ user }}">{% endif %}
+  {{ caller() }}
+  <div class="acts">{% if remove %}<button type="submit" class="text danger" form="{{ remove }}">{{ t.REMOVE }}</button>{% endif %}<span class="saving un" role="status"><span data-unsaved{% if refused != key %} hidden{% endif %}>{{ t.NOT_SAVED }}</span></span>
+  <a class="cancel" href="{{ back }}" data-cancel>{{ t.CANCEL }}</a><button type="submit"{% if danger %} class="danger"{% endif %}>{{ save or t.SAVE }}</button></div></form>{% endmacro %}
+
+{% macro head(name, lines=none, id='', part='') %}<div class="box-head"><h2{% if id %} id="{{ id }}"{% endif %}>{{ name }}</h2>{% if part and saved_part == part %}<span class="saving ok" data-saved>{{ t.saved_at(saved_clock) }}</span>{% endif %}{% if caller is defined %}{{ caller() }}{% endif %}{% if lines %}{{ help(lines, name) }}{% endif %}</div>{% endmacro %}

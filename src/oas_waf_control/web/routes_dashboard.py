@@ -96,10 +96,14 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
         lines.append(Todo("warn", overview_texts.LOGS, overview_texts.LOGS_UNREAD, "/events/numbers"))
     said = messages.standing(OPEN, await in_thread(open_to_everybody, app))
     if said is not None and not said.closed:
-        lines.append(Todo("warn", overview_texts.CONTROL, overview_texts.OPEN_TO_EVERYBODY, "/settings", said))
+        lines.append(Todo("warn", overview_texts.CONTROL, overview_texts.OPEN_TO_EVERYBODY, "/settings/devices", said))
     said = messages.standing(NOBODY_TOLD, not await in_thread(app.notifier.somebody_hears))
     if said is not None and not said.closed:
-        lines.append(Todo("look", overview_texts.NOTIFICATIONS, overview_texts.NOBODY_TOLD, "/account#notify", said))
+        lines.append(
+            Todo(
+                "look", overview_texts.NOTIFICATIONS, overview_texts.NOBODY_TOLD, "/settings/notifications#notify", said
+            )
+        )
     await in_thread(messages.settle)
     waiting = await open_summary(request, default_since(request))
     to_do = len(lines) + waiting.total

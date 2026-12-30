@@ -1,20 +1,12 @@
 {# The overview below the first steps; an open page asks for it again. `o`: see overview.py, `t`: overview_texts.py #}
 {% from "_macros.html" import flag %}
-{% macro chevron() %}<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>{% endmacro %}
-{# a sign for each state, so that the color never says it alone #}
-{% macro sign(level) %}<svg class="sg {{ level }}" viewBox="0 0 16 16" aria-hidden="true">
-{%- if level == 'ok' %}<circle cx="8" cy="8" r="8" fill="currentColor"/><path class="tick" d="m4.4 8.3 2.4 2.4 4.8-5.2"/>
-{%- elif level == 'warn' %}<path d="M8 1 16 15H0z" fill="currentColor"/>
-{%- elif level == 'bad' %}<path d="M8 0l8 8-8 8-8-8z" fill="currentColor"/>
-{%- else %}<circle class="ring" cx="8" cy="8" r="6"/>{% if level == 'look' %}<circle cx="8" cy="8" r="2" fill="currentColor"/>{% endif %}
-{%- endif %}</svg>{% endmacro %}
+{% from "_signs.html" import chevron, help, sign with context %}
 {% set symbols = {
   "gate": '<svg class="sym full" viewBox="0 0 64 64" aria-hidden="true"><path d="M6 58V32a26 26 0 0 1 52 0v26H44V33a12 12 0 0 0-24 0v25Z"/><circle cx="32" cy="50" r="6"/></svg>',
   "requests": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17m-5-5 5 5-5 5M21 17H4m5-4-5 4 5 4"/></svg>',
   "blocked": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="M8.5 12h7"/></svg>',
   "todo": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/></svg>',
 } %}
-{% macro help(lines) %}<details class="help"><summary aria-label="{{ t.HELP }}">?</summary><div>{% for line in lines %}<p>{{ line }}</p>{% endfor %}</div></details>{% endmacro %}
 {% macro plot(c, css) %}
 <div class="plot {{ css }}" data-chart="{{ c.key }}">
   <svg class="ys" aria-hidden="true">{% for y, label in c.ticks %}<text x="100%" y="{{ y }}%" dy=".32em" text-anchor="end">{{ label }}</text>{% endfor %}</svg>

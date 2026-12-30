@@ -233,8 +233,8 @@ document.addEventListener("submit", function (event) {
     clicked.dataset.locked = "1";
   }
 });
-// Coming back to a page from the browser's cache: its forms can be sent again.
-window.addEventListener("pageshow", function () {
+// The forms can be sent again: after coming back to a page from the browser's cache, or if the user stayed on it.
+function sendAgain() {
   document.querySelectorAll("form[data-sending]").forEach(function (form) {
     delete form.dataset.sending;
     form.removeAttribute("aria-busy");
@@ -244,7 +244,98 @@ window.addEventListener("pageshow", function () {
     button.disabled = false;
     delete button.dataset.locked;
   });
-});
+}
+window.addEventListener("pageshow", sendAgain);
+
+// The settings: a form with data-watch says "Not saved" as soon as a field differs from what the page came with, and
+// also after the server refused it. Leaving the page then brings the question of the browser.
+(function () {
+  var leaving = null; // the row whose form is being sent, or was given up
+  function differs(field) {
+    if (!field.name || field.type === "hidden" || field.autocomplete === "current-password") {
+      return false; // a browser fills in the present password by itself
+    }
+    if (field.type === "checkbox" || field.type === "radio") {
+      return field.checked !== field.defaultChecked;
+    }
+    if (field.options) {
+      var options = Array.from(field.options);
+      var first = Math.max(0, options.findIndex(function (option) { return option.defaultSelected; }));
+      return field.selectedIndex !== first;
+    }
+    return "defaultValue" in field && field.value !== field.defaultValue;
+  }
+  function isOpen(form) {
+    return form.hasAttribute("data-refused") || Array.from(form.elements).some(differs);
+  }
+  function tell(form) {
+    var row = form.closest(".set-row"), open = isOpen(form);
+    row.querySelectorAll("[data-unsaved]").forEach(function (sign) { sign.hidden = !open; });
+    row.querySelectorAll("summary [data-saved]").forEach(function (sign) { sign.hidden = open; });
+  }
+  function all() { return Array.from(document.querySelectorAll("form[data-watch]")); }
+  function look(event) {
+    var form = event.target.form;
+    if (form && form.matches("form[data-watch]")) {
+      tell(form);
+    }
+  }
+  document.addEventListener("input", look);
+  document.addEventListener("change", look);
+  window.addEventListener("pageshow", function () {
+    leaving = null;
+    all().forEach(tell); // a browser may have put back what was entered before
+  });
+  document.addEventListener("submit", function (event) {
+    if (!event.defaultPrevented) {
+      // another form of the same row, such as the one for a test message, does not take the entries along
+      leaving = event.target.matches("[data-watch], .remover") ? event.target.closest(".set-row") : null;
+    }
+  });
+  document.addEventListener("click", function (event) {
+    var cancel = event.target.closest && event.target.closest("a[data-cancel]");
+    if (!cancel) {
+      return;
+    }
+    var form = cancel.closest("form"), row = form.closest(".set-row");
+    if (form.hasAttribute("data-refused")) {
+      leaving = row; // the page comes anew, with what is stored
+      return;
+    }
+    event.preventDefault();
+    form.reset();
+    tell(form);
+    row.open = false;
+    row.querySelector("summary").focus();
+  });
+  window.addEventListener("beforeunload", function (event) {
+    var lost = all().some(function (form) { return isOpen(form) && form.closest(".set-row") !== leaving; });
+    if (lost) {
+      event.preventDefault();
+      setTimeout(function () { // only if the user stays
+        leaving = null;
+        sendAgain();
+      }, 0);
+    }
+  });
+})();
+
+// An address of the settings can lead to something that is folded in, or to what was on the page Account before.
+(function () {
+  function go() {
+    if (location.pathname === "/settings/users" && /^#(notify|channels)$/.test(location.hash)) {
+      location.replace("/settings/notifications" + location.hash);
+    }
+    var place = /^#[\w-]+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
+    var fold = place && place.closest("details:not([open])");
+    if (fold && fold !== place) {
+      fold.open = true;
+      place.scrollIntoView();
+    }
+  }
+  document.addEventListener("DOMContentLoaded", go);
+  window.addEventListener("hashchange", go);
+})();
 
 // A part of a page that cannot be loaded says so, instead of staying as it was.
 document.addEventListener("htmx:responseError", showRequestError);

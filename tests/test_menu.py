@@ -28,7 +28,7 @@ def test_a_page_that_is_not_set_up_says_so_without_an_error(make_client, policy,
 
 
 def test_the_settings_say_what_else_there_is(make_client, policy):
-    main = make_client(tuning_url="").get("/settings").text.split("<main")[1]
+    main = make_client(tuning_url="").get("/settings/learning").text.split("<main")[1]
     assert "learns what is ordinary for each site by itself" in main
 
 
@@ -41,7 +41,7 @@ def test_services_are_not_offered_yet(client, policy):
 
 def test_buy_me_a_coffee_is_a_plain_link_in_the_settings(client, policy):
     assert "buymeacoffee" not in client.get("/exceptions").text
-    html = client.get("/settings").text
+    html = client.get("/settings/version").text
     link = re.search(r'<a [^>]*buymeacoffee.com/benerages"[^>]*>', html)
     assert link and "noreferrer" in link[0] and "class" not in link[0]
     assert not re.search(r"<(img|script|link)[^>]+buymeacoffee", html)  # nothing is loaded from there

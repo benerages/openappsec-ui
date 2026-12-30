@@ -1,4 +1,4 @@
-"""The choices on the Account page, what is set once for all, and what the pages say about it."""
+"""The choices of each user, what is set once for all, and what the pages say about it."""
 
 import re
 import time
@@ -51,10 +51,12 @@ def notifier(client):
     return client.app.state.notifier
 
 
-def test_a_user_chooses_everything_on_the_account_page(client, notifier):
-    assert "Notifications" in client.get("/account").text
+def test_a_user_chooses_everything_on_one_page(client, notifier):
+    assert "Notifications" in client.get("/settings/notifications").text
     r = csrf_post(client, "/account/notify", FORM)
-    assert r.status_code == 303 and r.headers["location"] == "/account?done=notify#notify"
+    assert r.status_code == 303 and re.fullmatch(
+        r"/settings/notifications\?saved=own&at=\d+#notify", r.headers["location"]
+    )
     chosen = notifier.people.of(TEST_USER)
     assert chosen == Prefs(
         lang="de",
@@ -72,7 +74,7 @@ def test_a_user_chooses_everything_on_the_account_page(client, notifier):
         addresses=True,
     )
     assert notifier.secrets.get(webhook_of(TEST_USER)) == FORM["webhook"]
-    page = client.get("/account?done=notify").text
+    page = client.get(r.headers["location"]).text
     assert "s3cret" not in page and "https://hook.example.com" in page and 'value="alerts"' in page
     assert re.search(r'value="site:mail"[^>]*checked', page) and not re.search(r'value="site:ntfy"[^>]*checked', page)
 
@@ -115,7 +117,7 @@ def test_half_a_choice_of_a_summary_is_said_after_saving(client, summary, tick, 
     r = csrf_post(client, "/account/notify", {**FORM, "summary": summary, "tick": tick})
     page = text(client.get(r.headers["location"]))
     assert says in page if says else "No summary will come" not in page
-    assert "No summary will come" not in text(client.get("/account"))
+    assert "No summary will come" not in text(client.get("/settings/notifications"))
 
 
 def test_only_for_the_account_that_the_page_was_opened_for(client, notifier):
@@ -144,7 +146,9 @@ def test_a_channel_that_fails_is_shown(client, notifier):
     notifier.test(TEST_USER, "ntfy", now)
     row = notifier.outbox.take("ntfy", now)
     notifier.outbox.failed(row, "The server answered with HTTP 403.", now)
-    assert "HTTP 403" in text(client.get("/account")) and "HTTP 403" in text(client.get("/account/notify/state"))
+    assert "HTTP 403" in text(client.get("/settings/notifications")) and "HTTP 403" in text(
+        client.get("/account/notify/state")
+    )
 
 
 def test_what_sending_needs_is_set_once_and_secrets_are_never_shown(client, notifier):
@@ -213,10 +217,9 @@ def test_thresholds_for_all_and_for_a_site(client, notifier):
 
 def test_the_pages_say_why_nothing_can_be_sent(client, monkeypatch):
     monkeypatch.setattr(notifications, "has_way_out", lambda: False)
-    for page in ("/account", "/settings/notifications"):
-        assert "compose.notify.yaml" in client.get(page).text
+    assert "compose.notify.yaml" in client.get("/settings/notifications").text
     monkeypatch.setattr(notifications, "has_way_out", lambda: True)
-    assert "compose.notify.yaml" not in client.get("/account").text
+    assert "compose.notify.yaml" not in client.get("/settings/notifications").text
 
 
 def test_the_overview_says_that_nobody_hears_until_somebody_does_or_closes_it(client, notifier):
@@ -240,7 +243,7 @@ def test_the_choice_goes_with_the_account(client, notifier):
     new = "another-pass-2?"
     csrf_post(client, "/account/users/add", {**current, "as_user": "maria", "name": "bob", "new": new, "confirm": new})
     notifier.people.save("bob", Prefs(topic="b"), 0)
-    version = re.search(r'name="version" value="([0-9a-f]+)"', client.get("/account").text)[1]
+    version = re.search(r'name="version" value="([0-9a-f]+)"', client.get("/settings/users").text)[1]
     r = csrf_post(client, "/account/users/remove", {**current, "as_user": "maria", "name": "bob", "version": version})
     assert r.status_code == 303 and notifier.people.of("bob") == Prefs()
 
@@ -250,7 +253,7 @@ def test_who_may_still_get_messages(client, notifier, make_client):
 
 
 def test_signing_in_is_noticed_as_an_address_of_our_own(client, notifier):
-    client.get("/account")
+    client.get("/settings/notifications")
     assert "192.0.2.10" in notifier.seen
 
 

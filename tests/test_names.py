@@ -29,8 +29,6 @@ FORBIDDEN = {
     r"bad paths?|base rules|skip inspection|stop logging|benign|malicious|dismiss": "see the list of names",
 }
 WORDS = re.compile(rf"\b(?:{'|'.join(FORBIDDEN)})\b", re.IGNORECASE)
-# the pages of the settings are written anew elsewhere, with the same names
-LEFT_OUT = ("settings", "account", "notifications", "_notify_", "backups")
 # (part of a file name, text around the word): where the word is meant
 ALLOWED = (
     ("", r"[Ll]earning service|extra learning service"),  # oas-learnd, a program beside OAS WAF
@@ -40,8 +38,7 @@ ALLOWED = (
     ("protection_state.py", r"waf_agent_socket"),
     ("sites.html", r"mode: (prevent|detect)-learn"),
     ("protection.html", r"oas-agent"),  # the container, for a variable of it
-    ("exception_new.html", r"not in this event"),
-    ("service.html", r"API description"),
+    ("settings_texts.py", r"sign-in service|[Ee]xtra service|Service missing|adds the service"),
 )
 SHOWN = ("title", "aria-label", "placeholder", "data-confirm", "data-l", "alt")
 
@@ -69,8 +66,6 @@ def shown_by(template: str) -> list[str]:
     "path", sorted(p for p in TEMPLATES.glob("*.html") if p.name != "_icons.html"), ids=lambda p: p.name
 )
 def test_no_page_shows_a_word_that_has_another_name(path):
-    if path.name.startswith(LEFT_OUT):
-        pytest.skip("written anew elsewhere")
     found = [t.strip() for t in shown_by(path.read_text()) if WORDS.search(without_allowed(path.name, t))]
     assert not found
 
@@ -94,11 +89,16 @@ MODULES = (
     "web/exception_views",
     "web/first_steps",
     "web/overview_texts",
+    "web/notifications",
+    "web/routes_account",
     "web/routes_exceptions",
     "web/routes_numbers",
     "web/routes_protection",
+    "web/routes_settings",
     "web/routes_switch",
     "web/routes_tuning",
+    "web/settings_texts",
+    "web/settings_view",
     "web/sites_view",
 )
 GERMAN = re.compile(r"\b(Regelwerk\w*|gesperrt|Dienst\w*|[Mm]eld(et|en|ung|ungen)|Quell(e|adresse)n?)\b|ß")

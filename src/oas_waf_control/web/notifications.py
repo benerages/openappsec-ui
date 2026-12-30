@@ -23,20 +23,12 @@ from ..policy import DEFAULT_HOST
 from ..proxy_hosts import certificate_lives
 from ..traffic import site_of
 from ..trusted import trusts
+from . import settings_texts as t
 from .common import nginx_texts, policy_of
 from .site_rows import nginx_sites
 from .unused_rules import no_sites_now
 
-NAMES = {"ntfy": "ntfy", "mail": "Mail", "webhook": "Webhook"}
-ABOUT = {
-    "gone": ("Protection is gone", "OAS WAF does not answer, requests are not examined, or a new policy was refused"),
-    "attack": ("Larger attack", "when it begins, when it grows a lot or goes on for a day, and when it is over"),
-    "own": ("Probably somebody of your own is blocked", "a trusted address, a signed-in user, or a regular visitor"),
-    "site": ("A site does not answer", "for five minutes, and when it answers again"),
-    "certificate": ("A certificate was not renewed", "although its time is nearly over"),
-    "version": ("A new version of OAS WAF", ""),
-    "summary": ("Summary", "as often as chosen below"),
-}
+NAMES = {"ntfy": t.NTFY, "mail": t.MAIL, "webhook": t.WEBHOOK}
 SITES_SECONDS = 300
 CERTIFICATES_SECONDS = 3600
 
@@ -128,7 +120,7 @@ def make_notifier(app: FastAPI, store: Store) -> Notifier:
 
 
 def channel_rows(notifier: Notifier, account: str, prefs: Prefs) -> list[dict[str, Any]]:
-    """What the account page says about each channel."""
+    """What the page says about each channel."""
     common, now = notifier.common(), time.time()
     states = notifier.outbox.channels(account, now)
     ready = notifier.ready(account, prefs, common)
@@ -154,8 +146,7 @@ def summary_gap(prefs: Prefs) -> str:
     """What is missing if only half of a summary was chosen."""
     if (prefs.summary != "off") == bool(prefs.ticks["summary"]):
         return ""
-    missing = "choose every day or every week" if prefs.summary == "off" else "tick a channel in its row"
-    return f"No summary will come: {missing}."
+    return t.summary_gap(prefs.summary != "off")
 
 
 def way_out() -> bool:

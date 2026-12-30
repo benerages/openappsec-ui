@@ -439,7 +439,8 @@ def test_a_row_hide_button_is_locked_while_its_form_is_sent(client):
     and coming back from the browser's cache must free it."""
     js = client.get("/static/app.js").text
     assert "clicked.disabled = true" in js
-    restore = js[js.index('addEventListener("pageshow"') :]
+    assert 'addEventListener("pageshow", sendAgain)' in js
+    restore = js[js.index("function sendAgain()") :]
     assert 'document.querySelectorAll("[data-locked]")' in restore
 
 

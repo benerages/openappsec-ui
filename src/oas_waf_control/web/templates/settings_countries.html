@@ -1,0 +1,17 @@
+{% extends "settings_base.html" %}
+{% from "_message.html" import closable %}
+{% from "_settings.html" import head, line with context %}
+{% block topic %}
+{% call closable(messages, 'geoip-failed', geoip.error) %}{{ geoip.error }}{% if geoip.loaded %} {{ t.OLD_FILE_STAYS }}{% endif %}{% endcall %}
+<section class="box" aria-labelledby="countries">
+  {{ head(t.COUNTRIES, t.COUNTRIES_HELP, 'countries') }}
+  {% if not geoip.enabled %}<p class="set-said">{{ t.OFF }}. {{ t.NO_FILE }}.</p>
+  {% elif not geoip.loaded %}<p class="set-said">{{ t.OFF }}. {{ t.FILE_UNREAD }}.</p>
+  {% else %}
+  {% call line(t.DATABASE) %}{{ geoip.type }}{% endcall %}
+  {% if built %}{% call line(t.BUILT) %}{{ built }}{% endcall %}{% endif %}
+  {% call line(t.FILE) %}<code>{{ geoip.path }}</code>{% endcall %}
+  {% if geoip.credit %}{% set before, label, link, after = geoip.credit %}<p class="set-said small">{{ before }}<a href="{{ link }}" rel="noopener noreferrer">{{ label }}</a>{{ after }}</p>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

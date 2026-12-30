@@ -151,7 +151,7 @@ def test_a_list_follows_the_admin_list(c, dirs):
     path = dirs / "snippets" / "lan.conf"
     assert csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1")).status_code == 303
     assert parse("lan", path.read_text()).follows_admins and "allow 192.0.2.0/24;" in path.read_text()
-    assert "lan" in c.get("/settings").text
+    assert "lan" in c.get("/settings/devices").text
     assert csrf_post(c, "/settings/admin", {"network": "198.51.100.7", "label": "vpn"}).status_code == 303
     assert "allow 198.51.100.7; # vpn\n" in path.read_text()
     c.app.state.reloader = FakeReloader(checks=False)
@@ -207,9 +207,11 @@ def test_an_empty_admin_list_is_reported_and_not_taken_over(c, dirs):
     path = dirs / "snippets" / "lan.conf"
     assert csrf_post(c, "/nginx/access/edit", data(dirs, "lan", [], follow="1")).status_code == 303
     before = path.read_text()
-    assert "Not up to date" not in c.get("/settings").text and "not up to date" not in c.get("/nginx/access").text
+    assert (
+        "Not up to date" not in c.get("/settings/devices").text and "not up to date" not in c.get("/nginx/access").text
+    )
     c.app.state.store.replace_admin_list([("192.0.2.0/24", ""), ("198.51.100.9", "")])  # not followed yet
-    assert "Not up to date" in c.get("/settings").text and "not up to date" in c.get("/nginx/access").text
+    assert "Not up to date" in c.get("/settings/devices").text and "not up to date" in c.get("/nginx/access").text
     assert asyncio.run(follow_admins(c.app.state.proxy_files, c.app.state.reloader, lambda: [])).keys() == {"lan"}
     assert path.read_text() == before
 
@@ -607,7 +609,7 @@ def test_admin_allow_override_never_reaches_the_lists_that_follow_the_admin_list
     asyncio.run(sync_followers(c.app))  # as the loop does
     assert path.read_text() == before and "0.0.0.0/0" not in before
     assert "go on with the stored list" in c.get("/nginx/access").text
-    assert "keep following the" in c.get("/settings").text
+    assert "keep following the" in c.get("/settings/devices").text
 
 
 def test_multi_access_lists_on_site_and_delete_guard(c, dirs):

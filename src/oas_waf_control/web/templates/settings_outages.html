@@ -1,0 +1,16 @@
+{% extends "settings_base.html" %}
+{% from "_settings.html" import head, line, switch with context %}
+{% block topic %}
+<section class="box" id="asking" aria-labelledby="outages">
+  {{ head(t.OUTAGES, t.OUTAGES_HELP, 'outages') }}
+  {{ switch('asking', t.ASK, on, '/settings/asking', 'on') }}
+  {% if on %}
+  {% if not door %}<p class="set-said">{{ t.NGINX_NOT_FOUND }}.</p>
+  {% else %}
+  {% call line(t.ASKED_AT) %}<code>{{ door.url }}</code>{% endcall %}
+  {% if own %}{% call line(t.ASKED_FROM) %}{% for ip in own %}<code>{{ ip }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endcall %}{% endif %}
+  {% if trouble %}<div class="note warn" role="status">{{ trouble }}</div>{% endif %}
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

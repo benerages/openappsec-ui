@@ -1,0 +1,47 @@
+{% extends "settings_base.html" %}
+{% from "_settings.html" import form, head, line, row with context %}
+{% from "_signs.html" import chevron with context %}
+{% set page = '/settings/users' %}
+{% set managed = sso or external %}
+{% macro present_password() %}<label>{{ t.CURRENT }} <input type="password" name="current" autocomplete="current-password" required></label>{% endmacro %}
+{% macro name_field(label, value) %}<label>{{ label }} <input type="text" name="name" value="{{ value }}" autocomplete="off" pattern="[A-Za-z0-9._\-]{1,32}" maxlength="32" required></label>{% endmacro %}
+{% macro new_fields(first, second) %}<label>{{ first }} <input type="password" name="new" autocomplete="new-password" minlength="12" required></label>
+<label>{{ second }} <input type="password" name="confirm" autocomplete="new-password" minlength="12" required></label>{% endmacro %}
+{% block topic %}
+{% if unsynced %}<div class="note warn" role="status">{{ t.UNSYNCED }}</div>{% endif %}
+<div class="set-two">
+<section class="box" aria-labelledby="mine">
+  {% if sso %}{{ head(t.MY_ACCOUNT, t.SSO_HELP, 'mine') }}
+  {% elif external %}{{ head(t.MY_ACCOUNT, t.EXTERNAL_HELP, 'mine') }}
+  {% else %}{{ head(t.MY_ACCOUNT, t.USERS_HELP, 'mine') }}{% endif %}
+  {% if managed %}
+  <p class="set-said">{{ t.SIGNED_IN_AS }} <strong>{{ user }}</strong>{% if sso %} {{ t.through(sso) }} {{ t.SSO_HERE }}{% else %}. {{ t.EXTERNAL }}{% endif %}</p>
+  {% else %}
+  {% call row('password', t.PASSWORD) %}{% call form('password', '/account/password', page, as_user=true) %}
+    <input type="text" name="username" value="{{ user }}" autocomplete="username" hidden>
+    <div class="fields">{{ present_password() }}<span></span>{{ new_fields(t.NEW_PASSWORD, t.REPEAT) }}</div>{% endcall %}{% endcall %}
+  {% call row('name', t.USER_NAME, user) %}{% call form('name', '/account/name', page, as_user=true) %}
+    <div class="fields">{{ name_field(t.USER_NAME, entered if refused == 'name' else user) }}{{ present_password() }}</div>{% endcall %}{% endcall %}
+  {% endif %}
+  <a class="set-line" id="notify" href="/settings/notifications#notify"><span class="n">{{ t.MINE }}</span><span class="val"></span>{{ chevron() }}</a>
+</section>
+{% if not external %}
+<section class="box" aria-labelledby="users">
+  {% if sso and not passwords %}{{ head(t.USERS, t.SSO_NO_PASSWORDS_HELP, 'users') }}{% else %}
+  {% call head(t.USERS, none, 'users') %}{% if saved_part in ('added', 'removed') %}<span class="saving ok" data-saved>{{ t.done_at(t.USER_ADDED if saved_part == 'added' else t.USER_REMOVED, saved_clock) }}</span>{% endif %}{% endcall %}{% endif %}
+  {% if sso %}<p class="set-said">{{ t.SSO_OTHER_USERS if passwords else t.SSO_NO_PASSWORDS }}</p>
+  {% else %}
+  {% for name in names %}{% if name == user %}
+  <div class="set-line"><span class="n">{{ name }} <span class="mark">{{ t.YOU }}</span></span></div>
+  {% else %}
+  {% call row('remove-' ~ name, name) %}{% call form('remove-' ~ name, '/account/users/remove', page, as_user=true, save=t.REMOVE, danger=true) %}
+    <input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="name" value="{{ name }}">
+    <div class="fields">{{ present_password() }}</div>{% endcall %}{% endcall %}
+  {% endif %}{% endfor %}
+  {% call row('add', t.ADD_USER) %}{% call form('add', '/account/users/add', page, as_user=true, save=t.ADD) %}
+    <div class="fields">{{ name_field(t.USER_NAME, entered if refused == 'add' else '') }}<span></span>{{ new_fields(t.FIRST_PASSWORD, t.REPEAT_FIRST) }}{{ present_password() }}</div>{% endcall %}{% endcall %}
+  {% endif %}
+</section>
+{% endif %}
+</div>
+{% endblock %}

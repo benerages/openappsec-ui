@@ -120,7 +120,7 @@ def test_the_page_says_that_a_newer_version_is_out(site):
 def test_without_an_answer_the_page_works_and_the_last_one_stays(site, answer, reason, caplog):
     good, site.answer = site.answer, answer
     site.fetch()
-    said = text(site, "/settings").split("Could not look for a newer nginx: ")[1]
+    said = text(site, "/settings/version").split("Could not look for a newer nginx: ")[1]
     assert reason in said and "Could not look" not in site.page()
     assert "ConnectError" not in said
     assert (reason if "HTTP" in reason or "page" in reason else "no network") in caplog.text  # the cause is there
@@ -172,19 +172,19 @@ def test_the_newest_stable_version_is_shown_everywhere(site, running, menu, page
     site.fetch()
     (site.dir / VERSION_FILE).write_text(f"nginx/{running}\n")
     assert menu in text(site, "/events")
-    for path in ("/sites", "/settings"):
+    for path in ("/sites", "/settings/version"):
         assert pages in text(site, path)
         assert ("newest stable version." in text(site, path)) is (menu == "newest stable")
-    assert ("is available" in text(site, "/settings")) is ("is available" in menu)
+    assert ("is available" in text(site, "/settings/version")) is ("is available" in menu)
 
 
 def test_before_the_first_check_and_after_a_failed_one(site):
     assert "nginx 1.30.9</a>" in text(site, "/events") and "newest stable" not in text(site, "/events")
     site.answer = httpx.Response(503)
     site.fetch()
-    assert "Could not look for a newer nginx: HTTP 503." in text(site, "/settings")
+    assert "Could not look for a newer nginx: HTTP 503." in text(site, "/settings/version")
     (site.dir / VERSION_FILE).write_text("nginx/1.24.0 (Ubuntu)\n")
-    assert "HTTP 503" not in text(site, "/settings")  # this build is not checked
+    assert "HTTP 503" not in text(site, "/settings/version")  # this build is not checked
 
 
 def test_switched_off(make_client, tmp_path):

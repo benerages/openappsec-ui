@@ -1,0 +1,51 @@
+{% extends "settings_base.html" %}
+{% from "_message.html" import closable %}
+{% from "_settings.html" import form, head, state, why with context %}
+{% from "_signs.html" import chevron, help with context %}
+{% macro fields(d, label) %}{% set entered = kept if refused == (d.key if d else 'new') else {} %}
+<div class="fields devs-cols">
+  <label>{{ t.NAME }} <input type="text" name="label" value="{{ entered.get('label', label) }}" maxlength="100"></label>
+  <label>{{ t.FOUR }} <input type="text" name="network" class="mono" value="{{ entered.get('four', d.four|join(', ') if d else '') }}" spellcheck="false"></label>
+  <label>{{ t.SIX }} <input type="text" name="network" class="mono" value="{{ entered.get('six', d.six|join(', ') if d else '') }}" spellcheck="false"></label>
+</div>{% endmacro %}
+{% macro addresses(d) %}<span class="a">{% for a in d.four %}<code>{{ a }}</code>{% endfor %}</span><span class="a">{% for a in d.six %}<code>{{ a }}</code>{% endfor %}</span>{% endmacro %}
+{% macro device(d) %}
+<details class="set-row dev" data-row="{{ d.key }}" name="row" id="{{ d.key }}"{% if opened == d.key %} open{% endif %}{% if refused == d.key %} data-refused{% endif %}>
+  <summary class="devs-cols"><span class="n">{% if d.name %}{{ d.name }}{% else %}<span class="give">{{ t.GIVE_NAME }}</span>{% endif %}{% if d == own %} <span class="mark">{{ t.THIS_DEVICE }}</span>{% endif %} {{ state(d.key) }}</span>{{ addresses(d) }}{{ chevron() }}</summary>
+  <div class="set-body">{{ why(d.key) }}
+  {% call form(d.key, '/settings/admin/update', '/settings/devices', remove='' if d == own else 'remove-' ~ d.key) %}{% for a in d.networks %}<input type="hidden" name="was" value="{{ a }}">{% endfor %}
+  {{ fields(d, d.name) }}
+  {% endcall %}
+  {% if d != own %}<form id="remove-{{ d.key }}" class="remover" method="post" action="/settings/admin/delete" data-confirm="{{ t.remove_device(d.name or d.networks[0]) }}"><input type="hidden" name="csrf" value="{{ csrf }}">{% for a in d.networks %}<input type="hidden" name="network" value="{{ a }}">{% endfor %}</form>{% endif %}
+  </div></details>
+{% endmacro %}
+{% macro shown(d) %}<div class="set-line dev devs-cols"><span class="n">{{ d.name }}</span>{{ addresses(d) }}</div>{% endmacro %}
+{% block topic %}
+{% include "_open_to_everybody.html" %}
+{% call closable(messages, 'lists-behind', behind) %}{{ t.BEHIND }} {% for f in behind %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. {{ t.BEHIND_WHY }} <a href="/nginx/access">{{ t.BEHIND_LINK }}</a>{% endcall %}
+<section class="box" aria-labelledby="devices">
+  {% call head(t.DEVICES, t.DEVICES_HELP, 'devices') %}{% if saved_part == 'removed' %}<span class="saving ok" data-saved>{{ t.done_at(t.REMOVED, saved_clock) }}</span>{% endif %}<span class="small">{{ t.YOUR_ADDRESS }} <code>{{ client_ip }}</code></span>{% endcall %}
+  {% if override %}
+  <p class="set-said">{{ t.READ_ONLY }}</p>
+  {% for a in override_list %}<div class="set-line"><code>{{ a }}</code></div>{% endfor %}
+  {% else %}
+  <div class="devs-head devs-cols small" aria-hidden="true"><span>{{ t.DEVICE }}</span><span>{{ t.FOUR }}</span><span>{{ t.SIX }}</span></div>
+  {% for d in named %}{{ device(d) }}{% else %}{% if not unnamed %}<p class="set-said">{{ t.NO_DEVICE }}</p>{% endif %}{% endfor %}
+  {% if unnamed %}<h3 class="set-sub">{{ t.WITHOUT_NAME }}</h3>{% for d in unnamed %}{{ device(d) }}{% endfor %}{% endif %}
+  <details class="set-row add" data-row="new" name="row"{% if opened == 'new' %} open{% endif %}{% if refused == 'new' %} data-refused{% endif %}>
+    <summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span class="n">{{ t.ADD_DEVICE }}</span>{{ state('new') }}</summary>
+    <div class="set-body">{{ why('new') }}{% call form('new', '/settings/admin', '/settings/devices', save=t.ADD) %}{{ fields(none, '') }}{% endcall %}</div></details>
+  {% endif %}
+</section>
+{% if override %}<section class="box" aria-labelledby="stored">{{ head(t.STORED, t.STORED_HELP, 'stored') }}
+  {% for d in named + unnamed %}{{ shown(d) }}{% else %}<p class="set-said">{{ t.NONE }}</p>{% endfor %}</section>{% endif %}
+{% if followers %}
+<section class="box fold-box" aria-labelledby="linked">
+  <details class="fold">
+    <summary class="box-head"><h2 id="linked">{{ t.LINKED }}</h2><span class="counts"><span>{{ followers|length }}</span></span>{{ chevron() }}</summary>
+    {% for f in followers %}<div class="set-line"><a href="/nginx/access"><code>{{ f }}</code></a></div>{% endfor %}
+  </details>
+  <div class="tools">{{ help(t.LINKED_HELP, t.LINKED) }}</div>
+</section>
+{% endif %}
+{% endblock %}
