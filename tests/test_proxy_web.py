@@ -324,7 +324,7 @@ def test_list_shows_existing_manual_configs_and_marks_ui_host(mclient, extra_con
     assert "git.example.com.conf" in html and "http://127.0.0.1:3003" in html
     assert "LAN only" in html and "max. body 512m" in html
     assert "ui.conf" in html and "this interface" in html
-    assert "00-default.conf" in html and "default server" in html
+    assert "00-default.conf" in html.split('id="other-files"')[1] and "Keep it" in html
     assert 'action="/nginx/reload"' in html
 
 
