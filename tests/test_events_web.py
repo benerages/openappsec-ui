@@ -450,8 +450,8 @@ def older_kept(html):
 def test_requests_without_a_finding_do_not_count_as_open(client, policy):
     add(client, ev(path="/attack"), *(ev(path=f"/fine{i}", **HARMLESS) for i in range(3)))
     assert 'Open <span class="n">1</span>' in client.get("/events?open=1").text
-    overview = client.get("/dashboard?range=24h").text
-    assert "1 thing to look at" in overview and "/fine" not in overview
+    overview = client.get("/dashboard").text
+    assert overview.count("<li data-todo") == 1
 
 
 def test_the_pane_says_when_nothing_was_found(client, policy):
@@ -708,10 +708,10 @@ def test_a_check_from_this_server_is_called_one(client, policy):
 def test_a_check_is_not_an_attack_on_the_overview(client, policy):
     add(client, check("/.env"), check("/"))
     html = client.get("/dashboard").text
-    assert "Nothing needs you" in html and "1 thing to look at" not in html
+    assert "Nothing open" in html and "<li data-todo" not in html
     add(client, ev(path="/attack"))
     html = client.get("/dashboard").text
-    assert "1 thing to look at" in html and "/attack" in html and "<code>/.env</code>" not in html
+    assert html.count("<li data-todo") == 1 and "Scanning" not in html
 
 
 # --- refused by nginx itself -------------------------------------------------------------------
@@ -719,7 +719,6 @@ NGINX_TOO = "nginx itself can refuse a visitor too"
 
 
 def test_a_search_without_a_result_says_that_nginx_can_refuse_too(client, policy):
-    assert NGINX_TOO in client.get("/dashboard").text
     for address in ("/events?ref=0f8b3c1e", "/events?open=1&ip=203.0.113.200", "/events?view=list&ip=203.0.113.200"):
         assert NGINX_TOO in client.get(address).text, address
     add(client, ev())

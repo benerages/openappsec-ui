@@ -19,6 +19,7 @@ from .config import Settings
 from .csrf import COOKIE as CSRF_COOKIE
 from .db import Store
 from .oidc import CALLBACK_PATH, START_PATH
+from .site_asker import note_peer
 from .threads import in_thread
 
 log = logging.getLogger(__name__)
@@ -135,6 +136,8 @@ def _admitted(request: Request) -> tuple[IPAddress | None, bool, Session | None]
         ip = client_ip(peer, request.headers, settings.trusted_proxies)
     except ValueError:
         return None, False, None
+    if not settings.nginx_address and str(ip) != peer:
+        note_peer(settings, app.store, peer)
     allowed, _override = effective_allow(settings, app.store)
     if not is_allowed(ip, allowed):
         return ip, False, None

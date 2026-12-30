@@ -100,7 +100,7 @@ function openPage(event) {
 
 // Charts: one stop for the Tab key, the arrow keys go from bar to bar.
 document.addEventListener("keydown", function (event) {
-  var bar = event.target.closest && event.target.closest("svg.chart .col");
+  var bar = event.target.closest && event.target.closest("svg.chart .col, svg.area .col");
   if (!bar || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) {
     return;
   }
@@ -122,8 +122,26 @@ document.addEventListener("keydown", function (event) {
       tip = null;
     }
   }
+  // several lines: the first one is the title, and a tab stands before a number
+  function write(box, words) {
+    var lines = words.split("\n");
+    if (lines.length === 1) {
+      box.textContent = words;
+      return;
+    }
+    box.classList.add("lines");
+    lines.forEach(function (line, i) {
+      var row = document.createElement(i ? "span" : "b");
+      line.split("\t").forEach(function (part) {
+        var cell = document.createElement("i");
+        cell.textContent = part;
+        row.appendChild(cell);
+      });
+      box.appendChild(row);
+    });
+  }
   function show(event) {
-    var bar = event.target.closest && event.target.closest("svg.chart .col, .cc");
+    var bar = event.target.closest && event.target.closest("svg.chart .col, .cc, [data-tip]");
     if (!bar) {
       hide();
       return;
@@ -144,7 +162,7 @@ document.addEventListener("keydown", function (event) {
     tip = document.createElement("div");
     tip.className = "tip";
     tip.setAttribute("aria-hidden", "true"); // the bar has the same words as its name
-    tip.textContent = words;
+    write(tip, words);
     document.body.appendChild(tip);
     var box = bar.getBoundingClientRect();
     var left = Math.min(Math.max(8, box.left + box.width / 2 - tip.offsetWidth / 2), window.innerWidth - tip.offsetWidth - 8);
@@ -669,3 +687,37 @@ document.addEventListener("click", function (event) {
   document.addEventListener("DOMContentLoaded", start);
   document.addEventListener("htmx:afterSwap", start);
 })();
+
+// The overview: the bars of a site are one picture, so the hour is known by the place of the pointer.
+document.addEventListener("pointermove", function (event) {
+  var bars = event.target.closest && event.target.closest("svg.hours");
+  if (!bars) {
+    return;
+  }
+  var box = bars.getBoundingClientRect(), list = bars.closest("[data-times]");
+  var hour = Math.max(0, Math.min(23, Math.floor(((event.clientX - box.left) / box.width) * 24)));
+  var times = list.dataset.times.split(" "), state = bars.dataset.h[hour];
+  var word = list.dataset.words.split("|").filter(function (w) { return w[0] === state; })[0].slice(1);
+  var tip = bars.closest("[data-site]").dataset.site + "\n" + times[hour] + " - " + times[hour + 1] + ": " + word;
+  if (bars.dataset.tip !== tip) {
+    bars.dataset.tip = tip;
+    bars.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  }
+});
+
+// Whether the sites are folded out is kept in a cookie, so that the page comes that way.
+document.addEventListener("toggle", function (event) {
+  if (event.target.id === "sites-fold") {
+    document.cookie = "oas_sites=" + (event.target.open ? "open" : "closed") + "; path=/; max-age=31536000; samesite=strict" +
+      (location.protocol === "https:" ? "; secure" : "");
+  }
+}, true);
+
+// An open overview is written anew each minute, but not under the hands of somebody who reads a help text or goes
+// through it with the keyboard.
+document.addEventListener("htmx:beforeRequest", function (event) {
+  var overview = event.target;
+  if (overview.id === "overview" && (document.hidden || overview.querySelector(".help[open], :focus-visible"))) {
+    event.preventDefault();
+  }
+});

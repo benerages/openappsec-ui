@@ -177,6 +177,20 @@
       </div>
     </section>
     {%- endif %}
+    {%- if unexamined %}
+    <section aria-labelledby="gaps">
+      <div class="section-head"><h2 id="gaps">Times without examination</h2><span class="muted small-text">last 30 days</span></div>
+      <div class="list">
+        {% for g in unexamined %}
+        <div class="check-row">
+          <div class="check-main"><span>{{ (g.start|localtime)[:16] }} – {{ (g.end|localtime)[11:16] if (g.start|localtime)[:10] == (g.end|localtime)[:10] else (g.end|localtime)[:16] }}</span></div>
+          <div class="check-state">{{ length(g.end - g.start) }}</div>
+          {% if g.part %}<div class="check-detail muted small-text">only a part of the requests</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {%- endif %}
     {%- if stats %}
     <section aria-label="Numbers">
       <div class="section-head"><h2>Numbers</h2></div>

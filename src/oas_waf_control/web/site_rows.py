@@ -41,6 +41,7 @@ class Site:
     own: bool = False  # this interface, which the agent never examines
     examined: SiteState | None = None
     health: Health | None = None  # whether it runs, see site_states.py
+    logs: tuple[str, ...] = ()  # the names under which its answers are kept
 
     @property
     def open_groups(self) -> int:

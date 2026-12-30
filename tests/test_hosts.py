@@ -345,7 +345,7 @@ def test_backups_show_the_time_in_the_ui_time_zone(client, policy, settings):
 def test_dashboard_axis_labels_are_numeric():
     from datetime import UTC, datetime
 
-    from oas_waf_control.web.routes_dashboard import RANGES, buckets
+    from oas_waf_control.web.routes_numbers import RANGES, buckets
 
     now = datetime(2026, 3, 5, 12, 30, tzinfo=UTC)
     labels = [label for key in RANGES for label in buckets(now, key, "Europe/Zurich").labels]

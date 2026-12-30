@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from ruamel.yaml import YAMLError
 
 from ..app_state import AppState, app_state
-from ..own_site import ensure, hosts_for, shares_its_host
+from ..own_site import Place, ensure, hosts_for, shares_its_host
 from ..policy import UNREADABLE, PolicyConflict, PolicyInvalid, PolicyWriteError
 from ..threads import in_thread
 from .common import nginx_texts, policy_of
@@ -23,6 +23,11 @@ def own_hosts(app: AppState) -> list[str]:
     if hosts and shares_its_host(nginx_texts(app), hosts[0]):
         return hosts_for(app.settings.base_url, shared=True)
     return hosts
+
+
+def own_names(app: AppState) -> set[str]:
+    """The names that belong to this interface alone, so not one that another program has paths of."""
+    return {place.name for place in map(Place.of, own_hosts(app)) if not place.path}
 
 
 def write_own_site(app: AppState, *, take_over: bool = False) -> None:

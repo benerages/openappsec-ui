@@ -163,8 +163,9 @@ def test_the_way_back_stays_here(hclient, back):  # noqa: F811
 
 def test_a_note_of_a_page_closes_until_there_is_a_new_reason(make_client, policy):
     client = make_client(admin_allow=("192.0.2.0/24", "0.0.0.0/0"))
-    csrf_post(client, "/settings/messages/close", close_form(client.get("/dashboard").text, "open-to-everybody"))
+    csrf_post(client, "/settings/messages/close", close_form(client.get("/settings").text, "open-to-everybody"))
     assert "can be reached from everywhere" not in client.get("/sites").text
+    assert "Can be reached from everywhere" not in client.get("/dashboard").text
 
 
 def test_the_missing_trusted_address_can_be_closed_and_the_question_stays(client, policy):

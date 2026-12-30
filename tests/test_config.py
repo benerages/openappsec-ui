@@ -210,4 +210,5 @@ def test_every_variable_has_a_check_for_its_old_name():
 
     source = Path(config.__file__).read_text()
     read = set(re.findall(r'"OAS_CONTROL_([A-Z0-9_]+)"', source))
-    assert read == set(OLD_NAMES)
+    new = {"NGINX_ADDRESS"}  # there was no version with another name for these
+    assert read - new == set(OLD_NAMES)

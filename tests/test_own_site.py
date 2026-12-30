@@ -260,7 +260,7 @@ def test_an_interface_that_everybody_reaches_is_a_warning(make_client, policy, a
     """The agent does not examine it, so its sign-in is the only thing in the way."""
     client = make_client(admin_allow=tuple(allowed))
     for page in ("/settings", "/sites", "/dashboard"):
-        assert ("can be reached from everywhere" in client.get(page).text) is warned, page
+        assert ("can be reached from everywhere" in client.get(page).text.lower()) is warned, page
 
 
 def test_a_file_that_cannot_be_read_is_said_in_one_line(client, policy, caplog):

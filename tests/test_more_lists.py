@@ -166,18 +166,3 @@ def test_the_log_sorts_and_filters(client):
     assert "Severity: High" in chips(html) and '<details class="agent-log" id="log" open>' in html
     assert re.search(r'href="/agent\?kind=text&amp;[^"]*severity=High#log"', html)  # the kinds keep the filter
     assert client.get("/agent?sort=raw;--&severity=x").status_code == 200
-
-
-def test_the_sites_on_the_overview(hclient):  # noqa: F811
-    answered(hclient, "app.example.com", (20, 200))
-    answered(hclient, "quiet.example.net", (90, 502), (5, 502))
-    tiles = lambda url: re.findall(r'data-site="([^"]+)"', hclient.get(url).text)  # noqa: E731
-    everything = tiles("/dashboard")
-    assert everything[0] == "quiet.example.net"
-    assert tiles("/dashboard?sort=name") == sorted(everything)
-    html = hclient.get("/dashboard?range=7d&state=running").text
-    assert re.findall(r'data-site="([^"]+)"', html) == ["app.example.com"]
-    assert f"1 of {len(everything)}" in chips(html)
-    asks = unescape(re.search(r'id="site-tiles" hx-get="([^"]+)"', html)[1])
-    assert "range=7d" in asks and "state=running" in asks and "sort=name" in asks
-    assert tiles(asks) == ["app.example.com"]  # an open page keeps the filter

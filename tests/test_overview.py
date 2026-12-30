@@ -1,0 +1,262 @@
+"""The overview."""
+
+import re
+from datetime import UTC, datetime, timedelta
+from html import unescape
+
+import pytest
+
+from oas_waf_control.agents import STATS
+from oas_waf_control.db import slot_of
+from oas_waf_control.site_health import PREFIX, Answers
+from oas_waf_control.timefmt import to_agent_ts
+from support import add, ev
+from test_site_states_web import EXAMINED, answered, hclient  # noqa: F401 - the fixture
+from test_site_states_web import text as words
+
+
+def text(html):
+    return words(html).strip()
+
+
+def tile(html, key):
+    found = re.search(rf'<a class="ov-tile (\w+)" data-tile="{key}".*?</a>', html, re.S)
+    return found[1], text(found[0])
+
+
+def todo(html):
+    return [text(line) for line in re.findall(r"<li data-todo.*?</li>", html, re.S)]
+
+
+def summary(html):
+    return text(re.search(r'<details class="fold".*?</summary>', html, re.S)[0])
+
+
+def site(html, name):
+    return re.search(rf'<li class="ov-site[^"]*" data-site="{re.escape(name)}".*?</li>', html, re.S)[0]
+
+
+@pytest.fixture
+def good(hclient, policy, tmp_path):  # noqa: F811
+    """All three sites answer and are examined. One of them blocks."""
+    rule = '"app.example.com"\n      mode: '
+    policy.write_text(policy.read_text().replace(rule + "detect-learn", rule + "prevent-learn", 1))
+    path = tmp_path / "extra" / "git.conf"
+    path.write_text(path.read_text().replace("waf off", "waf on"))
+    for name in ("app.example.com", "git.example.org", "quiet.example.net"):
+        answered(hclient, name, (20, 200))
+    return hclient
+
+
+def test_a_good_day_is_green_and_folded_in(good):
+    html = good.get("/").text
+    assert tile(html, "sites") == ("ok", "Sites running 3 / 3 1 protected, 2 only report")
+    assert tile(html, "todo") == ("calm", "To do 0 Nothing open")
+    assert '<details class="fold" id="sites-fold">' in html  # not open
+    assert summary(html) == "Sites 3 running 2 only report"
+    assert todo(html) == []
+
+
+def test_the_sites_stay_open_if_the_browser_says_so(good):
+    good.cookies.set("oas_sites", "open", domain="appsec.example.com")
+    assert '<details class="fold" id="sites-fold" open>' in good.get("/").text
+
+
+def test_a_service_without_an_answer(good):
+    answered(good, "quiet.example.net", (7300, 200), (90, 502), (10, 502))
+    html = good.get("/").text
+    assert tile(html, "sites") == ("warn", "Sites running 2 / 3 1 no answer")
+    assert tile(html, "todo")[0] == "calm" and tile(html, "todo")[1].startswith("To do 1")
+    assert re.fullmatch(r"quiet\.example\.net The service does not answer since \d\d:\d\d", todo(html)[0])
+    assert summary(html) == "Sites 2 running 1 no answer 2 only report"
+    assert re.findall(r'data-site="([^"]+)"', html)[0] == "quiet.example.net"  # problems first
+    assert "no answer" in text(site(html, "quiet.example.net"))
+
+
+def test_it_is_never_green_if_requests_are_not_examined(good):
+    good.app.state.store.set_state("agent_running", "stopped")
+    now = datetime.now(UTC)
+    good.app.state.store.add_unexamined(now - timedelta(minutes=30), now)
+    html = good.get("/").text
+    assert tile(html, "sites") == ("bad", "Sites running 3 / 3 Nothing is examined")
+    assert 'class="alarm bad"' in html  # above everything
+    assert len(todo(html)) == 1 and todo(html)[0].startswith("All sites Not examined since")
+
+
+def test_it_is_never_green_if_that_is_not_known(good):
+    store = good.app.state.store
+    store.set_state(STATS, f"{to_agent_ts(datetime.now(UTC) - timedelta(hours=1))} {EXAMINED}")
+    assert tile(good.get("/").text, "sites") == ("calm", "Sites running 3 / 3 Examination not known")
+    store.set_state(STATS, f"{to_agent_ts(datetime.now(UTC))} {EXAMINED}")
+    store.set_state(PREFIX + "quiet.example.net", "")
+    html = good.get("/").text
+    assert tile(html, "sites") == ("calm", "Sites running 2 / 3 1 not known")
+    assert summary(html) == "Sites 2 running 2 only report 1 not known" and todo(html) == []
+
+
+def test_a_site_that_is_not_examined_makes_it_yellow(hclient):  # noqa: F811
+    for name in ("app.example.com", "git.example.org", "quiet.example.net"):
+        answered(hclient, name, (20, 200))
+    html = hclient.get("/").text
+    assert tile(html, "sites") == ("warn", "Sites running 3 / 3 1 not examined")
+    assert "not examined" in text(site(html, "git.example.org"))
+
+
+def test_a_site_of_which_nothing_is_known_says_when_it_answered_last(good):
+    answered(good, "quiet.example.net", (3 * 3600, 200))
+    assert re.search(r"last answer \d\d:\d\d", text(site(good.get("/").text, "quiet.example.net")))
+
+
+def test_the_bars_of_a_site_have_its_hours_and_those_before_are_not_known(good):
+    now = datetime.now(UTC)
+    hour = lambda n: (now - timedelta(hours=n)).strftime("%Y-%m-%dT%H")  # noqa: E731
+    good.app.state.store.add_traffic(
+        {},
+        {},
+        hours={
+            (hour(0), "app.example.com"): (5, 0, 0),
+            (hour(1), "app.example.com"): (0, 4, 1),
+            (hour(2), "app.example.com"): (0, 4, 2),
+        },
+    )
+    bars = site(good.get("/").text, "app.example.com")
+    assert re.search(r'data-h="(\w+)"', bars)[1] == "u" * 21 + "bwo"
+    assert "no answer" in re.search(r'aria-label="(24 hours[^"]*)"', bars)[1]
+
+
+def test_requests_and_findings_per_half_hour(good):
+    now = datetime.now(UTC)
+    store = good.app.state.store
+    store.add_traffic({}, {}, slots={slot_of(now): 1200, slot_of(now - timedelta(hours=30)): 99})
+    add(good, ev(action="Prevent", minutes_ago=0), ev(action="Detect", override="None", minutes_ago=0, path="/b"))
+    html = unescape(good.get("/").text)
+    assert tile(html, "requests")[1].startswith("Requests in 24 hours 1,200")
+    assert tile(html, "blocked")[1].startswith("Blocked 1 0.1 %")
+    assert "1,199 passed, 1 blocked" in html and "1 blocked, 1 only reported" in html
+    assert html.count('data-chart="requests"') == 1 and "NaN" not in html
+    link = re.search(r'data-tile="blocked" href="([^"]+)"', html)[1]
+    assert good.get(link).status_code == 200
+
+
+def test_a_time_without_examination_is_hatched_and_stays_to_be_seen_for_a_day(good):
+    now = datetime.now(UTC)
+    good.app.state.store.add_unexamined(now - timedelta(hours=5, minutes=30), now - timedelta(hours=5))
+    html = good.get("/").text
+    assert re.fullmatch(r"All sites 30 minutes not examined, \d\d:\d\d", todo(html)[0])
+    assert 'fill="url(#hatch-requests)"' in html and 'class="k-gap"' in html
+    assert tile(html, "sites")[0] == "ok"  # it is over
+
+
+def test_what_is_open_stands_below_the_problems_and_three_lines_are_enough(good):
+    add(good, *(ev(action="Detect", override="None", path=f"/p{n}", source_ip=f"192.0.2.{n}") for n in range(5)))
+    answered(good, "quiet.example.net", (90, 502), (10, 502))
+    html = good.get("/").text
+    lines = todo(html)
+    assert len(lines) == 3 and lines[0].startswith("quiet.example.net")
+    assert lines[1] == "app.example.com 1 request reported, SQL Injection"
+    assert "3 more" in text(html) and tile(html, "todo")[1].startswith("To do 6")
+
+
+def test_an_unreadable_policy_and_an_open_door_are_things_to_do(good, policy):
+    policy.write_text("policies: [unclosed\n")
+    good.app.state.store.replace_admin_list([("0.0.0.0/0", "")])
+    html = good.get("/").text
+    assert tile(html, "sites")[0] == "calm"
+    assert [line.split()[0] for line in todo(html)] == ["Policy", "OAS"]
+
+
+def test_without_logs_the_page_works_and_says_why(make_client, policy):
+    client = make_client()
+    add(client, ev())
+    html = client.get("/").text
+    assert "OAS_CONTROL_NGINX_LOG_DIR" in html and "%" not in tile(html, "blocked")[1]
+
+
+def test_an_empty_installation_is_tidy(client, policy):
+    html = client.get("/").text
+    assert tile(html, "sites")[0] in ("calm", "bad") and "NaN" not in html
+
+
+def test_names_are_text(good, tmp_path):
+    name = '"><img src=x onerror=1>.example.com'
+    (tmp_path / "logs" / f"{name}.access.log").write_text("")
+    good.app.state.store.add_traffic({(slot_of(datetime.now(UTC))[:13], name, "192.0.2.1"): (1, 0, 0)}, {})
+    add(good, ev(incident_type='<b>"x', action="Prevent", http_host=name))
+    html = good.get("/").text
+    assert "<img src=x" not in html and "<b>&#34;x" not in html and '<b>"x' not in html
+
+
+def test_an_open_page_asks_again(good):
+    r = good.get("/_status/overview")
+    assert r.status_code == 200 and "<html" not in r.text and tile(r.text, "sites")[0] == "ok"
+
+
+def test_the_range_of_an_old_bookmark_leads_to_the_numbers(good):
+    r = good.get("/dashboard?range=7d", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/events/numbers?range=7d"
+
+
+def test_the_own_site_is_none_of_them(good, tmp_path):
+    from test_site_states_web import VHOST
+
+    (tmp_path / "extra" / "ui.conf").write_text(VHOST.format(names="appsec.example.com", waf="off"))
+    assert "/ 3" in tile(good.get("/").text, "sites")[1]
+
+
+def test_answers_that_only_control_got(good):
+    a = Answers()
+    a.note_asked(datetime.now(UTC) - timedelta(minutes=3), 200)
+    good.app.state.store.set_state(PREFIX + "quiet.example.net", a.dump())
+    assert tile(good.get("/").text, "sites")[0] == "ok"
+
+
+# --- what moved to other pages ----------------------------------------------------------------------
+
+
+def test_the_settings_say_how_sites_are_asked_and_can_switch_it_off(good):
+    from conftest import csrf_post
+    from oas_waf_control.site_asker import is_on
+
+    store = good.app.state.store
+    store.set_state("nginx_peer", "172.30.80.1")
+    store.set_state("asked_from", "172.30.80.3")
+    html = good.get("/settings").text
+    part = text(html.split('id="asking"')[1].split("<h2")[0])
+    assert "https://172.30.80.1" in part and "172.30.80.3" in part
+    assert csrf_post(good, "/settings/asking", {"on": ""}).status_code == 303
+    assert not is_on(store) and "Switch on" in good.get("/settings").text
+    assert good.post("/settings/asking", data={"on": "1"}).status_code == 403 and not is_on(store)
+    csrf_post(good, "/settings/asking", {"on": "1"})
+    assert is_on(store)
+
+
+def test_the_page_agent_has_the_times_without_examination(good):
+    now = datetime.now(UTC)
+    good.app.state.store.add_unexamined(now - timedelta(days=3, minutes=30), now - timedelta(days=3))
+    good.app.state.store.add_unexamined(now - timedelta(minutes=2), now, part=True)
+    part = text(good.get("/agent").text.split('id="gaps"')[1].split("</section>")[0])
+    assert "30 minutes" in part and "only a part" in part
+
+
+def test_the_page_events_helps_somebody_who_is_blocked_and_leads_to_the_numbers(good):
+    html = good.get("/events?open=1").text
+    assert "Somebody is blocked?" in html and 'href="/events/numbers"' in html
+
+
+def test_what_is_open_is_looked_up_before_somebody_asks(make_client, policy):
+    """Without a request: only the application is there."""
+    import asyncio
+
+    from oas_waf_control.web import app as web
+
+    client = make_client()
+    add(client, ev())
+
+    async def once():
+        task = asyncio.create_task(web._open_loop(client.app))
+        while not client.app.state.open_cache:
+            await asyncio.sleep(0.01)
+        task.cancel()
+
+    client.portal.call(lambda: asyncio.wait_for(once(), 5))
+    assert client.app.state.open_cache

@@ -326,17 +326,16 @@ def test_a_part_of_nginx_without_a_connection_is_named(store):
     assert "Request Rate Limit" in said["sender_work"] and "worker" in said["connections"]
 
 
-def test_the_overview_says_in_one_line_that_requests_are_examined(client, policy):
+def test_the_numbers_say_whether_the_protection_of_a_site_is_in_force(client, policy):
     store = client.app.state.store
     working(store, now=datetime.now(UTC))
     add(client, ev())
-    html = client.get("/dashboard").text
-    line = re.search(r'<p class="examined">.*?</p>', html, re.S)
-    assert line and "Requests are examined." in line[0] and "1.2K requests" in line[0]
+    html = client.get("/events/numbers").text
+    assert "Requests are examined" in html
     assert "not in force now" not in html
     store.set_state("agent_running", "stopped")
-    html = client.get("/dashboard").text
-    assert 'class="examined"' not in html and "not in force now: OAS WAF is stopped" in html
+    html = client.get("/events/numbers").text
+    assert "not in force now: OAS WAF is stopped" in html
 
 
 def test_numbers_from_before_a_start_say_nothing_about_now(store, settings):

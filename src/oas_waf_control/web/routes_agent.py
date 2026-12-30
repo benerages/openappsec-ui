@@ -36,9 +36,11 @@ from ..timefmt import to_agent_ts
 from .common import policy_status, render_async
 from .display import compact, pretty_json
 from .listing import Column, Facet, Listing, Query, remember
+from .overview_texts import length
 
 router = APIRouter()
 
+UNEXAMINED_FOR = timedelta(days=30)
 PER_PAGE = 100
 MAX_PAGE = 100_000
 KINDS = {
@@ -249,6 +251,8 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
         anchor="#log",
         total=db.total,
     )
+    unexamined = await in_thread(state(request).store.unexamined, now - UNEXAMINED_FOR)
+    unexamined.reverse()
     return await render_async(
         request,
         "agent.html",
@@ -293,5 +297,7 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
             "short_kinds": SHORT_KINDS,
             "status": status,
             "gaps": db.gaps,
+            "unexamined": unexamined[:20],
+            "length": length,
         },
     )

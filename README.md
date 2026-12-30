@@ -14,7 +14,8 @@
 
 ## What it does
 
-- **Overview:** whether each site runs, whether requests are examined right now, what to look at, what was blocked, only reported or let through by an exception, what really happens at each site (attacks, known bad paths, limits, countries), requests per hour (from the nginx access logs), how that compares with the period before, the kinds of findings, the countries (with a country database) and the busiest addresses, for the last 24 hours, 7 days or 30 days. A new installation starts with four first steps. Whoever is blocked can be found by the number on the page that they see.
+- **Overview:** four numbers (sites running, requests in 24 hours, blocked, things to do), what there is to do in one line each, requests and findings per half hour, the attack types and the countries (with a country database), and for each site whether it answered in each of the last 24 hours. The sites are folded in and can be folded out; the browser remembers it. The first number is green only if every site answers and its requests are examined. A new installation starts with four first steps.
+- **Numbers:** a page below Events with the last 24 hours, 7 days or 30 days, each beside the period before: requests, what was blocked, only reported or let through by an exception, what really happens at each site (attacks, known bad paths, limits, countries), and the busiest addresses. Whoever is blocked can be found on the page Events by the number on the page that they see.
 - **Events:** what was blocked, or what would have been blocked in detect mode, grouped per site by path, attack type and parameter. The open groups are the ones no exception covers yet. Requests for files that no site offers, as scanners send them, are one closed row at the top and count as nothing to look at. The list starts with the last 7 days; one click adds the older ones. Requests that an exception matched although nothing was found in them are left out; a link shows them. The same holds for [checks from the server itself](#checks-from-the-server-itself). Each group shows the source address of its newest event, and with a GeoIP file every address shows its country.
 - **Hiding:** an event group or a source address can be hidden from Open as "Bad actor" or "Noise" without touching the policy. The Hidden tab lists them with "Show again". A Bad actor hide ends when a later attack from it was not blocked and not changed by an exception; the group then returns to Open, marked "came back". Noise hides stay until you remove them. Hiding never deletes events.
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Before you save, it says in plain words what is not examined any more and for whom, and what reaches further than it looks, such as a finding in a header, has to be confirmed. The page of the event then says when the change is in force and whether a request has met it, and takes it back with one click. Events an exception already matches are marked.
@@ -271,7 +272,7 @@ To block or allow countries, the agent needs such a file too, in its own variabl
 
 The list of sites and the single events sort by a click on the title of a column, a second click turns the order round. On a phone there is "Sort by" instead. Filters can be combined, and a value in a row, such as a state or an attack type, is a filter too. What is set stands above the list with a cross, and the list of sites says how many are left. The choice is in the address, so it can be kept as a bookmark, comes back after a site was switched, and works without JavaScript. The last order is kept for each user.
 
-The sites on the overview, the exceptions, the access lists, the copies of the policy and the log of the agent work the same way. The exceptions say how many requests used them, as far as events are kept, and can be filtered by site, effect and whether they were ever used.
+The exceptions, the access lists, the copies of the policy and the log of the agent work the same way. The exceptions say how many requests used them, as far as events are kept, and can be filtered by site, effect and whether they were ever used.
 
 "Set the chosen sites to" changes only sites that are listed and ticked, and the question names them. "Switch all to Detect" means every site, whatever the list shows.
 
@@ -293,19 +294,32 @@ Events shows them as "Check" and says whether they were blocked. They do not cou
 
 ### Whether a site runs
 
-The overview and the list of sites say for each site whether it runs, and since when. This comes from the same access logs as the [requests](#traffic-on-the-overview), so OAS WAF Control asks no site by itself and needs no way into your networks. Three things are told apart: whether nginx serves the site, whether the service behind it answers, and whether its requests are examined.
+The overview and the list of sites say for each site whether it runs, and since when. This comes from the same access logs as the [requests](#traffic-on-the-overview), and for sites without visitors from [questions](#sites-without-visitors) that OAS WAF Control asks itself. Three things are told apart: whether nginx serves the site, whether the service behind it answers, and whether its requests are examined.
 
 | What it says | When |
 | --- | --- |
 | Running | The service answered within the last hour, and the requests are examined. An error of the program itself (500) and a sign-in in front of it (401, 302) are answers too. |
 | Service not reachable | nginx answered with 502, 503 or 504 at least twice, for at least 30 seconds, without a good answer in between. A short restart changes nothing. Also when 80 % of the answers in five minutes are such errors and the last one is. |
-| Visitors get an error page | The same, because OAS WAF is away and the site says `waf_agent_down block;`. |
+| nginx does not answer | nginx itself did not answer OAS WAF Control twice. |
+| Visitors get an error page | The same as "Service not reachable", because OAS WAF is away and the site says `waf_agent_down block;`. |
 | Some requests fail, or the last answer was an error | Some of these errors among good answers, or one that nobody has followed up. After a restart of the service this can stay for up to five minutes. |
 | Not examined | The site runs, but its requests are not examined. |
 | Running, but not known whether examined | The service answers, but the numbers of OAS WAF are missing or old, or the nginx file of the site does not say `waf on;`. It does not count as running. |
-| Not known yet | Nobody has visited the site for an hour, or it has no access log that can be read. |
+| Not known yet | Nobody has visited the site for an hour, and OAS WAF Control could not ask it. |
 
-A change shows within about 15 seconds after the visit that proves it, and an open overview asks again every 30 seconds. An error 503 that the program sends itself, for example during its own maintenance, cannot be told from one of nginx.
+A change shows within about 15 seconds after the visit that proves it, and an open overview asks again every minute. An error 503 that the program sends itself, for example during its own maintenance, cannot be told from one of nginx.
+
+The bars of a site on the overview are its last 24 hours by the same rules: an hour in which the service was not reachable is yellow, one in which nginx reached nobody red, and one without any answer grey. What happened while OAS WAF Control was not running is read from the logs later, and what nobody knows stays grey: it is never shown as an outage.
+
+### Sites without visitors
+
+If nobody has visited a site for 15 minutes, OAS WAF Control asks it itself: `GET /`, at most every 5 minutes for each site and spread over that time. The question goes to your own nginx, with the name of the site, as one of a visitor would. It is never sent to the address that this name has elsewhere, and a redirect is not followed. So it asks only sites whose files of nginx it can read, and only names without a pattern.
+
+- **Where nginx is:** the template sets `OAS_CONTROL_NGINX_ADDRESS` to `oas-nginx`. Without it, OAS WAF Control takes the address from which nginx brings the requests to this interface, if it is private and one of `OAS_CONTROL_TRUSTED_PROXIES`. With nginx in the network of the host that is the gateway of the network. It uses the scheme and the port of `OAS_CONTROL_BASE_URL`, and all sites are asked there. The certificate is not checked.
+- **What counts:** any answer of the service, also 301, 401, 403 and 404. 502, 503, 504 and none within 20 seconds do not. If nginx itself refuses the question, for example because of an access list, the state is "not known", with the time of the last answer: that is no proof for the service, and none against it. Allow the address of OAS WAF Control in that access list if you want to know more. Settings shows it.
+- **What it does not do:** the questions are left out of the numbers of requests and of the events, and OAS WAF does not learn from them. In the access log they have the user agent `OAS-WAF-Control site check` with a mark of your installation.
+
+Settings, "Sites without visitors", switches it off. A site that nobody visits is then "not known" after an hour.
 
 ### Traffic on the overview
 
@@ -319,6 +333,8 @@ server {
 }
 ```
 
+Requests of the overview are those of the last 24 hours in half hours; the page Numbers below Events has longer times.
+
 Mount the log directory read-only into the UI and point `OAS_CONTROL_NGINX_LOG_DIR` at it:
 
 ```yaml
@@ -328,7 +344,7 @@ Mount the log directory read-only into the UI and point `OAS_CONTROL_NGINX_LOG_D
       - /path/to/nginx/logs:/nginx-logs:ro
 ```
 
-The UI must be able to read the files (UID 10001). Give it a group that may read the logs with `group_add` (for example the group nginx writes them with, often `adm`), rather than making the logs readable for every user on the host: they contain source addresses and request lines. It reads new lines every 15 seconds and remembers its position and the first bytes of each file, so a restart neither loses nor repeats lines as long as the files stay in place. A file that is replaced or truncated (log rotation, also `copytruncate`) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. If a file cannot be read (for example after a rotation that creates it without read access for the UI), the overview says so. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `OAS_CONTROL_RETENTION_DAYS`.
+The UI must be able to read the files (UID 10001). Give it a group that may read the logs with `group_add` (for example the group nginx writes them with, often `adm`), rather than making the logs readable for every user on the host: they contain source addresses and request lines. It reads new lines every 15 seconds and remembers its position and the first bytes of each file, so a restart neither loses nor repeats lines as long as the files stay in place. A file that is replaced or truncated (log rotation, also `copytruncate`) is read again from its start; lines written to the old file after the last read are not counted, and rotated files (`.1`, `.gz`) are not read. If a file cannot be read (for example after a rotation that creates it without read access for the UI), the overview and the page Numbers say so. Other files in the directory, such as `access.log` or error logs, are ignored. On the first start the UI reads each file once from the beginning and counts the lines of the last `OAS_CONTROL_RETENTION_DAYS`.
 
 The overview does not mark periods it could not read: requests in a log that was unreadable and then rotated away are missing from the counts without a note once the new file can be read.
 
@@ -578,6 +594,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | `OAS_CONTROL_CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add oas-waf-control`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `OAS_CONTROL_GEOIP_DB` | empty | MaxMind DB file for the country of source addresses, such as GeoLite2 Country or City or DB-IP's IP to Country Lite, see [Countries](#countries). Empty: no countries. |
 | `OAS_CONTROL_NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the overview. Empty: the overview shows attacks only. |
+| `OAS_CONTROL_NGINX_ADDRESS` | empty | Where OAS WAF Control reaches nginx, such as `oas-nginx` or `http://10.0.0.1:8080`, to ask [sites without visitors](#sites-without-visitors). Empty: the address from which nginx brings the requests to this interface. |
 | `OAS_CONTROL_PROXY_CONF_DIR` | empty | Directory the UI writes its hosts into (read-write mount, included by nginx). Empty: the Sites page shows the rules of the policy only and explains the setup. |
 | `OAS_CONTROL_PROXY_EXTRA_CONF_DIR` | empty | Optional second directory of existing hand-written nginx `.conf` files (for example `conf.d`) to view and, when writable for UID 10001, edit and reload via the watcher. |
 | `OAS_CONTROL_PROXY_EXTRA_CONF_PATH` | `/etc/nginx/conf.d` | The same directory as nginx sees it. |

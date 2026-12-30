@@ -74,6 +74,15 @@ stored list, never these addresses.</div>
 {% endif %}
 {% endif %}
 
+<h2 id="asking">Sites without visitors</h2>
+<p>If nobody has visited a site for 15 minutes, OAS WAF Control asks it every 5 minutes whether its service answers. It asks your own nginx, never another address, and these questions count neither as visits nor as events.</p>
+{% if asking.on %}
+{% if asking.door %}<p>nginx is asked at <code>{{ asking.door.url }}</code>{% if asking.own %}, from {% for ip in asking.own %}<code>{{ ip }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. An access list that refuses {{ 'this address' if asking.own|length == 1 else 'these addresses' }} leaves the state of its site unknown{% endif %}.</p>{% endif %}
+{% if not asking.door %}<p class="muted">It is not known where nginx is, so no site is asked. Set <code>OAS_CONTROL_NGINX_ADDRESS</code>.</p>
+{% elif asking.trouble %}<div class="note warn" role="status">{{ asking.trouble }}</div>{% endif %}
+{% else %}<p class="muted">Switched off. The state of a site is not known if nobody has visited it for an hour.</p>{% endif %}
+<form method="post" action="/settings/asking"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ '' if asking.on else '1' }}"><button type="submit" class="quiet">{{ 'Switch off' if asking.on else 'Switch on' }}</button></form>
+
 {% if backup_error %}<h2>Database backups</h2>{% endif %}
 {% call closable(messages, 'backup-failed', backup_error) %}The last daily copy of the database failed: {{ backup_error }}. The UI tries again every hour.{% endcall %}
 

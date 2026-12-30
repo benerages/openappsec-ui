@@ -24,7 +24,7 @@ def test_a_new_installation_says_what_to_do(make_client, policy, tmp_path):
     client = make_client(proxy_conf_dir=str(tmp_path / "sites"))
     assert steps(client) == {"password": True, "site": False, "trust": False, "block": False}
     html = client.get("/dashboard").text
-    assert "No site is examined yet" in words(html)
+    assert "No site yet" in words(html) or "Nothing is examined" in words(html)
     assert f"trust={ADMIN_IP}" in html and 'href="/nginx/new"' in html
     assert "access.log" not in words(html)
 

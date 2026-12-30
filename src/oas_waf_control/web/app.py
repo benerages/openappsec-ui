@@ -31,6 +31,7 @@ from ..nginx_version import UpdateCheck
 from ..oidc import OidcClient, fingerprint
 from ..proxy_hosts import ProxyHostFiles, Reloader, settle
 from ..releases import ReleaseCheck
+from ..site_asker import SiteAsker
 from ..threads import in_thread
 from ..traffic import AccessLogFollower
 from ..tuning import TuningClient
@@ -46,6 +47,7 @@ from . import (
     routes_exceptions,
     routes_hides,
     routes_messages,
+    routes_numbers,
     routes_plain_exception,
     routes_protection,
     routes_proxy,
@@ -60,8 +62,10 @@ from . import (
 from .common import STATIC_DIR, asset, make_templates, standing_marks
 from .countries import place_of
 from .errors import install_error_pages
+from .open_events import default_since, open_summary
 from .own_rule import keep_own_site
 from .security import SecurityHeadersMiddleware
+from .site_states import askable
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +75,7 @@ SETTLE_INTERVAL_SECONDS = 60
 UPDATE_INTERVAL_SECONDS = 60
 OWN_SITE_SECONDS = 60
 MESSAGES_SECONDS = 60
+OPEN_SECONDS = 60
 
 
 def configure_logging() -> None:
@@ -193,6 +198,18 @@ async def _messages_loop(app: FastAPI) -> None:
         await asyncio.sleep(MESSAGES_SECONDS)
 
 
+async def _open_loop(app: FastAPI) -> None:
+    """With many events the first look at what is open takes seconds, and later ones only read what is new. So no page
+    has to be the first one after a start, a change of the policy or midnight."""
+    request = Request({"type": "http", "app": app})
+    while True:
+        try:
+            await open_summary(request, default_since(request))
+        except Exception:  # keep the loop alive
+            log.exception("looking for open events failed")
+        await asyncio.sleep(OPEN_SECONDS)
+
+
 async def _update_loop(check: ReleaseCheck, store: Store) -> None:
     """Ask for new releases when it is time, see ReleaseCheck.due."""
     while True:
@@ -220,11 +237,13 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         app.state.store = store
         keep_one_agent(store, settings.agent_container)
         app_state(app).auth.sessions.attach(store)  # sign-outs are kept there
+        app.state.site_asker = SiteAsker(settings, store, lambda: askable(app_state(app)))
         tasks: list[asyncio.Task] = []
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
             tasks.append(asyncio.create_task(_own_site_loop(app)))
             tasks.append(asyncio.create_task(_messages_loop(app)))
+            tasks.append(asyncio.create_task(_open_loop(app)))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
             if settings.backup_keep_days:
                 tasks.append(asyncio.create_task(_backup_loop(app)))
@@ -232,6 +251,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
                 app.state.access_log_follower = AccessLogFollower(settings, store)
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
             if app_state(app).proxy_files is not None:
+                tasks.append(asyncio.create_task(app.state.site_asker.run()))
                 tasks.append(asyncio.create_task(_settle_loop(app)))
             for check in (app_state(app).nginx_updates, app_state(app).ui_updates):
                 if check.enabled:
@@ -300,6 +320,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         app.include_router(routes_services.router)
         app.include_router(routes_service_fields.router)
     app.include_router(routes_proxy.router)
+    app.include_router(routes_numbers.router)
     app.include_router(routes_events.router)
     app.include_router(routes_hides.router)
     app.include_router(routes_exceptions.router)
