@@ -24,7 +24,7 @@
   <span class="foot"><span>{{ x.foot }}</span>{{ chevron() }}</span></a>
 {% endfor %}
 </div>
-{% if tiles|length > 3 %}<p class="small avoided" id="avoided"><strong>{{ t.AVOIDED }}:</strong> {{ t.AVOIDED_HELP|join(' ') }}</p>{% endif %}
+{% if tiles|length > 3 %}<p class="small avoided" id="avoided"><strong>{{ t.AVOIDED }}:</strong> {{ avoided_help }}</p>{% endif %}
 <section class="box" aria-labelledby="sites">
   <div class="box-head"><h2 id="sites">{{ t.HOW_WELL }}</h2>{% if not listed.order %}<span class="small">{{ t.LEAST_FIRST }}</span>{% endif %}</div>
   {% if listed.total > 10 or listed.query.is_narrowed %}<div class="box-body set-list">{{ list_bar(listed) }}{{ list_chips(listed) }}</div>{% endif %}

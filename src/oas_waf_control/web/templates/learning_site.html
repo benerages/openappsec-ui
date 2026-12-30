@@ -16,11 +16,11 @@
     {% if row.site %}
     {% if not row.as_of %}<div><strong>{{ t.visitors(row.site.visitors, row.site.visitors_full) }}</strong><span class="under">{{ t.IN_7_DAYS }}</span></div>{% endif %}
     <div><strong>{{ t.number(row.site.learned) }} {{ t.LEARNED|lower }}</strong>{% if new %}<span class="under">{{ new }}</span>{% endif %}</div>
-    {% if avoided is not none %}<div><strong>{{ t.avoided(avoided) }}</strong><span class="under">{{ t.IN_A_WEEK }}, {{ t.WITHOUT_LEARNING }}</span></div>{% endif %}
+    {% if avoided is not none %}<div><strong>{{ t.avoided(avoided) }}</strong><span class="under">{{ t.IN_A_WEEK }}, {{ without_learning }}</span></div>{% endif %}
     {% endif %}
     <div><strong>{{ ahead[0] }}</strong><span class="under">{{ ahead[1] }}</span></div>
   </div>
-  {% if avoided is not none %}<p class="set-said small">{{ t.AVOIDED_HELP|join(' ') }}</p>{% endif %}
+  {% if avoided is not none %}<p class="set-said small">{{ avoided_help }}</p>{% endif %}
 </section>
 <section class="box" aria-labelledby="fields">
   <div class="box-head"><h2 id="fields">{{ t.ORDINARY_HERE }}</h2><span class="small">{{ t.KINDS_ONLY }}</span></div>

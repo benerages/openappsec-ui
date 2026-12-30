@@ -40,6 +40,7 @@ class Row:
     site: learned.Site | None
     note: str = ""
     as_of: str = ""  # the day of the numbers, if they are of before
+    watches: bool = False  # it blocks no attacks, it only lists them
 
     @property
     def rule(self) -> str:
@@ -176,6 +177,7 @@ def sites(request: Request, at: Clock) -> Sites:
     off: list[str] = []
     places: dict[str, tuple[str, ...]] = {}  # asset -> the rules for it
     has_own, error = False, ""
+    does: dict[str, Effective] = {}
     try:
         rules = policy_file(request).read().rules
         does = effects(request, rules)
@@ -203,7 +205,8 @@ def sites(request: Request, at: Clock) -> Sites:
         site = known.get(asset)
         how = learned.state_of(site, at.now, not is_past)
         as_of = at.day(max(site.at, silent_since)) if site and is_past else ""
-        rows.append(Row(asset, label(asset), hosts, how, site, _note(site, how, at, as_of), as_of))
+        watches = all(host in does and does[host].attacks == "detect" for host in hosts)
+        rows.append(Row(asset, label(asset), hosts, how, site, _note(site, how, at, as_of), as_of, watches))
     off = sorted(set(off) - {row.name for row in rows}, key=str.lower)
     told = any(row.site for row in rows) if rows else bool(known)
     return Sites(rows, off, has_own, error, told, at.day(silent_since) if silent_since else "")
@@ -329,11 +332,9 @@ def tiles(found: Sites, used: Model | None) -> list[Tile]:
     else:
         said = (used.number, t.model_foot(used.name)) if used.name else (t.NOTHING, t.WITHOUT_NAME)
     found_tiles = [first, second]
-    if (avoided := [site.avoided for site in told if site.avoided is not None]) and not any(
-        row.as_of for row in found.rows
-    ):
-        number = t.number(sum(avoided))
-        found_tiles.append(
-            Tile("avoided", "blocked", t.AVOIDED, number, t.WITHOUT_LEARNING, "/learning#avoided", t.IN_A_WEEK)
-        )
+    counted = [row for row in found.rows if row.site and row.site.avoided is not None]
+    if counted and not any(row.as_of for row in found.rows):
+        number = t.number(sum(row.site.avoided or 0 for row in counted if row.site))
+        foot = t.WITHOUT_LEARNING_LISTED if all(row.watches for row in counted) else t.WITHOUT_LEARNING
+        found_tiles.append(Tile("avoided", "blocked", t.AVOIDED, number, foot, "/learning#avoided", t.IN_A_WEEK))
     return [*found_tiles, Tile("model", "calm", t.MODEL, *said, "/learning/model")]

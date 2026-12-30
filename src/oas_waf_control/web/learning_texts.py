@@ -315,10 +315,16 @@ def part_of(version: str) -> str:
 
 
 IN_A_WEEK, WITHOUT_LEARNING = "in 7 days", "would have been blocked without learning"
-AVOIDED_HELP = (
-    "So many requests of the last 7 days would have been blocked if nothing had been learned.",
-    "An attack that looks like the ordinary use of the site can be among them: OAS WAF cannot tell the two apart.",
-)
+WITHOUT_LEARNING_LISTED = "would have been listed without learning"
+WITHOUT_LEARNING_WATCHED = "would have been listed as an attack without learning"
+
+
+def avoided_help(some_block: bool, some_watch: bool) -> str:
+    would = "blocked" if some_block or not some_watch else "listed as attacks"
+    said = f"So many requests of the last 7 days would have been {would} if nothing had been learned. "
+    if some_block and some_watch:
+        said += "At a site that only watches, they would have been listed as attacks. "
+    return f"{said}An attack that looks like the ordinary use of the site can be among them: OAS WAF cannot tell the two apart."
 
 
 def avoided(n: int) -> str:
@@ -398,10 +404,16 @@ def not_written(path: str, reason: str) -> str:
     return f"Not done. The file {path} could not be written: {reason}. Check that UID 10001 can create files there."
 
 
+def too_early(when: str) -> str:
+    return (
+        "Not done. The clock was ahead when OAS WAF forgot something here the last time, so it would skip this. It is "
+        f"possible again after this time: {when}."
+    )
+
+
 # another program behind a site
 
 IS_ANOTHER = "Is another program behind it now?"
-SEND_TO = "nginx sends its requests to another address:"
 WHY_ANOTHER = "What was ordinary for the old program can be an attack on the new one."
 WHY_KEPT = f"{WHY_ANOTHER} What OAS WAF learned stays all the same: it cannot forget here. But you see what else belonged to it."
 YES_BEGIN, YES, NO = "Yes, begin again", "Yes, another one", "No, the same one has moved"
@@ -423,15 +435,31 @@ CHANGE = "Change them"
 FOR_SOME_DAYS = "Watch only for some days"
 WATCH_TEXT = (
     "While OAS WAF learns the new program, it can take what is ordinary for an attack. With “Watch only” it blocks no "
-    "attacks at this site, it only lists them. It stays so until you set it back to “Block attacks” yourself."
+    "attacks there, it only lists them. It stays so until you set it back to “Block attacks” yourself."
 )
 SET_WATCH = "Set to “Watch only”"
 WATCHES = "is set to “Watch only” already"
 IS_OFF = "is not checked"
-HAS_DEFAULT = "has the default settings. To set it alone, give it settings of its own on the page"
+OWN_SETTINGS = "To set it alone, give it settings of its own on the page"
 SITES = "Sites"
 ANY_NAME = "Any other name"
 MODE_SET = "“Watch only” is set now."
+
+
+def send_to(place: str) -> str:
+    """`place`: of the site, "/" for all of it."""
+    return f"nginx sends its requests {'' if place in ('', '/') else f'for {place} '}to another address:"
+
+
+def also(names: list[str]) -> str:
+    """Sites under a name for many that have rules of their own."""
+    return (
+        f"It also begins again for {', '.join(names[:-1])}{' and ' if names[1:] else ''}{names[-1]}." if names else ""
+    )
+
+
+def has_settings_of(name: str, is_default: bool) -> str:
+    return f"has the {'default settings' if is_default else f'settings of {name}'}. {OWN_SETTINGS}"
 
 
 def removed_but(name: str, reason: str) -> str:

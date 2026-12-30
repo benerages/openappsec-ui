@@ -15,11 +15,21 @@ from .. import learned
 from ..app_state import state
 from ..config import Settings
 from ..db import Store
-from ..learning_orders import DONE, LATE, NAME, WAITS, OrdersFile, OrdersNotWritten, OrdersUnreadable, how_far
+from ..learning_orders import (
+    DONE,
+    LATE,
+    NAME,
+    WAITS,
+    OrdersFile,
+    OrdersNotWritten,
+    OrdersTooEarly,
+    OrdersUnreadable,
+    how_far,
+)
 from ..policy import DEFAULT_HOST, HostRule, RulePlace, asset_of
 from . import learning_texts as t
 from .common import effects, policy_file, policy_of
-from .learning_view import Clock, field_label, label, model
+from .learning_view import Clock, clock, field_label, label, model
 from .unused_rules import is_pattern
 
 log = logging.getLogger(__name__)
@@ -31,8 +41,20 @@ def orders_file(settings: Settings) -> OrdersFile:
     return OrdersFile(os.path.join(os.path.dirname(settings.policy_path), NAME))
 
 
-def failed(file: OrdersFile, exc: Exception) -> str:
-    return (t.unreadable if isinstance(exc, OrdersUnreadable) else t.not_written)(file.path, str(exc))
+def give(request: Request, assets: Collection[str], keys: Collection[str] = ()) -> None:
+    """Tell the agent to forget these, or only these fields. Raises OrdersUnreadable or OrdersNotWritten."""
+    file, done = orders_file(state(request).settings), learned.all_done(state(request).store, assets)
+    if not keys:
+        file.begin(assets, done=done)
+    for asset in assets if keys else ():
+        file.forget(asset, keys, done=done)
+
+
+def failed(request: Request, exc: Exception) -> str:
+    if isinstance(exc, OrdersTooEarly):
+        return t.too_early(clock(request).moment(exc.possible_at.isoformat()))
+    path = orders_file(state(request).settings).path
+    return (t.unreadable if isinstance(exc, OrdersUnreadable) else t.not_written)(path, str(exc))
 
 
 def site_url(asset: str) -> str:
@@ -44,12 +66,20 @@ def cannot(request: Request) -> str:
     used = model(request)
     if used is not None and used.is_older:
         return t.CANNOT_OLDER
-    told = learned.sites(state(request).store).values()
-    if state(request).tuning.configured or any(site.refuses for site in told):
+    if state(request).tuning.configured:
         return t.CANNOT_SERVICE
-    if not told:
+    told = learned.sites(state(request).store)
+    try:
+        there = {asset_of(rule.host) for rule in policy_file(request).read().rules}
+    except Exception:  # noqa: BLE001 - other pages say that the policy cannot be read
+        there = set(told)
+    # The agent says it in each line. About a site that is gone or off there may be no more of them, so the last counts.
+    last = max((site for asset, site in told.items() if asset in there), key=lambda site: site.at, default=None)
+    if last is None:
         return t.CANNOT_TELL
-    return "" if any(site.takes_orders for site in told) else t.CANNOT_OLDER
+    if last.refuses:
+        return t.CANNOT_SERVICE
+    return "" if last.takes_orders else t.CANNOT_OLDER
 
 
 def is_shared(asset: str) -> bool:
@@ -118,7 +148,7 @@ def orders(request: Request, assets: Collection[str], at: Clock) -> Orders:
     try:
         given = file.read()
     except OrdersUnreadable as exc:
-        found.error = failed(file, exc)
+        found.error = failed(request, exc)
         return found
     sites = learned.sites(store, at.now) if given else {}
     items: dict[tuple[str, str], Order] = {}  # a field can have several keys, that is still one order
@@ -130,7 +160,7 @@ def orders(request: Request, assets: Collection[str], at: Clock) -> Orders:
         begun = told.begin or (("", "") if site is None or site.is_least else (site.since, site.since))
         names = {key: field_label(*names) for names, keys in learned.keys(store, asset).items() for key in keys}
         for key, time in [*([("", given[asset].begin)] if given[asset].begin else []), *given[asset].fields.items()]:
-            until, done_at = max(told.fields.get(key, ("", "")), begun) if key else begun
+            until, done_at = told.fields.get(key, ("", "")) if key else begun
             how = how_far(time, until, told.refused_at, at.now)
             what = names.get(key, t.A_FIELD) if key else ""
             said = (
@@ -145,13 +175,12 @@ def orders(request: Request, assets: Collection[str], at: Clock) -> Orders:
 
 def site_removed(request: Request, rules: Collection[HostRule]) -> str:
     """Whatever is added under these names later begins anew. The reason if that could not be written."""
-    file = orders_file(state(request).settings)
     try:
         rest = {asset_of(rule.host) for rule in policy_file(request).read().rules}
         if gone := sorted({asset_of(rule.host) for rule in rules} - rest):
-            file.begin(gone)
+            give(request, gone)
     except (OrdersUnreadable, OrdersNotWritten) as exc:
-        return failed(file, exc)
+        return failed(request, exc)
     except Exception as exc:  # the site is gone all the same
         log.exception("could not note that a removed site begins again")
         return str(exc)

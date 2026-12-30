@@ -61,6 +61,15 @@ def test_what_cannot_be_seen_is_not_guessed(text):
     assert programs.of_text(text) == {}
 
 
+def test_a_sign_in_service_is_no_program_of_the_site():
+    auth = """auth_request /check/nginx;
+        location = /auth { internal; proxy_pass http://sso-1:9091/verify; }
+        location /check { proxy_pass http://sso-1:9000; }"""
+    assert programs.of_text(conf("http://a", more=auth)) == {WIKI: {"/": ["http://a"]}}
+    # what answers for the whole site stays
+    assert programs.of_text(conf("http://a", more="auth_request /verify;")) == {WIKI: {"/": ["http://a"]}}
+
+
 # what is another program
 
 
@@ -123,6 +132,32 @@ def test_a_change_that_is_taken_back_is_no_question_any_more(store):
     look(store, a="http://x")
     look(store, a="http://y")
     assert look(store, a="http://x:81") == []
+
+
+def test_a_place_that_is_away_for_a_while_is_compared_with_what_it_was(store):
+    def look(**places):
+        programs.look(store, {"a": {f"/{place}".rstrip("_"): [to] for place, to in places.items()}}, 1000)
+        return [(q.place, q.old, q.new) for q in programs.questions(store)]
+
+    assert look(_="http://x", api="http://b") == []
+    assert look(api="http://b") == []
+    asked = [("/", "http://x", "http://y")]
+    assert look(_="http://y", api="http://b") == asked
+    assert look(api="http://b") == asked  # nobody has answered it
+    assert look(_="http://y", api="http://b") == asked
+    assert look(api="http://b") == asked
+    assert look(_="http://x", api="http://b") == []
+
+
+def test_a_place_that_came_later_is_asked_about_too(store):
+    def look(**places):
+        programs.look(store, {"a": {f"/{place}".rstrip("_"): [to] for place, to in places.items()}}, 1000)
+        return [(q.place, q.old, q.new) for q in programs.questions(store)]
+
+    look(_="http://x")
+    look(_="http://y", api="http://b")
+    look(_="http://y", api="http://c")
+    assert look(_="http://x", api="http://c") == [("/api", "http://b", "http://c")]
 
 
 def test_a_second_change_asks_about_both(store):

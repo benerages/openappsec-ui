@@ -11,9 +11,10 @@ import json
 import os
 import tempfile
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 
 from .learned import KEY_PATTERN
@@ -29,8 +30,14 @@ MOST_SITES = 10_000
 MOST_FIELDS = 1000
 KEPT_DAYS = 90
 ANSWER_TAKES = timedelta(minutes=2)
+# the agent does no order that is more than five minutes ahead of its clock
+MOST_AHEAD = timedelta(minutes=4)
 
 WAITS, LATE, DONE, REFUSED = "waits", "late", "done", "refused"
+
+# what the agent has done: asset -> key of a field, "" for all of it -> the time of the order
+type AllDone = Mapping[str, Mapping[str, str]]
+NOTHING_DONE: AllDone = MappingProxyType({})
 
 _LOCK = threading.Lock()
 
@@ -41,6 +48,14 @@ class OrdersUnreadable(Exception):
 
 class OrdersNotWritten(Exception):
     """The file could not be written, or has no place for more."""
+
+
+class OrdersTooEarly(OrdersNotWritten):
+    """A clock was ahead when the last one was done. The agent skips an order that is not later than that one."""
+
+    def __init__(self, possible_at: datetime) -> None:
+        super().__init__(f"not before {possible_at.isoformat()}")
+        self.possible_at = possible_at
 
 
 @dataclass
@@ -71,12 +86,17 @@ def _is_time(value: Any) -> bool:
     return isinstance(value, str) and bool(normalize_ts(value))
 
 
-def _next(before: str | None, now: datetime) -> str:
-    """The time of an order, in seconds. One that follows in the same second has to be another one."""
+def _next(given: Iterable[str | None], done: Iterable[str | None], now: datetime) -> str:
+    """The time of an order, in seconds: later than those that were given or done before. One that was given further
+    ahead than the agent takes it does not count."""
     at = now.astimezone(UTC).replace(microsecond=0)
-    last = parse_agent_time(before or "")
-    if last is not None and at <= last < at + timedelta(seconds=60):
-        at = last + timedelta(seconds=1)
+    before = [then for text in given if (then := parse_agent_time(text or "")) and then <= at + MOST_AHEAD]
+    before += [then for text in done if (then := parse_agent_time(text or ""))]
+    if before and max(before) >= at:
+        after = max(before).replace(microsecond=0) + timedelta(seconds=1)
+        if after > at + MOST_AHEAD:
+            raise OrdersTooEarly(after - MOST_AHEAD)
+        at = after
     return at.strftime("%Y-%m-%dT%H:%M:%S")
 
 
@@ -137,26 +157,29 @@ class OrdersFile:
             raise OrdersNotWritten(f"{reason} ({directory})") from exc
         sync_dir(self.path)
 
-    def begin(self, assets: Iterable[str], now: datetime | None = None) -> None:
+    def begin(self, assets: Iterable[str], now: datetime | None = None, done: AllDone = NOTHING_DONE) -> None:
         """Everything that was learned for these goes."""
         now = now or datetime.now(UTC)
 
         def mutate(sites: dict[str, Any]) -> None:
             for asset in assets:
                 site = sites.setdefault(asset, {})
-                site["begin"] = _next(site.get("begin"), now)
+                site["begin"] = _next([site.get("begin")], [done.get(asset, {}).get("")], now)
                 site.pop("fields", None)
 
         self._change(mutate)
 
-    def forget(self, asset: str, keys: Iterable[str], now: datetime | None = None) -> None:
+    def forget(
+        self, asset: str, keys: Iterable[str], now: datetime | None = None, done: AllDone = NOTHING_DONE
+    ) -> None:
         """What was learned for this field goes. `keys`: see learned.keys()."""
         now = now or datetime.now(UTC)
 
         def mutate(sites: dict[str, Any]) -> None:
-            fields = sites.setdefault(asset, {}).setdefault("fields", {})
+            site, was = sites.setdefault(asset, {}), done.get(asset, {})
+            fields = site.setdefault("fields", {})
             for key in keys:
-                fields[key] = _next(fields.get(key), now)
+                fields[key] = _next([site.get("begin"), fields.get(key)], [was.get(""), was.get(key)], now)
 
         self._change(mutate)
 
@@ -195,9 +218,9 @@ class OrdersFile:
 
 
 def how_far(given: str, until: str, refused_at: str, now: datetime) -> str:
-    """How far an order is. `given`: its time. `until`: the time of the last such order that the agent has done.
-    `refused_at`: when the agent said last that it does none."""
-    if until and until >= given:
+    """How far an order is. `given`: its time. `until`: the time of the last such order that the agent has done; another
+    time than the one given is that of another order. `refused_at`: when the agent said last that it does none."""
+    if until and until == given:
         return DONE
     if refused_at and refused_at >= given:
         return REFUSED

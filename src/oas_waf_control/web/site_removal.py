@@ -119,9 +119,17 @@ async def policy_refused(request: Request, going: Going) -> tuple[int, str]:
 def forget_names(request: Request, names: set[str]) -> None:
     try:
         forget(state(request), names)
-        programs.forget(state(request).store, names)
     except sqlite3.Error as exc:  # the site is gone all the same
         log.warning("could not forget the state of a removed site: %s", exc)
+
+
+def forget_programs(request: Request, names: set[str]) -> None:
+    """What was behind them. Only if nothing of theirs stays: otherwise there is something to ask about when they come
+    back."""
+    try:
+        programs.forget(state(request).store, names)
+    except sqlite3.Error as exc:
+        log.warning("could not forget the addresses behind a removed site: %s", exc)
 
 
 async def ask(
@@ -169,5 +177,7 @@ async def remove_site(
             return await sites_page(request, status, left_over={"name": name, "hosts": going.hosts, "why": reason})
     if going.rules and (reason := await in_thread(site_removed, request, going.rules)):
         return await sites_page(request, message=removed_but(name, reason))
+    if not going.unread:
+        await in_thread(forget_programs, request, going.names)
     done = "removed-all" if going.rules else "removed"
     return RedirectResponse("/sites?" + urlencode({"done": done, "host": name}), status_code=303)

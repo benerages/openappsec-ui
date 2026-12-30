@@ -70,6 +70,19 @@ def _servers(address: str, upstreams: Mapping[str, list[str]]) -> list[str]:
     return [f"{scheme}://{one}{rest[len(name) :]}" for one in upstreams.get(name.lower(), [])] or [address]
 
 
+def _sign_in(server: Statement) -> set[str]:
+    """The places that nginx asks whether somebody is signed in. They belong to another program."""
+    places = [s.values[1:] for s in _all(server.children, "location") if len(s.values) > 1]
+    found = set()
+    for asked in _all(server.children, "auth_request"):
+        address = asked.values[-1]
+        fitting = [p for p in places if (address == p[-1] if p[0] == "=" else address.startswith(p[-1]))]
+        best = max(fitting, key=lambda place: (len(place[-1]), place[0] == "="), default=["/"])
+        if best[-1] != "/":  # that is the site itself
+            found.add(" ".join(best))
+    return found
+
+
 def _walk(
     statements: Iterable[Statement], place: str, variables: Mapping[str, str], upstreams: Mapping[str, list[str]]
 ) -> Iterable[tuple[str, str]]:
@@ -79,6 +92,8 @@ def _walk(
             yield from ((place, one) for one in (_servers(address, upstreams) if address else [""]))
         else:
             is_place = s.values[0] == "location"
+            if is_place and any(one.values == ["internal"] for one in s.children):
+                continue  # not for visitors
             yield from _walk(s.children, " ".join(s.values[1:]) if is_place else place, variables, upstreams)
 
 
@@ -95,8 +110,11 @@ def of_text(text: str) -> dict[str, dict[str, list[str]]]:
     }
     found: dict[str, dict[str, list[str]]] = {}
     for server in _all(top, "server"):
+        sign_in = _sign_in(server)
         for name in server_names(text[server.start : server.end]):
             for place, address in _walk(server.children, "", _variables(server), upstreams):
+                if place in sign_in:
+                    continue
                 addresses = found.setdefault(name, {}).setdefault(place, [])
                 if address not in addresses:
                     addresses.append(address)
@@ -149,15 +167,16 @@ def is_another(old: Places, new: Places) -> bool:
 @dataclass(frozen=True)
 class Question:
     names: tuple[str, ...]
+    place: str  # the first one that changed
     old: str
     new: str
     mark: str  # of this change
 
 
-def _said(old: Places, new: Places) -> tuple[str, str]:
-    """The addresses of the first place that changed."""
+def _said(old: Places, new: Places) -> tuple[str, str, str]:
+    """The first place that changed, and its addresses."""
     place = next(p for p in sorted(old.keys() & new.keys()) if is_another({p: old[p]}, {p: new[p]}))
-    return ", ".join(old[place]), ", ".join(new[place])
+    return place, ", ".join(old[place]), ", ".join(new[place])
 
 
 def _known(store: Store) -> dict[str, Any]:
@@ -169,7 +188,8 @@ def _known(store: Store) -> dict[str, Any]:
 
 
 def look(store: Store, sites: Mapping[str, Places], now: float | None = None) -> set[str]:
-    """Compare the sites with what they were the last time. The names about which there is a new question."""
+    """Compare the sites with what they were the last time. The names about which there is a new question. A place that
+    is not there now, such as during maintenance, is compared once it is there again."""
     now = time.time() if now is None else now
     asked = set()
     with _LOCK:
@@ -180,14 +200,14 @@ def look(store: Store, sites: Mapping[str, Places], now: float | None = None) ->
             if entry is None:
                 continue
             entry.pop("away", None)
-            first = entry.get("was") or entry["now"]
-            if entry["now"] != places and is_another(entry["now"], places):
+            new = {**entry["now"], **places}
+            if is_another(entry["now"], new):
                 asked.add(name)
-                entry["was"] = first
-            if "was" in entry and not is_another(entry["was"], places):
+                entry["was"] = {**entry["now"], **entry.get("was", {})}
+            if "was" in entry and not is_another(entry["was"], new):
                 del entry["was"]  # it is the one of before again
                 asked.discard(name)
-            entry["now"] = places
+            entry["now"] = new
         for name in [name for name in known if name not in sites]:
             if now - known[name].setdefault("away", now) > KEPT:
                 del known[name]

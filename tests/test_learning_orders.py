@@ -79,6 +79,30 @@ def test_an_order_of_a_clock_that_was_wrong_does_not_stay_ahead(file):
     assert on_disk(file)["sites"][WIKI]["begin"] == "2026-12-30T20:15:00"
 
 
+def test_an_order_is_later_than_what_is_done(file):
+    """The agent does none that is not, so after a clock was a little ahead the next one is ahead too."""
+    done = {WIKI: {"": "2026-12-30T20:17:00.000", A: "2026-12-30T20:18:00.000"}}
+    file.begin([WIKI, SHOP], NOW, done)
+    file.forget(WIKI, [A, B], NOW, done)
+    sites = on_disk(file)["sites"]
+    assert sites[WIKI] == {
+        "begin": "2026-12-30T20:17:01",
+        "fields": {A: "2026-12-30T20:18:01", B: "2026-12-30T20:17:02"},
+    }
+    assert sites[SHOP] == {"begin": "2026-12-30T20:15:00"}
+
+
+def test_an_order_that_the_agent_would_not_do_is_not_given(file):
+    done = {WIKI: {"": "2026-12-30T20:45:00.000"}}
+    for give in (lambda: file.begin([SHOP, WIKI], NOW, done), lambda: file.forget(WIKI, [A], NOW, done)):
+        with pytest.raises(orders.OrdersTooEarly) as caught:
+            give()
+        assert caught.value.possible_at == datetime(2026, 12, 30, 20, 41, 1, tzinfo=UTC)
+    assert not os.path.exists(file.path)
+    file.begin([WIKI], caught.value.possible_at, done)
+    assert on_disk(file)["sites"][WIKI]["begin"] == "2026-12-30T20:45:01"
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -282,7 +306,7 @@ def test_keys_and_what_was_done_leave_with_the_words(store):
         (120, "", "", orders.WAITS),
         (121, "", "", orders.LATE),
         (999, "same", "", orders.DONE),
-        (999, "later", "", orders.DONE),
+        (999, "later", "", orders.LATE),  # it did another one, by a clock that was ahead
         (999, "before", "", orders.LATE),
         (5, "", "later", orders.REFUSED),
         (5, "", "before", orders.WAITS),

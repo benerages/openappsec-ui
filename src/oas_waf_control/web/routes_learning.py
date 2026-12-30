@@ -12,7 +12,7 @@ from .. import learned
 from ..app_state import state
 from ..csrf import verify_csrf
 from ..learned import IN_FORCE, WELL_DAYS, Group
-from ..learning_orders import OrdersNotWritten, OrdersUnreadable
+from ..learning_orders import OrdersNotWritten, OrdersTooEarly, OrdersUnreadable
 from ..timefmt import parse_agent_time
 from . import begin_again, programs_view
 from . import learning_texts as t
@@ -72,6 +72,9 @@ def by_site(request: Request) -> Response:
             "last": view.entries(last, found, at),
             "now": at.moment(at.now.isoformat()),
             "tiles": view.tiles(found, view.model(request)),
+            "avoided_help": t.avoided_help(
+                any(not row.watches for row in found.rows), any(row.watches for row in found.rows)
+            ),
             "questions": programs_view.questions(request),
         },
     )
@@ -113,6 +116,8 @@ def _site_page(request: Request, host: str, message: str = "", status_code: int 
             "new": t.of_this_week(site.new, much) if site and not row.as_of else "",
             "ahead": t.of_before(row.as_of) if row.as_of else t.ahead(row.state, days, first_words, site),
             "avoided": site.avoided if site and not row.as_of else None,
+            "without_learning": t.WITHOUT_LEARNING_WATCHED if row.watches else t.WITHOUT_LEARNING,
+            "avoided_help": t.avoided_help(not row.watches, row.watches),
             "no_place": t.no_place(missing) if missing > 0 else "",
             "fields": view.entries(known, found, at, since_first=True),
             "message": message or given.error,
@@ -139,14 +144,11 @@ def _order(request: Request, row: Row, keys: set[str]) -> Response:
     """`keys`: of the field to forget, none for the whole site."""
     if reason := begin_again.cannot(request):
         return _site_page(request, row.asset, reason, 409)
-    file = begin_again.orders_file(state(request).settings)
     try:
-        if keys:
-            file.forget(row.asset, keys)
-        else:
-            file.begin([row.asset])
+        begin_again.give(request, [row.asset], keys)
     except (OrdersUnreadable, OrdersNotWritten) as exc:
-        return _site_page(request, row.asset, begin_again.failed(file, exc), 500)
+        status = 409 if isinstance(exc, OrdersTooEarly) else 500
+        return _site_page(request, row.asset, begin_again.failed(request, exc), status)
     return RedirectResponse(begin_again.site_url(row.asset), status_code=303)
 
 

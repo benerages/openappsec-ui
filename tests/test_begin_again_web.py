@@ -10,7 +10,7 @@ import pytest
 
 from conftest import csrf_post
 from oas_waf_control import learning_orders, programs
-from oas_waf_control.policy import PolicyFile
+from oas_waf_control.policy import PolicyFile, PolicyWriteError
 from oas_waf_control.proxy_hosts import file_version
 from support import FakeReloader, add_learned, field
 from test_learning_web import MODEL, ago, main, model, plain, tile
@@ -59,6 +59,12 @@ def make_ready(make_client, policy, dirs):
 @pytest.fixture
 def site(make_ready):
     return make_ready()
+
+
+def two(root, api):
+    """A file by hand with two places; no `root`: the first one is closed."""
+    first = f"proxy_pass {root};" if root else "return 503;"
+    return f"server {{ server_name {SHOP}; location / {{ {first} }} location /api {{ proxy_pass {api}; }} }}\n"
 
 
 def hand(to, name=SHOP):
@@ -150,6 +156,42 @@ def test_after_two_minutes_without_an_answer_it_says_where_to_look(site, policy)
     assert 'action="/learning/begin"' in main(site, SITE)  # to try it again
 
 
+def test_what_was_refused_before_does_not_count_for_ever(site, policy):
+    """After the learning service is gone, a site without a rule gets no new line."""
+    store = site.app.state.store
+    for asset in ("old.example.org", APP, SHOP):
+        add_learned(store, ago(hours=1), asset=asset, done=None, refused="service")
+    assert "learning service" in plain(main(site, SITE))
+    add_learned(store, ago(minutes=10), asset=SHOP, avoided=0)  # the newest word counts for all
+    assert 'action="/learning/begin"' in main(site, SITE)
+    add_learned(store, ago(minutes=5), asset="old.example.org", done=None, refused="service")
+    assert 'action="/learning/begin"' in main(site, SITE)
+    assert csrf_post(site, "/learning/begin", {"host": APP, "confirmed": "1"}).status_code == 303
+    assert set(orders(policy)) == {APP}
+
+
+def test_after_a_clock_was_ahead_it_says_from_when_on_it_can_be_done(site, policy):
+    ahead = (datetime.now(UTC) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S")
+    done = {"begin": ahead, "fields": {}}
+    add_learned(site.app.state.store, ago(minutes=1), asset=APP, fields=[field("q", ["a"], key=A)], done=done)
+    for path, data in (("begin", {}), ("forget", {"place": "body", "name": "q"})):
+        r = csrf_post(site, f"/learning/{path}", {"host": APP, "confirmed": "1", **data})
+        assert (
+            r.status_code == 409
+            and "clock was ahead" in plain(r.text)
+            and "possible again after this time: " in plain(r.text)
+        )
+    assert orders(policy) == {}
+
+
+def test_after_a_clock_was_a_little_ahead_the_next_order_waits(site, policy):
+    ahead = (datetime.now(UTC) + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S")
+    add_learned(site.app.state.store, ago(minutes=1), asset=APP, done={"begin": ahead}, avoided=0)
+    confirm(site, "/learning/begin", {"host": APP})
+    assert orders(policy)[APP]["begin"] > ahead
+    assert "waiting for OAS WAF" in plain(main(site, SITE))
+
+
 def test_an_order_that_a_learning_service_keeps_from_being_done_is_said(site, policy):
     give(site, policy, 5)
     add_learned(site.app.state.store, datetime.now(UTC), asset=APP, done=None, refused="service")
@@ -228,6 +270,18 @@ def test_false_alarms_avoided(site):
     assert "86 false alarms avoided" in said and "looks like the ordinary use" in said
 
 
+def test_a_site_that_only_watches_would_have_blocked_nothing(site, policy):
+    said = plain(main(site, f"/learning/site?host={SHOP}"))
+    assert "0 false alarms avoided in 7 days, would have been listed as an attack without learning" in said
+    assert "would have been blocked" not in said and "looks like the ordinary use" in said
+    assert "only watches" in plain(main(site, "/learning"))  # some of the sum are of such a site
+    policy.write_text(POLICY.replace("prevent-learn", "detect-learn"))
+    html = main(site, "/learning")
+    assert tile(html, "avoided").endswith("would have been listed without learning")
+    policy.write_text(POLICY.replace("detect-learn", "prevent-learn"))
+    assert "only watches" not in plain(main(site, "/learning"))
+
+
 def test_an_agent_that_does_not_count_them_has_no_tile(client, policy):
     model(client)
     add_learned(client.app.state.store, ago(days=1), asset=APP, fields=[field("q", ["a"], key=A)])
@@ -247,6 +301,16 @@ def test_another_address_asks_whether_another_program_is_behind_it(site, dirs, p
     for page in ("/sites", "/learning", SITE):
         assert question(main(site, page)) == said
     assert question(main(site, f"/learning/site?host={SHOP}")) == "" and orders(policy) == {}
+
+
+def test_the_question_names_the_part_of_the_site_that_changed(site, dirs):
+    path = dirs / "extra" / "shop.conf"
+    path.write_text(two(OLD, OLD))
+    site.get("/sites")
+    path.write_text(two(OLD, NEW))
+    assert "its requests for /api to another address" in question(main(site, "/sites"))
+    path.write_text(two(NEW, NEW))
+    assert "its requests to another address" in question(main(site, "/sites"))
 
 
 @pytest.mark.parametrize("to", ["http://192.0.2.1:3001", "https://192.0.2.1:3000", OLD])
@@ -292,11 +356,16 @@ def test_another_program_begins_again_and_shows_what_belonged_to_the_old_one(sit
     assert urlsplit(gone.headers["location"]).path == "/learning/program"
     html = main(site, gone.headers["location"])
     assert "Exception deleted" in plain(html) and "/one" not in plain(html) and "/two" in plain(html)
-    # so does the mode
-    watched = csrf_post(site, "/rules/mode", fields(html, "/rules/mode"))
-    assert urlsplit(watched.headers["location"]).path == "/learning/program"
-    assert {r.host: r.mode for r in PolicyFile(str(policy), "").read().rules}[APP] == "detect-learn"
-    assert "“Watch only” already" in plain(main(site, watched.headers["location"]))
+    # so does the mode, for each rule of the site
+    assert html.count("/sites/protection?host=app.example.com/admin#sources") == 1
+    for n, rule in enumerate((APP, f"{APP}/admin"), 1):
+        assert fields(html, "/rules/mode")["host"] == [rule]
+        watched = csrf_post(site, "/rules/mode", fields(html, "/rules/mode"))
+        assert urlsplit(watched.headers["location"]).path == "/learning/program"
+        assert {r.host: r.mode for r in PolicyFile(str(policy), "").read().rules}[rule] == "detect-learn"
+        html = main(site, watched.headers["location"])
+        assert plain(html).count("“Watch only” already") == n
+    assert 'action="/rules/mode"' not in html
 
 
 def test_a_file_by_hand_asks_too(site, dirs):
@@ -323,6 +392,27 @@ def test_a_site_with_the_default_says_for_whom_it_begins_again(site, dirs, polic
     said = plain(main(site, answer(site, html, "another program").headers["location"]))
     assert set(orders(policy)) == {"Any"} and "/mine" in said and "/all" not in said
     assert "“Watch only” already" in said
+
+
+def test_a_name_for_many_takes_along_the_sites_with_rules_of_their_own(site, dirs, policy):
+    """But not one that nginx serves in another block."""
+    rule = "    - {{host: {}, mode: prevent-learn, practices: [base], triggers: [log], exceptions: [{}]}}\n"
+    hosts = {"a.example.org": "one", "a.example.org/api": "", "b.example.org": "", "x.c.example.org": ""}
+    more = "".join(rule.format(host, own) for host, own in hosts.items())
+    only = "  - {name: one, action: skip, url: [/mine]}\n"
+    policy.write_text(POLICY.replace("\npractices:", f"{more}\npractices:", 1) + only)
+    for name in ("b.example.org", "*.c.example.org"):
+        (dirs / "extra" / f"{name[-13:]}.conf").write_text(hand(OLD, name))
+    path = dirs / "extra" / "many.conf"
+    path.write_text(hand(OLD, "*.example.org"))
+    site.get("/sites")
+    path.write_text(hand(NEW, "*.example.org"))
+    html = main(site, "/sites")
+    assert "every site under *.example.org" in question(html)
+    assert "It also begins again for a.example.org and a.example.org/api." in question(html)
+    html = main(site, answer(site, html, "another program").headers["location"])
+    assert set(orders(policy)) == {"*.example.org", "a.example.org", "a.example.org/api"}
+    assert "/mine" in plain(html) and html.count('action="/rules/mode"') == 2
 
 
 def test_the_question_comes_also_if_the_list_was_never_open(site, dirs):
@@ -379,6 +469,26 @@ def test_a_removed_site_begins_again_if_it_ever_comes_back(site, dirs, policy):
     assert question(main(site, "/sites")) == ""  # there is nothing left to ask about
 
 
+@pytest.mark.parametrize("fails", ["write", "read"])
+def test_a_removed_site_whose_settings_stay_is_asked_about_when_it_comes_back(site, dirs, policy, monkeypatch, fails):
+    def cannot(*_args):
+        raise PolicyWriteError("no space left")
+
+    text = (dirs / "conf" / f"{APP}.conf").read_text()
+    data = {"host": APP, "version": file_version(text)}
+    if fails == "read":
+        policy.write_text("{")
+        confirm(site, "/nginx/delete", data)
+        policy.write_text(POLICY)
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(PolicyFile, "change", cannot)
+            assert confirm(site, "/nginx/delete", data)[1].status_code == 500
+    assert not (dirs / "conf" / f"{APP}.conf").exists() and orders(policy) == {}
+    assert csrf_post(site, "/nginx", form(host=APP, upstream=NEW)).status_code == 303
+    assert APP in question(main(site, "/sites"))
+
+
 def test_unused_settings_that_go_begin_again_too(site, policy):
     confirm(site, "/rules/unused/remove", {"host": GONE})
     assert set(orders(policy)) == {GONE}
@@ -389,6 +499,11 @@ def test_a_removed_site_whose_order_cannot_be_written_says_so(site, dirs, policy
     text = (dirs / "conf" / f"{APP}.conf").read_text()
     _asked, r = confirm(site, "/nginx/delete", {"host": APP, "version": file_version(text)})
     assert r.status_code == 200 and "was removed" in plain(r.text) and "learning.json" in plain(r.text)
+    assert csrf_post(site, "/nginx", form(host=APP, upstream=NEW)).status_code == 303
+    (policy.parent / "learning.json").unlink()
+    html = main(site, "/sites")
+    assert APP in question(html) and answer(site, html, "another program").status_code == 303
+    assert set(orders(policy)) == {"Any", APP}
 
 
 def test_old_orders_are_tidied(site, policy):

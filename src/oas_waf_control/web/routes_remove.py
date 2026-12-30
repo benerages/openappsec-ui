@@ -14,7 +14,7 @@ from .begin_again import site_removed
 from .common import policy_file
 from .learning_texts import removed_but
 from .nginx_changes import required_files
-from .site_removal import Going, ask, forget_names, only_of, policy_refused
+from .site_removal import Going, ask, forget_names, forget_programs, only_of, policy_refused
 from .site_rows import nginx_sites
 from .sites_view import sites_page
 from .unused_rules import fits
@@ -65,5 +65,6 @@ async def remove_unused(
     await in_thread(forget_names, request, going.names)
     if reason := await in_thread(site_removed, request, going.rules):
         return await sites_page(request, message=removed_but(", ".join(going.hosts), reason))
+    await in_thread(forget_programs, request, going.names)
     named = {"host": host[0]} if len(host) == 1 else {}
     return RedirectResponse("/sites?" + urlencode({"done": "settings-removed", **named}), status_code=303)

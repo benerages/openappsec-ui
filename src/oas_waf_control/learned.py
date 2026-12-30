@@ -542,6 +542,18 @@ def done(store: Store, asset: str) -> Done:
     return Done(found.pop("", None), found, refused[0][0] if refused else "")
 
 
+def all_done(store: Store, assets: Collection[str]) -> dict[str, dict[str, str]]:
+    """Asset -> key of a field, "" for all of it -> up to when the agent has forgotten it."""
+    found: dict[str, dict[str, str]] = {}
+    for asset, key, until in store.short(
+        "SELECT s.asset, d.key, d.until FROM learned_done d JOIN learned_sites s ON s.id = d.site "
+        "WHERE s.asset IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(assets)),),
+    ):
+        found.setdefault(asset, {})[key] = until
+    return found
+
+
 def keys(store: Store, asset: str) -> dict[tuple[str, str], set[str]]:
     """Place and name of a field -> its keys. Several, if the agent tells more fields apart than their names do."""
     found: dict[tuple[str, str], set[str]] = {}

@@ -14,7 +14,7 @@ from . import begin_again
 from . import learning_texts as t
 from .common import policy_file, render
 from .learning_view import clock
-from .programs_view import PAGE, assets_of, belongings, look, page_url
+from .programs_view import PAGE, assets_of, belongings, left_behind, look, page_url, with_own_rules
 from .sites_view import sites_page
 
 router = APIRouter()
@@ -24,15 +24,16 @@ ANOTHER, SAME = "another program", "same program"  # as in the audit log
 
 def _begin(request: Request, names: list[str]) -> str:
     """Why it could not begin again, or ""."""
-    file = begin_again.orders_file(state(request).settings)
     try:
         snapshot = policy_file(request).read()
     except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file
         return f"The protection settings could not be read: {exc}"
     try:
-        file.begin(assets_of(snapshot, names))
+        app = state(request)
+        names = with_own_rules(app, snapshot, names)
+        begin_again.give(request, [*assets_of(snapshot, names), *left_behind(app, snapshot, names)])
     except (OrdersUnreadable, OrdersNotWritten) as exc:
-        return begin_again.failed(file, exc)
+        return begin_again.failed(request, exc)
     return ""
 
 
