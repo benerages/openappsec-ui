@@ -358,7 +358,7 @@ def test_group_shows_two_types_and_more(client):
     add(client, ev(incident_type="Cross Site Scripting, Evasion Techniques, SQL Injection, Path Traversal"))
     html = client.get("/events").text
     assert 'title="Only this attack type">Script attack <small class="tech">Cross Site Scripting</small></a>' in html
-    assert 'title="Only this attack type">Evasion Techniques</a>' in html
+    assert 'title="Only this attack type">Disguised attack <small class="tech">Evasion Techniques</small></a>' in html
     assert '<span class="tag more" title="Database attack, File access">+2 more</span>' in html
 
 
