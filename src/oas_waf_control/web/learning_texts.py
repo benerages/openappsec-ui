@@ -42,6 +42,7 @@ STATES = {
 KNOWN = "Know their site well"
 WORDS = "Learned as ordinary"
 MODEL = "Model"
+AVOIDED = "False alarms avoided"
 NOTHING = "–"
 NOT_TOLD = "Not told yet"
 NOT_NOW = "Not told now"
@@ -62,7 +63,7 @@ KINDS_ONLY = "kinds of words only, never what somebody wrote"
 ORDINARY_HERE = "What is ordinary here"
 MAY_HOLD, KIND_OF_CONTENT, SEEN_FROM, ORDINARY = "May hold", "Kind of content", "Seen from", "Ordinary"
 ENOUGH = "enough visitors"
-FASTER = "Does it take too long?"
+WRONG = "Does it learn something wrong?"
 LEARN_FASTER = "Learn faster"
 FASTER_TEXT = "Name addresses whose requests are always ordinary, such as your office."
 FASTER_LINK = "Addresses to learn from"
@@ -287,6 +288,130 @@ def signs(signs: int, pairs: int) -> str:
 
 def part_of(version: str) -> str:
     return f"part of OAS WAF {version}".rstrip()
+
+
+IN_A_WEEK, WITHOUT_LEARNING = "in 7 days", "would have been blocked without learning"
+AVOIDED_HELP = (
+    "So many requests of the last 7 days would have been blocked if nothing had been learned.",
+    "An attack that looks like the ordinary use of the site can be among them: OAS WAF cannot tell the two apart.",
+)
+
+
+def avoided(n: int) -> str:
+    return f"{number(n)} false alarm{'' if n == 1 else 's'} avoided"
+
+
+# beginning again, and forgetting a field
+
+BEGIN_AGAIN, FORGET, FORGET_A_FIELD = "Begin again", "Forget", "Forget a field"
+BEGIN_TEXT = "Forgets everything about this site, for example after a new program."
+FORGET_TEXT = "Its words are suspicious again at once, and can be learned anew. The button stands at each field above."
+FORGOTTEN = "forgotten by a person"
+WORDS_AGAIN = "OAS WAF forgets what it learned about this field. Its words are suspicious again at once."
+WAITING_FOR = "waiting for OAS WAF"
+CANNOT_OLDER = "This version of OAS WAF cannot forget yet. It can from 1.0.0-rc.7 on."
+CANNOT_SERVICE = (
+    "Beside a learning service, OAS WAF cannot forget: what it learned is kept there, and would come back. "
+    "It would have to be forgotten there."
+)
+CANNOT_TELL = "OAS WAF has not told yet whether it can forget. It does so a short time after its start."
+LONGER = "Until enough visitors have come again, what is ordinary here can be blocked as an attack."
+LONGER_WATCHED = (
+    "Until enough visitors have come again, what is ordinary here can be found as an attack. Nothing is blocked."
+)
+ANEW = "It is learned anew by itself: a word is ordinary once three visitors have sent it on three days."
+STAYS = "Exceptions, protection settings and addresses to learn from stay."
+A_FIELD = "a field"
+CHANGE_NOTHING = "Change nothing"
+
+
+def begin_title(name: str) -> str:
+    return f"Begin again for {name}?"
+
+
+def forget_title(field: str) -> str:
+    return f"Forget the field {field}?"
+
+
+def what_goes(learned: int, waiting: int) -> str:
+    said = f"{number(learned)} word{'' if learned == 1 else 's'} and type{'' if learned == 1 else 's'} of content that "
+    said += "is ordinary now" if learned == 1 else "are ordinary now"
+    return f"OAS WAF forgets everything that it learned here: {said}, and {number(waiting)} that still wait{'s' if waiting == 1 else ''}."
+
+
+def shared(name: str, is_default: bool) -> str:
+    whose = "every site without settings of its own" if is_default else f"every site under {name}"
+    return f"These learn together, so it begins again for {whose}."
+
+
+def order_of(name: str, field: str, given: str) -> str:
+    """What was asked for, and when. `field`: "" for the whole site."""
+    return f"{FORGET} {field} at {name}, {given}" if field else f"{BEGIN_AGAIN} for {name}, {given}"
+
+
+def was_done(field: str, given: str, done: str) -> str:
+    return f"{f'Forgotten: {field},' if field else 'Begun again'} {given}, done {done}"
+
+
+def late(path: str) -> str:
+    return (
+        "OAS WAF has not answered. See whether it runs, and whether it has version 1.0.0-rc.7 or later. It also has to "
+        f"see the file {path}, and its clock and the one here have to agree."
+    )
+
+
+REFUSED = "not done, because of the learning service: what was learned would come back from there"
+
+
+def unreadable(path: str, reason: str) -> str:
+    return (
+        f"The file {path}, by which OAS WAF is told what to forget, is damaged: {reason}. Nothing was changed. Remove "
+        "it, then try again. What was done already stays done."
+    )
+
+
+def not_written(path: str, reason: str) -> str:
+    return f"Not done. The file {path} could not be written: {reason}. Check that UID 10001 can create files there."
+
+
+# another program behind a site
+
+IS_ANOTHER = "Is another program behind it now?"
+SEND_TO = "nginx sends its requests to another address:"
+WHY_ANOTHER = "What was ordinary for the old program can be an attack on the new one."
+WHY_KEPT = f"{WHY_ANOTHER} What OAS WAF learned stays all the same: it cannot forget here. But you see what else belonged to it."
+YES_BEGIN, YES, NO = "Yes, begin again", "Yes, another one", "No, the same one has moved"
+SAID_SAME = "Good. What was learned about it stays, and counts for the new address."
+NOT_ASKED = "This was not asked any more: the address has changed again in the meantime. Nothing was done."
+NO_ANSWER = "Say whether it is another program or the same one."
+AFTER = "A new program"
+AFTER_LEAD = "This belonged to the old program. Look at each, nothing here goes by itself."
+LEARNED_STAYS = "What was learned stays."
+ONLY_FOR_IT = "Exceptions for this site only"
+NO_EXCEPTIONS = "There are none."
+EXCEPTION_GONE = "Exception deleted. Such requests are checked again."
+REMOVE = "Remove"
+EDIT = "Edit"
+LEARN_FROM = "Addresses to learn from"
+NO_ADDRESSES = "None are named."
+STILL_RIGHT = "Do they still send only what is ordinary?"
+CHANGE = "Change them"
+FOR_SOME_DAYS = "Watch only for some days"
+WATCH_TEXT = (
+    "While OAS WAF learns the new program, it can take what is ordinary for an attack. With “Watch only” it blocks no "
+    "attacks at this site, it only lists them. It stays so until you set it back to “Block attacks” yourself."
+)
+SET_WATCH = "Set to “Watch only”"
+WATCHES = "is set to “Watch only” already"
+IS_OFF = "is not checked"
+HAS_DEFAULT = "has the default settings. To set it alone, give it settings of its own on the page"
+SITES = "Sites"
+ANY_NAME = "Any other name"
+MODE_SET = "“Watch only” is set now."
+
+
+def removed_but(name: str, reason: str) -> str:
+    return f"{name} was removed, but what was learned about it stays. {reason}"
 
 
 def model_foot(name: str) -> str:

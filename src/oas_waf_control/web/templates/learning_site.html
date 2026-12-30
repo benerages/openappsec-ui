@@ -1,20 +1,26 @@
 {% extends "base.html" %}
 {% from "_learning.html" import field, state_tag, told, way, words with context %}
+{% from "_program.html" import ask_program with context %}
 {% block title %}{{ row.name }}{% endblock %}
 {% block content %}
 <div class="ov learning">
 <a class="back" href="/learning">{{ icon('back') }}{{ t.TITLE }}</a>
 <div class="ov-head"><h1>{{ row.name|visible }}</h1>{% if since %}<span class="small">{{ since }}</span>{% endif %}</div>
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {{ told(model, row.site, found.silent_since) }}
+{{ ask_program(questions) }}
+{% include "_orders.html" %}
 <section class="box" aria-label="{{ row.word }}">
   <div class="whole">{{ way(row) }}</div>
-  <div class="steps3">
+  <div class="steps3{{ ' four' if avoided is not none }}">
     {% if row.site %}
     {% if not row.as_of %}<div><strong>{{ t.visitors(row.site.visitors, row.site.visitors_full) }}</strong><span class="under">{{ t.IN_7_DAYS }}</span></div>{% endif %}
     <div><strong>{{ t.number(row.site.learned) }} {{ t.LEARNED|lower }}</strong>{% if new %}<span class="under">{{ new }}</span>{% endif %}</div>
+    {% if avoided is not none %}<div><strong>{{ t.avoided(avoided) }}</strong><span class="under">{{ t.IN_A_WEEK }}, {{ t.WITHOUT_LEARNING }}</span></div>{% endif %}
     {% endif %}
     <div><strong>{{ ahead[0] }}</strong><span class="under">{{ ahead[1] }}</span></div>
   </div>
+  {% if avoided is not none %}<p class="set-said small">{{ t.AVOIDED_HELP|join(' ') }}</p>{% endif %}
 </section>
 <section class="box" aria-labelledby="fields">
   <div class="box-head"><h2 id="fields">{{ t.ORDINARY_HERE }}</h2><span class="small">{{ t.KINDS_ONLY }}</span></div>
@@ -26,7 +32,8 @@
       <td>{{ words(x) }}</td>
       <td>{{ x.kinds|join(', ') }}</td>
       <td>{{ x.seen }}</td>
-      <td>{{ state_tag(x) }}</td></tr>
+      <td>{{ state_tag(x) }}{% if keys[x.key] and not cannot %}{% if orders.waiting_for(keys[x.key]) or orders.waiting_for() %}<span class="under">{{ t.WAITING_FOR }}</span>
+        {%- else %}<form class="inline" method="post" action="/learning/forget"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="host" value="{{ row.asset }}"><input type="hidden" name="place" value="{{ x.key[0] }}"><input type="hidden" name="name" value="{{ x.key[1] }}"><button type="submit" class="link">{{ t.FORGET }}<span class="sr-only"> {{ x.field|visible }}</span></button></form>{% endif %}{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -34,9 +41,19 @@
   {% if row.site and row.site.left_out %}<p class="set-said small">{{ t.left_out(row.site.left_out) }}</p>{% endif %}
   {% if no_place %}<p class="set-said small">{{ no_place }}</p>{% endif %}
 </section>
-<section class="box" aria-labelledby="faster">
-  <div class="box-head"><h2 id="faster">{{ t.FASTER }}</h2></div>
-  <dl class="kv"><dt>{{ t.LEARN_FASTER }}</dt><dd>{{ t.FASTER_TEXT }} <a href="/sites/protection?host={{ row.rule|urlencode }}#sources">{{ t.FASTER_LINK }}</a></dd></dl>
+<section class="box" aria-labelledby="wrong">
+  <div class="box-head"><h2 id="wrong">{{ t.WRONG }}</h2></div>
+  <dl class="kv">
+    {% if cannot %}<dt>{{ t.BEGIN_AGAIN }}</dt><dd>{{ cannot }}</dd>
+    {% else %}
+    <dt>{{ t.FORGET_A_FIELD }}</dt><dd>{{ t.FORGET_TEXT }}{% for said in orders.done(true) %}<span class="under">{{ said }}</span>{% endfor %}</dd>
+    <dt>{{ t.BEGIN_AGAIN }}</dt><dd>{{ t.BEGIN_TEXT }}
+      {% if orders.waiting_for() %}<span class="under">{{ t.WAITING_FOR }}</span>
+      {% else %}<form class="inline" method="post" action="/learning/begin"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="host" value="{{ row.asset }}"><button type="submit" class="link">{{ t.BEGIN_AGAIN }}</button></form>{% endif %}
+      {% for said in orders.done(false) %}<span class="under">{{ said }}</span>{% endfor %}</dd>
+    {% endif %}
+    <dt>{{ t.LEARN_FASTER }}</dt><dd>{{ t.FASTER_TEXT }} <a href="/sites/protection?host={{ row.rule|urlencode }}#sources">{{ t.FASTER_LINK }}</a></dd>
+  </dl>
 </section>
 </div>
 {% endblock %}

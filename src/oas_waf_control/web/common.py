@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,7 +30,8 @@ from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
 from ..field_names import visible
-from ..policy import DEFAULT_HOST, PolicyFile
+from ..policy import DEFAULT_HOST, HostRule, PolicyFile
+from ..protection import Effective, ProtectionFile, effective
 from ..protection_state import NOT_EXAMINED, Alarm, Inspection, answered_with_503, inspection
 from ..service_profile import ProfileError, read_site
 from ..textfiles import read_regular
@@ -42,6 +44,8 @@ from .display import short_path
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
+log = logging.getLogger(__name__)
+
 STATIC_DIR = HERE / "static"
 
 
@@ -257,6 +261,16 @@ def site_label(host: str) -> str:
 
 def policy_file(request: Request) -> PolicyFile:
     return policy_of(state(request).settings)
+
+
+def effects(request: Request, rules: Iterable[HostRule]) -> dict[str, Effective]:
+    """Rule -> what happens at its sites in the end."""
+    try:
+        found = ProtectionFile(policy_file(request)).read()
+    except Exception:  # the pages are of use without it
+        log.exception("could not read what the rules of the policy say besides their mode")
+        return {}
+    return {r.host: effective(r.mode, found[r.host]) for r in rules if r.host in found}
 
 
 def policy_of(settings: Settings) -> PolicyFile:

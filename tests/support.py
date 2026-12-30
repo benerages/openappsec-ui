@@ -203,9 +203,11 @@ def group(path, param="content", http_host="app.example.com", **kw):
 # what the agent says about its learning
 
 
-def field(name, words=(), types=(), place="body", waits=None):
-    """`waits`: from so many senders, on so many days."""
+def field(name, words=(), types=(), place="body", waits=None, key=""):
+    """`waits`: from so many senders, on so many days. `key`: the one that the agent gives a field to forget it by."""
     more = {} if waits is None else {"sources": waits[0], "days": waits[1]}
+    if key:
+        more["id"] = key
     return {"place": place, "name": name, "words": list(words), "types": list(types), "in_force": waits is None, **more}
 
 

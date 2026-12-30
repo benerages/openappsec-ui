@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ t.AFTER }}{% endblock %}
+{% block content %}
+<div class="ov learning">
+<a class="back" href="/sites">{{ icon('back') }}{{ t.SITES }}</a>
+<div class="ov-head"><h1>{{ t.AFTER }}: {{ names|join(', ') }}</h1></div>
+{% if done %}<div class="note ok" role="status">{{ done }} {{ load_hint }}</div>{% endif %}
+{% if error or orders.error %}<div class="note error" role="alert">{{ error or orders.error }}</div>{% endif %}
+{% if cannot %}<div class="note warn">{{ t.LEARNED_STAYS }} {{ cannot }}</div>{% endif %}
+{% include "_orders.html" %}
+{% for said in orders.done(false) %}<div class="note ok">{{ said }}</div>{% endfor %}
+{% if found %}
+<p class="lead">{{ t.AFTER_LEAD }}</p>
+<section class="box" aria-labelledby="exceptions">
+  <div class="box-head"><h2 id="exceptions">{{ t.ONLY_FOR_IT }}</h2></div>
+  {% if found.exceptions %}<ul class="own-exceptions">
+  {% for x in found.exceptions %}<li><span>{{ x.title }}{% if x.comment %}<span class="under">{{ x.comment }}</span>{% endif %}</span>
+    <span class="links"><a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ t.EDIT }}</a>
+    <form class="inline" method="post" action="/exceptions/delete" data-confirm="Delete the exception “{{ x.title }}”? Such requests are checked again."><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ found.sha256 }}"><input type="hidden" name="name" value="{{ x.name }}">{% for host in hosts %}<input type="hidden" name="program" value="{{ host }}">{% endfor %}<button type="submit" class="link danger">{{ t.REMOVE }}</button></form></span></li>
+  {% endfor %}</ul>
+  {% else %}<p class="set-said">{{ t.NO_EXCEPTIONS }}</p>{% endif %}
+</section>
+<section class="box" aria-labelledby="addresses">
+  <div class="box-head"><h2 id="addresses">{{ t.LEARN_FROM }}</h2></div>
+  <dl class="kv">{% for part in found.parts %}<dt>{{ part.label }}</dt><dd>{% if part.addresses %}{% for one in part.addresses %}<code>{{ one }}</code>{{ ', ' if not loop.last }}{% endfor %}. {{ t.STILL_RIGHT }}{% else %}{{ t.NO_ADDRESSES }}{% endif %} <a href="/sites/protection?host={{ (part.rule or 'Any')|urlencode }}#sources">{{ t.CHANGE }}</a></dd>{% endfor %}</dl>
+</section>
+<section class="box" aria-labelledby="watch">
+  <div class="box-head"><h2 id="watch">{{ t.FOR_SOME_DAYS }}</h2></div>
+  <p class="set-said">{{ t.WATCH_TEXT }}</p>
+  <dl class="kv">{% for part in found.parts %}<dt>{{ part.label }}</dt><dd>{% if part.attacks == 'detect' %}{{ t.WATCHES }}{% elif part.attacks == 'inactive' %}{{ t.IS_OFF }}{% elif not part.rule %}{{ t.HAS_DEFAULT }} <a href="/sites">{{ t.SITES }}</a>.
+    {%- else %}<form class="inline" method="post" action="/rules/mode"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ found.sha256 }}"><input type="hidden" name="host" value="{{ part.rule }}"><input type="hidden" name="mode" value="{{ part.mode }}">{% for host in hosts %}<input type="hidden" name="program" value="{{ host }}">{% endfor %}<button type="submit" class="quiet">{{ t.SET_WATCH }}</button></form>{% endif %}</dd>{% endfor %}</dl>
+</section>
+{% endif %}
+</div>
+{% endblock %}

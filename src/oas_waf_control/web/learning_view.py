@@ -16,13 +16,13 @@ from fastapi import Request
 from .. import learned
 from ..agents import AgentState
 from ..app_state import state
+from ..field_names import visible
 from ..learned import FEW, KNOWN_WELL, LEARNING, STARTED, UNKNOWN, WAITING, Group
 from ..policy import DEFAULT_HOST, asset_of
 from ..protection import Effective
 from ..timefmt import parse_agent_time
 from . import learning_texts as t
-from .common import DEFAULT_LABEL, policy_file
-from .sites_view import effects
+from .common import DEFAULT_LABEL, effects, policy_file
 
 RANK = {FEW: 0, UNKNOWN: 1, STARTED: 2, LEARNING: 3, KNOWN_WELL: 4}
 BARS = {FEW: 1, UNKNOWN: 0, STARTED: 1, LEARNING: 2, KNOWN_WELL: 3}  # of three
@@ -94,6 +94,8 @@ class Entry:
     seen: str
     word: str  # for the state
     is_all_html: bool  # it stands for every field with HTML, so `field` is no name
+    key: tuple[str, str] = ("", "")  # place and name as the agent names them
+    is_forgotten: bool = False
 
 
 @dataclass(frozen=True)
@@ -215,13 +217,21 @@ def plain_word(word: str) -> str:
     return rest.replace("_", " ") if begin in t.WORD_KINDS and rest else word
 
 
+def _is_all_html(place: str, name: str) -> bool:
+    return place.replace("_", " ").lower() == t.ALL_HTML and not name
+
+
+def field_label(place: str, name: str) -> str:
+    return t.ALL_HTML_FIELDS if _is_all_html(place, name) else visible(name) or t.NO_NAME
+
+
 def entry(group: Group, rules: Mapping[str, str], at: Clock, *, since_first: bool = False) -> Entry:
     """`since_first`: the time stands for a whole field, so it says nothing about what is new."""
     seen, word = t.ENOUGH, t.WORD_STATES[group.state]
     if group.state == WAITING:
         seen, word = t.waits_for(group.sources, group.days)
     place = group.place.replace("_", " ").lower()
-    is_all_html = place == t.ALL_HTML and not group.name
+    is_all_html = _is_all_html(group.place, group.name)
     return Entry(
         at.day(group.at) if since_first else at.moment(group.at),
         label(group.asset),
@@ -236,6 +246,8 @@ def entry(group: Group, rules: Mapping[str, str], at: Clock, *, since_first: boo
         seen,
         word,
         is_all_html,
+        (group.place, group.name),
+        group.forgotten,
     )
 
 
@@ -309,4 +321,12 @@ def tiles(found: Sites, used: Model | None) -> list[Tile]:
         said = (t.OWN, t.OWN_FOOT)
     else:
         said = (used.number, t.model_foot(used.name)) if used.name else (t.NOTHING, t.WITHOUT_NAME)
-    return [first, second, Tile("model", "calm", t.MODEL, *said, "/learning/model")]
+    found_tiles = [first, second]
+    if (avoided := [site.avoided for site in told if site.avoided is not None]) and not any(
+        row.as_of for row in found.rows
+    ):
+        number = t.number(sum(avoided))
+        found_tiles.append(
+            Tile("avoided", "blocked", t.AVOIDED, number, t.WITHOUT_LEARNING, "/learning#avoided", t.IN_A_WEEK)
+        )
+    return [*found_tiles, Tile("model", "calm", t.MODEL, *said, "/learning/model")]

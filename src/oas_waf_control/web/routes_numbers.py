@@ -25,13 +25,12 @@ from ..threads import in_thread
 from ..traffic import NO_LOGS, READING
 from ..trusted import Network, is_trusted
 from ..tuning import stats_by_rule
-from .common import policy_file, render_async
+from .common import effects, policy_file, render_async
 from .display import compact, learning
 from .open_events import OpenSummary, open_summary
 from .overview_charts import ADDRESSES, RANGES, compared, countries_chart, kept_answers, kinds_chart, sparkline
 from .overview_charts import Tile as Number
 from .site_states import tiles, traffic_status
-from .sites_view import effects
 
 log = logging.getLogger(__name__)
 

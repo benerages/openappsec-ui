@@ -21,14 +21,13 @@ from ..protection_state import answered_with_503, inspection
 from ..threads import in_thread
 from ..traffic import NO_LOGS, READING
 from . import overview, overview_texts
-from .common import nginx_texts, open_to_everybody, policy_file, render_async
+from .common import effects, nginx_texts, open_to_everybody, policy_file, render_async
 from .first_steps import close, first_steps
 from .open_events import default_since, open_summary
 from .overview import Overview, Todo
 from .overview_charts import RANGES, kept_answers
 from .own_rule import own_names
 from .site_states import tiles, traffic_status
-from .sites_view import effects
 
 log = logging.getLogger(__name__)
 

@@ -18,7 +18,7 @@
       <td data-l="{{ t.SITE }}"><a href="/learning/site?host={{ x.asset|urlencode }}">{{ x.name|visible }}</a></td>
       <td data-l="{{ t.FIELD }}">{{ field(x) }}{% if x.place %}<span class="under">{{ x.place }}</span>{% endif %}</td>
       <td data-l="{{ t.ORDINARY }}">{{ x.kinds|join(', ') }}{% if x.kinds and x.words %}: {% endif %}{{ words(x) }}</td>
-      <td data-l="{{ t.STATE }}">{{ state_tag(x) }}</td></tr>
+      <td data-l="{{ t.STATE }}">{{ state_tag(x) }}{% if x.is_forgotten %}<span class="under">{{ t.FORGOTTEN }}</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>

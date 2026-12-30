@@ -17,6 +17,7 @@ from ..switching import Mutation, Plan, modes_set, rule_removed, what_happens
 from ..threads import in_thread
 from .common import policy_file, site_label
 from .policy_writes import CONFLICT, mark_written, write_error
+from .programs_view import page_url
 from .sites_view import sites_page
 from .switch_view import Question, ask
 
@@ -29,8 +30,9 @@ async def _change(
     mutate: Callable[[PolicyFile], Mutation],
     question: Callable[[Plan], Question | None],
     done: dict[str, str],
+    back: str = "",
 ) -> Response:
-    """Ask, or write. `question`: None if there is nothing to ask. `done`: for the note afterwards, see now_so."""
+    """Ask, or write. `question`: None if there is nothing to ask. `done`: for the note afterwards, see now_so. `back`: where to go then instead."""
     file = policy_file(request)
 
     def look() -> tuple[Mutation, Question | None]:
@@ -53,7 +55,7 @@ async def _change(
         return await sites_page(request, 500, message=write_error(exc))
     if new_sha256 != sha256:
         await in_thread(mark_written, request)
-    return RedirectResponse(f"/sites?{urlencode(done)}", status_code=303)
+    return RedirectResponse(back or f"/sites?{urlencode(done)}", status_code=303)
 
 
 @router.post("/rules/mode")
@@ -64,8 +66,10 @@ async def set_mode(
     mode: str = Form(""),
     confirmed: str = Form(""),
     sha256: str = Form(""),
+    program: list[str] = Form([]),
     csrf: str | None = Form(None),
 ) -> Response:
+    """`program`: from the page about a new program behind these sites."""
     verify_csrf(request, csrf)
 
     def question(plan: Plan) -> Question | None:
@@ -83,7 +87,8 @@ async def set_mode(
 
         return of_a_rule
 
-    return await _change(request, sha256, mutate, question, {"now": mode, "host": host})
+    back = page_url(program, watched="1") if program and mode.startswith("detect") else ""
+    return await _change(request, sha256, mutate, question, {"now": mode, "host": host}, back)
 
 
 @router.post("/rules/modes")

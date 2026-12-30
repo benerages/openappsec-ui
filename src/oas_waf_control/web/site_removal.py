@@ -13,6 +13,7 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse, Response
 from ruamel.yaml.comments import CommentedMap
 
+from .. import programs
 from ..app_state import state
 from ..audit import did
 from ..policy import (
@@ -27,7 +28,9 @@ from ..policy_changes import exception_title
 from ..site_health import stored
 from ..switching import rule_removed
 from ..threads import in_thread
+from .begin_again import site_removed
 from .common import policy_file, render_async
+from .learning_texts import removed_but
 from .nginx_changes import attempt, required_files
 from .policy_writes import CONFLICT, mark_written, write_error
 from .site_rows import Site, nginx_sites
@@ -116,6 +119,7 @@ async def policy_refused(request: Request, going: Going) -> tuple[int, str]:
 def forget_names(request: Request, names: set[str]) -> None:
     try:
         forget(state(request), names)
+        programs.forget(state(request).store, names)
     except sqlite3.Error as exc:  # the site is gone all the same
         log.warning("could not forget the state of a removed site: %s", exc)
 
@@ -163,5 +167,7 @@ async def remove_site(
         status, reason = await policy_refused(request, going)
         if status:
             return await sites_page(request, status, left_over={"name": name, "hosts": going.hosts, "why": reason})
+    if going.rules and (reason := await in_thread(site_removed, request, going.rules)):
+        return await sites_page(request, message=removed_but(name, reason))
     done = "removed-all" if going.rules else "removed"
     return RedirectResponse("/sites?" + urlencode({"done": done, "host": name}), status_code=303)

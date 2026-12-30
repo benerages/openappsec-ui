@@ -69,6 +69,7 @@ from .exception_views import (
 )
 from .listing import Column, Facet, Listing, before, remember
 from .policy_writes import CONFLICT, mark_written, write_error
+from .programs_view import page_url
 
 router = APIRouter()
 
@@ -630,9 +631,11 @@ def delete(
     host: str = Form(""),
     event: int = Form(0),
     back: str = Form(""),
+    program: list[str] = Form([]),
     csrf: str | None = Form(None),
 ) -> Response:
-    """`event`: the page of this event is the one to go back to."""
+    """`event`: the page of this event is the one to go back to. `program`: the page about a new program behind these
+    sites is."""
     verify_csrf(request, csrf)
     host = host.strip()
     try:
@@ -647,6 +650,8 @@ def delete(
     mark_written(request)
     if event and not again:
         return RedirectResponse(_event_page(event, back, deleted="1"), status_code=303)
+    if program and not again:
+        return RedirectResponse(page_url(program, deleted="1"), status_code=303)
     query = urlencode([*([("host", host)] if host else []), ("deleted", "1"), *(("back", rule) for rule in again)])
     return RedirectResponse(f"/exceptions?{query}", status_code=303)
 

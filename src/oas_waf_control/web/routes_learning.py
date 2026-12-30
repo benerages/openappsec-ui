@@ -5,13 +5,16 @@ from __future__ import annotations
 from datetime import timedelta
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 
 from .. import learned
 from ..app_state import state
+from ..csrf import verify_csrf
 from ..learned import IN_FORCE, WELL_DAYS, Group
+from ..learning_orders import OrdersNotWritten, OrdersUnreadable
 from ..timefmt import parse_agent_time
+from . import begin_again, programs_view
 from . import learning_texts as t
 from . import learning_view as view
 from .common import render
@@ -39,9 +42,9 @@ WORD_COLUMNS = [
 ]
 
 
-def _page(request: Request, template: str, context: dict) -> Response:
-    has_questions = state(request).tuning.configured
-    return render(request, template, {"t": t, "has_questions": has_questions, "model": view.model(request), **context})
+def _page(request: Request, template: str, context: dict, status_code: int = 200) -> Response:
+    shown = {"t": t, "has_questions": state(request).tuning.configured, "model": view.model(request), **context}
+    return render(request, template, shown, status_code)
 
 
 @router.get("/learning")
@@ -69,17 +72,27 @@ def by_site(request: Request) -> Response:
             "last": view.entries(last, found, at),
             "now": at.moment(at.now.isoformat()),
             "tiles": view.tiles(found, view.model(request)),
+            "questions": programs_view.questions(request),
         },
     )
 
 
-@router.get("/learning/site")
-def one_site(request: Request, host: str = "") -> Response:
-    at = view.clock(request)
-    found = view.sites(request, at)
+def _row(found: view.Sites, host: str) -> Row:
     row = next((row for row in found.rows if host in (row.asset, row.rule)), None)
     if row is None:
         raise HTTPException(404, t.NOT_THERE)
+    return row
+
+
+@router.get("/learning/site")
+def one_site(request: Request, host: str = "") -> Response:
+    return _site_page(request, host)
+
+
+def _site_page(request: Request, host: str, message: str = "", status_code: int = 200) -> Response:
+    at = view.clock(request)
+    found = view.sites(request, at)
+    row = _row(found, host)
     site, days = row.site, 0
     begin = parse_agent_time(site.since) if site else None
     if begin is not None:
@@ -89,6 +102,7 @@ def one_site(request: Request, host: str = "") -> Response:
     listed = sum(len(group.words) + len(group.types) for group in known if group.state == IN_FORCE)
     missing = site.learned - listed if site else 0
     much = site is not None and site.new > max(learned.WELL_NEW, learned.WELL_SHARE * site.learned)
+    given = begin_again.orders(request, [row.asset], at)
     return _page(
         request,
         "learning_site.html",
@@ -98,10 +112,86 @@ def one_site(request: Request, host: str = "") -> Response:
             "since": t.learns_since(at.day(site.since), site.is_least) if site else "",
             "new": t.of_this_week(site.new, much) if site and not row.as_of else "",
             "ahead": t.of_before(row.as_of) if row.as_of else t.ahead(row.state, days, first_words),
+            "avoided": site.avoided if site and not row.as_of else None,
             "no_place": t.no_place(missing) if missing > 0 else "",
             "fields": view.entries(known, found, at, since_first=True),
+            "message": message or given.error,
+            "orders": given,
+            "cannot": begin_again.cannot(request),
+            "keys": learned.keys(state(request).store, row.asset),
+            "questions": programs_view.questions(request, row.asset),
         },
+        status_code,
     )
+
+
+@router.get("/learning/site/orders")
+def open_orders(request: Request, host: list[str] = Query([])) -> Response:
+    """What a page still waits for. Once that is over, the whole page is loaded again."""
+    given = begin_again.orders(request, host, view.clock(request))
+    answer = render(request, "_orders.html", {"t": t, "orders": given})
+    if not given.is_open:
+        answer.headers["HX-Refresh"] = "true"
+    return answer
+
+
+def _order(request: Request, row: Row, keys: set[str]) -> Response:
+    """`keys`: of the field to forget, none for the whole site."""
+    if reason := begin_again.cannot(request):
+        return _site_page(request, row.asset, reason, 409)
+    file = begin_again.orders_file(state(request).settings)
+    try:
+        if keys:
+            file.forget(row.asset, keys)
+        else:
+            file.begin([row.asset])
+    except (OrdersUnreadable, OrdersNotWritten) as exc:
+        return _site_page(request, row.asset, begin_again.failed(file, exc), 500)
+    return RedirectResponse(begin_again.site_url(row.asset), status_code=303)
+
+
+def _ask(
+    request: Request, row: Row, title: str, button: str, action: str, said: list[str], name: str = "", place: str = ""
+) -> Response:
+    fields = [("host", row.asset), *([("place", place), ("name", name)] if place else []), ("confirmed", "1")]
+    context = {"title": title, "button": button, "action": action, "said": said, "fields": fields}
+    return _page(request, "learning_ask.html", {**context, "back": begin_again.site_url(row.asset)})
+
+
+@router.post("/learning/begin")
+def begin_site(
+    request: Request, host: str = Form(""), confirmed: str = Form(""), csrf: str | None = Form(None)
+) -> Response:
+    """Forget everything about a site. With a question."""
+    verify_csrf(request, csrf)
+    row = _row(view.sites(request, view.clock(request)), host)
+    if confirmed or begin_again.cannot(request):
+        return _order(request, row, set())
+    goes = t.what_goes(row.site.learned, row.site.waiting) if row.site else ""
+    said = [goes, begin_again.shared(row.asset), t.ANEW, begin_again.meanwhile(request, row.rule), t.STAYS]
+    return _ask(request, row, t.begin_title(row.name), t.BEGIN_AGAIN, "/learning/begin", said)
+
+
+@router.post("/learning/forget")
+def forget_field(
+    request: Request,
+    host: str = Form(""),
+    place: str = Form(""),
+    name: str = Form(""),
+    confirmed: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    """Forget what is ordinary in one field. With a question."""
+    verify_csrf(request, csrf)
+    row = _row(view.sites(request, view.clock(request)), host)
+    keys = learned.keys(state(request).store, row.asset).get((place, name))
+    if not keys:
+        raise HTTPException(404, t.NOT_THERE)
+    if confirmed or begin_again.cannot(request):
+        return _order(request, row, keys)
+    said = [t.WORDS_AGAIN, begin_again.shared(row.asset), t.ANEW, begin_again.meanwhile(request, row.rule)]
+    label = view.field_label(place, name)
+    return _ask(request, row, t.forget_title(label), t.FORGET, "/learning/forget", said, name, place)
 
 
 @router.get(WORDS)

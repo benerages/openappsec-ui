@@ -263,7 +263,7 @@ def test_a_site_shows_its_fields(client, full):
     assert found[2] == "album address ../ file paths 4 visitors, 2 of 3 days one more day"
     assert found[3].endswith("2 of 3 visitors one more visitor") and found[4].endswith("still waits")
     assert "<u>" not in html and "&lt;u&gt;" in html
-    assert "Forget a field" not in text and "Begin again" not in text and "Learn faster" in text
+    assert "Begin again" in text and "Learn faster" in text
     assert f"/sites/protection?host={INTERN}#sources" in html
 
 

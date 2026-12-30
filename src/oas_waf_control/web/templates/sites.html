@@ -3,6 +3,7 @@
 {% from "_macros.html" import does, learn, state_marks, state_word %}
 {% from "_listing.html" import list_bar, list_head, list_chips, none_left %}
 {# further parts of a list with more site names than fit in one address #}
+{% from "_program.html" import ask_program with context %}
 {% macro more(links) %}{% for link in links[1:] %}{% if loop.first %}, continued:{% endif %} <a href="{{ link }}">part {{ loop.index + 1 }}</a>{% endfor %}{% endmacro %}
 {% block title %}Sites{% endblock %}
 {% block content %}
@@ -23,6 +24,7 @@
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if done %}<div class="note ok" role="status">{% if done_host %}<code>{{ done_host }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
+{{ ask_program(questions) }}
 {% if policy_error %}<div class="note error" role="alert">{{ policy_error }}</div>{% endif %}
 {% if left_over %}<div class="note error" role="alert">
   <p><code>{{ left_over.name }}</code> was removed, nginx does not serve it any more. Its protection settings are still there. {{ left_over.why }}</p>

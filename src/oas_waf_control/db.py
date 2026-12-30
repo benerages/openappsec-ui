@@ -327,6 +327,11 @@ def _learned(db: sqlite3.Connection) -> None:
     learned.create_tables(db)
 
 
+def _learning_orders(db: sqlite3.Connection) -> None:
+    """Version 13: what was forgotten because a person said so."""
+    learned.add_orders(db)
+
+
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _baseline,
     _indexes_and_unique_admin_list,
@@ -340,6 +345,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _hours_and_times,
     _audit,
     _learned,
+    _learning_orders,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often

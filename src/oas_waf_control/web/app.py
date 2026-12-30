@@ -29,6 +29,7 @@ from ..crowdsec import CrowdSecClient
 from ..db import Store
 from ..geoip import GeoIP
 from ..ingest import LogFollower
+from ..learning_orders import KEPT_DAYS
 from ..nginx_version import UpdateCheck
 from ..oidc import OidcClient, fingerprint
 from ..proxy_hosts import ProxyHostFiles, Reloader, settle
@@ -53,6 +54,7 @@ from . import (
     routes_notify,
     routes_numbers,
     routes_plain_exception,
+    routes_programs,
     routes_protection,
     routes_proxy,
     routes_remove,
@@ -64,6 +66,7 @@ from . import (
     routes_switch,
     routes_tuning,
 )
+from .begin_again import tidy
 from .common import STATIC_DIR, asset, make_templates, standing_marks
 from .countries import place_of
 from .errors import install_error_pages
@@ -132,6 +135,7 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
         ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
         ("service reports", store.purge_service_reports_older_than, settings.retention_days),
         ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days),
+        ("orders to forget", partial(tidy, store, settings), KEPT_DAYS),  # before what was done goes
         ("learned words", partial(learned.purge, store), LEARNED_DAYS),
         ("audit log lines", store.purge_audit_older_than, settings.audit_retention_days),
     )
@@ -347,6 +351,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_plain_exception.router)
     app.include_router(routes_settings.router)
     app.include_router(routes_learning.router)
+    app.include_router(routes_programs.router)
     app.include_router(routes_tuning.router)
     app.include_router(routes_agent.router)
 

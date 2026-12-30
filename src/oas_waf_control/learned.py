@@ -7,6 +7,7 @@ is ordinary and when it went. All of it comes from outside: a line that is not a
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ MOST_PARTS = 500
 MOST_FIELDS = 1000
 MOST_IN_A_FIELD = 100
 MOST_NUMBER = 10**9
+KEY_PATTERN = re.compile(r"[0-9a-f]{16}")  # of a field, by which it can be forgotten
 ASSET_LENGTH, PLACE_LENGTH, NAME_LENGTH, WORD_LENGTH = 2000, 40, 100, 100
 # and what is kept
 MOST_SITES = 5000
@@ -57,6 +59,7 @@ class Entry:
     in_force: bool
     sources: int
     days: int
+    key: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,12 @@ class Learned:
     waiting: int
     left_out: int
     entries: tuple[Entry, ...]
+    avoided: int | None = None  # false alarms of the last 7 days
+    # up to when it has forgotten what it knew, see learning_orders.py: all of it, and by the key of a field
+    done_begin: str = ""
+    done_fields: Mapping[str, str] = MappingProxyType({})
+    refused: bool = False  # it forgets nothing, because it does not learn alone
+    takes_orders: bool = False  # an agent of a version that can forget
 
 
 @dataclass(frozen=True)
@@ -112,19 +121,37 @@ def _time(value: Any) -> str:
     return found
 
 
+def _key(value: Any) -> str:
+    if not KEY_PATTERN.fullmatch(_text(value)):
+        raise ValueError("no key")
+    return value
+
+
+def _done(value: Any) -> tuple[str, dict[str, str]]:
+    if value is None:
+        return "", {}
+    if not isinstance(value, dict):
+        raise ValueError("no orders")
+    begin, fields = value.get("begin"), value.get("fields") or {}
+    if not isinstance(fields, dict) or len(fields) > MOST_FIELDS:
+        raise ValueError("no fields")
+    return "" if begin is None else _time(begin), {_key(key): _time(at) for key, at in fields.items()}
+
+
 def _entries(fields: Any) -> Iterable[Entry]:
     for one in _list(fields, MOST_FIELDS):
         place, name = _text(one["place"])[:PLACE_LENGTH], _text(one["name"])[:NAME_LENGTH]
         in_force = _flag(one["in_force"])
         sources, days = _number(one.get("sources", 0)), _number(one.get("days", 0))
+        field_key = _key(one["id"]) if "id" in one else ""
         for kind, key in ((WORD, "words"), (TYPE, "types")):
             for word in _list(one.get(key, []), MOST_IN_A_FIELD):
-                yield Entry(place, name, kind, _text(word)[:WORD_LENGTH], in_force, sources, days)
+                yield Entry(place, name, kind, _text(word)[:WORD_LENGTH], in_force, sources, days, field_key)
 
 
 def read(doc: dict[str, Any]) -> LearnedLine:
     try:
-        since = doc.get("since")
+        since, avoided = doc.get("since"), doc.get("avoided")
         said = Learned(
             _time(doc["time"]),
             _text(doc["asset"]),
@@ -137,6 +164,10 @@ def read(doc: dict[str, Any]) -> LearnedLine:
             _number(doc["waiting"]),
             _number(doc.get("left_out", 0)),
             tuple(_entries(doc["fields"])),
+            None if avoided is None else _number(avoided),
+            *_done(doc.get("done")),
+            bool(_text(doc.get("refused", ""))),
+            bool({"avoided", "done", "refused"} & doc.keys()) or any("id" in one for one in doc["fields"]),
         )
     except (ValueError, TypeError, KeyError, AttributeError):
         return LearnedLine(None)
@@ -189,6 +220,38 @@ def create_tables(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS learned_words_time ON learned_words(state, changed_at, site, place, name)")
 
 
+def add_orders(db: sqlite3.Connection) -> None:
+    """What a person had forgotten, and what the agent says about it. `forgotten`: a word went for that reason.
+    `refused_at`: when the agent said last that it forgets nothing."""
+    for table, column in (
+        ("learned_sites", "avoided INTEGER"),
+        ("learned_sites", "takes_orders INTEGER NOT NULL DEFAULT 0"),
+        ("learned_sites", "refused_at TEXT NOT NULL DEFAULT ''"),
+        ("learned_words", "forgotten INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if column.split()[0] not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS learned_keys (
+            site INTEGER NOT NULL,
+            place TEXT NOT NULL,
+            name TEXT NOT NULL,
+            key TEXT NOT NULL,
+            PRIMARY KEY (site, place, name, key)
+        ) WITHOUT ROWID"""
+    )
+    # until: the time of the order; at: when the agent said that it is done; key: "" for the whole site
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS learned_done (
+            site INTEGER NOT NULL,
+            key TEXT NOT NULL,
+            until TEXT NOT NULL,
+            at TEXT NOT NULL,
+            PRIMARY KEY (site, key)
+        ) WITHOUT ROWID"""
+    )
+
+
 def take(db: sqlite3.Connection, said: Learned, horizon: str) -> None:
     """Keep what a line says; the caller has begun a transaction. One that was read before changes nothing, and neither
     does an older one, unless the one that is kept is from after `horizon`: then a clock was wrong."""
@@ -221,7 +284,7 @@ def take(db: sqlite3.Connection, said: Learned, horizon: str) -> None:
     parts.add(said.part)
     db.execute(
         "UPDATE learned_sites SET at = ?, parts = ?, since = ?, visitors = ?, visitors_full = ?, learned = ?, "
-        "waiting = ?, left_out = ? WHERE id = ?",
+        "waiting = ?, left_out = ?, avoided = ?, takes_orders = ? WHERE id = ?",
         (
             said.time,
             " ".join(map(str, sorted(parts))),
@@ -231,8 +294,16 @@ def take(db: sqlite3.Connection, said: Learned, horizon: str) -> None:
             said.learned,
             said.waiting,
             said.left_out,
+            said.avoided,
+            said.takes_orders,
             site,
         ),
+    )
+    if _note_done(db, site, said):
+        cut_after = ""
+    db.executemany(
+        "INSERT OR IGNORE INTO learned_keys (site, place, name, key) VALUES (?, ?, ?, ?)",
+        {(site, e.place, e.name, e.key) for e in said.entries if e.key},
     )
     _add_words(db, site, said, cut_after)
     if len(parts) >= said.parts:
@@ -240,6 +311,35 @@ def take(db: sqlite3.Connection, said: Learned, horizon: str) -> None:
         if not whole_at:
             db.execute("UPDATE learned_sites SET whole_at = ? WHERE id = ?", (said.time, site))
     _keep_the_limit(db, site)
+
+
+def _note_done(db: sqlite3.Connection, site: int, said: Learned) -> bool:
+    """Keep what the agent has forgotten on an order, with the words that went by it. Whether it was the whole site."""
+    if said.refused:
+        db.execute("UPDATE learned_sites SET refused_at = ? WHERE id = ?", (said.time, site))
+    elif said.done_begin or said.done_fields:
+        db.execute("UPDATE learned_sites SET refused_at = '' WHERE id = ?", (site,))
+    known = dict(db.execute("SELECT key, until FROM learned_done WHERE site = ?", (site,)).fetchall())
+    orders = {**({"": said.done_begin} if said.done_begin else {}), **said.done_fields}
+    new = {key: until for key, until in orders.items() if until > known.get(key, "")}
+    for key, until in new.items():
+        db.execute(
+            "INSERT OR REPLACE INTO learned_done (site, key, until, at) VALUES (?, ?, ?, ?)",
+            (site, key, until, said.time),
+        )
+        # by the time of the word: an order that is said again does not take what was learned since
+        of_field = (
+            "AND EXISTS (SELECT 1 FROM learned_keys k WHERE k.site = learned_words.site AND k.place = learned_words.place"
+            " AND k.name = learned_words.name AND k.key = ?)"
+        )
+        where = f"site = ? AND changed_at < ? AND said_at != ? {of_field if key else ''}"
+        params = (site, until, said.time, *([key] if key else []))
+        db.execute(f"DELETE FROM learned_words WHERE state = {WAITING} AND {where}", params)
+        db.execute(
+            f"UPDATE learned_words SET state = {GONE}, changed_at = ?, forgotten = 1 WHERE state = {IN_FORCE} AND {where}",
+            (said.time, *params),
+        )
+    return "" in new
 
 
 def _add_words(db: sqlite3.Connection, site: int, said: Learned, cut_after: str) -> None:
@@ -264,6 +364,7 @@ def _add_words(db: sqlite3.Connection, site: int, said: Learned, cut_after: str)
                                THEN changed_at ELSE excluded.changed_at END,
              was_hidden = CASE state WHEN {IN_FORCE} THEN was_hidden WHEN {WAITING} THEN 0
                                ELSE excluded.was_hidden END,
+             forgotten = 0,
              state = CASE WHEN said_at = excluded.said_at THEN max(state, excluded.state) ELSE excluded.state END,
              said_at = excluded.said_at, sources = excluded.sources, days = excluded.days""",
         [
@@ -370,7 +471,13 @@ def purge(store: Store, days: int, now: datetime | None = None) -> int:
     """Words that went so long ago."""
     cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
     with store.change() as db:
-        return db.execute("DELETE FROM learned_words WHERE state = ? AND changed_at < ?", (GONE, cutoff)).rowcount
+        removed = db.execute("DELETE FROM learned_words WHERE state = ? AND changed_at < ?", (GONE, cutoff)).rowcount
+        db.execute(
+            "DELETE FROM learned_keys WHERE NOT EXISTS (SELECT 1 FROM learned_words w WHERE w.site = learned_keys.site"
+            " AND w.place = learned_keys.place AND w.name = learned_keys.name)"
+        )
+        db.execute("DELETE FROM learned_done WHERE at < ?", (cutoff,))
+        return removed
 
 
 # --- the sites ------------------------------------------------------------------------------------------------
@@ -388,6 +495,9 @@ class Site:
     waiting: int
     left_out: int
     new: int  # words and types of the last 7 days
+    avoided: int | None = None  # false alarms of the last 7 days, None if the agent does not count them
+    takes_orders: bool = False
+    refuses: bool = False  # said with the newest line
 
 
 def sites(store: Store, now: datetime | None = None) -> dict[str, Site]:
@@ -396,11 +506,46 @@ def sites(store: Store, now: datetime | None = None) -> dict[str, Site]:
         f"""SELECT asset, at, CASE since WHEN '' THEN first_at ELSE since END, since = '', visitors, visitors_full,
                    learned, waiting, left_out,
                    (SELECT count(*) FROM learned_words w WHERE w.site = s.id AND w.state = {IN_FORCE}
-                    AND w.changed_at > max(s.whole_at, ?) AND s.whole_at != '' AND NOT w.was_hidden)
+                    AND w.changed_at > max(s.whole_at, ?) AND s.whole_at != '' AND NOT w.was_hidden),
+                   avoided, takes_orders, refused_at = at
             FROM learned_sites s""",
         (cutoff,),
     )
-    return {r[0]: Site(r[0], r[1], r[2], bool(r[3]), r[4], bool(r[5]), *r[6:]) for r in rows}
+    return {
+        r[0]: Site(
+            r[0], r[1], r[2], bool(r[3]), r[4], bool(r[5]), r[6], r[7], r[8], r[9], r[10], bool(r[11]), bool(r[12])
+        )
+        for r in rows
+    }
+
+
+@dataclass(frozen=True)
+class Done:
+    """What the agent has forgotten on an order: up to when, and when it said so."""
+
+    begin: tuple[str, str] | None
+    fields: Mapping[str, tuple[str, str]]  # by the key of the field
+    refused_at: str
+
+
+def done(store: Store, asset: str) -> Done:
+    rows = store.short(
+        "SELECT d.key, d.until, d.at FROM learned_done d JOIN learned_sites s ON s.id = d.site WHERE s.asset = ?",
+        (asset,),
+    )
+    found = {key: (until, at) for key, until, at in rows}
+    refused = store.short("SELECT refused_at FROM learned_sites WHERE asset = ?", (asset,))
+    return Done(found.pop("", None), found, refused[0][0] if refused else "")
+
+
+def keys(store: Store, asset: str) -> dict[tuple[str, str], set[str]]:
+    """Place and name of a field -> its keys. Several, if the agent tells more fields apart than their names do."""
+    found: dict[tuple[str, str], set[str]] = {}
+    for place, name, key in store.short(
+        "SELECT place, name, key FROM learned_keys k JOIN learned_sites s ON s.id = k.site WHERE s.asset = ?", (asset,)
+    ):
+        found.setdefault((place, name), set()).add(key)
+    return found
 
 
 def state_of(site: Site | None, now: datetime, is_current: bool = True) -> str:
@@ -436,11 +581,12 @@ class Group:
     types: tuple[str, ...]
     sources: int
     days: int
+    forgotten: bool = False  # gone because a person said so
 
 
 ORDERS = {"time": "w.changed_at", "site": "lower(s.asset)", "field": "lower(w.name)"}
 _GROUPS = """SELECT w.changed_at, s.asset, w.place, w.name, w.state, json_group_array(w.kind || w.word), max(w.sources),
-    max(w.days)
+    max(w.days), max(w.forgotten)
     FROM learned_words w JOIN learned_sites s ON s.id = w.site WHERE """
 _BY = " GROUP BY w.changed_at, w.site, w.place, w.name, w.state"
 
@@ -449,7 +595,7 @@ def _group(row: Sequence[Any]) -> Group:
     said = sorted(json.loads(row[5]))
     words, types = (tuple(x[1:] for x in said if x[0] == kind) for kind in (WORD, TYPE))
     at, asset, place, name, state = row[:5]
-    return Group(at, asset, place, name, state, words, types, row[6], row[7])
+    return Group(at, asset, place, name, state, words, types, row[6], row[7], bool(row[8]))
 
 
 def _only(assets: Collection[str] | None) -> tuple[str, list[Any]]:
@@ -522,7 +668,7 @@ def fields(store: Store, asset: str) -> list[Group]:
     """Each field of a site with all that is ordinary there, then what still waits."""
     rows = store.longer(
         f"""SELECT min(w.changed_at), s.asset, w.place, w.name, w.state, json_group_array(w.kind || w.word),
-                   max(w.sources), max(w.days)
+                   max(w.sources), max(w.days), 0
             FROM learned_words w JOIN learned_sites s ON s.id = w.site WHERE s.asset = ? AND w.state != {GONE}
             GROUP BY w.state, w.place, w.name ORDER BY w.state DESC, lower(w.name), w.place""",
         (asset,),

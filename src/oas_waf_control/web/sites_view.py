@@ -21,8 +21,7 @@ from ..app_state import state
 from ..config import Settings
 from ..nginx_update import OLD, SILENT, plan
 from ..own_site import Place, may_block
-from ..policy import DEFAULT_HOST, MODES, HostRule, mode_choices
-from ..protection import Effective, ProtectionFile, effective
+from ..policy import DEFAULT_HOST, MODES, mode_choices
 from ..protection_state import NOT_EXAMINED, inspection, site_state
 from ..proxy_hosts import (
     ManualConfig,
@@ -36,12 +35,14 @@ from ..site_health import STATES
 from ..textfiles import read_regular
 from ..threads import in_thread
 from ..tuning import stats_by_rule
-from .common import DEFAULT_LABEL, LOAD_HINT, policy_file, render_async, site_label, ui_host
+from . import learning_texts
+from .common import DEFAULT_LABEL, LOAD_HINT, effects, policy_file, render_async, site_label, ui_host
 from .display import learning
 from .listing import Column, Facet, Listing, before, remember
 from .nginx_changes import proxy_files, required_files
 from .open_events import default_since, open_summary
 from .own_rule import own_hosts
+from .programs_view import look, questions
 from .site_rows import Site, blocks_of, rows_of
 from .site_states import site_states
 from .unused_rules import without_site
@@ -60,6 +61,7 @@ DONE = {
     "removed-all": "Removed, with its protection settings; nginx loaded the configuration without it.",
     "settings-removed": f"The protection settings were removed. {LOAD_HINT}",
     "reloaded": "nginx tested and reloaded the configuration.",
+    "same-program": learning_texts.SAID_SAME,
     "updated": "The files were brought up to date; nginx tested and loaded the configuration.",
 }
 
@@ -78,16 +80,6 @@ def now_so(mode: str, hosts: str) -> str:
         "default": "has the default settings now",
     }.get(mode.removesuffix("-learn"))
     return f"{what or 'All sites'} {said}. {LOAD_HINT}" if said else ""
-
-
-def effects(request: Request, rules: Iterable[HostRule]) -> dict[str, Effective]:
-    """Rule -> what happens at its sites in the end."""
-    try:
-        found = ProtectionFile(policy_file(request)).read()
-    except Exception:  # the pages are of use without it
-        log.exception("could not read what the rules of the policy say besides their mode")
-        return {}
-    return {r.host: effective(r.mode, found[r.host]) for r in rules if r.host in found}
 
 
 def _own_blocked(request: Request) -> list[str]:
@@ -318,6 +310,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
             row.blocked += day.by_rule[key]["blocked"]
         for key, (row, asked_for) in _places(everything, summary.sites).items():
             row.open.setdefault(asked_for, set()).update(summary.sites[key])
+    await in_thread(look, state(request))
     today = datetime.now(ZoneInfo(state(request).settings.tz)).date()
     for row in rows:
         answer = stats.get(row.rule)
@@ -358,6 +351,8 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
             "open_unknown": bool(events_error) or summary.partial,
             "policy_error": policy_error,
             "has_learning": state(request).tuning.configured,
+            "questions": await in_thread(questions, request),
+            "t": learning_texts,
             "own_blocked": own_blocked,
             "own_shared": any(Place.of(host).path for host in own),
             "own_site_error": state(request).own_site_error,

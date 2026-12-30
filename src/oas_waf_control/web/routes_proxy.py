@@ -44,6 +44,7 @@ from ..proxy_hosts import (
 from ..threads import in_thread
 from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
+from .programs_view import look
 from .site_removal import remove_site
 from .sites_view import DONE, manual_covers_ui, sites_page
 
@@ -271,6 +272,7 @@ async def _save(
         except ValueError as exc:
             raise ChangeRefused(str(exc)) from exc
 
+    await in_thread(look, state(request))  # what is there before the change
     guard = _keeps_client(h, settings, request.state.client_ip, confirmed) if h.host == ui_host(request) else None
     result = await attempt(
         files,
@@ -460,6 +462,7 @@ async def manual_edit(
     if errors:
         return await again(400, errors)
     files = required_files(request)
+    await in_thread(look, state(request))  # what is there before the change
     result = await attempt(
         files,
         apply_manual_change(
