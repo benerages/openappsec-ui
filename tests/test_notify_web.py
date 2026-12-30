@@ -101,6 +101,23 @@ def test_a_mistake_is_said_and_nothing_is_stored(client, notifier, wrong, says):
     assert notifier.people.of(TEST_USER) == Prefs() and not notifier.secrets.get(webhook_of(TEST_USER))
 
 
+@pytest.mark.parametrize(
+    ("summary", "tick", "says"),
+    [
+        ("daily", [], "No summary will come: tick a channel in its row."),
+        ("weekly", ["gone:mail"], "No summary will come: tick a channel in its row."),
+        ("off", ["summary:mail"], "No summary will come: choose every day or every week."),
+        ("daily", ["summary:mail"], ""),
+        ("off", ["gone:mail"], ""),
+    ],
+)
+def test_half_a_choice_of_a_summary_is_said_after_saving(client, summary, tick, says):
+    r = csrf_post(client, "/account/notify", {**FORM, "summary": summary, "tick": tick})
+    page = text(client.get(r.headers["location"]))
+    assert says in page if says else "No summary will come" not in page
+    assert "No summary will come" not in text(client.get("/account"))
+
+
 def test_only_for_the_account_that_the_page_was_opened_for(client, notifier):
     assert csrf_post(client, "/account/notify", {**FORM, "as_user": "bob"}).status_code == 409
     assert client.post("/account/notify", data=FORM).status_code == 403

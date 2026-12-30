@@ -156,6 +156,81 @@ def test_one_message_for_the_whole_server_and_one_when_it_is_over(world):
     assert not world.look()
 
 
+def goes_on(world, minutes, count, ips=1, **kw):
+    """The attack after so many minutes with so many blocked requests, without a gap that would end it."""
+    for left in range(minutes - 20, 0, -20):
+        world.now += timedelta(minutes=20)
+        world.agent()
+        world.events(20)
+        assert not world.look(), left
+    world.now += timedelta(minutes=minutes - 20 * max(0, (minutes - 1) // 20))
+    world.agent()
+    world.events(count, ips, **kw)
+    return world.look()
+
+
+def test_an_attack_that_grew_tenfold_is_said_again_and_a_smaller_change_is_not(world):
+    world.events(20)
+    (begin,) = world.look()
+    assert not goes_on(world, 40, 199)
+    more, again = goes_on(world, 20, 200)
+    assert (more.occasion, more.state, more.blocked, more.sites) == ("attack", "news", 200, (SITE,))
+    assert more.key.rpartition(":")[0] == begin.key.rpartition(":")[0] and more.key != begin.key
+    assert again.key == begin.key  # for those who have not heard of it; the queue leaves out the others
+    assert not goes_on(world, 40, 1999)  # measured by what was told last
+    assert goes_on(world, 20, 2000)[0].blocked == 2000
+
+
+def test_there_are_thirty_minutes_between_two_messages(world):
+    world.events(20)
+    world.look()
+    assert not goes_on(world, 15, 200)
+    assert not goes_on(world, 14, 200)
+    assert goes_on(world, 2, 0)[0].state == "news"
+
+
+def test_few_blocked_requests_at_the_beginning_do_not_make_every_window_ten_times_as_large(world):
+    world.events(20, action="Detect")
+    assert world.look()[0].blocked == 0
+    assert not goes_on(world, 40, 49)
+    assert goes_on(world, 20, 50)[0].blocked == 50
+
+
+def test_a_site_that_joins_is_said_once_when_the_thirty_minutes_are_over(world):
+    shop = {"http_host": SHOP, "host": SHOP}
+    world.events(20)
+    world.look()
+    assert [m.state for m in goes_on(world, 15, 20, **shop)] == ["begin"]  # for those who watch only that one
+    assert [m.state for m in goes_on(world, 14, 20, **shop)] == []
+    more, _begin = goes_on(world, 2, 20, **shop)
+    assert more.state == "news" and more.sites == (SITE, SHOP)
+    assert not goes_on(world, 40, 20, **shop)
+    assert not goes_on(world, 20, 4, ips=4, http_host="other.example.com", host="Any")  # below the threshold
+
+
+def test_an_attack_that_goes_on_for_a_day_is_said_once_a_day(world):
+    world.events(20)
+    begin = world.now
+    world.look()
+    said_after = []
+    while world.now - begin < timedelta(hours=49):
+        world.now += timedelta(minutes=20)
+        world.agent()
+        world.events(5, ips=5)  # a constant number of events would become the usual one
+        if found := world.look():
+            assert [m.state for m in found] == ["news", "begin"]
+            said_after.append((world.now - begin) / timedelta(hours=1))
+    assert said_after == [24, 48]
+
+
+def test_an_attack_that_an_older_version_stored_goes_on(world):
+    start = world.now.timestamp() - 600
+    attack = {"start": start, "last": start + 500, "sites": [SITE]}
+    world.store.set_state("notify_watch", json.dumps({"attack": attack}))
+    world.events(20)
+    assert not world.look()
+
+
 @pytest.mark.parametrize(
     "kw",
     [
@@ -332,7 +407,10 @@ def test_a_new_version_is_said_once(world):
     assert not world.look()
 
 
+NAMED_WRONG = '{"attack": {"start": 1, "last": 1, "sites": [], "told": "x", "named": 5}}'
+
+
 def test_nonsense_in_the_state_does_not_stop_it(world):
-    for text in ("[]", "{", '{"attack": 5, "gone": [], "own": {"x": "y"}, "sites": 1}'):
+    for text in ("[]", "{", '{"attack": 5, "gone": [], "own": {"x": "y"}, "sites": 1}', NAMED_WRONG):
         world.store.set_state("notify_watch", text)
         assert not world.look()

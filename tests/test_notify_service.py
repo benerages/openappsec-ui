@@ -156,6 +156,29 @@ def test_the_end_goes_only_to_those_who_got_the_beginning(notifier, lines):
     assert [w[1]["topic"] for w in lines.web] == ["t1", "t1"]
 
 
+def test_that_it_goes_on_is_for_those_who_heard_of_it_and_the_others_get_the_beginning(notifier, lines):
+    user(notifier, "anna", mail="")
+    notifier.tell([ATTACK], AT)
+    user(notifier, "bert", mail="", topic="t2")
+    notifier.tell([replace(ATTACK, state="news", key="attack:1:news-2"), ATTACK], AT)
+    send(notifier)
+    titles = {t: [w[1]["title"].split(":")[0] for w in lines.web if w[1]["topic"] == t] for t in ("t1", "t2")}
+    assert titles == {"t1": ["Larger attack", "The attack goes on"], "t2": ["Larger attack"]}
+    assert {w[1]["priority"] for w in lines.web} == {4}
+
+
+def test_that_it_goes_on_never_overtakes_a_beginning_that_waits(notifier, lines):
+    user(notifier, mail="")
+    lines.error = Failed("The server answered with HTTP 500.")
+    notifier.tell([ATTACK], AT)
+    notifier.work("ntfy", AT)
+    lines.error = None
+    lines.web.clear()
+    notifier.tell([replace(ATTACK, state="news", key="attack:1:news-2"), ATTACK], AT + 1)
+    send(notifier, AT + 1)
+    assert [w[1]["title"].split(":")[0] for w in lines.web] == ["Larger attack", "The attack goes on"]
+
+
 def test_quiet_hours_hold_back_what_does_not_come_through(notifier, lines):
     user(notifier, mail="", quiet=True, quiet_from="12:00", quiet_to="14:00")  # it is 13:00 in Zurich
     notifier.tell([ATTACK, GONE], AT)
