@@ -220,6 +220,11 @@ def _needs_somebody(row: Site) -> int:
     return row.health.rank if row.health and row.health.level in ("bad", "warn") else 9
 
 
+def _is_no_site(row: Site) -> bool:
+    """A file of nginx without a site: it has no server block, or one that only turns unknown names away."""
+    return row.kind == "file" and row.names == ["_"] and not getattr(row.entry, "upstreams", ()) and not row.own
+
+
 def _has_default(row: Site) -> bool:
     """Whether it is a site that the default decides for. The answer to names that nobody serves is none."""
     is_site = bool(row.kind) and not row.own and (row.name != "_" or bool(getattr(row.entry, "upstreams", ())))
@@ -277,7 +282,8 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
         policy_error = f"The protection settings could not be read: {exc}"
     unused = {rule.host: rule for rule in await in_thread(without_site, rules, nginx)}
-    everything = rows_of(nginx, rules)
+    other_files = [row.entry for row in rows_of(nginx, rules) if _is_no_site(row)]
+    everything = [row for row in rows_of(nginx, rules) if not _is_no_site(row)]
     rows = [row for row in everything if row.kind or row.rule not in unused]  # the others are no sites
     done = await in_thread(effects, request, rules) if rules else {}
     whole = await in_thread(inspection, state(request).store)
@@ -339,6 +345,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
             "listed": listed,
             "unused": sorted(unused.values(), key=lambda rule: rule.host.lower()),
             "has_blocks": bool(nginx),
+            "other_files": other_files,
             "last_day": {"from": (today - timedelta(days=1)).isoformat(), "to": today.isoformat()},
             "sha256": sha256,
             "modes": MODES,

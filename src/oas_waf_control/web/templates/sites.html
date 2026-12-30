@@ -234,6 +234,30 @@
 </details>
 {% endif %}
 
+{% if other_files %}
+<details class="more" id="other-files">
+  <summary>Other nginx files ({{ other_files|length }})</summary>
+  <div class="advanced-body">
+  <p>These are no sites, so nothing is checked here.</p>
+  <table class="tb">
+    <thead><tr><th>File</th><th>What it is for</th><th></th></tr></thead>
+    <tbody>
+    {% for f in other_files %}<tr data-manual="{{ f.filename }}">
+      <td class="wide"><code>{{ f.filename }}</code>{% if f.is_symlink %} <span class="tag">symlink</span>{% elif not f.writable %} <span class="tag">read-only</span>{% endif %}</td>
+      <td class="wide" data-l="What it is for">{% if f.is_default_server %}Answers every name that no site has. Keep it: without it, nginx would show one of your sites there.{% elif f.server_names %}Answers names that no site has.{% else %}Settings for nginx without a site, such as values that sites use.{% endif %}</td>
+      <td><div class="links">{% if f.is_symlink %}<span class="muted">not editable</span>{% else %}<a href="/nginx/files/edit?name={{ f.filename|urlencode }}">{{ 'Edit' if f.writable and f.editable_encoding else 'View' }}</a>
+        {% if f.writable and not f.is_default_server %}<form class="inline" method="post" action="/nginx/files/delete">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ f.filename }}"><input type="hidden" name="version" value="{{ f.version }}">
+          <button type="submit" class="link danger">Remove</button>
+        </form>{% endif %}{% endif %}</div></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
+{% endif %}
+
 {% if nginx_release and (nginx_release.checked or not nginx_release.failed) %}<p class="muted" id="nginx-version">Running: {% include "_nginx_version.html" %}</p>{% endif %}
 <details class="more">
   <summary>{{ 'About this list' if enabled else 'Add and edit nginx sites here' }}</summary>

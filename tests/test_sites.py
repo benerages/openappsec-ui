@@ -520,3 +520,20 @@ def test_each_row_says_whether_the_site_is_examined(sclient, tmp_path):
     html = sclient.get("/sites").text
     assert "Not checked: OAS WAF is stopped" in row(html, 'data-manual="app.conf"')
     assert "Not checked: switched off in nginx" in row(html, 'data-manual="git.conf"')
+
+
+def test_nginx_files_without_a_site_are_not_in_the_list(sclient):
+    extra = Path(sclient.app.state.settings.proxy_extra_conf_dir)
+    (extra / "00-default.conf").write_text(
+        "server {\n    listen 443 ssl default_server;\n    server_name _;\n    return 444;\n}\n"
+    )
+    (extra / "maps.conf").write_text("map $uri $known {\n    default 0;\n}\n")
+    (extra / "all.conf").write_text(VHOST.format(names="_"))  # it hands every name on, so it is a site
+    html = sclient.get("/sites").text
+    table, _, other = html.partition('id="other-files"')
+    assert "00-default.conf" not in table and "maps.conf" not in table and "all.conf" in table
+    assert "Other nginx files (2)" in other
+    first, second = re.findall(r'<tr data-manual="(?:00-default|maps).conf">.*?</tr>', other, re.S)
+    assert "Keep it" in first and "Remove" not in first and "Edit" in first
+    assert "Settings for nginx without a site" in second and 'action="/nginx/files/delete"' in second
+    assert "nobody asked nginx" not in other  # no state of a site
