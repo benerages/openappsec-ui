@@ -231,6 +231,7 @@ class Common:
 
 
 STATE = "notify_settings"
+CHANGES = threading.Lock()  # read, change and write are one step
 
 
 def common_of(store: Store) -> Common:

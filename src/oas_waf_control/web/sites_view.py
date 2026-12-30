@@ -44,6 +44,7 @@ from .open_events import default_since, open_summary
 from .own_rule import own_hosts
 from .site_rows import Site, blocks_of, rows_of
 from .site_states import site_states
+from .unused_rules import without_site
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,8 @@ DONE = {
     "saved": "Saved; nginx tested and loaded the configuration.",
     "moved": "Moved to the form; nginx tested and loaded the configuration.",
     "removed": "Removed; nginx loaded the configuration without it.",
+    "removed-all": "Removed, with its settings in the policy; nginx loaded the configuration without it.",
+    "settings-removed": f"The settings were removed from the policy. {LOAD_HINT}",
     "reloaded": "nginx tested and reloaded the configuration.",
     "updated": "The files were brought up to date; nginx tested and loaded the configuration.",
 }
@@ -269,7 +272,9 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         rules, sha256 = snapshot.rules, snapshot.sha256
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
         policy_error = f"Policy file could not be read: {exc}"
-    rows = rows_of(nginx, rules)
+    unused = {rule.host: rule for rule in await in_thread(without_site, rules, nginx)}
+    everything = rows_of(nginx, rules)
+    rows = [row for row in everything if row.kind or row.rule not in unused]  # the others are no sites
     done = await in_thread(effects, request, rules) if rules else {}
     whole = await in_thread(inspection, state(request).store)
     for row in rows:
@@ -295,11 +300,11 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
     if events_error:  # nginx and the modes can be managed without them, also after a change just made
         log.warning("cannot count the events of the sites: %s", events_error)
     if not events_error:
-        for key, (row, asked_for) in _places(rows, day.by_rule).items():
+        for key, (row, asked_for) in _places(everything, day.by_rule).items():
             row.seen.add(asked_for)
             row.events += day.by_rule[key]["events"]
             row.blocked += day.by_rule[key]["blocked"]
-        for key, (row, asked_for) in _places(rows, summary.sites).items():
+        for key, (row, asked_for) in _places(everything, summary.sites).items():
             row.open.setdefault(asked_for, set()).update(summary.sites[key])
     today = datetime.now(ZoneInfo(state(request).settings.tz)).date()
     for row in rows:
@@ -327,6 +332,8 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         {
             "rows": listed.rows,
             "listed": listed,
+            "unused": sorted(unused.values(), key=lambda rule: rule.host.lower()),
+            "has_blocks": bool(nginx),
             "last_day": {"from": (today - timedelta(days=1)).isoformat(), "to": today.isoformat()},
             "sha256": sha256,
             "modes": MODES,

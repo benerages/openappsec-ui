@@ -25,6 +25,7 @@ from ..traffic import site_of
 from ..trusted import trusts
 from .common import nginx_texts, policy_of
 from .site_rows import nginx_sites
+from .unused_rules import no_sites_now
 
 NAMES = {"ntfy": "ntfy", "mail": "Mail", "webhook": "Webhook"}
 ABOUT = {
@@ -119,6 +120,7 @@ def make_notifier(app: FastAPI, store: Store) -> Notifier:
         exists=_exists(state),
         accounts=lambda: state.auth.names() or None,
         sites=_kept(SITES_SECONDS, lambda: site_names(state)),
+        no_sites=lambda answers: no_sites_now(state, answers),
         trusted=_trusted(state),
         newest=lambda: state.ui_updates.status(store)["newest"],
         certificates=_kept(CERTIFICATES_SECONDS, lambda: certificates_of(app)),

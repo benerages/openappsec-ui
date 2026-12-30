@@ -163,6 +163,10 @@ class SiteAsker:
         self._known: Mapping[str, str] = {}
         self._known_at = float("-inf")
 
+    def look_again(self) -> None:
+        """The list of sites is read again before the next question."""
+        self._known_at = float("-inf")
+
     def _due(self) -> dict[str, str]:
         """Those that nobody has asked for the longest time, so many that every site has its turn in five minutes."""
         now = self._now().timestamp()

@@ -40,7 +40,7 @@ def test_a_state_filters_and_says_how_many(hclient):  # noqa: F811
     html = hclient.get("/sites?state=running&q=APP").text
     assert rows(html) == ["app.conf"]
     chips = text(re.search(r'<p class="chips".*?</p>', html, re.S)[0])
-    assert "2 of 7" in chips and "State: Running" in chips and "Search: APP" in chips and "Remove all" in chips
+    assert "2 of 5" in chips and "State: Running" in chips and "Search: APP" in chips and "Remove all" in chips
     assert "Nothing matches" in hclient.get("/sites?q=nothing-like-this").text
 
 

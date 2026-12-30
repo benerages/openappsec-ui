@@ -166,6 +166,7 @@ def rule_removed(file: PolicyFile, host: str) -> Mutation:
             form.access_practices,
             form.trusted_sources,
             form.source_identifiers,
+            form.log_triggers,
             ("exceptions", "exceptions"),
         )
         alone = {
