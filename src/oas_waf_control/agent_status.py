@@ -671,8 +671,8 @@ _WHY = {
     "rules": "A rule pack was refused, or the version that the protection settings ask for is missing.",
     "services": "A learning service did not answer three times in a row. OAS WAF goes on with what it has.",
     "state": "OAS WAF could not save what it has learned, for example because the disk is full.",
-    "connections": "Within the last minute, a worker of nginx had no connection to OAS WAF, so its requests were not "
-    "checked. The log of OAS WAF and the one of nginx say why.",
+    "connections": "Within the last minute, one or more workers of nginx had no connection to OAS WAF, so their "
+    "requests were not checked. The log of OAS WAF and the one of nginx say why.",
     "no_nginx": "No worker of nginx is connected to OAS WAF, so no request is checked.",
     "module": "nginx decided about a request without OAS WAF within the last minute.",
     "late": "A request was not checked to its end within the last minute.",

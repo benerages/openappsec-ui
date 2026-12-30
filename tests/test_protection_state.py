@@ -301,7 +301,13 @@ def test_the_bar_names_the_sites_that_nobody_reaches(make_client, tmp_path):
     (conf / "a.conf").write_text(closed)
     client = make_client(proxy_conf_dir=str(tmp_path), proxy_extra_conf_dir=str(conf))
     client.app.state.store.set_state("agent_running", "stopped")
-    assert "Visitors of a.example.com get an error page (503)" in client.get("/settings").text
+    said = client.get("/settings").text
+    assert "As long as nginx runs, visitors of a.example.com get an error page (503)." in said
+    store = client.app.state.store
+    working(store, datetime.now(UTC), connections=0)
+    store.set_state("agent_running", "running")
+    said = client.get("/settings").text  # nginx may be stopped, and then nobody gets even that page
+    assert "If nginx is stopped, nobody reaches your sites. If it runs, visitors of a.example.com get" in said
 
 
 def test_without_a_connection_nobody_is_told_that_the_sites_are_reachable(client):
@@ -310,9 +316,16 @@ def test_without_a_connection_nobody_is_told_that_the_sites_are_reachable(client
     working(store, datetime.now(UTC), connections=0)
     html = client.get("/settings").text
     assert "If nginx is stopped, nobody reaches your sites." in html
-    assert "Your sites stay reachable" not in html
-    store.set_state("agent_running", "stopped")
-    assert "Your sites stay reachable, and attacks get through." in client.get("/settings").text
+    assert "If it runs, your sites stay reachable, and attacks get through." in html
+    store.set_state("agent_running", "stopped")  # it says nothing about nginx, which can be stopped too
+    html = client.get("/settings").text
+    assert "As long as nginx runs, your sites stay reachable, and attacks get through." in html
+
+
+def test_what_is_over_can_have_been_nginx(store):
+    """Its numbers show no connection also while nginx itself is started again."""
+    store.set_state("unexamined_at", to_agent_ts(NOW - timedelta(minutes=3)))
+    assert "OAS WAF or nginx was away" in inspection(store, NOW).alarms[0].text
 
 
 def test_a_part_of_nginx_without_a_connection_is_named(store):
@@ -323,7 +336,7 @@ def test_a_part_of_nginx_without_a_connection_is_named(store):
         verdict, _checks = health_of(container(health_output=f"degraded ({word}): x"), inspection(store, NOW))
         said[word] = " ".join(text for _level, text in verdict.issues)
         assert f"OAS WAF says: {word}" not in said[word]
-    assert "Too many requests" in said["sender_work"] and "worker" in said["connections"]
+    assert "Too many requests" in said["sender_work"] and "one or more workers" in said["connections"]
 
 
 def test_the_numbers_say_whether_the_protection_of_a_site_is_in_force(client, policy):

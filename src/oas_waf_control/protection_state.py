@@ -244,7 +244,8 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
             alarms.append(Alarm("warn", "Some requests were not checked", text, key="alarm-alone"))
         elif _is_within(agent.get("unexamined_at") or "", RECENTLY, now):
             text = (
-                "OAS WAF was not there for nginx, for example because it was started again. Now requests are checked."
+                "OAS WAF or nginx was away for a time, for example because it was started again. Now requests are "
+                "checked."
             )
             until = agent.get("unexamined_at") or ""
             alarms.append(Alarm("warn", "Requests were not checked", text, at=until, key="alarm-gap"))
