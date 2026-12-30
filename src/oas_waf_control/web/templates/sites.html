@@ -93,8 +93,11 @@
   <tbody>
   {% for s in rows %}
   {% set r = s.entry %}
-  {% set label = 'All other sites' if s.rule == default and not s.kind else s.name %}
-  {% set scope = label if s.rule == default or (s.rule in s.names and '*' not in s.rule) or not s.kind else 'every site of the settings ' ~ s.rule %}
+  {% set is_default = s.rule == default and not s.kind %}
+  {% set label = default_label if is_default else s.name %}
+  {# the default is no site: it stands apart, below them #}
+  {% if is_default %}</tbody><tbody class="apart">{% endif %}
+  {% set scope = 'the default for new sites' if is_default else label if s.rule == default or (s.rule in s.names and '*' not in s.rule) or not s.kind else 'every site of the settings ' ~ s.rule %}
   <tr class="host"{% if s.kind != 'file' %} data-host="{{ s.name }}"{% else %} data-manual="{{ r.filename }}"{% endif %}>
     <td class="wide" id="site-{{ s.name }}">
       {% set chosen = s.rule if s.own_rule or (s.rule == default and not s.kind) else s.name %}
@@ -107,7 +110,7 @@
       {% else %}
       <span class="cell-title">{{ label }}</span>{% if s.own or (s.kind and s.name == ui_host) %} <span class="tag">this interface</span>{% endif %}
       {% if s.kind %}<div class="under"><code>{{ r.upstream }}</code></div>
-      {% elif s.rule == default %}<div class="under">the default, for every site without its own settings</div>
+      {% elif is_default %}<div class="under">Applies to sites without their own settings{% if with_default is not none %}: currently {{ with_default or 'none' }}{% endif %}</div>
       {% elif s.own %}<div class="under">OAS WAF Control itself</div>
       {% elif enabled %}<div class="under">only in the protection settings; {{ 'for a part of a site or a pattern' if has_blocks else 'nginx has no site of this name here' }}</div>{% endif %}
       {% endif %}

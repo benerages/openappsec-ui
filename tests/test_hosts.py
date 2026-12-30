@@ -72,7 +72,7 @@ def test_hosts_lists_rules_with_labels(client, policy):
     assert re.findall(r'<option value="([^"]*)"', app_row) == ["prevent-learn", "detect-learn", "inactive"]
     assert "Kindergarten" in app_row and "Keep learning" in app_row
     assert "No data yet" in row(html, "shop.example.com")
-    assert "All other sites" in row(html, "Any")
+    assert "Default for new sites" in row(html, "Any")
     assert f'name="sha256" value="{sha(policy)}"' in html
 
 

@@ -36,7 +36,7 @@ from ..site_health import STATES
 from ..textfiles import read_regular
 from ..threads import in_thread
 from ..tuning import stats_by_rule
-from .common import LOAD_HINT, policy_file, render_async, ui_host
+from .common import DEFAULT_LABEL, LOAD_HINT, policy_file, render_async, site_label, ui_host
 from .display import learning
 from .listing import Column, Facet, Listing, before, remember
 from .nginx_changes import proxy_files, required_files
@@ -69,17 +69,13 @@ def now_so(mode: str, hosts: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9.*_:/,-]*", hosts):
         return ""
     many = not hosts or "," in hosts
-    what = (
-        "All other sites"
-        if hosts == DEFAULT_HOST
-        else hosts.replace(",", ", ").replace(DEFAULT_HOST, "all other sites")
-    )
-    many = many or hosts == DEFAULT_HOST
+    what = ", ".join(site_label(host) for host in hosts.split(","))
+    what = what[:1].upper() + what[1:] if hosts == DEFAULT_HOST else what
     said = {
         "prevent": f"block{'' if many else 's'} attacks",
         "detect": f"{'are' if many else 'is'} set to “{MODES['detect']}”",
         "inactive": f"{'are' if many else 'is'} not checked",
-        "default": "has the settings of all other sites",
+        "default": "has the default settings now",
     }.get(mode.removesuffix("-learn"))
     return f"{what or 'All sites'} {said}. {LOAD_HINT}" if said else ""
 
@@ -222,6 +218,12 @@ def _needs_somebody(row: Site) -> int:
     return row.health.rank if row.health and row.health.level in ("bad", "warn") else 9
 
 
+def _has_default(row: Site) -> bool:
+    """Whether it is a site that the default decides for. The answer to names that nobody serves is none."""
+    is_site = bool(row.kind) and not row.own and (row.name != "_" or bool(getattr(row.entry, "upstreams", ())))
+    return is_site and row.rule == DEFAULT_HOST
+
+
 def _pinned(row: Site) -> int:
     """This interface stays on top, the block for any other name and the default at the end."""
     return -1 if row.own else 2 if row.name == DEFAULT_HOST else 1 if row.name == "_" else 0
@@ -339,6 +341,8 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
             "modes": MODES,
             "mode_choices": mode_choices,
             "default": DEFAULT_HOST,
+            "default_label": DEFAULT_LABEL,
+            "with_default": sum(_has_default(row) for row in rows) if nginx else None,
             "message": message,
             "events_error": events_error,
             "open_unknown": bool(events_error) or summary.partial,

@@ -49,7 +49,7 @@ from ..policy import (
 from ..policy_changes import exception_title
 from ..timefmt import fmt_agent_time
 from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_networks
-from .common import policy_file, render
+from .common import DEFAULT_LABEL, policy_file, render
 from .display import readable
 from .exception_views import (
     ACTION_CHOICES,
@@ -427,7 +427,7 @@ def _listed(
         Facet[PolicyException](
             "host",
             "Site",
-            {h: "Default (all other sites)" if h == DEFAULT_HOST else h for h in hosts},
+            {h: DEFAULT_LABEL if h == DEFAULT_HOST else h for h in hosts},
             lambda e: e.hosts,
         ),
         Facet[PolicyException]("effect", "Effect", ACTION_LABELS, lambda e: [e.action]),

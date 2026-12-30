@@ -554,6 +554,7 @@ pre.suggestion-pattern { margin: 0.4rem 0; padding: 0.4rem 0.6rem; background: v
 .sites td[data-l="Events"] .under, .sites td[data-l="Learning"] .under, .learn > :last-child, .addr { white-space: nowrap; }
 .links button.link { padding: 0; } .sites .links > * { white-space: nowrap; } .sites td[data-l="Access"] { min-width: 9.5rem; }
 .sites .cell-title { display: block; min-width: 13.5rem; }
+.sites .apart { background: var(--bg); }
 .overview { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
 .overview a { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.2rem; padding: 0 0.7rem; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); text-decoration: none; }
 .overview a[aria-current] { background: var(--soft); font-weight: 650; }
@@ -635,7 +636,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .tb td.wide { grid-column: 1 / -1; } .tb td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 0.85rem; }
   .tb td:empty { display: none; }
   .tb.trusted tr { grid-template-columns: 1.5fr 1fr 1fr auto; align-items: center; padding: 0.5rem 1rem; } .tb.trusted td[data-l]::before { content: none; }
-  .sites td { vertical-align: top; } .sites td[data-l="Protection"] { grid-column: span 2; } .learn > :last-child { white-space: normal; }
+  .sites td { vertical-align: top; } .sites td[data-l="State"] { min-width: 0; } .sites td[data-l="State"] .runs { flex-wrap: wrap; } .sites td[data-l="Protection"] { grid-column: span 2; } .learn > :last-child { white-space: normal; }
 }
 @media (max-width: 68rem) {
   .events, .detail, .two, .two.charts { grid-template-columns: minmax(0, 1fr); }

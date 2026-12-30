@@ -11,11 +11,11 @@ from fastapi.responses import RedirectResponse, Response
 from ruamel.yaml.comments import CommentedMap
 
 from ..csrf import verify_csrf
-from ..policy import DEFAULT_HOST, MODES, PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
+from ..policy import MODES, PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
 from ..policy_changes import exception_title
 from ..switching import Mutation, Plan, modes_set, rule_removed, what_happens
 from ..threads import in_thread
-from .common import policy_file
+from .common import policy_file, site_label
 from .policy_writes import CONFLICT, mark_written, write_error
 from .sites_view import sites_page
 from .switch_view import Question, ask
@@ -56,10 +56,6 @@ async def _change(
     return RedirectResponse(f"/sites?{urlencode(done)}", status_code=303)
 
 
-def _label(host: str) -> str:
-    return "All other sites" if host == DEFAULT_HOST else host
-
-
 @router.post("/rules/mode")
 @router.post("/hosts/mode")  # the old address, for pages loaded before an update
 async def set_mode(
@@ -76,7 +72,7 @@ async def set_mode(
         if confirmed or not (plan.block_attacks or plan.block_known):
             return None
         fields = [("host", host), ("mode", mode), ("sha256", sha256), ("confirmed", "1")]
-        return Question(f"Set {_label(host)} to “{MODES[mode]}”?", MODES[mode], "/rules/mode", fields, plan)
+        return Question(f"Set {site_label(host)} to “{MODES[mode]}”?", MODES[mode], "/rules/mode", fields, plan)
 
     def mutate(file: PolicyFile) -> Mutation:
         change = modes_set(file, [host], mode)
@@ -135,7 +131,7 @@ async def remove_rule(
     sha256: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
-    """The site goes back to the settings of all other sites."""
+    """The site goes back to the default settings."""
     verify_csrf(request, csrf)
 
     def question(plan: Plan) -> Question | None:

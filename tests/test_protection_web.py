@@ -173,9 +173,8 @@ def test_saving_what_is_shown_writes_nothing(client, policy, section):
 def test_sites_on_the_default_say_what_it_does(client, policy):
     save(client, policy, "rules", "Any", confirmed="1", base="prevent", confidence="high")
     page = client.get("/sites").text
-    row = (
-        page.split("the default, for every site")[0].rsplit("<tr", 1)[1] + page.split("the default, for every site")[1]
-    )
+    before, after = page.split("Applies to sites without their own settings")
+    row = before.rsplit("<tr", 1)[1] + after
     assert re.search("Private files.*>blocked<", row.split("</tr>")[0], re.S)
 
 

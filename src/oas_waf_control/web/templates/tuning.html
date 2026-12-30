@@ -14,7 +14,7 @@
 {% if pending %}
 <p class="muted">Sites with open questions:</p>
 <ul class="overview">
-  {% for h in pending %}<li><a href="/tuning?host={{ h|urlencode }}"{% if h == host %} aria-current="page"{% endif %}>{{ 'Default (all other sites)' if h == 'Any' else h }}<span class="count">{{ counts[h] }}</span></a></li>{% endfor %}
+  {% for h in pending %}<li><a href="/tuning?host={{ h|urlencode }}"{% if h == host %} aria-current="page"{% endif %}>{{ 'Default for new sites' if h == 'Any' else h }}<span class="count">{{ counts[h] }}</span></a></li>{% endfor %}
 </ul>
 {% else %}
 <p class="muted">No open questions about any site{{ ' that could be asked about' if partial }}.</p>
@@ -24,7 +24,7 @@
 <form class="row" method="get" action="/tuning">
   <label>Settings of
     <select name="host">
-      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default (all other sites)' if h == 'Any' else h }}{% if counts.get(h) %} ({{ counts[h] }} open){% endif %}</option>{% endfor %}
+      {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default for new sites' if h == 'Any' else h }}{% if counts.get(h) %} ({{ counts[h] }} open){% endif %}</option>{% endfor %}
     </select>
   </label>
   <button type="submit" class="quiet">Show</button>
