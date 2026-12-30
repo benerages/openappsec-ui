@@ -211,6 +211,16 @@ def test_a_pattern_goes_only_with_the_last_site_that_it_fits(site, dirs, policy)
     assert "*.example.org" not in rules(policy)
 
 
+@pytest.mark.parametrize("name", ["*.example.com", r"~^app\.example\.com$"])
+def test_a_host_that_a_pattern_of_nginx_still_serves_keeps_its_settings(site, dirs, policy, name):
+    (dirs / "extra" / "all.conf").write_text(SERVER.format(name))
+    assert "go too" not in words(ask_file(site, dirs).text)
+    assert remove_file(site, dirs).status_code == 303
+    assert policy.read_text() == POLICY
+    r = csrf_post(site, "/rules/unused/remove", {"host": [APP]})
+    assert r.status_code == 400 and policy.read_text() == POLICY
+
+
 def test_nginx_refuses_so_the_settings_stay(site, dirs, policy):
     site.app.state.reloader = FakeReloader(False, "nginx: [emerg] broken")
     assert remove_file(site, dirs).status_code == 502

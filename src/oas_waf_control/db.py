@@ -529,13 +529,9 @@ _ATTACK = (
 WINDOW_MINUTES = 10  # of usual_events
 # the orders of single events; the newest first among equal ones
 # by the names that the page shows
-_TYPE_NAME = " ".join(
-    [
-        "CASE incident_type",
-        *(f"WHEN '{word}' THEN '{names[0]}'" for word, names in NAMES.items()),
-        "ELSE incident_type END",
-    ]
-)
+_TYPE_NAME = "incident_type"  # can have several types
+for _word, _names in NAMES.items():
+    _TYPE_NAME = f"replace({_TYPE_NAME}, '{_word}', '{_names[0]}')"
 EVENT_ORDERS = {
     "time": "event_time",
     "site": "site",

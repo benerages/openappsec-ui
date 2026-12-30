@@ -88,7 +88,8 @@ def running(n: int) -> str:
 
 
 def no_answer(n: int) -> str:
-    return f"{n:,} offline"
+    """Of these, nginx answers for some, so “offline” would be wrong for them."""
+    return f"{n:,} not online"
 
 
 def only_report(n: int) -> str:

@@ -68,7 +68,7 @@ def test_a_service_without_an_answer(good):
     assert tile(html, "sites") == ("warn", "Sites online 2 / 3 1 app offline")
     assert tile(html, "todo")[0] == "calm" and tile(html, "todo")[1].startswith("To do 1")
     assert re.fullmatch(r"quiet\.example\.net App offline since \d\d:\d\d", todo(html)[0])
-    assert summary(html) == "Sites 2 online 1 offline 2 watch only"
+    assert summary(html) == "Sites 2 online 1 not online 2 watch only"
     assert re.findall(r'data-site="([^"]+)"', html)[0] == "quiet.example.net"  # problems first
     assert "app offline" in text(site(html, "quiet.example.net"))
 

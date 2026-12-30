@@ -11,6 +11,7 @@ import pytest
 from oas_waf_control import attack_names, events
 from oas_waf_control.db import EventFilter, Store
 from oas_waf_control.notify.texts import SITE_OFFLINE, Message, words
+from oas_waf_control.web.exception_views import ACTION_CHOICES
 from support import ev, insert_event
 
 SOURCE = Path(attack_names.__file__).parent
@@ -165,6 +166,23 @@ def test_the_order_by_attack_type_goes_by_the_names_that_are_shown(tmp_path):
     found, _total = store.query_events(EventFilter(since=None, until=None), 1, 10, "type", False)
     names = [attack_names.attack_name(e.incident_type) for e in found]
     assert names == ["Database attack", "Evasion Techniques", "Script attack"]
+
+
+def test_two_types_are_found_and_sorted_by_the_names_that_the_page_shows(tmp_path):
+    store = Store(str(tmp_path / "events.sqlite"))
+    kinds = ("Evasion Techniques", "SQL Injection, Cross Site Scripting")
+    for n, kind in enumerate(kinds):
+        insert_event(store, f"2026-12-30T10:00:0{n}Z", f"line {n}", ev(incident_type=kind))
+    shown = attack_names.attack_names(kinds[1])
+    _found, total = store.query_events(EventFilter(since=None, until=None, incident=shown), 1, 10)
+    assert total == 1  # the form of the filter sends what it shows
+    kinds_found, _total = store.query_events(EventFilter(since=None, until=None), 1, 10, "type", False)
+    assert [e.incident_type for e in kinds_found] == [kinds[1], kinds[0]]
+
+
+def test_the_help_of_allow_only_the_finding_says_when_nothing_is_checked():
+    # without a parameter, a value or a rule, `skip` leaves out everything that is sent, see exception_width.py
+    assert "Without a parameter, a value or a rule, nothing" in ACTION_CHOICES["skip"]
 
 
 @pytest.mark.parametrize(("why", "title"), [("", "App offline"), (SITE_OFFLINE, "Site offline")])

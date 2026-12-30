@@ -239,7 +239,8 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
 
 ACTION_CHOICES = {
     "skip": "Allow only the finding: only what is found in this place passes, and the rest of the request is still "
-    "checked. But an attack in the same place gets through too.",
+    "checked. But an attack in the same place gets through too. Without a parameter, a value or a rule, nothing that is "
+    "sent is checked for attacks.",
     "accept": "Allow whole request: everything in the request passes, so an attack in any other place gets through too.",
     "suppressLog": "Do not record: the request is no longer in the events; whether it is blocked does not change.",
     "drop": "Always block: every such request is blocked, also a harmless one.",

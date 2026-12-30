@@ -37,7 +37,10 @@ def with_technical(text: str) -> str:
 
 
 def searched(text: str) -> list[str]:
-    """What to look for in the events if somebody searches for this text: itself, and the technical words of the
-    types whose plain name has it."""
+    """What to look for in the events if somebody searches for this text: itself, the same with the technical words, as
+    an event with several types has them, and the technical words of the types whose plain name has it."""
+    technical = {names[0].lower(): word for word, names in NAMES.items()}
+    several = ", ".join(technical.get(part.lower(), part) for part in attack_types(text))
     wanted = text.strip().lower()
-    return [text, *(word for word, names in NAMES.items() if wanted and wanted in names[0].lower())]
+    found = [word for word, names in NAMES.items() if wanted and wanted in names[0].lower()]
+    return list(dict.fromkeys([text, *([several] if several else []), *found]))
