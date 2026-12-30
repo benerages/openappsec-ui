@@ -662,6 +662,7 @@ def test_an_event_of_a_long_text_leads_to_the_setting(make_client, policy, tmp_p
         html = client.get(f"/events/{add(client, ev(host=shop, http_host=shop, **LONGER))[0]}").text
         assert f'href="/sites/protection?host={shop}&amp;up_to={wanted}#texts">This site needs longer texts</a>' in html
         assert "False alarm?" not in html and "limit in the policy file" not in html
+        assert "The reason is only its length, not an attack." in html  # nobody saw the rest of it
     policy.write_text(policy.read_text().replace("inspection-limit-kb: 8192", "inspection-limit-kb: 16384"))
     html = client.get(f"/events/{add(client, ev(host=shop, http_host=shop, **LONGER))[0]}").text
     assert "This site needs longer texts" not in html and "16 MiB" in html and "#texts" in html
@@ -677,6 +678,7 @@ def test_an_event_of_a_long_text_leads_to_the_setting(make_client, policy, tmp_p
 def test_an_event_of_too_little_memory_says_so(client, policy):
     event = ev(incident_type="Inspection limit", matched_parameter="", details="memory")
     html = client.get(f"/events/{add(client, event)[0]}").text
+    assert "The reason is only its size, not an attack." in html
     assert "did not have the memory" in html and 'href="/sites/protection?host=app.example.com#texts"' in html
     assert "limit in the policy file" not in html and "False alarm?" not in html
 
@@ -690,7 +692,7 @@ def test_a_check_from_this_server_is_called_one(client, policy):
     assert len(pages) == 3
     for (path, action), html in pages.items():
         assert re.search(r"<h1>Check on ", html), path
-        said = "It was blocked, so everything works." if action == "Prevent" else "This site only reports"
+        said = "It was found and blocked." if action == "Prevent" else "The settings of this site only report it"
         assert "A check from this server." in html and said in html
         assert "False alarm?" not in html and "Hide this source" not in html
         assert re.search(r'<details[^>]*><summary>More options</summary>.*?href="/exceptions/new\?', html, re.S)

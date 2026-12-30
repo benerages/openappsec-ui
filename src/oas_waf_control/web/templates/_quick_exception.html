@@ -1,7 +1,7 @@
 {% from "_macros.html" import said, who_said %}
 {% set e = pane.event %}
 {% if e.is_check %}
-<p>A check from this server. {% if e.action == 'Prevent' %}It was blocked, so everything works.{% else %}OAS WAF has found it, so the examination works. This site only reports, so it was not blocked.{% endif %}</p>
+<p>A check from this server. {% if e.action == 'Prevent' %}It was found and blocked.{% else %}OAS WAF has found it, so the examination works. The settings of this site only report it, so it was not blocked.{% endif %}</p>
 {% if not pane.policy_error %}<details><summary>More options</summary><p>A check needs no exception. <a href="{{ pane.full_url }}">Make one anyway</a></p></details>{% endif %}
 {% elif pane.policy_error %}<div class="note warn">The policy could not be read, so no exception can be added now: {{ pane.policy_error }}</div>
 {% else %}
@@ -18,15 +18,15 @@
 {% elif pane.texts %}{# no exception: the setting is what the site needs #}
 <div class="quick">
   {% if pane.texts.next %}
-  <p>This text was too long for the site, which examines up to {{ pane.texts.now }} now. The reason is only its length; no attack was found.</p>
+  <p>This text was too long for the site, which examines up to {{ pane.texts.now }} now. The reason is only its length, not an attack.</p>
   <div class="actions"><a class="button" href="{{ pane.protection_url }}&amp;up_to={{ pane.texts.next }}#texts">This site needs longer texts</a></div>
   {% if pane.default_rule %}<p class="muted small-text">The site has no settings of its own, so this changes the default for all such sites.</p>
   {% if pane.texts.site %}<form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ pane.sha256 }}"><input type="hidden" name="host" value="{{ pane.texts.site }}"><input type="hidden" name="up_to" value="{{ pane.texts.next }}"><button type="submit" class="link">Give only {{ pane.texts.site }} longer texts</button></form>{% endif %}{% endif %}
   {% else %}
-  <p>This text was too long for the site, which examines up to {{ pane.texts.now }} now, the most there is. The reason is only its length; no attack was found. <a href="{{ pane.protection_url }}#texts">Choose what happens to longer texts</a></p>
+  <p>This text was too long for the site, which examines up to {{ pane.texts.now }} now, the most there is. The reason is only its length, not an attack. <a href="{{ pane.protection_url }}#texts">Choose what happens to longer texts</a></p>
   {% endif %}
 </div>
-{% elif e.lacked_memory %}<p class="muted">OAS WAF did not have the memory to examine this request. The reason is only its size; no attack was found. If the site needs texts over 5 MiB, <a href="{{ pane.protection_url }}#texts">Long texts</a> says how much memory they need.</p>
+{% elif e.lacked_memory %}<p class="muted">OAS WAF did not have the memory to examine this request. The reason is only its size, not an attack. If the site needs texts over 5 MiB, <a href="{{ pane.protection_url }}#texts">Long texts</a> says how much memory they need.</p>
 {% elif e.by_country_or_limit %}<p class="muted">The agent wrote this event because of {{ {'Geo Filter': 'the country of the sender', 'Illegal http method violation': 'its method', 'Schema Validation': 'the API document of the site'}.get(e.incident_type, 'a limit') }}, not because of an attack. An exception for the path would let everybody through there without any inspection. Change the {% if e.incident_type == 'Geo Filter' %}<a href="{{ pane.protection_url }}#countries">countries</a>{% elif e.incident_type == 'Request Rate Limit' %}<a href="{{ pane.protection_url }}#limits">limits</a>{% else %}{{ 'limit' if 'limit' in e.incident_type else 'setting' }} in the policy file{% endif %}, or <a href="{{ pane.full_url }}">let this one address through</a>.</p>
 {% elif pane.dots %}<p class="muted">{{ pane.dots }}</p>
 {% elif not pane.offered %}
