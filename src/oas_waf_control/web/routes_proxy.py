@@ -14,6 +14,7 @@ from .. import access_lists
 from ..access_changes import IPAddress, LockoutRisk
 from ..adopt import adopt, apply_adoption, load_order_matters
 from ..app_state import state
+from ..audit import did
 from ..config import Settings
 from ..csrf import verify_csrf
 from ..errors import ChangeRefused
@@ -203,6 +204,7 @@ async def _form(
 
 
 async def _finished(request: Request, done: str, name: str, warnings: str) -> Response:
+    did(request)
     if warnings:  # loaded, but nginx has something to say: show it instead of redirecting
         return await sites_page(request, done=DONE[done], done_host=name, nginx_output=warnings)
     return RedirectResponse("/sites?" + urlencode({"done": done, "host": name}), status_code=303)
@@ -604,6 +606,7 @@ async def manual_reload(request: Request, csrf: str | None = Form(None)) -> Resp
     )
     if not result.ok:
         return await sites_page(request, result.status, error=result.errors[0], nginx_output=result.output)
+    did(request)
     if result.warnings:
         return await sites_page(request, done=DONE["reloaded"], done_host="", nginx_output=result.warnings)
     return RedirectResponse("/sites?" + urlencode({"done": "reloaded"}), status_code=303)

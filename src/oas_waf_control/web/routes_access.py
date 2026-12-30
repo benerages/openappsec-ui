@@ -14,6 +14,7 @@ from ..access_changes import ListItem, apply_access_change, behind, list_item, l
 from ..access_lists import AccessList, Entry
 from ..admin_followers import admin_entries, override_active
 from ..app_state import state
+from ..audit import did
 from ..csrf import verify_csrf
 from ..proxy_hosts import ProxyHostChanged
 from ..threads import in_thread
@@ -273,6 +274,7 @@ async def _save(
             nginx_output=result.warnings if result.ok else result.output,
         )
     done = "saved" if item else "added"
+    did(request)
     if result.warnings:
         return await _list(request, done=DONE[done], done_name=name, nginx_output=result.warnings)
     return RedirectResponse("/nginx/access?" + urlencode({"done": done, "name": name}), status_code=303)

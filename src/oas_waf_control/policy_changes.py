@@ -21,6 +21,7 @@ _SECTIONS = {
     "request limit of": ("limits", "limits_mode"),
     "countries of": ("countries_mode", "allow", "deny"),
     "addresses to learn from at": ("sources", "min_sources"),
+    "long texts at": ("texts_kb", "long_texts"),
 }
 
 
@@ -102,7 +103,13 @@ def _protection(old: dict[str, Protection], new: dict[str, Protection]) -> list[
 
 
 def _inherits(p: Protection, section: str) -> bool:
-    key = "rules" if section.startswith("private") else "sources" if section.startswith("addresses") else "access"
+    key = (
+        "rules"
+        if section.startswith(("private", "long texts"))
+        else "sources"
+        if section.startswith("addresses")
+        else "access"
+    )
     return key in p.inherited
 
 
@@ -117,6 +124,13 @@ def what_changed(old: str, new: str) -> list[str]:
         said = [*_rules(before, after), *_exceptions(before, after)]
         if not said:
             said = _protection(protections.read_text(old), protections.read_text(new))
+        if not said:
+            hosts = {e.name: e.hosts for e in before.exceptions}
+            said = [
+                f"for other sites: {exception_title(e)}"
+                for e in after.exceptions
+                if e.name in hosts and sorted(hosts[e.name]) != sorted(e.hosts)
+            ]
     except Exception:  # noqa: BLE001 - whatever is wrong with a file by hand
         return ["a version that cannot be read"]
     return said or ["something else in the file"]

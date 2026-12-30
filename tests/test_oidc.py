@@ -437,3 +437,21 @@ def test_the_key_for_the_algorithm(start, provider):
 def test_an_https_provider_cannot_send_us_to_plain_http_here(start, provider):
     provider.about["token_endpoint"] = "http://127.0.0.1/token"
     assert "problem=failed" in leads_to(start().get("/login/oidc", follow_redirects=False))
+
+
+def test_the_audit_log_says_who_came_in_and_how_it_ended(start, provider):
+    def last(client):
+        return [(x.user, x.action, x.result) for x in client.app.state.store.audit(1)]
+
+    client = start()
+    come_back(client, {"state": "x" * 43})  # nobody began this one
+    assert last(client) == []
+    attempt(client, provider)
+    ((user, *rest),) = last(client)
+    assert user.startswith("oidc:") and rest == ["Sign-in", "done"]
+    csrf_post(client, "/settings/asking", {"on": "1"})
+    assert last(client) == [(user, "Finding outages switched", "done")]
+    for client, more, result in ((start(), {"code": "", "error": "access_denied"}, "refused"), (start(), {}, "failed")):
+        provider.token_status = 401
+        attempt(client, provider, **more)
+        assert last(client) == [("unknown name", "Sign-in", result)]

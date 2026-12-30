@@ -106,6 +106,11 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
         def purge_agent_log_older_than(self, days):
             threads.append(threading.get_ident())
             calls.append(("agent_log", days))
+            return 0
+
+        def purge_audit_older_than(self, days):
+            threads.append(threading.get_ident())
+            calls.append(("audit", days))
             raise asyncio.CancelledError  # stop the endless loop after one round
 
     async def main():
@@ -117,8 +122,8 @@ def test_purge_runs_off_the_event_loop(monkeypatch):
         return loop_thread
 
     loop_thread = asyncio.run(main())
-    assert len(threads) == 4 and loop_thread not in threads
-    assert calls == [("events", 90), ("traffic", 90), ("reports", 90), ("agent_log", 30)]
+    assert len(threads) == 5 and loop_thread not in threads
+    assert calls == [("events", 90), ("traffic", 90), ("reports", 90), ("agent_log", 30), ("audit", 365)]
 
 
 def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
@@ -147,6 +152,10 @@ def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
 
         def purge_agent_log_older_than(self, days):
             calls.append("agent_log")
+            return 0
+
+        def purge_audit_older_than(self, days):
+            calls.append("audit")
             raise asyncio.CancelledError  # stop the endless loop after one round
 
     async def main():
@@ -156,7 +165,7 @@ def test_failed_traffic_purge_does_not_stop_the_other_purges(monkeypatch):
             pass
 
     asyncio.run(main())
-    assert calls == ["events", "traffic", "reports", "agent_log"]
+    assert calls == ["events", "traffic", "reports", "agent_log", "audit"]
 
 
 def test_logging_is_set_up_once_with_time_level_and_logger(monkeypatch):

@@ -1,0 +1,34 @@
+{% extends "settings_base.html" %}
+{% from "_listing.html" import list_bar, list_chips, list_head, none_left %}
+{% from "_settings.html" import head with context %}
+{% block topic %}
+<section class="box" aria-labelledby="audit">
+{% call head(t.AUDIT, t.AUDIT_HELP, 'audit') %}<span class="small">{{ t.audit_kept(days) }}</span>{% endcall %}
+{% if listed.total > 1 %}<div class="box-body set-list">{{ list_bar(listed) }}{{ list_chips(listed) }}{% if cut %}<p class="muted">{{ t.audit_cut(cut) }}</p>{% endif %}</div>{% endif %}
+{{ none_left(listed) }}
+{% if listed.rows %}
+<div class="scroll">
+<table class="tb audit">
+  <thead><tr>{{ list_head(listed, 'time') }}{{ list_head(listed, 'user') }}<th>{{ t.FROM_ADDRESS }}</th>{{ list_head(listed, 'what') }}<th>{{ t.RESULT }}</th></tr></thead>
+  <tbody>
+  {% for x in listed.rows[:most] %}{% set more = x.details.split('\n') if x.details else [] %}
+  <tr data-audit="{{ x.id }}">
+    <td data-l="{{ t.CHANGED_AT }}"><strong>{{ x.at|agenttime }}</strong></td>
+    <td data-l="{{ t.WHO }}">{{ x.user }}</td>
+    <td data-l="{{ t.FROM_ADDRESS }}">{{ x.ip }}</td>
+    <td class="wide" data-l="{{ t.WHAT }}"><strong>{{ x.action }}</strong>
+      {% for one in more[:t.CHANGES_SHOWN] %}<div>{{ one }}</div>{% endfor %}
+      {% if more|length > t.CHANGES_SHOWN %}<details><summary>{{ t.more_changes(more|length - t.CHANGES_SHOWN) }}</summary>{% for one in more[t.CHANGES_SHOWN:] %}<div>{{ one }}</div>{% endfor %}</details>{% endif %}
+    </td>
+    <td data-l="{{ t.RESULT }}">{% if x.result == 'done' %}{{ t.RESULTS.done }}{% else %}<span class="tag">{{ t.RESULTS.get(x.result, x.result) }}</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if listed.rows|length > most %}<p class="set-said muted">{{ t.audit_more(listed.rows|length - most) }}</p>{% endif %}
+{% elif not listed.total %}
+<p class="set-said">{{ t.NO_AUDIT }}</p>
+{% endif %}
+</section>
+{% endblock %}

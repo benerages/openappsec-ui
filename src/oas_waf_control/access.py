@@ -13,12 +13,14 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from . import audit
 from .app_state import state
 from .auth import SESSION_COOKIE, Session
 from .config import Settings
 from .csrf import COOKIE as CSRF_COOKIE
 from .db import Store
 from .oidc import CALLBACK_PATH, START_PATH
+from .policy import WRITES
 from .site_asker import note_peer
 from .threads import in_thread
 
@@ -229,7 +231,25 @@ class AccessMiddleware(BaseHTTPMiddleware):
                 return session_expired(request)
             request.state.user, request.state.session = session.user, session
             state(request).notifier.saw(str(ip))
-        return await call_next(request)
+        if not audit.concerns(request):
+            return await call_next(request)
+        status = 500  # an error on the way: something may have been changed before it
+        writes: list[tuple[str | None, str]] = []
+        token = WRITES.set(writes)
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            WRITES.reset(token)
+            await in_thread(_noted, request, status, writes)
+
+
+def _noted(request: Request, status: int, writes: list[tuple[str | None, str]]) -> None:
+    try:
+        audit.note(request, status, writes)
+    except Exception:  # the change is made, and its answer has to arrive
+        log.exception("could not write the line for the audit log")
 
 
 def session_expired(request: Request) -> Response:

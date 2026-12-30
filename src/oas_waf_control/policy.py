@@ -15,6 +15,7 @@ import tempfile
 import threading
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -463,6 +464,10 @@ def _line_opcodes(a: list[str], b: list[str]) -> Sequence[tuple[str, int, int, i
     return difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
 
 
+# Where a request collects what it writes: the file before (None: there was none) and after, as they were under the lock.
+WRITES: ContextVar[list[tuple[str | None, str]] | None] = ContextVar("policy_writes", default=None)
+
+
 class PolicyFile:
     def __init__(self, path: str, backup_dir: str) -> None:
         self.path = path
@@ -675,6 +680,8 @@ class PolicyFile:
             reason = exc.strerror or str(exc)
             raise PolicyWriteError(f"{reason} ({exc.filename or directory})") from exc
         self._prune_backups()
+        if (writes := WRITES.get()) is not None:
+            writes.append((old.decode("utf-8", "replace") if old is not None else None, new_text))
         return sha256_of(new_text)
 
     @classmethod

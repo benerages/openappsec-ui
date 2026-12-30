@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
+from ..audit import did
 from ..csrf import verify_csrf
 from ..db import ServiceProfile
 from ..policy import UNREADABLE
@@ -216,6 +217,7 @@ def save_answer(
         return _page(request, stored, 400, error=f"Not accepted. {exc}{kept}")
     store = state(request).store
     store.set_service_answer(site, data, request.state.user)
+    did(request)
     stored = stored_service(request, site)
     problem = _evaluate(request, stored, profile)
     if problem:

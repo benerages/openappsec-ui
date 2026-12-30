@@ -295,6 +295,22 @@ def _hours_and_times(db: sqlite3.Connection) -> None:
 
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
+def _audit(db: sqlite3.Connection) -> None:
+    """Version 11: who changed what, see audit.py."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at TEXT NOT NULL,
+            user TEXT NOT NULL,
+            ip TEXT NOT NULL,
+            action TEXT NOT NULL,
+            details TEXT NOT NULL,
+            result TEXT NOT NULL
+        )"""
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS audit_at ON audit(at)")
+
+
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _baseline,
     _indexes_and_unique_admin_list,
@@ -306,9 +322,21 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _sites_details_exceptions,
     _notifications,
     _hours_and_times,
+    _audit,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
+
+
+@dataclass(frozen=True)
+class AuditLine:
+    id: int
+    at: str
+    user: str
+    ip: str
+    action: str
+    details: str  # with a line for each
+    result: str  # see audit.py
 
 
 class NewerDatabase(RuntimeError):
@@ -329,7 +357,7 @@ class EventFilter:
     source_ip: str = ""
     incident: str = ""
     severity: str = ""
-    action: str = ""
+    outcome: str = ""  # blocked, detected or by_exception, as they are counted, see _OUTCOME
     path: str | None = None  # None: no filter; "" matches only events without a path
     param: str | None = None  # matched parameter, same rule
     incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
@@ -490,6 +518,11 @@ _GROUPS_OF_M = f"""
 
 
 # Event.settled in SQL
+# what happened to a request: every count and the filter for it take this
+_OUTCOME = (
+    "CASE WHEN action = 'Prevent' THEN 'blocked' WHEN override IN ('Accept', 'Ignore') THEN 'by_exception' "
+    "ELSE 'detected' END"
+)
 _SETTLED = "(override IN ('Accept', 'Drop') OR (override = 'Ignore' AND incident_type = ''))"
 # Event.harmless in SQL
 _HARMLESS = (
@@ -552,7 +585,7 @@ def _where(f: EventFilter) -> tuple[str, list]:
     if f.until:
         where.append("event_time <= ?")
         params.append(to_agent_ts(f.until))
-    for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity), ("action", f.action)):
+    for col, value in (("host", f.host), ("source_ip", f.source_ip), ("severity", f.severity)):
         if value:
             where.append(f"{col} = ?")
             params.append(value)
@@ -565,6 +598,9 @@ def _where(f: EventFilter) -> tuple[str, list]:
         if exact is not None:
             where.append(f"{col} = ?")
             params.append(exact)
+    if f.outcome:
+        where.append(f"{_OUTCOME} = ?")
+        params.append(f.outcome)
     if f.sites is not None:
         where.append(f"site IN ({', '.join('?' * len(f.sites))})")
         params.extend(f.sites)
@@ -1683,9 +1719,7 @@ class Store:
             WITH m AS MATERIALIZED (
                 SELECT site, host, source_ip, incident_type,
                        substr(event_time, 1, 13) AS hour,
-                       CASE WHEN action = 'Prevent' THEN 'blocked'
-                            WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
-                            ELSE 'detected' END AS kind
+                       {_OUTCOME} AS kind
                 FROM events WHERE event_time >= ? AND NOT {_HARMLESS} AND NOT {_CHECK})
             SELECT 'hour', hour, '', kind, count(*) FROM m GROUP BY hour, kind
             UNION ALL
@@ -1850,8 +1884,7 @@ class Store:
         if self._q("SELECT 1 FROM events WHERE event_time <= ? LIMIT 1", (first,)):
             events = {"blocked": 0, "detected": 0, "by_exception": 0}
             rows = self._q(
-                f"""SELECT CASE WHEN action = 'Prevent' THEN 'blocked'
-                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception' ELSE 'detected' END, count(*)
+                f"""SELECT {_OUTCOME}, count(*)
                         FROM events WHERE event_time >= ? AND event_time < ? AND NOT {_HARMLESS} AND NOT {_CHECK}
                         GROUP BY 1""",
                 (first, end),
@@ -2043,6 +2076,37 @@ class Store:
     def gaps(self, since: datetime) -> list[tuple[str, str]]:
         rows = self._q("SELECT start, end FROM gaps WHERE end >= ? ORDER BY start DESC", (to_agent_ts(since),))
         return [(r[0], r[1]) for r in rows]
+
+    # audit log
+    def add_audit(
+        self, user: str, ip: str, action: str, details: str, result: str, now: datetime | None = None
+    ) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO audit (at, user, ip, action, details, result) VALUES (?, ?, ?, ?, ?, ?)",
+                (to_agent_ts(now or datetime.now(UTC)), user, ip, action, details, result),
+            )
+
+    def audit(self, limit: int) -> list[AuditLine]:
+        """The newest first."""
+        rows = self._q_small(
+            "SELECT id, at, user, ip, action, details, result FROM audit ORDER BY id DESC LIMIT ?", (limit,)
+        )
+        return [AuditLine(*row) for row in rows]
+
+    def audit_since(self, since: datetime) -> int:
+        return self._q_small("SELECT count(*) FROM audit WHERE at >= ?", (to_agent_ts(since),))[0][0]
+
+    def audit_count(self, since: datetime, ip: str, action: str) -> int:
+        """Those from this address that did not succeed."""
+        return self._q_small(
+            "SELECT count(*) FROM audit WHERE at >= ? AND ip = ? AND action = ? AND result != 'done'",
+            (to_agent_ts(since), ip, action),
+        )[0][0]
+
+    def purge_audit_older_than(self, days: int, now: datetime | None = None) -> int:
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        return self._purge("DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? LIMIT ?)", cutoff)
 
     # admin allow list
     def admin_list(self) -> list[tuple[str, str]]:

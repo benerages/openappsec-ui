@@ -65,6 +65,7 @@ class _DbSnapshot:
     pages: int
     log_summary: AgentLogSummary
     events_24h: dict[str, int]
+    since_24h: str  # since when they are counted
     traffic_24h: int | None
     ingest_status: str
     policy_state: dict[str, Any]
@@ -133,6 +134,7 @@ def _db_snapshot(store: Store, settings: Settings, kind: str, page: int, now: da
         pages=pages,
         log_summary=log_summary,
         events_24h=events_24h,
+        since_24h=cutoff_24h,
         traffic_24h=traffic_24h,
         ingest_status=agent.get("ingest_status") or "not started",
         policy_state=p_status,
@@ -277,6 +279,7 @@ async def agent_page(request: Request, kind: str = "", page: int = 1, refresh: i
             "policy_summary": live.policy,
             "log_summary": db.log_summary,
             "events_24h": db.events_24h,
+            "events_url": "/events?" + urlencode([("view", "list"), ("start", db.since_24h)]),
             "traffic_24h": db.traffic_24h,
             "compact": compact,
             "refresh_url": page_url(db.page, force_refresh=True),

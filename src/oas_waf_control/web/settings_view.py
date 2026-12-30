@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -20,6 +20,7 @@ from ..admin_followers import admin_entries
 from ..app_state import state
 from ..notify.prefs import CHANNELS, LIFE
 from ..site_asker import door, is_on
+from ..timefmt import parse_agent_time
 from . import notifications
 from . import settings_texts as t
 from .common import open_to_everybody, policy_file, render
@@ -138,6 +139,14 @@ def _backups(request: Request) -> Tile:
     return Tile("backups", t.BACKUPS, str(len(names)), "", t.COPY_FAILED if failed else foot, failed)
 
 
+def _audit(request: Request) -> Tile:
+    store, tz = state(request).store, state(request).settings.tz
+    newest = store.audit(1)
+    at = parse_agent_time(newest[0].at) if newest else None
+    n = store.audit_since(datetime.now(UTC) - timedelta(hours=24))
+    return Tile("audit", t.AUDIT, f"{n:,}", t.IN_24_HOURS, t.last(when(at, tz)) if at else t.NO_COPY)
+
+
 def _learning(request: Request) -> Tile:
     on = state(request).tuning.configured
     return Tile("learning", t.LEARNING, t.ON if on else t.OFF, "", t.UNDER_SITES if on else t.SERVICE_MISSING)
@@ -151,6 +160,7 @@ _TILES: tuple[Callable[[Request], Tile], ...] = (
     _users,
     _version,
     _backups,
+    _audit,
     _learning,
 )
 
