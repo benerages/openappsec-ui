@@ -74,7 +74,7 @@ NO_WORDS = "Nothing yet. A word is ordinary once three visitors have sent it on 
 KINDS_ONLY = "kinds of words only, never what somebody wrote"
 ORDINARY_HERE = "What is ordinary here"
 MAY_HOLD, KIND_OF_CONTENT, SEEN_FROM, ORDINARY = "May hold", "Kind of content", "Seen from", "Ordinary"
-ENOUGH = "enough visitors"
+ENOUGH = "enough visitors, or a trusted address"
 WRONG = "Does it learn something wrong?"
 LEARN_FASTER = "Learn faster"
 FASTER_TEXT = "Name addresses whose requests are always ordinary, such as your office."
@@ -386,11 +386,14 @@ def was_done(field: str, given: str, done: str) -> str:
 def late(path: str) -> str:
     return (
         "OAS WAF has not answered. See whether it runs, and whether it has version 1.0.0-rc.7 or later. It also has to "
-        f"see the file {path}, and its clock and the one here have to agree."
+        f"see the file {path} and to be able to save what it did, and its clock and the one here have to agree."
     )
 
 
-REFUSED = "not done, because of the learning service: what was learned would come back from there"
+REFUSED = (
+    "not done, because of the learning service: what was learned would come back from there. It stays undone: "
+    "once OAS WAF learns alone, ask for it again."
+)
 
 
 def unreadable(path: str, reason: str) -> str:
@@ -462,8 +465,11 @@ def has_settings_of(name: str, is_default: bool) -> str:
     return f"has the {'default settings' if is_default else f'settings of {name}'}. {OWN_SETTINGS}"
 
 
+MAY_STILL_COUNT = "what was learned about it may still count if it is ever added again"
+
+
 def removed_but(name: str, reason: str) -> str:
-    return f"{name} was removed, but what was learned about it stays. {reason}"
+    return f"{name} was removed, but {MAY_STILL_COUNT}. {reason}"
 
 
 def model_foot(name: str) -> str:

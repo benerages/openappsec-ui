@@ -28,6 +28,8 @@ VERSION = 1
 MOST_BYTES = 1024 * 1024
 MOST_SITES = 10_000
 MOST_FIELDS = 1000
+NAME_BYTES = 4096  # of an asset
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"  # the only one that it reads
 KEPT_DAYS = 90
 ANSWER_TAKES = timedelta(minutes=2)
 # the agent does no order that is more than five minutes ahead of its clock
@@ -75,7 +77,8 @@ def _checked(text: str) -> dict[str, Any]:
     ensure(isinstance(doc, dict) and type(doc.get("version")) is int and isinstance(doc.get("sites"), dict))
     if doc["version"] != VERSION:
         raise ValueError(f"version {doc['version']}")
-    for site in doc["sites"].values():
+    for asset, site in doc["sites"].items():
+        ensure(len(asset.encode()) <= NAME_BYTES)
         ensure(isinstance(site, dict) and isinstance(site.get("fields", {}), dict))
         ensure("begin" not in site or _is_time(site["begin"]))
         ensure(all(KEY_PATTERN.fullmatch(key) and _is_time(at) for key, at in site.get("fields", {}).items()))
@@ -83,7 +86,11 @@ def _checked(text: str) -> dict[str, Any]:
 
 
 def _is_time(value: Any) -> bool:
-    return isinstance(value, str) and bool(normalize_ts(value))
+    """In the form that the agent takes. With a single time in another one it refuses the whole file."""
+    try:
+        return datetime.strptime(value, TIME_FORMAT).strftime(TIME_FORMAT) == value and value >= "1970"
+    except (TypeError, ValueError):
+        return False
 
 
 def _next(given: Iterable[str | None], done: Iterable[str | None], now: datetime) -> str:
@@ -97,7 +104,7 @@ def _next(given: Iterable[str | None], done: Iterable[str | None], now: datetime
         if after > at + MOST_AHEAD:
             raise OrdersTooEarly(after - MOST_AHEAD)
         at = after
-    return at.strftime("%Y-%m-%dT%H:%M:%S")
+    return at.strftime(TIME_FORMAT)
 
 
 class OrdersFile:
@@ -134,6 +141,8 @@ class OrdersFile:
                 len(site.get("fields", {})) > MOST_FIELDS for site in doc["sites"].values()
             ):
                 raise OrdersNotWritten("there are too many already")
+            if any(len(asset.encode("utf-8", "surrogatepass")) > NAME_BYTES for asset in doc["sites"]):
+                raise OrdersNotWritten("the name is too long")
             text = json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n"
             if len(text.encode("utf-8", "surrogatepass")) > MOST_BYTES:
                 raise OrdersNotWritten("the file would be too large")

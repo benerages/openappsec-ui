@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -23,7 +24,9 @@ if TYPE_CHECKING:
     from .db import Store
 
 type Places = Mapping[str, Sequence[str]]
+type Groups = Mapping[str, list[str]]  # name of an upstream block -> its servers
 
+NO_GROUPS: Groups = MappingProxyType({})
 STATE = "programs"  # of the table "state": name -> what is known about it, as JSON
 KEPT = 90 * 24 * 3600  # of a site that is not there any more
 MOST_NAMES = 5000
@@ -97,17 +100,36 @@ def _walk(
             yield from _walk(s.children, " ".join(s.values[1:]) if is_place else place, variables, upstreams)
 
 
-def of_text(text: str) -> dict[str, dict[str, list[str]]]:
-    """Name of a site -> its places -> their addresses, as far as this file says them without a doubt."""
-    try:
-        top = parse(text)
-    except ParseError:
-        return {}
-    upstreams = {
+def _groups(top: Iterable[Statement]) -> dict[str, list[str]]:
+    return {
         s.values[1].lower(): [one.values[1] for one in s.children if one.values[0] == "server" and len(one.values) > 1]
         for s in _all(top, "upstream")
         if len(s.values) == 2
     }
+
+
+def groups(text: str) -> dict[str, list[str]]:
+    """The upstream blocks of a file. The other files can name them too."""
+    try:
+        return _groups(parse(text))
+    except ParseError:
+        return {}
+
+
+def of_site(host: str, upstream: str, in_server: str, in_location: str, shared: Groups = NO_GROUPS) -> Places:
+    """The same as of_text() for a site of the form, with its own lines."""
+    text = f"server {{\nserver_name {host};\n{in_server}\nlocation / {{\n{in_location}\n}}\n}}"
+    return {**of_text(text, shared).get(host.lower(), {}), "/": _servers(upstream, shared)}
+
+
+def of_text(text: str, shared: Groups = NO_GROUPS) -> dict[str, dict[str, list[str]]]:
+    """Name of a site -> its places -> their addresses, as far as the files say them without a doubt. `shared`: the
+    upstream blocks of all files."""
+    try:
+        top = parse(text)
+    except ParseError:
+        return {}
+    upstreams = {**shared, **_groups(top)}
     found: dict[str, dict[str, list[str]]] = {}
     for server in _all(top, "server"):
         sign_in = _sign_in(server)

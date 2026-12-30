@@ -235,12 +235,15 @@ def field_label(place: str, name: str) -> str:
     return t.ALL_HTML_FIELDS if _is_all_html(place, name) else visible(name) or t.NO_NAME
 
 
+def place_label(place: str) -> str:
+    return t.PLACES.get(place.replace("_", " ").lower(), place)
+
+
 def entry(group: Group, rules: Mapping[str, str], at: Clock, *, since_first: bool = False) -> Entry:
     """`since_first`: the time stands for a whole field, so it says nothing about what is new."""
     seen, word = t.ENOUGH, t.WORD_STATES[group.state]
     if group.state == WAITING:
         seen, word = t.waits_for(group.sources, group.days)
-    place = group.place.replace("_", " ").lower()
     is_all_html = _is_all_html(group.place, group.name)
     return Entry(
         at.day(group.at) if since_first else at.moment(group.at),
@@ -248,7 +251,7 @@ def entry(group: Group, rules: Mapping[str, str], at: Clock, *, since_first: boo
         rules.get(group.asset, ""),
         group.asset,
         t.ALL_HTML_FIELDS if is_all_html else group.name or t.NO_NAME,
-        "" if is_all_html else t.PLACES.get(place, group.place),
+        "" if is_all_html else place_label(group.place),
         [(plain_word(word), word) for word in group.words[:SHOWN_WORDS]],
         max(0, len(group.words) - SHOWN_WORDS),
         kinds_of(group),

@@ -13,7 +13,7 @@ from .. import before_1_0
 from ..config import Settings
 from ..nginx_syntax import TOKEN, ParseError, Statement, marks_default, parse
 from ..policy import name_matches
-from ..site_text import included_text
+from ..site_text import expanded, included_text
 from .model import (
     MARKER,
     MARKER_CONT,
@@ -187,23 +187,86 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
     return CUSTOM_ACCESS if unreadable else "Public"
 
 
-def manual_waf(text: str) -> str:
+def manual_waf(text: str, *, with_files: bool = False) -> str:
     """Whether nginx asks the agent about the requests of a hand-written file, as far as the file says so: "on"
-    or "off" for all server blocks that pass requests on, "some" if it differs, "" if one of them does not say."""
+    or "off" for all server blocks that pass requests on, "some" if it differs, "" if one of them does not say.
+    `with_files`: also for the locations that pass nothing on, unless they only have a fixed answer."""
     try:
         top = parse(text)
     except ParseError:
         return ""
 
-    def walk(statements: Sequence[Statement], around: str) -> set[str]:
-        said = next((s.values[1].lower() for s in statements if s.values[0] == "waf" and len(s.values) == 2), around)
-        found = {said} if any(s.values[0] in _PASS_DIRECTIVES for s in statements) else set()
-        return found.union(*(walk(s.children, said) for s in statements if s.body is not None))
+    def walk(statements: Sequence[Statement], around: str, block: str = "") -> set[str]:
+        own = next((s.values[1].lower() for s in statements if s.values[0] == "waf" and len(s.values) == 2), "")
+        said = own or around
+        counts = any(s.values[0] in _PASS_DIRECTIVES for s in statements)
+        if with_files and said and (block == "location" or (own and block != "server")):
+            counts = counts or not any(s.values[0] in ("return", "internal") for s in statements)
+        found = {said} if counts else set()
+        return found.union(*(walk(s.children, said, s.values[0]) for s in statements if s.body is not None))
 
     found = walk(top, "")
     if not found or "" in found:
         return ""
     return found.pop() if len(found) == 1 else "some"
+
+
+_NO_SERVERS = ("map", "geo", "split_clients", "upstream", "types")  # blocks beside the server blocks
+_ROOTS = (["/"], ["^~", "/"])
+
+
+def may_serve(text: str, settings: Settings) -> bool:
+    """Whether a file may answer a visitor with an app or with files. In doubt it does. It surely does not without a
+    server block, or if each only gives fixed answers and hands out the files by which a certificate is renewed."""
+    try:
+        return _may_serve(expanded(parse(text), settings))
+    except ParseError:
+        return True
+
+
+def _may_serve(top: Sequence[Statement]) -> bool:
+    for s in top:
+        word = s.values[0]
+        if word == "server" and _server_may_serve(s.children) or word == "http" and _may_serve(s.children):
+            return True
+        if word == "include" or (s.body is not None and word not in ("server", "http", *_NO_SERVERS)):
+            return True
+    return False
+
+
+def _returns(statements: Sequence[Statement]) -> bool:
+    """Whether each request that comes here gets a fixed answer, whatever else stands here."""
+    for s in statements:
+        if s.values[0] in ("include", "rewrite", "if"):  # may lead somewhere else before
+            return False
+        if s.values[0] == "return":
+            return True
+    return False
+
+
+def _server_may_serve(statements: Sequence[Statement]) -> bool:
+    if _names(statements) & {"error_page", *_PASS_DIRECTIVES}:
+        return True
+    if _returns(statements):
+        return False
+    if any(s.values[0] in ("include", "rewrite", "if") for s in statements):
+        return True
+    listens = [s.values for s in statements if s.values[0] == "listen"]
+    if any(s.values == ["ssl_reject_handshake", "on"] for s in statements) and listens:
+        return not all({"ssl", "quic"} & set(listen) for listen in listens)
+    places = [s for s in statements if s.values[0] == "location"]
+
+    def is_fixed(s: Statement) -> bool:
+        if _names(s.children) & {"include", "location"}:
+            return False
+        is_renewal = s.values[-1].startswith("/.well-known/acme-challenge") and not s.values[1].startswith("~")
+        return is_renewal or _returns(s.children)
+
+    return not all(map(is_fixed, places)) or not any(s.values[1:] in _ROOTS for s in places)
+
+
+def _names(statements: Sequence[Statement]) -> set[str]:
+    return {s.values[0] for s in statements}.union(*(_names(s.children) for s in statements))
 
 
 def parse_manual_config(
@@ -249,6 +312,7 @@ def parse_manual_config(
         is_default_server=is_default,
         regex_names=rx_names,
         waf=manual_waf(text),
+        serves=bool(upstreams or rx_names) or may_serve(text, settings),
         outdated=outdated(text),
     )
 

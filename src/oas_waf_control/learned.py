@@ -320,8 +320,6 @@ def _note_done(db: sqlite3.Connection, site: int, said: Learned) -> bool:
     """Keep what the agent has forgotten on an order, with the words that went by it. Whether it was the whole site."""
     if said.refused:
         db.execute("UPDATE learned_sites SET refused_at = ? WHERE id = ?", (said.time, site))
-    elif said.done_begin or said.done_fields:
-        db.execute("UPDATE learned_sites SET refused_at = '' WHERE id = ?", (site,))
     known = dict(db.execute("SELECT key, until FROM learned_done WHERE site = ?", (site,)).fetchall())
     orders = {**({"": said.done_begin} if said.done_begin else {}), **said.done_fields}
     new = {key: until for key, until in orders.items() if until > known.get(key, "")}
@@ -330,17 +328,22 @@ def _note_done(db: sqlite3.Connection, site: int, said: Learned) -> bool:
             "INSERT OR REPLACE INTO learned_done (site, key, until, at) VALUES (?, ?, ?, ?)",
             (site, key, until, said.time),
         )
-        # by the time of the word: an order that is said again does not take what was learned since
+        # The agent forgets all that it knows when it does the order, so also what it learned after `until`
         of_field = (
             "AND EXISTS (SELECT 1 FROM learned_keys k WHERE k.site = learned_words.site AND k.place = learned_words.place"
             " AND k.name = learned_words.name AND k.key = ?)"
         )
-        where = f"site = ? AND changed_at < ? AND said_at != ? {of_field if key else ''}"
-        params = (site, until, said.time, *([key] if key else []))
+        where = f"site = ? AND said_at != ? {of_field if key else ''}"
+        params = (site, said.time, *([key] if key else []))
         db.execute(f"DELETE FROM learned_words WHERE state = {WAITING} AND {where}", params)
         db.execute(
             f"UPDATE learned_words SET state = {GONE}, changed_at = ?, forgotten = 1 WHERE state = {IN_FORCE} AND {where}",
             (said.time, *params),
+        )
+        # these went by it too: the agent may say what it knows before it can say that the order is done
+        db.execute(
+            f"UPDATE learned_words SET forgotten = 1 WHERE state = {GONE} AND changed_at >= ? AND {where}",
+            (until, *params),
         )
     return "" in new
 
@@ -472,7 +475,7 @@ def lines_to_take(db: sqlite3.Connection, now: datetime) -> list[int]:
 
 
 def purge(store: Store, days: int, now: datetime | None = None) -> int:
-    """Words that went so long ago."""
+    """Words that went so long ago. What the agent has done stays: it goes on saying it, and it would count as new."""
     cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
     with store.change() as db:
         removed = db.execute("DELETE FROM learned_words WHERE state = ? AND changed_at < ?", (GONE, cutoff)).rowcount
@@ -480,7 +483,6 @@ def purge(store: Store, days: int, now: datetime | None = None) -> int:
             "DELETE FROM learned_keys WHERE NOT EXISTS (SELECT 1 FROM learned_words w WHERE w.site = learned_keys.site"
             " AND w.place = learned_keys.place AND w.name = learned_keys.name)"
         )
-        db.execute("DELETE FROM learned_done WHERE at < ?", (cutoff,))
         return removed
 
 

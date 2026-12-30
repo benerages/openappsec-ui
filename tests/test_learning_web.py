@@ -327,7 +327,7 @@ def test_what_is_ordinary_in_all_fields_with_html_says_so(client, store):
     add_learned(store, at=ago(days=2), asset=APP)
     add_learned(store, at=ago(days=1), asset=APP, fields=[field("", [], ["html_input"], place="html_input")])
     text = plain(main(client, f"/learning/site?host={APP}"))
-    assert "all fields with HTML HTML enough visitors ordinary" in text
+    assert "all fields with HTML HTML enough visitors, or a trusted address ordinary" in text
     text += plain(main(client, "/learning/words")) + plain(main(client, "/learning"))
     assert "HTML is ordinary in all fields with HTML" in text
     assert "without a name" not in text and "html_input" not in text

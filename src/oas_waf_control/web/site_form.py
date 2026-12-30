@@ -8,9 +8,12 @@ from typing import Any
 
 from fastapi import Request
 
+from ..nginx_syntax import ParseError, Statement, parse
 from ..proxy_hosts import ProxyHost, directives, lifted
 from ..proxy_hosts.text import manual_waf
 
+# what is true whatever these lines do; for all that they can change and nobody looked into
+UNLESS = ", unless nginx lines of your own say otherwise"
 # the groups that are folded in: key, name, and the fields of the site
 GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("waf", "Checks by OAS WAF", ("waf", "agent_down")),
@@ -92,14 +95,32 @@ def _capital(words: list[str], usual: str) -> str:
 def checked(h: ProxyHost) -> str:
     """Whether the requests of a site are checked: "on", "off", "some" of them, or "" where nginx.conf says it.
     The switch of the form says it for the site, and a `waf` in its own lines says it anew for what stands there.
-    A file these lines include is not read."""
+    A file these lines include is not read, see _includes()."""
     switch = f"waf {h.waf};" if h.waf else ""
     text = f"server {{\n{switch}\n{h.custom_server}\nlocation / {{\n{h.custom_location}\nproxy_pass http://app;\n}}\n}}"
-    found = manual_waf(text)
+    found = manual_waf(text, with_files=True)
     return found if found in ("on", "off", "some") else h.waf
 
 
+def _own_statements(h: ProxyHost) -> list[Statement] | None:
+    """The own lines of a site, None if they cannot be read."""
+    try:
+        return [*parse(h.custom_server), *parse(h.custom_location)]
+    except ParseError:
+        return None
+
+
+def _includes(h: ProxyHost) -> bool:
+    """Whether a file that the own lines include can say anew what is checked."""
+    return any(line[0] == "include" for line in directives(f"{h.custom_server}\n{h.custom_location}"))
+
+
 def _waf(h: ProxyHost, written: Mapping[str, str]) -> str:
+    said = _waf_said(h)
+    return said + UNLESS if _includes(h) and checked(h) in ("on", "off") else said
+
+
+def _waf_said(h: ProxyHost) -> str:
     state = checked(h)
     if state == "some":
         return "Requests are partly not checked: see nginx lines of your own"
@@ -183,18 +204,38 @@ def _differs(h: ProxyHost, stored: ProxyHost, names: Iterable[str]) -> bool:
     return any(not _same(getattr(h, name), getattr(stored, name)) for name in names)
 
 
-def _own_rules(h: ProxyHost) -> bool:
-    """Whether the own lines of a site hold rules about who may open it, or part of it."""
-    return any(
-        line[0] in ("allow", "deny", "auth_basic", "auth_request", "auth_jwt") and line[1:] != ["off"]
-        for line in directives(f"{h.custom_server}\n{h.custom_location}")
-    )
+# directives that say nothing about who may open a site
+_HARMLESS = re.compile(
+    r"(?:proxy_(?!pass$)|client_|gzip|sub_filter|charset|keepalive_|send_timeout$|ssl_(?!verify|client|trusted|crl|ocsp)"
+    r"|listen$|http[23]|quic_|add_header$|more_|expires$|etag$|default_type$|access_log$|error_log$|log_not_found$"
+    r"|server_tokens$|waf)"
+)
+# and those that do not keep anybody out of a site that is open to everybody
+_OPEN = ("proxy_pass", "root", "alias", "index", "try_files", "satisfy")
+
+
+def _may_change_who(statements: Iterable[Statement] | None, everybody: bool) -> bool:
+    """Whether the own lines of a site can say anew who may open it, or part of it. In doubt they can: the access
+    lists of the form do not hold in another location, for example."""
+    if statements is None:
+        return True
+    for s in statements:
+        word = s.values[0]
+        if _HARMLESS.match(word):
+            continue
+        if everybody and (word in _OPEN or (word.startswith("auth_") and s.values[1:] == ["off"])):
+            continue
+        if everybody and word == "location" and not _may_change_who(s.children, everybody):
+            continue
+        return True
+    return False
 
 
 def _who(h: ProxyHost, labels: dict[str, str]) -> Fact:
     keys = h.accesses
     gone = [key for key in keys if key not in labels]  # a list that is gone lets nobody in: it stands first
-    if keys == ["public"] or not keys:
+    is_public = keys == ["public"] or not keys
+    if is_public:
         said = "Everybody"
     else:
         more = len(keys) - 1
@@ -205,15 +246,16 @@ def _who(h: ProxyHost, labels: dict[str, str]) -> Fact:
         extra.pop()
     said += f", with {' and '.join(extra)}" if extra else ""
     said += ", client certificate optional" if h.client_ca and h.client_cert_optional else ""
-    said += ", plus rules in the nginx lines" if _own_rules(h) else ""
+    said += UNLESS if _may_change_who(_own_statements(h), is_public and not extra) else ""
     return Fact("Who may open it", said, "warn" if gone and keys != ["public"] else "")
 
 
 def facts(h: ProxyHost, labels: dict[str, str]) -> list[Fact]:
     """What a site is, at a glance."""
+    unless = UNLESS if _includes(h) else ""
     requests = {
-        "on": Fact("Requests", "Checked by OAS WAF", "ok"),
-        "off": Fact("Requests", "Not checked", "warn"),
+        "on": Fact("Requests", f"Checked by OAS WAF{unless}", "" if unless else "ok"),
+        "off": Fact("Requests", f"Not checked{unless}", "warn"),
         "some": Fact("Requests", "Partly not checked: see nginx lines of your own", "warn"),
     }
     return [

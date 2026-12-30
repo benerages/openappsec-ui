@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from oas_waf_control import learned
+from oas_waf_control import learned, textfiles
 from oas_waf_control import learning_orders as orders
 from oas_waf_control.db import Store
 from oas_waf_control.learned import GONE, IN_FORCE
@@ -112,6 +112,17 @@ def test_an_order_that_the_agent_would_not_do_is_not_given(file):
         '{"version":2,"sites":{}}',
         '{"version":1}',
         '{"version":1,"sites":{"a":{"begin":"soon"}}}',
+        # the agent takes one form of a time only, and refuses the whole file for another one
+        '{"version":1,"sites":{"a":{"begin":"2026-12-30T20:15:00Z"}}}',
+        '{"version":1,"sites":{"a":{"begin":"2026-12-30T20:15:00+02:00"}}}',
+        '{"version":1,"sites":{"a":{"begin":"2026-12-30T20:15:00.000"}}}',
+        '{"version":1,"sites":{"a":{"begin":"2026-12-30 20:15:00"}}}',
+        '{"version":1,"sites":{"a":{"begin":"2026-12-30"}}}',
+        '{"version":1,"sites":{"a":{"begin":"2026-1-30T20:15:00"}}}',
+        '{"version":1,"sites":{"a":{"begin":"1969-12-31T20:15:00"}}}',
+        '{"version":1,"sites":{"a":{"fields":{"3f0c9a1be2d47785":"2026-12-30"}}}}',
+        '{"version":1,"sites":{"' + "ä" * 2049 + '":{}}}',
+        '{"version":1,"sites":{"\\ud800":{}}}',
         '{"version":1,"sites":{"a":{"fields":{"x":"2026-12-30T20:15:00"}}}}',
         '{"version":1,"sites":{"a":[]}}',
         '{"version":1,"sites":{}}' + " " * orders.MOST_BYTES,
@@ -152,6 +163,33 @@ def test_the_limits_of_the_agent_are_kept(file, monkeypatch):
     with pytest.raises(OrdersNotWritten):
         file.begin([SHOP], NOW)
     assert list(file.read()) == [WIKI]
+
+
+def test_a_name_that_is_too_long_for_the_agent_is_not_written(file):
+    file.begin(["ä" * 2048], NOW)
+    with pytest.raises(OrdersNotWritten):
+        file.begin(["ä" * 2049], NOW)
+    assert list(file.read()) == ["ä" * 2048]
+
+
+def test_a_file_that_becomes_a_link_or_grows_meanwhile_is_not_read(tmp_path, monkeypatch):
+    """What is opened counts, not what stood there a moment before."""
+    path, other = tmp_path / "learning.json", tmp_path / "other"
+    path.write_text("mine")
+    other.write_text("another file")
+    was = os.lstat(path)
+    path.unlink()
+    path.symlink_to(other)
+    monkeypatch.setattr(textfiles.os, "lstat", lambda _path: was)
+    assert textfiles.read_file(str(path)) is None
+    path.unlink()
+    path.write_text("larger")
+    assert textfiles.read_file(str(path), 4) is None and textfiles.read_file(str(path), 6) == "larger"
+    path.unlink()
+    os.mkfifo(path)
+    assert textfiles.read_file(str(path)) is None
+    is_open = len(os.listdir("/proc/self/fd"))
+    assert textfiles.read_file(str(tmp_path)) is None and len(os.listdir("/proc/self/fd")) == is_open
 
 
 def test_a_folder_that_cannot_be_written_is_said(file):
@@ -268,13 +306,13 @@ def test_what_the_agent_drops_by_itself_was_not_forgotten_by_a_person(store):
     assert [g.forgotten for g in learned.groups(store, None, state=GONE)[0]] == [False]
 
 
-def test_a_refusal_is_known_until_an_order_is_done(store):
+def test_a_refusal_is_known_also_after_another_order_was_done(store):
     add_learned(store, at(minutes=2), asset=WIKI, done=None, refused="service")
     assert learned.sites(store, NOW)[WIKI].refuses and learned.done(store, WIKI).refused_at
     add_learned(store, at(minutes=1), asset=WIKI)
     assert not learned.sites(store, NOW)[WIKI].refuses and learned.done(store, WIKI).refused_at
     add_learned(store, NOW, asset=WIKI, done={"begin": "2026-12-30T20:15:00"})
-    assert not learned.done(store, WIKI).refused_at
+    assert learned.done(store, WIKI).refused_at and not learned.sites(store, NOW)[WIKI].refuses
 
 
 def test_an_agent_without_ids_takes_no_orders(store):
@@ -289,11 +327,50 @@ def test_a_field_is_known_by_all_its_keys(store):
     assert learned.keys(store, WIKI) == {("body", "q"): {A, B}, ("body", "p"): {A[::-1]}}
 
 
-def test_keys_and_what_was_done_leave_with_the_words(store):
+def test_keys_leave_with_the_words(store):
     add_learned(store, at(days=200), asset=WIKI, fields=[field("q", ["a"], key=A)])
     add_learned(store, at(days=199), asset=WIKI, done={"begin": "2026-06-14T00:00:00"}, fields=[])
     learned.purge(store, 90, NOW)
-    assert learned.keys(store, WIKI) == {} and learned.done(store, WIKI).begin is None
+    assert learned.keys(store, WIKI) == {}
+
+
+def test_what_was_done_long_ago_is_not_done_anew(store):
+    """The agent goes on saying it."""
+    done = {"begin": "2026-06-14T00:00:00", "fields": {A: "2026-06-14T00:00:01"}}
+    said = {"asset": WIKI, "done": done}
+    add_learned(store, at(days=199), **said, fields=[])
+    before = learned.done(store, WIKI)
+    add_learned(store, at(days=150), **said, fields=[field("q", ["a"], key=A)])
+    learned.purge(store, 90, NOW)
+    add_learned(store, NOW, **said, fields=[field("q", ["a"], key=A)])
+    assert learned.done(store, WIKI) == before
+    assert [g.at for g in learned.groups(store, None, state=IN_FORCE)[0]] == [
+        learned.to_agent_ts(at(days=150))[:19] + ".000"
+    ]
+
+
+@pytest.mark.parametrize("seconds", [0, 2, 5])
+@pytest.mark.parametrize("key", ["", A])
+def test_what_was_learned_until_the_order_was_done_went_by_it_too(store, seconds, key):
+    """Also with a list that is cut."""
+    first, late = field("b", ["one"], key=B), field("z", ["two"], key=A)
+    add_learned(store, at(days=9), asset=WIKI, fields=[first], left_out=3)
+    add_learned(store, at(seconds=-seconds), asset=WIKI, fields=[first, late], left_out=2)
+    given = "2026-12-30T20:15:00"
+    done = {"fields": {A: given}} if key else {"begin": given}
+    add_learned(store, at(seconds=-6), asset=WIKI, fields=[first] if key else [], left_out=3, done=done)
+    [gone] = [g for g in learned.groups(store, None, state=GONE)[0] if g.name == "z"]
+    assert gone.words == ("two",) and gone.forgotten
+
+
+def test_what_went_before_the_agent_said_that_it_is_done_was_forgotten_by_a_person(store):
+    """It says so only once that is saved, and may say what it knows in between."""
+    add_learned(store, at(days=9), asset=WIKI, fields=[field("p", ["b"], key=B), field("q", ["a"], key=A)])
+    add_learned(store, at(days=1), asset=WIKI, fields=[field("q", ["a"], key=A)])
+    begin = "2026-12-30T20:15:00"
+    add_learned(store, at(seconds=-2), asset=WIKI, since=begin, fields=[])
+    add_learned(store, at(seconds=-9), asset=WIKI, since=begin, fields=[], done={"begin": begin})
+    assert {g.name: g.forgotten for g in learned.groups(store, None, state=GONE)[0]} == {"q": True, "p": False}
 
 
 # how far an order is

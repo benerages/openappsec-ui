@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
@@ -25,7 +25,7 @@ from ..policy import (
 )
 from ..policy_changes import exception_title
 from ..programs import Question
-from ..protection import ProtectionFile
+from ..protection import ProtectionFile, effective
 from ..proxy_hosts import ProxyHostFiles
 from ..textfiles import read_regular
 from . import learning_texts as t
@@ -44,12 +44,14 @@ PAGE = "/learning/program"
 
 def _places(files: ProxyHostFiles) -> dict[str, dict[str, list[str]]]:
     """Where nginx sends the requests of each site."""
-    found: list[dict[str, dict[str, list[str]]]] = [{h.host: {"/": [h.upstream]}} for h, _version in files.entries()]
-    for item in files.manual_entries():
-        text = None if item.is_symlink else read_regular(files.manual_path(item.filename))
-        if text is not None:
-            found.append(programs.of_text(text))
-    return programs.merged(found)
+    by_hand = [read_regular(files.manual_path(m.filename)) for m in files.manual_entries() if not m.is_symlink]
+    texts = [text for text in by_hand if text is not None]
+    shared = {name: servers for text in texts for name, servers in programs.groups(text).items()}
+    found: list[Mapping[str, programs.Places]] = [
+        {h.host: programs.of_site(h.host, h.upstream, h.custom_server, h.custom_location, shared)}
+        for h, _version in files.entries()
+    ]
+    return programs.merged([*found, *(programs.of_text(text, shared) for text in texts)])
 
 
 def look(app: AppState) -> None:
@@ -68,21 +70,31 @@ def look(app: AppState) -> None:
 
 
 def _is_idle(app: AppState, name: str) -> bool:
-    """Whether nothing was learned about a site and nothing in the policy is for it alone, so the answer would change
-    nothing."""
+    """Whether OAS WAF has said that nobody came to a site and nothing was learned there, and nothing in the policy is for
+    it alone, so the answer would change nothing. In doubt it is not."""
     known = learned.sites(app.store)
     if not known:
         return False
     try:
-        snapshot = policy_of(app.settings).read()
+        file = policy_of(app.settings)
+        snapshot, protection = file.read(), ProtectionFile(file).read()
     except Exception as exc:  # noqa: BLE001 - other pages say that the policy cannot be read
         log.debug("the policy could not be read: %s", exc)
         return False
     names = with_own_rules(app, snapshot, [name])
-    told = [known[asset] for asset in assets_of(snapshot, names) if asset in known]
-    if any(site.learned or site.waiting for site in told) or left_behind(app, snapshot, names):
+    assets = set(assets_of(snapshot, names))
+    rules = [rule for rule in snapshot.rules if asset_of(rule.host) in assets and rule.host in protection]
+    if any(protection[rule.host].sources for rule in rules):  # what these teach is told only later
+        return False
+    off = {asset_of(rule.host) for rule in rules if effective(rule.mode, protection[rule.host]).attacks == "inactive"}
+    told = [known.get(asset) for asset in assets if asset in known or asset not in off]
+    if any(site is None or _is_used(site) for site in told) or left_behind(app, snapshot, names):
         return False
     return not only_for(snapshot, names)
+
+
+def _is_used(site: learned.Site) -> bool:
+    return bool(site.learned or site.waiting or site.left_out or site.visitors or site.visitors_full or site.avoided)
 
 
 def with_own_rules(app: AppState, snapshot: PolicySnapshot, names: Collection[str]) -> list[str]:

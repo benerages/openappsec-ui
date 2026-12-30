@@ -49,6 +49,7 @@ def _page(request: Request, template: str, context: dict, status_code: int = 200
 
 @router.get("/learning")
 def by_site(request: Request) -> Response:
+    programs_view.look(state(request))
     at = view.clock(request)
     found = view.sites(request, at)
     listed = Listing(
@@ -93,6 +94,7 @@ def one_site(request: Request, host: str = "") -> Response:
 
 
 def _site_page(request: Request, host: str, message: str = "", status_code: int = 200) -> Response:
+    programs_view.look(state(request))
     at = view.clock(request)
     found = view.sites(request, at)
     row = _row(found, host)

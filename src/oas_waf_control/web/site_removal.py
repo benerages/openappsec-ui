@@ -30,7 +30,7 @@ from ..switching import rule_removed
 from ..threads import in_thread
 from .begin_again import site_removed
 from .common import policy_file, render_async
-from .learning_texts import removed_but
+from .learning_texts import MAY_STILL_COUNT, removed_but
 from .nginx_changes import attempt, required_files
 from .policy_writes import CONFLICT, mark_written, write_error
 from .site_rows import Site, nginx_sites
@@ -176,7 +176,8 @@ async def remove_site(
         if status:
             return await sites_page(request, status, left_over={"name": name, "hosts": going.hosts, "why": reason})
     if going.rules and (reason := await in_thread(site_removed, request, going.rules)):
-        return await sites_page(request, message=removed_but(name, reason))
+        did(request, [MAY_STILL_COUNT])
+        return await sites_page(request, 500, message=removed_but(name, reason))
     if not going.unread:
         await in_thread(forget_programs, request, going.names)
     done = "removed-all" if going.rules else "removed"

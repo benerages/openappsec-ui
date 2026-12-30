@@ -221,14 +221,13 @@ def _needs_somebody(row: Site) -> int:
 
 
 def _is_no_site(row: Site) -> bool:
-    """A file of nginx without a site: it has no server block, or one that only turns unknown names away."""
-    return row.kind == "file" and row.names == ["_"] and not getattr(row.entry, "upstreams", ()) and not row.own
+    """A file of nginx that surely has no site: no server block, or one that only turns unknown names away."""
+    return row.kind == "file" and row.names == ["_"] and not getattr(row.entry, "serves", True) and not row.own
 
 
 def _has_default(row: Site) -> bool:
     """Whether it is a site that the default decides for. The answer to names that nobody serves is none."""
-    is_site = bool(row.kind) and not row.own and (row.name != "_" or bool(getattr(row.entry, "upstreams", ())))
-    return is_site and row.rule == DEFAULT_HOST
+    return bool(row.kind) and not row.own and not _is_no_site(row) and row.rule == DEFAULT_HOST
 
 
 def _pinned(row: Site) -> int:

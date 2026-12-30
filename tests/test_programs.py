@@ -39,6 +39,26 @@ def test_an_upstream_of_the_same_file_is_looked_up():
     assert programs.of_text(text) == {WIKI: {"/": ["http://192.0.2.1:80/x", "http://192.0.2.2/x"]}}
 
 
+def test_an_upstream_of_another_file_is_looked_up():
+    shared = programs.groups("upstream app { server 192.0.2.1; }")
+    assert programs.of_text(conf("http://app/x"), shared) == {WIKI: {"/": ["http://192.0.2.1/x"]}}
+    own = "upstream app { server 192.0.2.2; }"  # the one of the file itself counts
+    assert programs.of_text(own + conf("http://app"), shared) == {WIKI: {"/": ["http://192.0.2.2"]}}
+    assert programs.groups("upstream app {") == {}
+
+
+def test_the_own_lines_of_a_site_have_places_too():
+    lines = """location /api { proxy_pass http://app; }
+        location /check { proxy_pass http://sso:9000; }"""
+    asked = "auth_request /check/nginx; if ($x) { proxy_pass http://b; }"
+    shared = {"app": ["192.0.2.1"]}
+    assert programs.of_site(WIKI, "http://app", lines, asked, shared) == {
+        "/": ["http://192.0.2.1"],
+        "/api": ["http://192.0.2.1"],
+    }
+    assert programs.of_site(WIKI, "http://a", "location {", "") == {"/": ["http://a"]}
+
+
 def test_a_variable_with_one_value_is_looked_up():
     text = f"server {{ server_name {WIKI}; set $to wiki; location / {{ set $port 80; proxy_pass http://$to:$port; }} }}"
     assert programs.of_text(text) == {WIKI: {"/": ["http://wiki:80"]}}

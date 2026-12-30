@@ -492,6 +492,14 @@ def test_the_tile_says_not_checked_when_lines_of_the_site_turn_the_checks_off():
     # a location without an app behind it takes no requests away from the checks
     assert fact(host(custom_server="location = /ok {\n    waf off;\n    return 204;\n}"), "Requests")[1] == "ok"
     assert fact(host(waf="off", custom_location="waf on;"), "Requests") == ("Checked by OAS WAF", "ok")
+    # files that nginx itself hands out are requests too
+    for lines in ("alias /srv/files/;", "root /srv;", "try_files $uri =404;", "", "if ($arg_x) { return 403; }"):
+        files = f"location /files/ {{\n    waf off;\n    {lines}\n}}"
+        assert fact(host(custom_server=files), "Requests")[0].startswith("Partly not checked"), lines
+    files = "location /files/ {\n    alias /srv/files/;\n}"
+    assert fact(host(custom_server=files), "Requests") == ("Checked by OAS WAF", "ok")
+    assert fact(host(waf="off", custom_location="waf on;", custom_server=files), "Requests")[1] == "warn"
+    assert fact(host(custom_location="if ($arg_x) {\n    waf off;\n}"), "Requests")[1] == "warn"
     assert fact(host(waf="", agent_down="", adopted=True), "Requests") == ("As nginx.conf says", "")
     assert fact(host(custom_location="waf off"), "Requests") == ("Checked by OAS WAF", "ok")  # no nginx text: as chosen
 
@@ -549,7 +557,7 @@ def test_the_page_of_a_moved_site_names_in_its_heads_what_the_file_sets(full, di
         "Connection to the app Host header and request buffering as written in the file",
         False,
     )
-    assert facts(html)["Who may open it"] == "Everybody, plus rules in the nginx lines"
+    assert facts(html)["Who may open it"] == "Everybody, unless nginx lines of your own say otherwise"
 
 
 def test_the_tile_of_who_may_open_it_says_what_holds():
@@ -566,13 +574,30 @@ def test_the_tile_of_who_may_open_it_says_what_holds():
         "",
     )
     assert who(host(access="public", custom_server='auth_basic "Private";')) == (
-        "Everybody, plus rules in the nginx lines",
+        "Everybody, unless nginx lines of your own say otherwise",
         "",
     )
     assert who(host(access="public", custom_location="allow 192.0.2.0/24;\ndeny all;"))[0] == (
-        "Everybody, plus rules in the nginx lines"
+        "Everybody, unless nginx lines of your own say otherwise"
     )
     assert who(host(access="public", custom_server="auth_basic off;")) == ("Everybody", "")
+    # anything in the own lines that may let others in is said, in words that are true whatever it does
+    unless = ", unless nginx lines of your own say otherwise"
+    for kw in (
+        {"custom_server": "location /api/ {\n    proxy_pass http://127.0.0.1:4000;\n}"},
+        {"custom_server": "include /etc/nginx/snippets/more.conf;"},
+        {"custom_server": "error_page 403 @open;"},
+        {"custom_location": "if ($arg_x) {\n    proxy_pass http://127.0.0.1:4000;\n}"},
+        {"custom_location": "satisfy any;"},
+        {"custom_location": "auth_request off;"},
+        {"custom_location": "set_real_ip_from 0.0.0.0/0;"},
+    ):
+        assert who(host(access="file:office", sign_in="login", **kw))[0] == f"office, with sign-in{unless}", kw
+    harmless = "proxy_read_timeout 300s;\nproxy_buffering off;\nadd_header X-A b;\nclient_max_body_size 1g;"
+    assert who(host(access="file:office", custom_location=harmless))[0] == "office"
+    api = "location /api/ {{\n    {}\n    proxy_pass http://127.0.0.1:4000;\n}}"
+    assert who(host(access="public", custom_server=api.format("")))[0] == "Everybody"
+    assert who(host(access="public", custom_server=api.format("deny all;")))[0] == f"Everybody{unless}"
     # a list that is gone is no list that lets somebody in
     assert who(host(access="file:gone")) == ("gone (not available any more)", "warn")
     assert who(host(access="private", extra_access=["file:gone", "file:office"])) == (
@@ -655,3 +680,18 @@ def test_the_preview_without_scripts_is_the_whole_page(full, dirs):
     new = csrf_post(full, "/nginx/preview", site(host="new.example.com", upstream="bad"))
     assert "<h1>Add a site</h1>" in new.text and 'action="/nginx"' in new.text
     assert '<a href="#f-upstream">Address of the app:' in new.text and '<div id="preview"></div>' in new.text
+
+
+def test_a_file_that_the_own_lines_include_can_turn_the_checks_off():
+    """It is not read, so nothing is said for sure."""
+    unless = ", unless nginx lines of your own say otherwise"
+    for kw in (
+        {"custom_location": "include /etc/nginx/snippets/more.conf;"},
+        {"custom_server": "location /api/ {\n    include /etc/nginx/snippets/more.conf;\n}"},
+    ):
+        assert fact(host(**kw), "Requests") == (f"Checked by OAS WAF{unless}", "")
+        assert fact(host(waf="off", **kw), "Requests") == (f"Not checked{unless}", "warn")
+        assert said(host(**kw))["waf"] == f"Requests are checked{unless}"
+        assert said(host(agent_down="block", **kw))["waf"] == (
+            f"Requests are checked, 503 if OAS WAF does not answer{unless}"
+        )

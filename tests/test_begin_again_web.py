@@ -18,6 +18,7 @@ from test_proxy_web import CERTS, form
 from test_remove_site import APP, GONE, POLICY, SHOP, fields
 
 A, B = "3f0c9a1be2d47785", "00000000000000ff"
+C, D, E = "0000000000000001", "0000000000000002", "0000000000000003"
 OLD, NEW = "http://192.0.2.1:3000", "http://192.0.2.9:3000"
 SITE = f"/learning/site?host={APP}"
 
@@ -149,6 +150,14 @@ def give(site, policy, ago_seconds, asset=APP, key=""):
     path.forget(asset, [key], at) if key else path.begin([asset], at)
 
 
+def test_an_order_is_done_only_once_oas_waf_says_so(site, policy):
+    """It begins anew before that is saved, and would do it once more after a restart."""
+    give(site, policy, 5)
+    begin = orders(policy)[APP]["begin"]
+    add_learned(site.app.state.store, datetime.now(UTC), asset=APP, since=begin, done={}, avoided=0)
+    assert "waiting for OAS WAF" in plain(main(site, SITE))
+
+
 def test_after_two_minutes_without_an_answer_it_says_where_to_look(site, policy):
     give(site, policy, 130)
     said = plain(main(site, SITE))
@@ -198,6 +207,24 @@ def test_an_order_that_a_learning_service_keeps_from_being_done_is_said(site, po
     html = main(site, SITE)
     assert "learning service" in plain(html) and "waiting for OAS WAF" not in plain(html)
     assert 'action="/learning/begin"' not in html and 'action="/learning/forget"' not in html
+
+
+def test_a_refusal_counts_although_the_clock_of_oas_waf_is_behind(site, policy):
+    add_learned(site.app.state.store, ago(minutes=5), asset=APP, done=None, refused="service")
+    give(site, policy, 5)
+    said = plain(main(site, SITE))
+    assert "not done, because of" in said and "waiting for OAS WAF" not in said
+
+
+def test_a_refused_order_is_not_called_unanswered_after_the_service_is_gone(site, policy):
+    """OAS WAF never does it, so it has to be asked for again."""
+    give(site, policy, 600)
+    add_learned(site.app.state.store, ago(minutes=9), asset=APP, done=None, refused="service")
+    before = learning_orders.to_agent_ts(ago(days=2))[:19]
+    add_learned(site.app.state.store, ago(minutes=1), asset=APP, done={"begin": before}, avoided=0)
+    html = main(site, SITE)
+    assert "has not answered" not in plain(html) and "ask for it again" in plain(html)
+    assert 'action="/learning/begin"' in html
 
 
 def test_beside_a_learning_service_nothing_is_offered(make_ready, policy):
@@ -428,9 +455,48 @@ def test_an_old_answer_is_not_taken(site, dirs, policy):
 
 
 def test_a_site_about_which_nothing_is_known_is_not_asked_about(site, dirs, policy):
-    policy.write_text(re.sub(r"exceptions: \[for-all, app-1.*", "exceptions: [for-all]", POLICY))
-    add_learned(site.app.state.store, datetime.now(UTC), asset=APP, avoided=0)
+    nothing_known(site, policy)
     assert question(main(site, save_app(site, dirs, NEW).headers["location"])) == ""
+
+
+def nothing_known(site, policy, **more):
+    """OAS WAF has told about both parts of the site that it has seen nothing there, but for `more`."""
+    policy.write_text(re.sub(r"exceptions: \[for-all, app-1.*", "exceptions: [for-all]", POLICY))
+    for asset in (APP, f"{APP}/admin"):
+        add_learned(site.app.state.store, datetime.now(UTC), asset=asset, **{"avoided": 0, "visitors": 0, **more})
+
+
+@pytest.mark.parametrize("more", [{"visitors": 1}, {"visitors_full": True}, {"avoided": 1}, {"left_out": 1}])
+def test_a_site_that_somebody_visited_is_asked_about(site, dirs, policy, more):
+    nothing_known(site, policy, **more)
+    assert APP in question(main(site, save_app(site, dirs, NEW).headers["location"]))
+
+
+def test_a_site_about_which_oas_waf_has_not_told_yet_is_asked_about(site, dirs, policy):
+    nothing_known(site, policy)
+    with site.app.state.store.change() as db:
+        db.execute("DELETE FROM learned_sites WHERE asset = ?", (f"{APP}/admin",))
+    assert APP in question(main(site, save_app(site, dirs, NEW).headers["location"]))
+
+
+def test_a_part_that_is_off_is_nothing_to_ask_about(site, dirs, policy):
+    nothing_known(site, policy)
+    part = "host: app.example.com/admin\n      mode: "
+    policy.write_text(policy.read_text().replace(f"{part}prevent-learn", f"{part}inactive"))
+    with site.app.state.store.change() as db:
+        db.execute("DELETE FROM learned_sites WHERE asset = ?", (f"{APP}/admin",))
+    assert question(main(site, save_app(site, dirs, NEW).headers["location"])) == ""
+
+
+def test_a_site_that_learns_from_named_addresses_is_asked_about(site, dirs, policy):
+    """What these send is ordinary at once, and OAS WAF tells it only later."""
+    nothing_known(site, policy)
+    data = {"host": APP, "sources": "192.0.2.10", "min_sources": "1"}
+    page = site.get(f"/sites/protection?host={APP}").text
+    data["sha256"] = re.search(r'name="sha256" value="([^"]*)"', page)[1]
+    r = csrf_post(site, "/sites/protection/sources", data)
+    assert r.status_code == 303 and "192.0.2.10" in policy.read_text(), r.text
+    assert APP in question(main(site, save_app(site, dirs, NEW).headers["location"]))
 
 
 def test_beside_a_learning_service_the_answer_says_what_stays(make_ready, dirs, policy):
@@ -494,11 +560,22 @@ def test_unused_settings_that_go_begin_again_too(site, policy):
     assert set(orders(policy)) == {GONE}
 
 
+def test_unused_settings_that_go_say_if_the_order_cannot_be_written(site, policy):
+    (policy.parent / "learning.json").write_text("{")
+    _asked, r = confirm(site, "/rules/unused/remove", {"host": GONE})
+    assert r.status_code == 500 and "may still count" in plain(r.text)
+    action, said, result = audit(site)[0]
+    assert (action, result) == ("Protection settings removed", "done") and GONE in said and "may still count" in said
+
+
 def test_a_removed_site_whose_order_cannot_be_written_says_so(site, dirs, policy):
     (policy.parent / "learning.json").write_text("{")
     text = (dirs / "conf" / f"{APP}.conf").read_text()
     _asked, r = confirm(site, "/nginx/delete", {"host": APP, "version": file_version(text)})
-    assert r.status_code == 200 and "was removed" in plain(r.text) and "learning.json" in plain(r.text)
+    assert r.status_code == 500 and "was removed" in plain(r.text) and "learning.json" in plain(r.text)
+    assert "may still count" in plain(r.text)
+    action, said, result = audit(site)[0]
+    assert (action, result) == ("Site removed", "done") and APP in said and "may still count" in said
     assert csrf_post(site, "/nginx", form(host=APP, upstream=NEW)).status_code == 303
     (policy.parent / "learning.json").unlink()
     html = main(site, "/sites")
@@ -519,3 +596,67 @@ def test_old_orders_are_tidied(site, policy):
     policy.write_text("{")
     give(site, policy, 10 * 86400, asset="other.example.org")
     assert tidy(app.store, app.settings, 0) == 0  # without them nobody knows which sites there are
+
+
+def test_two_fields_of_the_same_name_are_two_orders(site, policy):
+    fields = [field("q", ["a"], key=A), field("q", ["b"], place="url_param", key=B), field("z", ["c"], key=C)]
+    add_learned(site.app.state.store, ago(hours=1), asset=APP, since=ago(days=20), fields=fields, avoided=0)
+    path = learning_orders.OrdersFile(str(policy.parent / "learning.json"))
+    path.forget(APP, [A, B, D, E], datetime.now(UTC))
+    html = main(site, SITE)
+    assert html.count('action="/learning/forget"') == 1  # only for z
+    note = plain(re.search(r'<div id="orders".*?</div>', html, re.S)[0])
+    assert "Forget q (address) at" in note and "Forget q (form field) at" in note
+    assert note.count("Forget a field at") == 2
+    done = {"fields": {A: orders(policy)[APP]["fields"][A]}}
+    add_learned(
+        site.app.state.store, datetime.now(UTC), asset=APP, since=ago(days=20), fields=fields[1:], done=done, avoided=0
+    )
+    html = main(site, SITE)
+    assert re.search(r"Forgotten: q \(form field\), Today", plain(html)) and "Forget q (address) at" in plain(html)
+
+
+def test_a_field_with_several_keys_is_one_order(site, policy):
+    fields = [field("q", ["a"], key=A), field("q", ["b"], waits=(2, 1), key=B)]
+    add_learned(site.app.state.store, ago(hours=1), asset=APP, since=ago(days=20), fields=fields, avoided=0)
+    learning_orders.OrdersFile(str(policy.parent / "learning.json")).forget(APP, [A, B], datetime.now(UTC))
+    given = orders(policy)[APP]["fields"]
+    add_learned(
+        site.app.state.store,
+        datetime.now(UTC),
+        asset=APP,
+        since=ago(days=20),
+        fields=fields[1:],
+        done={"fields": {A: given[A]}},
+    )
+    said = plain(main(site, SITE))
+    assert said.count("Forget q at") == 1 and "Forgotten: q" not in said  # a part of it is still to come
+
+
+# where the question comes from
+
+
+@pytest.mark.parametrize("page", ["/learning", f"/learning/site?host={SHOP}"])
+def test_a_file_that_was_changed_elsewhere_is_asked_about_on_the_pages_of_the_learning(site, dirs, page):
+    (dirs / "extra" / "shop.conf").write_text(hand(NEW))
+    assert SHOP in question(main(site, page))
+
+
+def test_a_further_part_in_the_own_lines_of_a_site_is_asked_about(site, dirs):
+    api = "location /api/ {{\n    proxy_pass {};\n}}"
+    r = save_app(site, dirs, OLD, custom_server=api.format(OLD), access="public")
+    assert r.status_code == 303 and question(main(site, r.headers["location"])) == ""
+    r = save_app(site, dirs, OLD, custom_server=api.format(NEW), access="public")
+    said = question(main(site, r.headers["location"]))
+    assert "its requests for /api/ to another address" in said and APP in said
+
+
+def test_servers_in_a_file_of_their_own_are_asked_about(site, dirs):
+    servers = dirs / "extra" / "upstreams.conf"
+    servers.write_text("upstream app { server 192.0.2.1:3000; }\n")
+    (dirs / "extra" / "shop.conf").write_text(hand("http://app"))
+    save_app(site, dirs, "http://app")
+    assert question(main(site, "/sites")) == ""  # the same server under a name
+    servers.write_text("upstream app { server 192.0.2.9:3000; }\n")
+    said = question(main(site, "/sites"))
+    assert APP in said and SHOP in said and "192.0.2.9:3000" in said

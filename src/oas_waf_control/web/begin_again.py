@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+from collections import Counter
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -19,6 +20,7 @@ from ..learning_orders import (
     DONE,
     LATE,
     NAME,
+    REFUSED,
     WAITS,
     OrdersFile,
     OrdersNotWritten,
@@ -29,12 +31,13 @@ from ..learning_orders import (
 from ..policy import DEFAULT_HOST, HostRule, RulePlace, asset_of
 from . import learning_texts as t
 from .common import effects, policy_file, policy_of
-from .learning_view import Clock, clock, field_label, label, model
+from .learning_view import Clock, clock, field_label, label, model, place_label
 from .unused_rules import is_pattern
 
 log = logging.getLogger(__name__)
 
 SHOWN = 5  # orders that are done
+UNFINISHED_FIRST = (WAITS, LATE, REFUSED, DONE)
 
 
 def orders_file(settings: Settings) -> OrdersFile:
@@ -104,9 +107,10 @@ def meanwhile(request: Request, rule: str) -> str:
 @dataclass(frozen=True)
 class Order:
     asset: str
-    key: str  # of a field, "" for the whole site
+    keys: frozenset[str]  # of a field, "" for the whole site
     said: str
     how: str  # see how_far()
+    time: str
 
 
 @dataclass
@@ -130,11 +134,11 @@ class Orders:
 
     def waiting_for(self, keys: Collection[str] = ("",)) -> bool:
         """Whether something was asked for a moment ago; the whole site if nothing is said."""
-        return any(one.how == WAITS and one.key in keys for one in self.items)
+        return any(one.how == WAITS and one.keys & set(keys) for one in self.items)
 
     def done(self, fields: bool) -> list[str]:
         """The last ones that were done, the newest first."""
-        return [one.said for one in self.items if one.how == DONE and bool(one.key) == fields][:SHOWN]
+        return [one.said for one in self.items if one.how == DONE and ("" not in one.keys) == fields][:SHOWN]
 
     @property
     def url(self) -> str:
@@ -151,25 +155,34 @@ def orders(request: Request, assets: Collection[str], at: Clock) -> Orders:
         found.error = failed(request, exc)
         return found
     sites = learned.sites(store, at.now) if given else {}
-    items: dict[tuple[str, str], Order] = {}  # a field can have several keys, that is still one order
-    times: dict[tuple[str, str], str] = {}
+    items: dict[tuple[str, ...], Order] = {}  # a field can have several keys, that is still one order
     for asset in found.assets:
         if asset not in given:
             continue
         told, site = learned.done(store, asset), sites.get(asset)
-        begun = told.begin or (("", "") if site is None or site.is_least else (site.since, site.since))
-        names = {key: field_label(*names) for names, keys in learned.keys(store, asset).items() for key in keys}
+        # as long as its newest line says that it does none, that is so for each, whatever the clocks say
+        refuses = site is not None and site.refuses
+        known = learned.keys(store, asset)
+        fields = {key: one for one, keys in known.items() for key in keys}
+        same = Counter(field_label(*one) for one in known)
         for key, time in [*([("", given[asset].begin)] if given[asset].begin else []), *given[asset].fields.items()]:
-            until, done_at = told.fields.get(key, ("", "")) if key else begun
-            how = how_far(time, until, told.refused_at, at.now)
-            what = names.get(key, t.A_FIELD) if key else ""
+            until, done_at = (told.fields.get(key) if key else told.begin) or ("", "")
+            how = how_far(time, until, max(told.refused_at, time) if refuses else told.refused_at, at.now)
+            what = field_label(*fields[key]) if key in fields else t.A_FIELD if key else ""
+            if key in fields and same[what] > 1:
+                what = f"{what} ({place_label(fields[key][0])})"
             said = (
                 t.was_done(what, at.moment(time), at.moment(done_at))
                 if how == DONE
                 else t.order_of(label(asset), what, at.moment(time))
             )
-            items[asset, said], times[asset, said] = Order(asset, key, said, how), time
-    found.items = [items[one] for one in sorted(items, key=lambda one: times[one], reverse=True)]
+            one = Order(asset, frozenset([key]), said, how, time)
+            place = (asset, *fields.get(key, (key,)))
+            if (other := items.get(place)) is not None:  # done once all of it is
+                first = min(other, one, key=lambda order: UNFINISHED_FIRST.index(order.how))
+                one = replace(first, keys=other.keys | one.keys, time=max(other.time, one.time))
+            items[place] = one
+    found.items = sorted(items.values(), key=lambda one: one.time, reverse=True)
     return found
 
 
@@ -197,11 +210,9 @@ def tidy(store: Store, settings: Settings, days: int) -> int:
     except Exception as exc:  # noqa: BLE001 - then nobody knows which sites there are
         log.debug("the policy could not be read: %s", exc)
         return 0
-    sites = learned.sites(store)
 
     def is_done(asset: str, key: str, given: str) -> bool:
-        told, site = learned.done(store, asset), sites.get(asset)
-        until = [told.begin[0] if told.begin else "", told.fields.get(key, ("",))[0] if key else ""]
-        return max(*until, site.since if site and not site.is_least else "") >= given
+        told = learned.done(store, asset)
+        return max(told.begin[0] if told.begin else "", told.fields.get(key, ("",))[0] if key else "") >= given
 
     return file.tidy(is_done, lambda asset: asset in assets, timedelta(days=days))
