@@ -136,10 +136,9 @@ def test_every_attack_type_of_the_table_has_a_name_in_both_languages():
         assert len({names[place] for names in attack_names.NAMES.values()}) == len(attack_names.NAMES)
 
 
-def test_the_attack_types_that_the_program_knows_are_named_or_known_to_have_none():
+def test_the_attack_types_that_the_program_knows_have_a_name():
     known = events.NOT_AN_ATTACK | {what for _queries, what, *_rest in events.CHECKS.values()}
-    without = {"Http limit violation", "Illegal http method violation", "Schema Validation"}
-    assert known - attack_names.NAMES.keys() == without
+    assert known <= attack_names.NAMES.keys()
 
 
 def test_a_type_without_a_name_shows_its_technical_word():
@@ -165,7 +164,7 @@ def test_the_order_by_attack_type_goes_by_the_names_that_are_shown(tmp_path):
         insert_event(store, f"2026-12-30T10:00:0{n}Z", f"line {n}", ev(incident_type=kind))
     found, _total = store.query_events(EventFilter(since=None, until=None), 1, 10, "type", False)
     names = [attack_names.attack_name(e.incident_type) for e in found]
-    assert names == ["Database attack", "Evasion Techniques", "Script attack"]
+    assert names == ["Database attack", "Disguised attack", "Script attack"]
 
 
 def test_two_types_are_found_and_sorted_by_the_names_that_the_page_shows(tmp_path):
