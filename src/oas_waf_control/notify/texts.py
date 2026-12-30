@@ -257,6 +257,13 @@ class _Words:
 
     def limit_news(self) -> tuple[str, str]:
         until = self.time(self.m.until)
+        if self.m.why == "gone":
+            return self.say("Many messages about the protection", "Viele Meldungen zum Schutz"), self.say(
+                f"The protection was gone and back many times within an hour. Until {until} you hear no more about the "
+                "protection. OAS WAF Control shows how it is.",
+                f"In einer Stunde war der Schutz viele Male weg und wieder da. Bis {until} kommt zum Schutz keine "
+                "Meldung mehr. OAS WAF Control zeigt den Stand.",
+            )
         return self.say("More messages than usual", "Mehr Meldungen als üblich"), self.say(
             f"Many messages came within an hour. Until {until} you only hear if the protection is gone. "
             "OAS WAF Control shows the rest.",

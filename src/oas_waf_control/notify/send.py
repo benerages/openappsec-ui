@@ -50,9 +50,16 @@ def _limited(current: Callable[[], socket.socket | None]) -> Iterator[None]:
             except OSError:  # it is closed already
                 pass
 
-    timer = threading.Timer(IN_ALL, end)
-    timer.daemon = True
-    timer.start()
+    done = threading.Event()
+
+    def watch() -> None:
+        """Again and again: when the time is up, there may be no connection yet."""
+        if not done.wait(IN_ALL):
+            end()
+            while not done.wait(0.5):
+                end()
+
+    threading.Thread(target=watch, name="notify-limit", daemon=True).start()
     try:
         yield
     except ssl.SSLError as exc:
@@ -64,7 +71,7 @@ def _limited(current: Callable[[], socket.socket | None]) -> Iterator[None]:
     except (OSError, http.client.HTTPException, ValueError) as exc:
         raise Failed(NO_ANSWER) from exc
     finally:
-        timer.cancel()
+        done.set()
 
 
 def send_web(url: str, guard: Addresses, body: bytes | None = None, headers: Mapping[str, str] | None = None) -> None:

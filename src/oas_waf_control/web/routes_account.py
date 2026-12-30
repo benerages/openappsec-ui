@@ -64,7 +64,7 @@ def _done(request: Request, what: str, durable: bool, user: str | None = None, p
 
 
 @router.get("/account")
-def accountaccount_page_view(request: Request, done: str = "", unsynced: str = "") -> Response:
+def account_page(request: Request, done: str = "", unsynced: str = "") -> Response:
     return account_page_view(request, done=done, unsynced=bool(unsynced and done in DONE))
 
 

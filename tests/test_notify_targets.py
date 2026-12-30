@@ -1,9 +1,11 @@
 """Where OAS WAF Control may send to, and how it does: stand-ins on this machine, never a real server."""
 
+import contextlib
 import http.server
 import json
 import socket
 import threading
+import time
 
 import pytest
 
@@ -242,3 +244,28 @@ def test_of_a_mail_server_only_the_number_is_said_and_no_password_goes_in_clear(
         mail(server.port, user="waf", password="pw")
     with pytest.raises(Failed):  # it offers no encryption
         mail(MailServer().port, tls="starttls")
+
+
+def test_the_time_for_a_mail_ends_also_if_it_took_long_to_connect(monkeypatch):
+    """The server goes on with its greeting for ever."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def talk():
+        connection, _ = listener.accept()
+        with connection, contextlib.suppress(OSError):
+            for _n in range(100):
+                connection.sendall(b"220-wait\r\n")
+                time.sleep(0.1)
+
+    class Slow:
+        def addresses(self, host, port):
+            time.sleep(0.4)
+            return ["127.0.0.1"]
+
+    monkeypatch.setattr("oas_waf_control.notify.send.IN_ALL", 0.2)
+    threading.Thread(target=talk, daemon=True).start()
+    began = time.monotonic()
+    server = {"port": listener.getsockname()[1], "tls": "none", "user": "", "password": "", "sender": "w@example.com"}
+    with listener, pytest.raises(Failed):
+        send_mail(Slow(), "<1@example.com>", "a@example.com", "t", "x", host="mail.example.com", **server)
+    assert time.monotonic() - began < 5

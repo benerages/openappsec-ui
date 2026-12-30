@@ -243,3 +243,10 @@ def test_the_certificates_with_their_whole_life(client, settings, make_client):
     other = make_client(proxy_cert_dir=str(CERTS))
     found = {name: (sites, start, end) for name, sites, start, end in notifications.certificates_of(other.app)}
     assert found["wild"][0] == ("example.com", "*.example.com") and found["wild"][1] < found["wild"][2]
+
+
+def test_while_the_file_of_the_users_cannot_be_read_they_still_hear(client, notifier, monkeypatch):
+    auth = client.app.state.auth
+    assert notifier.exists(TEST_USER) and not notifier.exists("somebody")
+    monkeypatch.setattr(auth, "_users", {})
+    assert notifier.exists(TEST_USER)

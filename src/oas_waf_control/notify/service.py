@@ -177,7 +177,7 @@ class Notifier:
         self, db: sqlite3.Connection, account: str, prefs: Prefs, channels: set[str], message: Message, now: float
     ) -> bool:
         always = message.occasion in ("test", "summary") or message.occasion in prefs.through
-        full = Message("limit", "news", "limit", now, "/dashboard", until=now + 3600)
+        full = Message("limit", "news", "limit", now, "/dashboard", why=message.occasion, until=now + 3600)
         return self.outbox.put(
             db,
             account,
@@ -254,16 +254,17 @@ class Notifier:
         events, requests = self.store.summary_counts(since, until)
         named = self._watcher.namer()
         by_site: dict[str, list[int]] = {}
-        for site, numbers in events.items():
-            if prefs.sites and site.lower() not in prefs.sites:
+        for host, numbers in events.items():
+            site = named(host)
+            if prefs.sites and site not in prefs.sites:
                 continue
-            sums = by_site.setdefault(named(site), [0, 0])
+            sums = by_site.setdefault(site, [0, 0])
             sums[0] += numbers[0]
             sums[1] += numbers[1]
         if prefs.sites:
-            requests = {site: n for site, n in requests.items() if site.lower() in prefs.sites}
+            requests = {site: n for site, n in requests.items() if named(site) in prefs.sites}
         busiest = sorted((s for s in by_site if s != OTHER), key=lambda s: (-sum(by_site[s]), s))
-        down = [site for site in self._watcher.down() if not prefs.sites or site in prefs.sites]
+        down = [site for site in self._watcher.down() if not prefs.sites or named(site) in prefs.sites]
         return Message(
             "summary",
             "news",
@@ -364,7 +365,10 @@ class Notifier:
         self._loop = asyncio.get_running_loop()
         self._wake = {channel: asyncio.Event() for channel in CHANNELS}
         with ThreadPoolExecutor(len(CHANNELS) + 2, "notify") as threads:
-            await run_in(threads, self.outbox.start)
+            try:
+                await run_in(threads, self.outbox.start)
+            except Exception:  # what was being sent stays as it is, the others still go out
+                log.exception("the queue of messages could not be prepared")
             async with asyncio.TaskGroup() as group:
                 group.create_task(self._again(threads, "looking for what is worth a message", self.look, LOOK_SECONDS))
                 group.create_task(self._again(threads, "the sign of life", self.sign_of_life, LIFE_SECONDS))

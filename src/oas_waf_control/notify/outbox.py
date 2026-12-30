@@ -102,6 +102,11 @@ class Outbox:
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (account, channel, occasion, key, json.dumps(body(channel), ensure_ascii=False), now, when, when),
             )
+        if key.endswith(":end"):  # what waits after a failure goes first: nobody hears of the end before the beginning
+            db.execute(
+                "UPDATE notify_queue SET due = min(due, ?) WHERE account = ? AND key = ? AND state = 'waiting'",
+                (when, account, key.removesuffix(":end") + ":begin"),
+            )
         return added
 
     def take(self, channel: str, now: float) -> Row | None:
@@ -160,7 +165,7 @@ class Outbox:
     def channels(self, account: str, now: float) -> dict[str, ChannelState]:
         found = {}
         for channel in CHANNELS:
-            rows = self.store.aside(
+            rows = self.store.short(
                 "SELECT state, due, tried, error FROM notify_queue WHERE account = ? AND channel = ?",
                 (account, channel),
             )

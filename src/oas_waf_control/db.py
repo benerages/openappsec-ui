@@ -766,6 +766,10 @@ class Store:
         with self._small_lock:
             return self._small.execute(sql, params).fetchall()
 
+    def short(self, sql: str, params: tuple = ()) -> list[tuple]:
+        """The same for the parts beside this one, for what a page asks. A page never uses aside()."""
+        return self._q_small(sql, params)
+
     def aside(self, sql: str, params: tuple | list = ()) -> list[tuple]:
         """A read for the background that may take longer, of what is committed, see __init__."""
         with self._aside_lock:

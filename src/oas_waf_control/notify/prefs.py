@@ -132,12 +132,12 @@ class People:
         self._store = store
 
     def of(self, account: str) -> Prefs:
-        rows = self._store.aside("SELECT prefs FROM notify_users WHERE account = ?", (account,))
+        rows = self._store.short("SELECT prefs FROM notify_users WHERE account = ?", (account,))
         return Prefs.load(rows[0][0]) if rows else Prefs()
 
     def all(self) -> dict[str, tuple[Prefs, float]]:
         """With the time of the last summary."""
-        rows = self._store.aside("SELECT account, prefs, summary_at FROM notify_users ORDER BY account")
+        rows = self._store.short("SELECT account, prefs, summary_at FROM notify_users ORDER BY account")
         return {account: (Prefs.load(prefs), at) for account, prefs, at in rows}
 
     def save(self, account: str, prefs: Prefs, now: float) -> None:

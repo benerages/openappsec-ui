@@ -1,6 +1,10 @@
 """From what happened to the message: who gets it, on which way, when, and with what."""
 
+import asyncio
 import json
+import sqlite3
+import threading
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -10,6 +14,7 @@ import pytest
 from oas_waf_control.agents import STATS
 from oas_waf_control.config import Settings
 from oas_waf_control.db import Store
+from oas_waf_control.notify.outbox import HOURLY
 from oas_waf_control.notify.prefs import CHANNELS, LIFE, MAIL_PASSWORD, NTFY_TOKEN, STATE, Common, Prefs, webhook_of
 from oas_waf_control.notify.service import Notifier
 from oas_waf_control.notify.targets import Failed
@@ -261,3 +266,76 @@ def test_a_new_name_and_a_removed_user(notifier):
 
 def test_the_zone_of_the_messages_is_the_one_of_the_pages(notifier):
     assert notifier.zone == ZoneInfo("Europe/Zurich")
+
+
+def test_the_end_never_overtakes_a_beginning_that_waits(notifier, lines):
+    user(notifier, mail="")
+    lines.error = Failed("The server answered with HTTP 500.")
+    notifier.tell([GONE], AT)
+    for later in (0, 40, 120, 300):
+        send(notifier, AT + later)
+    lines.web.clear()
+    lines.error = None
+    notifier.tell([replace(GONE, state="end", key="gone:down:1:end", at=AT + 310)], AT + 310)
+    send(notifier, AT + 310)
+    assert [w[1]["title"] for w in lines.web] == ["Protection is gone", "Protection is back"]
+    lines.web.clear()
+    send(notifier, AT + 7200)
+    assert not lines.web
+
+
+def test_a_summary_for_a_chosen_name_with_a_wildcard_counts_its_hosts(notifier, lines):
+    notifier._watcher._sites = lambda: ["*.example.com", "app.example.com"]
+    ticks, sites = {"summary": {"ntfy"}}, ("*.example.com",)
+    user(notifier, mail="", summary="daily", summary_time="13:00", ticks=ticks, sites=sites)
+    when = to_agent_ts(NOW - timedelta(hours=3))
+    insert_event(notifier.store, "a", "a", ev(event_time=when, http_host="shop.example.com"))
+    insert_event(notifier.store, "b", "b", ev(event_time=when))
+    notifier.look(NOW)
+    send(notifier)
+    assert "Blocked: 1" in lines.web[0][1]["message"] and "*.example.com" in lines.web[0][1]["message"]
+
+
+def test_what_the_pages_ask_does_not_wait_for_a_long_count(notifier):
+    user(notifier)
+    answers = []
+
+    def ask():
+        answers.append((notifier.somebody_hears(), notifier.outbox.channels("anna", AT)["ntfy"].waiting))
+
+    asking = threading.Thread(target=ask, daemon=True)
+    with notifier.store._aside_lock:  # a long count holds it
+        asking.start()
+        asking.join(3)
+        assert answers == [(True, 0)]
+
+
+def test_the_last_message_of_an_hour_about_the_protection_says_what_follows(notifier, lines):
+    user(notifier, mail="")
+    notifier.tell([replace(GONE, key=f"gone:down:{n}:begin") for n in range(HOURLY + 3)], AT)
+    send(notifier)
+    assert len(lines.web) == HOURLY + 1
+    assert "only hear if the protection" not in lines.web[-1][1]["message"]
+    assert "no more about the protection" in lines.web[-1][1]["message"]
+
+
+def test_a_queue_that_cannot_be_prepared_does_not_end_the_sending(notifier, lines, monkeypatch):
+    def broken():
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(notifier.outbox, "start", broken)
+    user(notifier, mail="")
+    assert notifier.test("anna", "ntfy")
+
+    async def run():
+        task = asyncio.create_task(notifier.run())
+        for _n in range(60):
+            if lines.web or task.done():
+                break
+            await asyncio.sleep(0.05)
+        task.cancel()
+        with suppress(asyncio.CancelledError, sqlite3.OperationalError):
+            await task
+
+    asyncio.run(run())
+    assert len(lines.web) == 1

@@ -105,7 +105,8 @@ def _exists(state: AppState) -> Callable[[str], bool]:
             name = account.removeprefix(SSO_PREFIX)
             named = EVERYBODY in settings.oidc_users or name in settings.oidc_users
             return bool(settings.oidc_issuer) and (named or bool(settings.oidc_groups))
-        return state.auth.passwords and account in state.auth.names()
+        names = state.auth.names()  # none: the file cannot be read now, and nobody has been removed by that
+        return state.auth.passwords and (not names or account in names)
 
     return exists
 
