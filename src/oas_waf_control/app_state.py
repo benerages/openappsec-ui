@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .db import Store
     from .geoip import GeoIP
     from .nginx_version import UpdateCheck
+    from .notify.service import Notifier
     from .oidc import OidcClient
     from .proxy_hosts import ProxyHostFiles, Watcher
     from .traffic import AccessLogFollower
@@ -47,6 +48,11 @@ class AppState:
     def store(self) -> Store:
         """Set when the app starts (lifespan)."""
         return self._raw.store
+
+    @property
+    def notifier(self) -> Notifier:
+        """Set when the app starts (lifespan)."""
+        return self._raw.notifier
 
     @property
     def auth(self) -> Authenticator:

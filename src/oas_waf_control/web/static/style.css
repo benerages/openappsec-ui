@@ -194,7 +194,7 @@ form.inline { display: inline; }
 .row { display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: end; }
 label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--muted); font-size: 0.92rem; }
 input[type="text"], input[type="password"], input[type="search"], input[type="email"],
-input[type="number"], input[type="date"], input:not([type]), select, textarea {
+input[type="number"], input[type="date"], input[type="time"], input:not([type]), select, textarea {
   font: inherit;
   max-width: 100%;
   min-height: 2.4rem;
@@ -273,6 +273,18 @@ a.only { color: inherit; text-decoration: none; } a.only:hover, a.only:focus-vis
 @media (max-width: 48rem) { .chip { min-height: 2.5rem; } .listing label { flex: 1 1 9rem; } .listing select, .listing input { width: 100%; max-width: none; } }
 section:has(> .chart-table) { margin-bottom: 1.9rem; }
 @media (max-width: 48rem) { .sites-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .site:not(.bad, .warn) .counts { white-space: normal; } .site .cell-title { white-space: normal; overflow-wrap: anywhere; } }
+
+/* ---------- notifications ---------- */
+.notify h3 { margin-top: 1.4rem; } .notify .targets { align-items: end; } .notify .targets label { flex: 1 1 15rem; } .notify .targets input { width: 100%; }
+.notify .row + p { margin-top: 0.5rem; } .notify details.more { padding: 0.5rem 0.9rem; max-height: 22rem; overflow-y: auto; }
+.ticks th[scope="row"] { font-weight: 600; } .ticks .under { font-weight: 400; font-size: 0.9rem; }
+.ticks thead th:not(:first-child), .ticks td { width: 6.5rem; text-align: center; vertical-align: middle; } .ticks td input { vertical-align: middle; }
+.sending > fieldset { align-content: start; max-width: none; } .sending { max-width: 82rem; } .sending .row input[type="number"], .row > label > input[type="number"] { width: 8rem; }
+@media (max-width: 48rem) {
+  .ticks th, .ticks td { padding: 0.6rem 0.4rem; } .ticks th:first-child { padding-left: 0.8rem; } .ticks thead th { white-space: normal; font-size: 0.8rem; }
+  .ticks thead th:not(:first-child), .ticks td { width: 3.6rem; } .ticks td input { width: 1.6rem; height: 1.6rem; }
+  .entry.channel { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---------- tables; below 48rem each row becomes a block, data-l names the cell ---------- */
 table { width: 100%; border-collapse: collapse; }

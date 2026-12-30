@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Notifications{% endblock %}
+{% macro rule_fields(events, factor, senders) %}
+<label>Events <input type="number" name="events" min="1" value="{{ events }}" required></label>
+<label>Times the usual <input type="number" name="factor" min="1" value="{{ factor }}" required></label>
+<label>Or senders <input type="number" name="senders" min="2" value="{{ senders }}" required></label>
+{% endmacro %}
+{% block content %}
+<a class="back" href="/settings">‹ Settings</a>
+<h1>Notifications</h1>
+{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+{% include "_no_way_out.html" %}
+<p>What sending needs, once for all users. What you are told, and where, you choose on the <a href="/account#notify">account page</a>.</p>
+
+<form method="post" action="/settings/notifications" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="columns sending">
+  <fieldset class="form-stack"><legend>ntfy</legend>
+    <label>Address of the server <input name="ntfy" value="{{ f.ntfy }}" class="mono" placeholder="https://ntfy.example.com" spellcheck="false"></label>
+    <label>Access token, if it needs one <input type="password" name="ntfy_token" autocomplete="new-password" placeholder="{{ 'kept; enter another one to replace it' if has_token }}"></label>
+    {% if has_token %}<label class="check"><input type="checkbox" name="ntfy_token_remove" value="1"> Remove the token</label>{% endif %}
+  </fieldset>
+  <fieldset class="form-stack"><legend>Mail</legend>
+    <label>Server <input name="mail_host" value="{{ f.mail_host }}" class="mono" placeholder="mail.example.com" spellcheck="false"></label>
+    <div class="row"><label>Port <input type="number" name="mail_port" min="1" max="65535" value="{{ f.mail_port }}" required></label>
+    <label>Encryption <select name="mail_tls">{% for key, label in modes.items() %}<option value="{{ key }}"{% if f.mail_tls == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label></div>
+    <label>User <input name="mail_user" value="{{ f.mail_user }}" autocomplete="off" spellcheck="false"></label>
+    <label>Password <input type="password" name="mail_password" autocomplete="new-password" placeholder="{{ 'kept; enter another one to replace it' if has_password }}"></label>
+    {% if has_password %}<label class="check"><input type="checkbox" name="mail_password_remove" value="1"> Remove the password</label>{% endif %}
+    <label>Address that the mails come from <input type="email" name="mail_sender" value="{{ f.mail_sender }}" placeholder="waf@example.com"></label>
+  </fieldset>
+  <fieldset class="form-stack"><legend>Webhooks</legend>
+    <label class="check"><input type="checkbox" name="webhooks" value="1"{% if f.webhooks %} checked{% endif %}> Users may enter an address that gets their messages as JSON</label>
+    <p class="muted small-text">OAS WAF Control never contacts itself or the services beside it, and follows no redirect. The README explains it.</p>
+  </fieldset>
+  <fieldset class="form-stack"><legend>Sign of life</legend>
+    <label>Address <input name="life" class="mono" autocomplete="off" spellcheck="false" placeholder="{{ 'kept; enter another one to replace it' if life_host else 'https://' }}"></label>
+    {% if life_host %}<label class="check"><input type="checkbox" name="life_remove" value="1"> Remove the address at {{ life_host }}</label>
+    <p class="{{ 'danger-text' if life.error else 'muted' }}">{% if life.error %}{{ life.error }}{% elif life.at %}The last one went out {{ life.at|epochtime }}.{% else %}None was sent since the start.{% endif %}</p>{% endif %}
+    <p class="muted small-text">OAS WAF Control calls it once a minute as long as it runs and requests are examined. A monitor for such calls says when they stop, also if this whole server is down.</p>
+  </fieldset>
+  </div>
+  <div class="actions"><button type="submit">Save</button></div>
+  <p class="muted small-text">The token, the password and the addresses with a secret are never shown again. They are in the file <code>notify-secrets.json</code> beside the database and not in its daily copies: enter them again after you have restored a copy elsewhere. A token or password goes away with another server.</p>
+</form>
+
+<section id="attack">
+<h2>When is an attack a larger one?</h2>
+<p>When a site gets, within 10 minutes, so many events and at least so many times the usual number, or events from so many senders. For fewer messages, 50 events are a good value.</p>
+<form class="row" method="post" action="/settings/notifications/rule">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ rule_fields(f.events if f.events and not f.rule_site else c.rule.events, f.factor if f.factor and not f.rule_site else c.rule.factor, f.senders if f.senders and not f.rule_site else c.rule.senders) }}
+  <button type="submit">Save for all sites</button>
+</form>
+{% if c.rules %}<h3>Sites with their own values</h3>
+<div class="list">
+{% for site, r in c.rules|dictsort %}<div class="entry"><div><strong>{{ site }}</strong><div class="muted">{{ r.events }} events, {{ r.factor }} times the usual, or {{ r.senders }} senders</div></div>
+<form class="inline" method="post" action="/settings/notifications/rule/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="site" value="{{ site }}"><button type="submit" class="danger quiet small">Remove<span class="sr-only"> {{ site }}</span></button></form></div>{% endfor %}
+</div>{% endif %}
+{% if sites %}<h3>For one site</h3>
+<form class="row" method="post" action="/settings/notifications/rule">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Site <select name="site" required>{% for s in sites %}<option{% if s == f.rule_site %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+  {{ rule_fields(f.events if f.rule_site else 50, f.factor if f.rule_site else 3, f.senders if f.rule_site else 10) }}
+  <button type="submit" class="quiet">Save for this site</button>
+</form>{% endif %}
+</section>
+
+{% if people %}<section id="people">
+<h2>Users of the sign-in service with notifications</h2>
+<p>OAS WAF Control does not hear when somebody is removed there. Remove the targets of those who are gone.</p>
+<div class="list">{% for account, name in people %}<div class="entry"><strong>{{ name }}</strong>
+<form class="inline" method="post" action="/settings/notifications/forget"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account" value="{{ account }}"><button type="submit" class="danger quiet small">Remove<span class="sr-only"> {{ name }}</span></button></form></div>{% endfor %}</div>
+</section>{% endif %}
+{% endblock %}

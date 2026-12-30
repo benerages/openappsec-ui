@@ -22,7 +22,7 @@ ALL_SITES = ""
 MAX_AT_ONCE = 50
 # how large a network may be; wider ones are taken only inside the ranges for private use
 MIN_PREFIX = {4: 16, 6: 32}
-_PRIVATE = [
+PRIVATE = [
     ipaddress.ip_network(n)
     for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10")
 ]
@@ -50,7 +50,7 @@ def read_network(text: str) -> Network:
         if mapped := network.network_address.ipv4_mapped:  # the agent takes both forms for the same address
             network = ipaddress.ip_network((mapped, network.prefixlen - 96))
     holds_ipv4 = _within(_MAPPED, network)  # every IPv4 address in the form of IPv6
-    if holds_ipv4 or network.prefixlen < MIN_PREFIX[network.version] and not any(_within(network, p) for p in _PRIVATE):
+    if holds_ipv4 or network.prefixlen < MIN_PREFIX[network.version] and not any(_within(network, p) for p in PRIVATE):
         raise ValueError(
             f"{network} is too large to trust: at least /{MIN_PREFIX[4]} for IPv4 and /{MIN_PREFIX[6]} for IPv6, "
             "unless it is a private network"

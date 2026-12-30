@@ -15,11 +15,12 @@ POLICY_REFUSED = "Web AppSec Policy Not Loaded"
 MAX_PROBLEMS = 100  # of a policy that are kept
 # Types of events that are not about what is in the request
 GEO_FILTER = "Geo Filter"
+RATE_LIMIT = "Request Rate Limit"
 INSPECTION_LIMIT = "Inspection limit"
 NOT_AN_ATTACK = frozenset(
     {
         GEO_FILTER,
-        "Request Rate Limit",
+        RATE_LIMIT,
         INSPECTION_LIMIT,
         "Http limit violation",
         "Illegal http method violation",

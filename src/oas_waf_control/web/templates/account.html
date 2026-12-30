@@ -9,13 +9,18 @@
 
 <p>Signed in as <strong>{{ user }}</strong>{% if sso %} through {{ sso }}{% endif %}.</p>
 
+{% include "_notify_account.html" %}
+
 {% if sso %}
+<h2>Password and users</h2>
 <p>Your password and your name are managed there. OAS_CONTROL_OIDC_USERS and OAS_CONTROL_OIDC_GROUPS decide who may use this UI; a change of them ends every session from there.</p>
 {% if not external %}<p class="muted">{% if passwords %}To change the users this UI keeps itself, sign in with the password of one of them.{% else %}The users this UI keeps itself cannot sign in, because OAS_CONTROL_PASSWORD_LOGIN is off.{% endif %}</p>{% endif %}
 {% elif external %}
+<h2>Password and users</h2>
 <div class="note warn">Users are managed in the file set by OAS_CONTROL_AUTH_FILE; change them there.</div>
 {% else %}
-<p class="muted">Every change asks for your current password. A password needs at least 12 characters,
+<h2>Password and users</h2>
+<p class="muted">Every change here asks for your current password. A password needs at least 12 characters,
 at least one of them neither a letter nor a digit.</p>
 
 <div class="columns">

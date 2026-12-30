@@ -200,6 +200,7 @@ class Settings:
     proxy_template: str = ""
     nginx_update_check: bool = True
     update_check: bool = True
+    notify_allow: tuple[str, ...] = ()
     tz: str = "Europe/Zurich"
 
     @classmethod
@@ -269,6 +270,7 @@ class Settings:
             proxy_template=get("OAS_CONTROL_PROXY_TEMPLATE", ""),
             nginx_update_check=get("OAS_CONTROL_NGINX_UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
             update_check=get("OAS_CONTROL_UPDATE_CHECK", "1").lower() not in ("0", "false", "no", "off"),
+            notify_allow=_networks("OAS_CONTROL_NOTIFY_ALLOW", env.get("OAS_CONTROL_NOTIFY_ALLOW", "")),
             tz=_zone(get("TZ", defaults.tz)),
         )
         _check_oidc(settings)

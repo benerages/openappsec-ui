@@ -225,6 +225,7 @@ class AccessMiddleware(BaseHTTPMiddleware):
                     return RedirectResponse(login_url(request), status_code=303)
                 return session_expired(request)
             request.state.user, request.state.session = session.user, session
+            state(request).notifier.saw(str(ip))
         return await call_next(request)
 
 
