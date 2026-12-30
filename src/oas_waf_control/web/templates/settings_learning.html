@@ -1,0 +1,8 @@
+{% extends "settings_base.html" %}
+{% from "_settings.html" import head with context %}
+{% block topic %}
+<section class="box" aria-labelledby="learning">
+  {{ head(t.LEARNING, t.LEARNING_HELP, 'learning') }}
+  <p class="set-said">{% if learning_on %}{{ t.LEARNING_ON }} <a href="/tuning">{{ t.SITES_PAGE }}</a>.{% else %}{{ t.LEARNING_OFF }}{% endif %}</p>
+</section>
+{% endblock %}

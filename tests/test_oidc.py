@@ -204,7 +204,7 @@ def test_who_may_use_the_ui(start, provider, options, userinfo, enters):
     client = start(**options)
     where = attempt(client, provider)
     assert ("problem=denied" in where) is not enters
-    assert client.get("/account", follow_redirects=False).status_code == (200 if enters else 303)
+    assert client.get("/settings/users", follow_redirects=False).status_code == (200 if enters else 303)
     if not enters:
         assert "may not use this UI" in client.get(where).text
 
@@ -340,7 +340,7 @@ def test_without_passwords(start, make_client, provider):
     assert login(client, password=TEST_PASSWORD, user=TEST_USER).status_code == 403
     assert client.app.state.auth.session(token) is None
     assert attempt(client, provider) == "/events?open=1"
-    assert "OAS_CONTROL_PASSWORD_LOGIN is off" in client.get("/account").text
+    assert "<code>OAS_CONTROL_PASSWORD_LOGIN</code> is off" in client.get("/account").text
 
 
 def test_without_a_provider(make_client):

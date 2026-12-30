@@ -196,7 +196,7 @@ def test_that_nobody_hears_of_a_lost_protection_is_a_line_that_can_be_closed(goo
     monkeypatch.setattr(good.app.state.notifier, "somebody_hears", lambda: False)
     html = good.get("/").text
     assert todo(html)[0].startswith("Notifications Nobody gets a message when the protection is gone")
-    assert 'href="/account#notify"' in html and tile(html, "sites")[0] == "ok"
+    assert 'href="/settings/notifications#notify"' in html and tile(html, "sites")[0] == "ok"
     csrf_post(good, "/settings/messages/close", closing(html, "nobody-told"))
     assert todo(good.get("/").text) == []
 
@@ -264,11 +264,11 @@ def test_the_settings_say_how_sites_are_asked_and_can_switch_it_off(good):
     store = good.app.state.store
     store.set_state("nginx_peer", "172.30.80.1")
     store.set_state("asked_from", "172.30.80.3")
-    html = good.get("/settings").text
-    part = text(html.split('id="asking"')[1].split("<h2")[0])
+    html = good.get("/settings/outages").text
+    part = text(html.split('id="asking"')[1].split("</section>")[0])
     assert "https://172.30.80.1" in part and "172.30.80.3" in part
     assert csrf_post(good, "/settings/asking", {"on": ""}).status_code == 303
-    assert not is_on(store) and "Switch on" in good.get("/settings").text
+    assert not is_on(store) and 'aria-checked="false"' in good.get("/settings/outages").text
     assert good.post("/settings/asking", data={"on": "1"}).status_code == 403 and not is_on(store)
     csrf_post(good, "/settings/asking", {"on": "1"})
     assert is_on(store)

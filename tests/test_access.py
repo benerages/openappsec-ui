@@ -111,7 +111,7 @@ def test_static_and_healthz_open(make_client):
 
 
 def test_admin_reaches_settings(client):
-    r = client.get("/settings")
+    r = client.get("/settings/devices")
     assert r.status_code == 200
     assert "192.0.2.10" in r.text
 

@@ -204,14 +204,14 @@ def test_pages_without_geoip_db_show_no_country(client):
     add(client, ev(source_ip="203.0.113.9"))
     for address in ("/events", "/events?view=list", "/events/1", "/dashboard"):
         assert 'class="cc"' not in client.get(address).text
-    assert "Set <code>OAS_CONTROL_GEOIP_DB</code>" in client.get("/settings").text
+    assert "Set <code>OAS_CONTROL_GEOIP_DB</code>" in client.get("/settings/countries").text
 
 
 def test_settings_page_tells_the_database_and_credit(make_client, db, tmp_path):
-    html = make_client(geoip_db=str(db)).get("/settings").text
-    assert "GeoLite2-Country, built 2025-12-06" in html and "created by MaxMind" in html
+    html = make_client(geoip_db=str(db)).get("/settings/countries").text
+    assert "GeoLite2-Country" in html and "06.12.2025" in html and "created by MaxMind" in html
     assert '<a href="https://www.maxmind.com" rel="noopener noreferrer">maxmind.com</a>' in html
-    html = make_client(geoip_db=str(tmp_path / "missing.mmdb")).get("/settings").text
+    html = make_client(geoip_db=str(tmp_path / "missing.mmdb")).get("/settings/countries").text
     assert "missing.mmdb cannot be read" in html and "stays in use" not in html
 
 
@@ -219,9 +219,9 @@ def test_settings_page_says_the_last_good_file_stays(make_client, db, monkeypatc
     clock = [1000.0]
     monkeypatch.setattr(geoip, "_now", lambda: clock[0])
     client = make_client(geoip_db=str(db))
-    assert "GeoLite2-Country" in client.get("/settings").text
+    assert "GeoLite2-Country" in client.get("/settings/countries").text
     db.write_bytes(b"half written")
     clock[0] += geoip.CHECK_SECONDS + 1
-    html = client.get("/settings").text
+    html = client.get("/settings/countries").text
     assert "is not a readable MaxMind DB file" in html and "The file read before stays in use." in html
-    assert "GeoLite2-Country, built 2025-12-06" in html
+    assert "GeoLite2-Country" in html and "06.12.2025" in html

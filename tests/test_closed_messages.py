@@ -111,11 +111,9 @@ def test_the_cross_closes_a_bar_on_every_page(hclient):  # noqa: F811
     r = csrf_post(hclient, "/settings/messages/close", close_form(html, WARN), headers=came)
     assert r.status_code == 303 and r.headers["location"] == "/events?view=list"
     for page in ("/dashboard", "/sites", "/agent"):
-        assert "Countries may not be in force" not in re.sub(
-            r'<section id="closed".*', "", hclient.get(page).text, flags=re.S
-        )
+        assert "Countries may not be in force" not in hclient.get(page).text
     settings = hclient.get("/settings").text
-    part = text(re.search(r'<section id="closed".*?</section>', settings, re.S)[0])
+    part = text(settings.split('id="closed"')[1].split("</section>")[0])
     assert "Countries may not be in force" in part and "Show again" in part
     assert csrf_post(hclient, "/settings/messages/show", {"key": WARN}).headers["location"] == "/settings#closed"
     assert "Countries may not be in force" in hclient.get("/dashboard").text
@@ -163,7 +161,7 @@ def test_the_way_back_stays_here(hclient, back):  # noqa: F811
 
 def test_a_note_of_a_page_closes_until_there_is_a_new_reason(make_client, policy):
     client = make_client(admin_allow=("192.0.2.0/24", "0.0.0.0/0"))
-    csrf_post(client, "/settings/messages/close", close_form(client.get("/settings").text, "open-to-everybody"))
+    csrf_post(client, "/settings/messages/close", close_form(client.get("/settings/devices").text, "open-to-everybody"))
     assert "can be reached from everywhere" not in client.get("/sites").text
     assert "Can be reached from everywhere" not in client.get("/dashboard").text
 

@@ -18,6 +18,11 @@ def page_version(client):
     return re.search(r'name="version" value="([0-9a-f]+)"', client.get("/account").text).group(1)
 
 
+def saved(response, part, more=""):
+    """Whether the answer leads to the row that says when it was saved."""
+    return re.fullmatch(rf"/settings/users\?saved={part}&at=\d+{more}", response.headers["location"])
+
+
 def users(settings):
     return UserFile(str(Path(settings.data_dir) / "htpasswd")).snapshot()[0]
 
@@ -36,19 +41,19 @@ def test_remove_form_offers_only_others(client):
     post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
     html = client.get("/account").text
     assert 'action="/account/users/remove"' in html
-    assert '<option value="bob">bob</option>' in html and f'<option value="{TEST_USER}">' not in html
+    assert 'name="name" value="bob"' in html and f'name="name" value="{TEST_USER}"><' not in html
 
 
 def test_header_links_to_account(client):
-    assert 'href="/account"' in client.get("/hosts").text
+    assert 'href="/settings/users"' in client.get("/hosts").text
 
 
 def test_change_password(client):
     r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
-    assert r.status_code == 303 and r.headers["location"] == "/account?done=password"
+    assert r.status_code == 303 and saved(r, "password")
     assert "session=" in r.headers["set-cookie"]
-    page = client.get("/account?done=password")
-    assert page.status_code == 200 and "Password changed." in page.text
+    page = client.get(r.headers["location"])
+    assert page.status_code == 200 and ">Saved " in page.text
     assert login(client, password=TEST_PASSWORD, user=TEST_USER).status_code == 401
     assert login(client, password=NEW_PASSWORD, user=TEST_USER).status_code == 303
 
@@ -88,9 +93,9 @@ def test_wrong_current_password_counts_as_failure(client):
 
 def test_rename_self(client, settings):
     r = post(client, "/account/name", name="carol")
-    assert r.status_code == 303 and r.headers["location"] == "/account?done=name"
-    page = client.get("/account?done=name")
-    assert "User name changed." in page.text and "carol" in page.text
+    assert r.status_code == 303 and saved(r, "name")
+    page = client.get(r.headers["location"])
+    assert ">Saved " in page.text and "carol" in page.text
     assert users(settings) == ["carol"]
 
 
@@ -102,12 +107,12 @@ def test_rename_refused(client, settings):
 
 def test_add_and_remove_user(client, settings):
     r = post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
-    assert r.status_code == 303 and r.headers["location"] == "/account?done=added"
-    assert "User added." in client.get("/account?done=added").text
+    assert r.status_code == 303 and saved(r, "added")
+    assert "User added" in client.get(r.headers["location"]).text
     assert users(settings) == [TEST_USER, "bob"]
     assert post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD).status_code == 400
     r = post(client, "/account/users/remove", name="bob", version=page_version(client))
-    assert r.status_code == 303 and r.headers["location"] == "/account?done=removed"
+    assert r.status_code == 303 and saved(r, "removed")
     assert users(settings) == [TEST_USER]
     current = UserFile(str(Path(settings.data_dir) / "htpasswd")).snapshot()[1]
     r = post(client, "/account/users/remove", name=TEST_USER, version=current)
@@ -157,7 +162,7 @@ def test_long_password_refused_through_route(client):
 
 def test_remove_options_carry_value(client):
     post(client, "/account/users/add", name="bob", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
-    assert '<option value="bob">bob</option>' in client.get("/account").text
+    assert 'data-row="remove-bob"' in client.get("/account").text
 
 
 def test_wrong_current_password_locks_login_too(client):
@@ -233,6 +238,6 @@ def test_page_says_when_a_saved_change_may_not_survive_a_crash(client, monkeypat
 
     monkeypatch.setattr(users_module, "_sync_dir", broken)
     r = post(client, "/account/password", new=NEW_PASSWORD, confirm=NEW_PASSWORD)
-    assert r.status_code == 303 and r.headers["location"] == "/account?done=password&unsynced=1"
+    assert r.status_code == 303 and saved(r, "password", "&unsynced=1")
     page = client.get(r.headers["location"]).text
-    assert "Password changed." in page and "may not survive a crash" in page
+    assert ">Saved " in page and "may not survive a crash" in page

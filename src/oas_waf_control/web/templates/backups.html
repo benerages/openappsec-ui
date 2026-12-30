@@ -1,45 +1,40 @@
-{% extends "base.html" %}
+{% extends "settings_base.html" %}
 {% from "_listing.html" import list_bar, list_chips, list_head, none_left %}
-{% block title %}Policy backups{% endblock %}
-{% block content %}
-<a class="back" href="/settings">{{ icon('back') }}Settings</a>
-<h1>Policy backups</h1>
-
-{% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
-
-{% if restored %}<div class="note ok" role="status">Restored the version from {{ restored|localtime }}. The one before it was kept as a new copy. {{ load_hint }}</div>{% endif %}
-
-<p>Each change made here first saves a copy of the policy file. Restoring one puts the policy back to how it was
-before that change, and before every later one. The last {{ keep }} copies are kept.</p>
-
-{% if listed.total > 1 %}{{ list_bar(listed, 'Site or what was changed') }}{% endif %}
-{{ list_chips(listed) }}
+{% from "_message.html" import closable %}
+{% from "_settings.html" import head with context %}
+{% block topic %}
+{% call closable(messages, 'backup-failed', backup_error) %}{{ t.copy_failed(backup_error) }}{% endcall %}
+{% if restored %}<div class="note ok" role="status">{{ t.restored(restored|localtime, load_hint) }}</div>{% endif %}
+<section class="box" aria-labelledby="backups">
+{% call head(t.BACKUPS, t.BACKUPS_HELP, 'backups') %}<span class="small">{{ t.newest_kept(keep) }}</span>{% endcall %}
+{% if listed.total > 1 %}<div class="box-body set-list">{{ list_bar(listed) }}{{ list_chips(listed) }}</div>{% endif %}
 {{ none_left(listed) }}
 {% if backups %}
-<div class="list scroll">
+<div class="scroll">
 <table class="tb">
   <thead><tr>{{ list_head(listed, 'time') }}{{ list_head(listed, 'change') }}<th></th></tr></thead>
   <tbody>
   {% for name, saved, change in backups %}
   <tr data-backup="{{ name }}">
-    <td data-l="Before"><strong>{% if saved %}{{ saved|localtime }}{% else %}–{% endif %}</strong></td>
-    <td class="wide" data-l="This change">{{ change or 'no change since' }}</td>
+    <td data-l="{{ t.BEFORE }}"><strong>{% if saved %}{{ saved|localtime }}{% else %}–{% endif %}</strong></td>
+    <td class="wide" data-l="{{ t.THIS_CHANGE }}">{{ change or t.NO_CHANGE_SINCE }}</td>
     <td class="wide"><div class="links">
-      {% if name == shown %}<a href="/settings/backups">Close</a>{% else %}<a href="/settings/backups?show={{ name|urlencode }}">What restoring changes</a>{% endif %}
-      <form class="inline" method="post" action="/settings/backups/restore" data-confirm="Put the policy back to how it was at {{ saved|localtime if saved else name }}? Every change since then is undone.">
+      {% if name == shown %}<a href="/settings/backups">{{ t.CLOSE }}</a>{% else %}<a href="/settings/backups?show={{ name|urlencode }}">{{ t.WHAT_CHANGES }}</a>{% endif %}
+      <form class="inline" method="post" action="/settings/backups/restore" data-confirm="{{ t.restore(saved|localtime if saved else name) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
         <input type="hidden" name="name" value="{{ name }}">
-        <button type="submit" class="link">Restore</button>
+        <button type="submit" class="link">{{ t.RESTORE }}</button>
       </form></div>
     </td>
   </tr>
-  {% if name == shown %}<tr class="diff"><td class="wide" colspan="3">{% if diff %}<pre class="raw">{{ diff }}</pre>{% else %}<p class="muted">Nothing: the policy is the same.</p>{% endif %}</td></tr>{% endif %}
+  {% if name == shown %}<tr class="diff"><td class="wide" colspan="3">{% if diff %}<pre class="raw">{{ diff }}</pre>{% else %}<p class="muted">{{ t.NO_DIFFERENCE }}</p>{% endif %}</td></tr>{% endif %}
   {% endfor %}
   </tbody>
 </table>
 </div>
 {% elif not listed.total %}
-<p class="muted">No copies yet. One is saved before every change made here.</p>
+<p class="set-said">{{ t.NO_COPIES }}</p>
 {% endif %}
+</section>
 {% endblock %}

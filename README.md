@@ -26,7 +26,7 @@
 - **Learning:** if a learning service (`oas-learnd`) runs beside the agent, review its suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
 - **Agent:** live status and metrics for the agent container (health check, uptime, restarts, CPU, memory, processes), what the agent says about itself, sibling stack services, problems of the policy, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored; each says which change came after it.
 - **Notifications:** each user chooses what to be told, by ntfy, mail or a webhook, for example that the protection is gone or that a larger attack began (see [Notifications](#notifications)).
-- **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users. People can also [sign in through OpenID Connect](#sign-in-with-openid-connect), with Authelia, authentik or Keycloak.
+- **Users:** sign in with your own users. The first one is created on the first start; under Settings, Users, passwords and user names are changed and users added or removed. People can also [sign in through OpenID Connect](#sign-in-with-openid-connect), with Authelia, authentik or Keycloak.
 
 It works on phones as well, in light and dark colors, and loads nothing from other servers.
 
@@ -159,7 +159,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Trust address
    docker compose logs oas-waf-control | grep -A4 "first start"
    ```
 
-7. Open `OAS_CONTROL_BASE_URL` and sign in. Click your user name at the bottom of the side bar (on a phone under "More") to open the Account page, and change the password, and the user name if you like. The status there shows "Requests are examined" about a minute after the first start, once the agent has said so with its numbers, and "Policy loaded" after the agent's first policy load. If requests are not examined, for example because the agent is stopped or nginx cannot reach it, every page says so at its top.
+7. Open `OAS_CONTROL_BASE_URL` and sign in. Click your user name at the bottom of the side bar (on a phone under "More") to open Users in the settings, and change the password, and the user name if you like. The status there shows "Requests are examined" about a minute after the first start, once the agent has said so with its numbers, and "Policy loaded" after the agent's first policy load. If requests are not examined, for example because the agent is stopped or nginx cannot reach it, every page says so at its top.
 
 Then add your applications on the Sites page ("Add a site"). A new site is examined by the default rule of the policy. "Own rule" gives it a mode, limits and exceptions of its own.
 
@@ -177,7 +177,7 @@ docker compose up -d --wait
 
 `OAS_VERSION` in `.env` sets the version of all images; the [releases page](https://github.com/oas-waf/oas-waf/releases) lists them. The UI keeps its database, policy backups and users in the volume `oas-waf-control-data`.
 
-**New versions:** the menu shows the running version and says when there is a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the releases of OAS WAF and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, use [deploy/compose.notify.yaml](deploy/compose.notify.yaml) as well, which adds one for the UI alone. `OAS_CONTROL_UPDATE_CHECK=0` turns it off. The UI never updates itself.
+**New versions:** the menu shows the running version and says when there is a newer release; the settings also say when the UI last looked. For this it asks GitHub twice a day for the releases of OAS WAF and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, use [deploy/compose.notify.yaml](deploy/compose.notify.yaml) as well, which adds one for the UI alone. `OAS_CONTROL_UPDATE_CHECK=0` turns it off. The UI never updates itself.
 
 The database has a schema version. On start the UI brings an older database up to date, step by step, and refuses to start with a database a newer version has written: to go back to an older version, restore a copy of the database from before the update (see [Backups](#backups)).
 
@@ -280,7 +280,7 @@ The exceptions, the access lists, the copies of the policy and the log of the ag
 
 ### Closing a message
 
-A yellow message at the top of a page has a cross. Closed means gone for you, on every device, until its reason changes, until it goes away and comes back, or until its time is over: 7 days for a warning, 30 days for a hint. A red message, such as "The policy was refused", cannot be closed. It can be made a narrow line for an hour, and the menu keeps saying the same. Settings lists what you closed, with "Show again".
+A yellow message at the top of a page has a cross. Closed means gone for you, on every device, until its reason changes, until it goes away and comes back, or until its time is over: 7 days for a warning, 30 days for a hint. A red message, such as "The policy was refused", cannot be closed. It can be made a narrow line for an hour, and the menu keeps saying the same. The settings list what you closed under Hidden notices, with "Show again".
 
 ### Checks from the server itself
 
@@ -296,7 +296,7 @@ Events shows them as "Check" and says whether they were blocked. They do not cou
 
 ### Whether a site runs
 
-The overview and the list of sites say for each site whether it runs, and since when. This comes from the same access logs as the [requests](#traffic-on-the-overview), and for sites without visitors from [questions](#sites-without-visitors) that OAS WAF Control asks itself. Three things are told apart: whether nginx serves the site, whether the service behind it answers, and whether its requests are examined.
+The overview and the list of sites say for each site whether it runs, and since when. This comes from the same access logs as the [requests](#traffic-on-the-overview), and for sites without visitors from [questions](#find-outages) that OAS WAF Control asks itself. Three things are told apart: whether nginx serves the site, whether the service behind it answers, and whether its requests are examined.
 
 | What it says | When |
 | --- | --- |
@@ -314,7 +314,7 @@ A change shows within about 15 seconds after the visit that proves it, and an op
 
 The bars of a site on the overview are its last 24 hours by the same rules: an hour in which the service was not reachable is yellow, one in which nginx reached nobody red, and one without any answer grey. What happened while OAS WAF Control was not running is read from the logs later, and what nobody knows stays grey: it is never shown as an outage.
 
-### Sites without visitors
+### Find outages
 
 If nobody has visited a site for 15 minutes, OAS WAF Control asks it itself: `GET /`, at most every 5 minutes for each site and spread over that time. The question goes to your own nginx, with the name of the site, as one of a visitor would. It is never sent to the address that this name has elsewhere, and a redirect is not followed. So it asks only sites whose files of nginx it can read, and only names without a pattern. A site that listens only on another port than the one it asks is left out, and so is one where nginx answers `/` by itself, for example with a redirect, although a service is behind it: the answer would say nothing about that service.
 
@@ -322,7 +322,7 @@ If nobody has visited a site for 15 minutes, OAS WAF Control asks it itself: `GE
 - **What counts:** any answer of the service, also 301, 401, 403 and 404. 502, 503, 504 and none within 20 seconds do not. If nginx itself refuses the question, for example because of an access list or a limit, the state is "not known", with the time of the last answer: that is no proof for the service, and none against it. Allow the address of OAS WAF Control in that access list if you want to know more. Settings shows it.
 - **What it does not do:** the questions are left out of the numbers of requests and of the events, and OAS WAF does not learn from them. In the access log they have the user agent `OAS-WAF-Control site check` with a mark of your installation.
 
-Settings, "Sites without visitors", switches it off. A site that nobody visits is then "not known" after an hour.
+Settings, Find outages, switches it off. A site that nobody visits is then "not known" after an hour.
 
 ### Notifications
 
@@ -336,25 +336,25 @@ docker compose -f compose.yaml -f compose.notify.yaml up --detach --wait
 
 Without it the pages say why nothing can be sent. The same network lets the UI look for newer versions.
 
-**2. Once for all**, under Settings, Notifications: the address of the ntfy server with a token if it needs one, the mail server, whether webhooks are allowed, and from when on an attack is a larger one.
+**2. Once for all**, under Settings, Notifications: "Send via" has the address of the ntfy server with a token if it needs one, the mail server, and whether webhooks are allowed. "Attack wave" says from when on an attack is one, for all sites and for a single one.
 
-**3. Each user alone**, on the Account page: the targets, which occasion goes to which channel, all sites or chosen ones, quiet hours with the occasions that still come through, a summary once a day or a week, English or German, and a test message for each channel. A new user begins with "Protection is gone" and "Larger attack", which has an effect once there is a target. As long as nobody would hear that the protection is gone, the overview says so in a line that can be closed.
+**3. Each user alone**, on the same page under "My notifications": the targets, which occasion goes to which channel, all sites or chosen ones, quiet hours with the occasions that still come through, a summary once a day or a week, English or German, and a test message for each channel. A new user begins with "Protection down" and "Attack wave", which has an effect once there is a target. As long as nobody would hear that the protection is gone, the overview says so in a line that can be closed.
 
 | Occasion | When |
 | --- | --- |
-| Protection is gone | For a minute, OAS WAF does not answer, requests are not examined or nobody knows whether they are, or a new policy was refused. And once when it is over. |
-| Larger attack | Within 10 minutes a site gets at least 20 events, and at least 3 times what is usual there, or events from 5 senders. "Usual" is what 95 % of all windows of 10 minutes in the last 14 days stayed below, those without events included, but at least 5. One message for the whole server names all sites; a last one follows after 30 minutes without a new reason. While the attack goes on, there is one more message if a window of 10 minutes has at least 10 times as many blocked requests as the one told last (and at least 50), if another site gets above its threshold, or if 24 hours have passed since the last message. At least 30 minutes lie between two of them. Requests that an exception let through, refused countries and limits other than the rate do not count. The numbers can be changed for all sites and for a single one. With 50 events there are fewer messages. |
-| Probably somebody of your own is blocked | A blocked request from a trusted address or from one where somebody was signed in to OAS WAF Control in the last 12 hours, or three within 10 minutes from an address that got at least 20 good answers of this site on at least 3 of the last 14 days. This last one needs the access logs. At most one message per hour and site, and one per day for the same address. |
-| A site does not answer | For five minutes nginx got only errors (502, 503, 504) from the service, by the access log of the site. And once when it answers again. |
-| A certificate was not renewed | A fifth of its whole life is left, but at most three weeks, and once more when it has ended. This needs `OAS_CONTROL_PROXY_CERT_DIR`. |
-| A new version | There is a newer release of OAS WAF. |
+| Protection down | For a minute, OAS WAF does not answer, requests are not examined or nobody knows whether they are, or a new policy was refused. And once when it is over. |
+| Attack wave | Within 10 minutes a site gets at least 20 events, and at least 3 times what is usual there, or events from 5 senders. "Usual" is what 95 % of all windows of 10 minutes in the last 14 days stayed below, those without events included, but at least 5. One message for the whole server names all sites; a last one follows after 30 minutes without a new reason. While the attack goes on, there is one more message if a window of 10 minutes has at least 10 times as many blocked requests as the one told last (and at least 50), if another site gets above its threshold, or if 24 hours have passed since the last message. At least 30 minutes lie between two of them. Requests that an exception let through, refused countries and limits other than the rate do not count. The numbers can be changed for all sites and for a single one. With 50 events there are fewer messages. |
+| Known visitor blocked | A blocked request from a trusted address or from one where somebody was signed in to OAS WAF Control in the last 12 hours, or three within 10 minutes from an address that got at least 20 good answers of this site on at least 3 of the last 14 days. This last one needs the access logs. At most one message per hour and site, and one per day for the same address. |
+| App of a site offline | For five minutes nginx got only errors (502, 503, 504) from the service, by the access log of the site. And once when it answers again. |
+| Certificate expires soon | A fifth of its whole life is left, but at most three weeks, and once more when it has ended. This needs `OAS_CONTROL_PROXY_CERT_DIR`. |
+| New version of OAS WAF | There is a newer release of OAS WAF. |
 | Summary | Every day or every week at the chosen time. |
 
 [Checks from the server itself](#checks-from-the-server-itself) never cause a message.
 
 **What is in a message:** the site, the kind, the number, the time and a link to the page of OAS WAF Control. Never anything of what a visitor sent. Addresses of visitors are in mails; by ntfy and webhook only if the user ticks it. Host names that no site has are called "other names". The links open only for those who may use this interface.
 
-**Sending:** messages wait in the database, so a restart loses none that had not begun, and none goes out twice. One that was being sent when the UI stopped is not repeated; the Account page says that it may not have arrived. After a failure the UI tries again, first after 30 seconds and in the end every three hours, and gives up after a day. A channel that fails is shown on the Account page. After 20 messages in an hour a user gets one that says so, and then only what is about the protection until the hour is over. Test messages are limited to 10 per hour.
+**Sending:** messages wait in the database, so a restart loses none that had not begun, and none goes out twice. One that was being sent when the UI stopped is not repeated; the page Notifications says that it may not have arrived. After a failure the UI tries again, first after 30 seconds and in the end every three hours, and gives up after a day. A channel that fails is shown there too, and its tile in the settings turns amber. After 20 messages in an hour a user gets one that says so, and then only what is about the protection until the hour is over. Test messages are limited to 10 per hour.
 
 **Which addresses are contacted:** only `http://` and `https://` addresses and mail servers. A redirect is not followed, certificates are checked, and of an answer only the status is kept. Users enter addresses here, and OAS WAF Control shares networks with services that trust whoever reaches them. So before each connection it looks at the address that the name stands for, and uses exactly that one:
 
@@ -370,7 +370,7 @@ Without it the pages say why nothing can be sent. The same network lets the UI l
 - On the same host, with nginx or ntfy directly on the host, it is the address of the UI in the network `outside`. `docker network inspect oas-waf_outside` shows its subnet.
 - On the same host, with nginx or ntfy in a container behind a published port, it is usually the gateway of that container's own network.
 
-The access log of the server shows the address. If the token or the access list stops a message, the Account page says so.
+The access log of the server shows the address. If the token or the access list stops a message, the page Notifications says so.
 
 **Secrets:** the token for ntfy, the password for mail, the addresses of webhooks and the one for the sign of life can be entered and replaced, but no page shows them again. They are in `OAS_CONTROL_DATA_DIR/notify-secrets.json`, readable for the UI only and not encrypted, and not in the daily copies: enter them again after a restore without that file. A token or password is dropped when its server changes. Topics and mail addresses are in the database and so in its copies.
 
@@ -637,7 +637,7 @@ A moved site then has the options of the form as well. Where its file or an incl
 - Every list can be picked under Access in the form, besides those from `OAS_CONTROL_PROXY_ACCESS`. A site can also combine more than one access list: allowlists combine as a union, while blocklists and explicit `deny` entries take precedence and subtract from the allowed addresses (blocklists with `allow` exceptions cannot be combined). Combined rules are written directly into the site's file and refreshed atomically whenever any of those lists is edited in the UI; editing a list file directly on the host outside the UI does not update combined sites until saved in the UI.
 - A list that allows everyone else is written without `allow all;`: nginx allows whoever no rule names, and that line would switch off all rules after it. Lists saved before 0.19.1 have it until you save them again.
 - A change that would deny your own address is refused if the site of the UI uses the list. If the UI does not see that, because its site is configured somewhere else, it asks before it saves a list that stops allowing you. It also asks if you give the host of the UI another access list whose rules it cannot read.
-- A list can follow the admin list on the Settings page: it then allows the same addresses, denies everyone else, and changes with it. While a list does not have the newest addresses yet, this page and the Settings page say so; if nginx does not take the change over, the UI tries again every minute. An empty admin list is not taken over, it would deny everyone.
+- A list can follow the admin devices of the settings: it then allows the same addresses, denies everyone else, and changes with it. While a list does not have the newest addresses yet, this page and the Settings page say so; if nginx does not take the change over, the UI tries again every minute. An empty admin list is not taken over, it would deny everyone.
 
 Whoever can sign in to the UI can change these files, and with them who reaches your sites.
 
@@ -648,7 +648,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | Variable | Default | Meaning |
 |---|---|---|
 | `OAS_CONTROL_BASE_URL` | (required) | Public address of the UI, e.g. `https://appsec.example.com`: scheme and host, a port if it is not the usual one, and no path. Forms are only accepted from this origin. Another value stops the start, also `http://` for anything but the computer itself, because browsers keep the UI's cookies only over HTTPS. |
-| `OAS_CONTROL_ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Taken over into the settings as long as the list there is empty, so on the first start; then managed on the settings page. An entry that is not an address or network stops the start, as in `OAS_CONTROL_ADMIN_ALLOW_OVERRIDE` and `OAS_CONTROL_TRUSTED_PROXIES`. |
+| `OAS_CONTROL_ADMIN_ALLOW` | empty | Comma-separated addresses and CIDR networks allowed to use the UI. Taken over into the settings as long as the list there is empty, so on the first start; then managed in the settings, under Admin devices. Entries with the same name are shown as one device. An entry that is not an address or network stops the start, as in `OAS_CONTROL_ADMIN_ALLOW_OVERRIDE` and `OAS_CONTROL_TRUSTED_PROXIES`. |
 | `OAS_CONTROL_ADMIN_ALLOW_OVERRIDE` | empty | If set, replaces the stored list for the UI. Use it to regain access. nginx access lists that follow the admin list keep following the stored list. |
 | `OAS_CONTROL_TRUSTED_PROXIES` | empty | Addresses or networks of reverse proxies whose `X-Real-IP` header is trusted. |
 | `OAS_CONTROL_POLICY_PATH` | `/etc/oas/local_policy.yaml` | Policy file. |
@@ -660,7 +660,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | `OAS_CONTROL_RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `OAS_CONTROL_AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Agent page, in days (at least 1). |
 | `OAS_CONTROL_BACKUP_KEEP_DAYS` | `3` | How many daily copies of the database and the built-in users are kept in `OAS_CONTROL_DATA_DIR/backups`, see [Backups](#backups). `0` turns them off. |
-| `OAS_CONTROL_AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the Account page cannot change them. When empty, the UI keeps its users in `OAS_CONTROL_DATA_DIR/htpasswd`. |
+| `OAS_CONTROL_AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the page Users cannot change them. When empty, the UI keeps its users in `OAS_CONTROL_DATA_DIR/htpasswd`. |
 | `OAS_CONTROL_PASSWORD_LOGIN` | `1` | `0` turns the sign-in with a password of this UI off. Needs `OAS_CONTROL_OIDC_ISSUER`. |
 | `OAS_CONTROL_OIDC_ISSUER` | empty | Address of the OpenID Connect provider, see [Sign-in with OpenID Connect](#sign-in-with-openid-connect). Empty: no such sign-in. |
 | `OAS_CONTROL_OIDC_CLIENT_ID` | empty | Client ID of this UI at the provider. |
@@ -675,7 +675,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | `OAS_CONTROL_CROWDSEC_BOUNCER_KEY` | empty | Bouncer key for the local API (`cscli bouncers add oas-waf-control`). With an `http://` URL the key is sent unencrypted, so use plain HTTP only on a private Docker network; use `https://` for a LAPI on another host. The key only reads decisions. |
 | `OAS_CONTROL_GEOIP_DB` | empty | MaxMind DB file for the country of source addresses, such as GeoLite2 Country or City or DB-IP's IP to Country Lite, see [Countries](#countries). Empty: no countries. |
 | `OAS_CONTROL_NGINX_LOG_DIR` | empty | Directory with the nginx access logs (`<site>.access.log`, combined format) for the request counts on the overview. Empty: the overview shows attacks only. |
-| `OAS_CONTROL_NGINX_ADDRESS` | empty | Where OAS WAF Control reaches nginx, such as `oas-nginx` or `http://10.0.0.1:8080`, to ask [sites without visitors](#sites-without-visitors). Empty: the address from which nginx brings the requests to this interface. |
+| `OAS_CONTROL_NGINX_ADDRESS` | empty | Where OAS WAF Control reaches nginx, such as `oas-nginx` or `http://10.0.0.1:8080`, to ask [sites without visitors](#find-outages). Empty: the address from which nginx brings the requests to this interface. |
 | `OAS_CONTROL_PROXY_CONF_DIR` | empty | Directory the UI writes its hosts into (read-write mount, included by nginx). Empty: the Sites page shows the rules of the policy only and explains the setup. |
 | `OAS_CONTROL_PROXY_EXTRA_CONF_DIR` | empty | Optional second directory of existing hand-written nginx `.conf` files (for example `conf.d`) to view and, when writable for UID 10001, edit and reload via the watcher. |
 | `OAS_CONTROL_PROXY_EXTRA_CONF_PATH` | `/etc/nginx/conf.d` | The same directory as nginx sees it. |
@@ -698,9 +698,9 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 
 The UI always asks for a sign-in: with a user name and password, or through a provider you set up ([Sign-in with OpenID Connect](#sign-in-with-openid-connect)). It keeps its own users in `OAS_CONTROL_DATA_DIR/htpasswd` (bcrypt). If that file is missing on start, the UI creates it with one user, `admin-` and six random characters, and a random password of 16 characters, and prints both once to its log. Every user can do everything.
 
-The Account page (your user name in the side bar) changes your password and your user name, and adds or removes users. Each change asks for your current password; a wrong one counts as a failed sign-in. A password needs at least 12 characters, at least one of them neither a letter nor a digit, and at most 72 bytes. A new password ends your other sessions; the one you use stays signed in. You cannot remove yourself, so one user always remains.
+The page Users in the settings (also behind your user name in the side bar) changes your password and your user name, and adds or removes users. Each change asks for your current password; a wrong one counts as a failed sign-in. A password needs at least 12 characters, at least one of them neither a letter nor a digit, and at most 72 bytes. A new password ends your other sessions; the one you use stays signed in. You cannot remove yourself, so one user always remains.
 
-Forgotten password, for the UI's own users (`OAS_CONTROL_AUTH_FILE` not set): stop the UI, delete `/data/htpasswd` and start the UI again; it creates a new user and prints it to the log. Stop it first, so that no change on the Account page can write the old users back. `docker compose run` uses the volume your project mounts at `/data`, whatever its name:
+Forgotten password, for the UI's own users (`OAS_CONTROL_AUTH_FILE` not set): stop the UI, delete `/data/htpasswd` and start the UI again; it creates a new user and prints it to the log. Stop it first, so that no change on the page Users can write the old users back. `docker compose run` uses the volume your project mounts at `/data`, whatever its name:
 
 ```sh
 docker compose stop oas-waf-control &&
@@ -711,9 +711,9 @@ docker compose stop oas-waf-control &&
 
 The UI prints the credentials before the file is saved. If a start fails in between, the next start creates and prints new ones; if a log line was lost anyway, reset as above.
 
-Users managed outside the UI: set `OAS_CONTROL_AUTH_FILE` to an htpasswd file with bcrypt entries (`htpasswd -B`) and mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. The Account page then only shows a notice.
+Users managed outside the UI: set `OAS_CONTROL_AUTH_FILE` to an htpasswd file with bcrypt entries (`htpasswd -B`) and mount its directory, not the file: many tools save a file by replacing it, and a container with only the file mounted keeps seeing the old version. The UI re-reads the file when it changes; a new password ends that user's sessions. Passwords longer than 72 bytes are cut to 72 bytes, as `htpasswd` does. The page Users then only shows a notice.
 
-To move from `OAS_CONTROL_AUTH_FILE` to the Account page: stop the UI and leave the file unchanged until you are done. While the service still has `OAS_CONTROL_AUTH_FILE` and its mount, copy the file into the volume mounted at `/data`. Then remove `OAS_CONTROL_AUTH_FILE` and the mount from the service and start it with `docker compose up -d --wait`. Sign in and check that the Account page lists the users you expect.
+To move from `OAS_CONTROL_AUTH_FILE` to the page Users: stop the UI and leave the file unchanged until you are done. While the service still has `OAS_CONTROL_AUTH_FILE` and its mount, copy the file into the volume mounted at `/data`. Then remove `OAS_CONTROL_AUTH_FILE` and the mount from the service and start it with `docker compose up -d --wait`. Sign in and check that the page Users lists the users you expect.
 
 ```sh
 docker compose stop oas-waf-control &&
@@ -803,7 +803,7 @@ docker compose stop oas-waf-control &&
   docker compose up -d --wait oas-waf-control
 ```
 
-Then sign in and check the events, the admin list on the Settings page and the users on the Account page. Events and agent lines logged after the copy are read again from the agent's log as far as Docker still keeps it.
+Then sign in and check the events, the admin devices and the users in the settings. Events and agent lines logged after the copy are read again from the agent's log as far as Docker still keeps it.
 
 ## Security
 

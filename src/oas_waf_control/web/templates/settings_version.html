@@ -1,0 +1,19 @@
+{% extends "settings_base.html" %}
+{% from "_settings.html" import head, line with context %}
+{% from "_signs.html" import sign with context %}
+{% block topic %}
+<section class="box" aria-labelledby="version">
+  {{ head(t.VERSION, t.VERSION_HELP, 'version') }}
+  {% call line(t.RUNNING) %}<a href="{{ ui.notes }}" target="_blank" rel="noopener noreferrer">{{ ui.running }}</a>{% endcall %}
+  {% call line(t.NEWEST) %}
+    {%- if not ui.enabled %}{{ t.NOT_LOOKED }}
+    {%- elif ui.newest %}{{ sign('warn') }} <strong><a href="{{ ui.newest_notes }}" target="_blank" rel="noopener noreferrer">{{ ui.newest }}</a> {{ t.IS_AVAILABLE }}</strong>
+    {%- elif ui.checked %}{{ t.IS_NEWEST }}
+    {%- else %}{{ t.NOT_KNOWN }}{% endif %}{% endcall %}
+  {% if ui.checked %}{% call line(t.LOOKED) %}{{ ui.checked|epochtime }}{% endcall %}{% endif %}
+  {% if ui.error %}<p class="set-said">{{ t.could_not_look(ui.error) }}</p>{% endif %}
+  {% if nginx_release and not (ui.error and nginx_release.error == ui.error) %}<p class="set-said">{% include "_nginx_version.html" %}
+  {% if nginx_release.updates %}<strong>{{ nginx_release.updates|map(attribute='version')|join(' and ') }} {{ t.IS_AVAILABLE }}</strong>, {{ t.SEE }} <a href="/sites">{{ t.SITES_PAGE }}</a>.{% endif %}</p>{% endif %}
+  <p class="set-said">{{ t.COFFEE }} <a href="https://buymeacoffee.com/benerages" target="_blank" rel="noopener noreferrer">{{ t.COFFEE_LINK }}</a>.</p>
+</section>
+{% endblock %}

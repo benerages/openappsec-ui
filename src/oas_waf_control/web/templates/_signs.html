@@ -1,0 +1,11 @@
+{# signs that the overview and the settings share #}
+{% macro chevron() %}<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>{% endmacro %}
+{# a sign for each state, so that the color never says it alone #}
+{% macro sign(level) %}<svg class="sg {{ level }}" viewBox="0 0 16 16" aria-hidden="true">
+{%- if level == 'ok' %}<circle cx="8" cy="8" r="8" fill="currentColor"/><path class="tick" d="m4.4 8.3 2.4 2.4 4.8-5.2"/>
+{%- elif level == 'warn' %}<path d="M8 1 16 15H0z" fill="currentColor"/>
+{%- elif level == 'bad' %}<path d="M8 0l8 8-8 8-8-8z" fill="currentColor"/>
+{%- else %}<circle class="ring" cx="8" cy="8" r="6"/>{% if level == 'look' %}<circle cx="8" cy="8" r="2" fill="currentColor"/>{% endif %}
+{%- endif %}</svg>{% endmacro %}
+{# what explains something stands behind it #}
+{% macro help(lines, about='') %}<details class="help"><summary aria-label="{{ t.HELP }}{% if about %}: {{ about }}{% endif %}">?</summary><div>{% for line in lines %}<p>{{ line }}</p>{% endfor %}</div></details>{% endmacro %}

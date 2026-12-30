@@ -1,0 +1,108 @@
+{% extends "settings_base.html" %}
+{% from "_settings.html" import form, head, row, state, switch, why with context %}
+{% from "_signs.html" import chevron, help, sign with context %}
+{% set page = '/settings/notifications' %}
+{% macro rule_fields(events, factor, senders) %}
+<label>{{ t.EVENTS }} <input type="number" name="events" min="1" value="{{ events }}" required></label>
+<label>{{ t.FACTOR }} <input type="number" name="factor" min="1" value="{{ factor }}" required></label>
+<label>{{ t.SENDERS }} <input type="number" name="senders" min="2" value="{{ senders }}" required></label>
+{% endmacro %}
+{% macro option(value, label, chosen) %}<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ label }}</option>{% endmacro %}
+{% macro check(name, label, checked, value='1', type='checkbox') %}<label class="check"><input type="{{ type }}" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}> {{ label }}</label>{% endmacro %}
+{% block topic %}
+{% if not way_out %}<div class="note warn closes"><div class="said">{{ t.NO_WAY_OUT }}</div>{{ help((t.NO_WAY_OUT_HELP,), t.NOTIFICATIONS) }}</div>{% endif %}
+<div class="set-two">
+<div class="stack">
+<section class="box" aria-labelledby="send-via">
+  {{ head(t.SEND_VIA, t.SEND_HELP, 'send-via') }}
+  {% call row('ntfy', t.NTFY, ntfy_host or t.NOT_SET_UP) %}{% call form('ntfy', page, page, part='ntfy') %}
+    <div class="fields">
+    <label class="wide">{{ t.SERVER }} <input type="text" name="ntfy" value="{{ f.ntfy }}" class="mono" placeholder="https://ntfy.example.com" spellcheck="false"></label>
+    <label class="wide">{{ t.TOKEN }} <input type="password" name="ntfy_token" autocomplete="new-password" placeholder="{{ t.KEPT if has_token }}"></label>
+    {% if has_token %}{{ check('ntfy_token_remove', t.REMOVE_TOKEN, false) }}{% endif %}
+    </div>{% endcall %}{% endcall %}
+  {% call row('mail', t.MAIL, c.mail_host or t.NOT_SET_UP) %}{% call form('mail', page, page, part='mail') %}
+    <div class="fields">
+    <label>{{ t.SERVER }} <input type="text" name="mail_host" value="{{ f.mail_host }}" class="mono" placeholder="mail.example.com" spellcheck="false"></label>
+    <div class="fields port"><label>{{ t.PORT }} <input type="number" name="mail_port" min="1" max="65535" value="{{ f.mail_port }}" required></label>
+    <label>{{ t.ENCRYPTION }} <select name="mail_tls">{% for key, label in t.MODES.items() %}{{ option(key, label, f.mail_tls) }}{% endfor %}</select></label></div>
+    <label>{{ t.USER }} <input type="text" name="mail_user" value="{{ f.mail_user }}" autocomplete="off" spellcheck="false"></label>
+    <label>{{ t.PASSWORD }} <input type="password" name="mail_password" autocomplete="new-password" placeholder="{{ t.KEPT if has_password }}"></label>
+    <label>{{ t.SENDER }} <input type="email" name="mail_sender" value="{{ f.mail_sender }}" placeholder="waf@example.com"></label>
+    {% if has_password %}{{ check('mail_password_remove', t.REMOVE_PASSWORD, false) }}{% endif %}
+    </div>{% endcall %}{% endcall %}
+  {{ switch('webhooks', t.WEBHOOKS, c.webhooks, page, 'webhooks', 'webhooks') }}
+</section>
+<section class="box" aria-labelledby="life">
+  {{ head(t.LIFE, t.LIFE_HELP, 'life') }}
+  {% set life_says = t.NOT_SET_UP if not life_host else t.LIFE_FAILED if life.error else t.last(life_last) if life.at else t.NOTHING_SENT %}
+  {% call row('life', t.ADDRESS, life_says, warn=life_host and life.error) %}
+    {% if life_host and life.error %}<p class="danger-text">{{ life.error }}</p>{% endif %}
+    {% call form('life', page, page, part='life') %}<div class="fields">
+    <label class="wide">{{ t.ADDRESS }} <input type="text" name="life" class="mono" autocomplete="off" spellcheck="false" placeholder="{{ t.KEPT if life_host else 'https://' }}"></label>
+    {% if life_host %}{{ check('life_remove', t.remove_life(life_host), false) }}{% endif %}
+    </div>{% endcall %}{% endcall %}
+</section>
+</div>
+<div class="stack">
+<section class="box" id="attack" aria-labelledby="attack-title">
+  {{ head(t.ATTACK, t.ATTACK_HELP, 'attack-title') }}
+  {% set of_all = f if refused == 'rule' else c.rule %}
+  {% call row('rule', t.ALL_SITES, t.from_events(c.rule.events)) %}{% call form('rule', page ~ '/rule', page) %}
+    <div class="fields three">{{ rule_fields(of_all.events, of_all.factor, of_all.senders) }}</div>{% endcall %}{% endcall %}
+  {% if sites or c.rules %}{% call row('rule-site', t.OWN_VALUES, t.sites(c.rules|length) if c.rules else t.NONE) %}
+    {% for site, r in c.rules|dictsort %}<form class="set-line" method="post" action="{{ page }}/rule/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="site" value="{{ site }}"><span class="n">{{ site }}<span class="under muted">{{ t.rule(r.events, r.factor, r.senders) }}</span></span><button type="submit" class="text danger">{{ t.REMOVE }}<span class="sr-only"> {{ site }}</span></button></form>{% endfor %}
+    {% set of_one = f if refused == 'rule-site' else {'events': 50, 'factor': 3, 'senders': 10} %}
+    {% if sites %}{% call form('rule-site', page ~ '/rule', page) %}
+    <div class="fields three"><label class="wide">{{ t.FOR_ONE_SITE }} <select name="site" required>{% for s in sites %}{{ option(s, s, f.rule_site) }}{% endfor %}</select></label>
+    {{ rule_fields(of_one.events, of_one.factor, of_one.senders) }}</div>{% endcall %}{% endif %}{% endcall %}{% endif %}
+</section>
+<section class="box" id="notify" aria-labelledby="notify-title">
+  {{ head(t.MINE, t.MINE_HELP, 'notify-title') }}
+  {% if n_gap %}<div class="note warn" role="status">{{ n_gap }}</div>{% endif %}
+  {% set failed = n_channels|selectattr('ready')|selectattr('state.error')|list %}
+  {% call row('to', t.SEND_TO, n_channels|selectattr('ready')|map(attribute='name')|join(', ') or t.NO_TARGET, warn=failed) %}
+    {% if opened == 'to' and refused != 'to' %}<div class="note" role="status">{{ t.TEST_SENT }}</div>{% endif %}
+    {% include "_notify_channels.html" %}
+    {% call form('to', '/account/notify', page, part='to', as_user=true) %}<div class="fields">
+    <label class="wide">{{ t.TOPIC }} <input type="text" name="topic" value="{{ n.topic }}" class="mono" maxlength="64" autocomplete="off" spellcheck="false"></label>
+    <label class="wide">{{ t.MAIL_ADDRESS }} <input type="email" name="mail" value="{{ n.mail }}" autocomplete="email"></label>
+    <label class="wide">{{ t.WEBHOOK_ADDRESS }} <input type="text" name="webhook" class="mono" autocomplete="off" spellcheck="false" placeholder="{{ t.KEPT if n_channels[2].target else 'https://' }}"></label>
+    {% if n_channels[2].target %}{{ check('webhook_remove', t.remove_webhook(n_channels[2].target), false) }}{% endif %}
+    </div>{% endcall %}{% endcall %}
+  {% call row('about', t.ABOUT_WHAT, t.of_all(n_stored.ticks.values()|select|list|length, n_stored.ticks|length)) %}
+    {% call form('about', '/account/notify', page, part='about', as_user=true) %}
+    <table class="ticks">
+      <thead><tr><td>{{ help(t.ABOUT_HELP, t.ABOUT_WHAT) }}</td>{% for x in n_channels %}<th scope="col">{{ x.name }}</th>{% endfor %}<th scope="col">{{ t.IN_QUIET }}</th></tr></thead>
+      <tbody>
+      {% for key, (title, _more) in t.ABOUT.items() %}
+      <tr><th scope="row">{{ title }}</th>
+        {% for x in n_channels %}<td><input type="checkbox" name="tick" value="{{ key }}:{{ x.key }}" aria-label="{{ title }}, {{ x.name }}"{% if x.key in n.ticks[key] %} checked{% endif %}></td>{% endfor %}
+        <td>{% if key != 'summary' %}<input type="checkbox" name="through" value="{{ key }}" aria-label="{{ title }}, {{ t.IN_QUIET }}"{% if key in n.through %} checked{% endif %}>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>{% endcall %}{% endcall %}
+  {% call row('sites', t.WHICH_SITES, t.sites(n_stored.sites|length) if n_stored.sites else t.ALL_SITES) %}{% call form('sites', '/account/notify', page, part='sites', as_user=true) %}
+    {{ check('which', t.ALL_SITES, not n.sites and refused != 'sites', 'all', 'radio') }}
+    {{ check('which', t.ONLY_THESE, n.sites or refused == 'sites', 'chosen', 'radio') }}
+    <div class="choices" role="group" aria-label="{{ t.ONLY_THESE }}">{% for s in n_sites %}{{ check('site', s, s in n.sites, s) }}{% else %}<p class="muted">{{ t.NO_SITE }}</p>{% endfor %}</div>
+    {% endcall %}{% endcall %}
+  {% call row('quiet', t.QUIET, t.span(n_stored.quiet_from, n_stored.quiet_to) if n_stored.quiet else t.OFF) %}{% call form('quiet', '/account/notify', page, part='quiet', as_user=true) %}
+    {{ check('quiet', t.QUIET, n.quiet) }}
+    <div class="fields three"><label>{{ t.FROM }} <input type="time" name="quiet_from" value="{{ n.quiet_from }}" required></label>
+    <label>{{ t.TO }} <input type="time" name="quiet_to" value="{{ n.quiet_to }}" required></label></div>{% endcall %}{% endcall %}
+  {% call row('summary', t.SUMMARY, t.SUMMARIES[n_stored.summary]) %}{% call form('summary', '/account/notify', page, part='summary', as_user=true) %}
+    <div class="fields three"><label>{{ t.HOW_OFTEN }} <select name="summary">{% for key, label in t.SUMMARIES.items() %}{{ option(key, label, n.summary) }}{% endfor %}</select></label>
+    <label>{{ t.AT }} <input type="time" name="summary_time" value="{{ n.summary_time }}" required></label>
+    <label>{{ t.WEEKDAY }} <select name="summary_day">{% for d in t.DAYS %}{{ option(loop.index0, d, n.summary_day) }}{% endfor %}</select></label></div>{% endcall %}{% endcall %}
+  {% call row('how', t.HOW, n_languages[n_stored.lang]) %}{% call form('how', '/account/notify', page, part='how', as_user=true) %}
+    <div class="fields"><label>{{ t.LANGUAGE }} <select name="lang">{% for key, label in n_languages.items() %}{{ option(key, label, n.lang) }}{% endfor %}</select></label></div>
+    {{ check('addresses', t.VISITORS, n.addresses) }}{% endcall %}{% endcall %}
+</section>
+{% if people %}<section class="box" id="people" aria-labelledby="people-title">
+  {{ head(t.PEOPLE, t.PEOPLE_HELP, 'people-title', 'people') }}
+  {% for account, name in people %}<form class="set-line" method="post" action="{{ page }}/forget"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account" value="{{ account }}"><span class="n">{{ name }}</span><button type="submit" class="text danger">{{ t.REMOVE }}<span class="sr-only"> {{ name }}</span></button></form>{% endfor %}
+</section>{% endif %}
+</div>
+</div>
+{% endblock %}

@@ -71,7 +71,7 @@ def test_a_newer_release_is_announced(ui):
     html = ui.page()
     assert f'href="{RELEASES}v0.21.0"' in html and "0.21.0 is available" in html
     assert "evil.example.com" not in html  # the address is not taken from the answer
-    assert "0.21.0 is available" in ui.page("/settings") and "Last checked" in ui.page("/settings")
+    assert "0.21.0 is available" in ui.page("/settings/version") and "Last checked" in ui.page("/settings/version")
     assert not ui.check.due(ui.store)
     assert str(ui.requests[0].url) == ASKED
     assert ui.requests[0].headers["user-agent"] == "oas-waf-control"  # nothing about this installation
@@ -81,7 +81,7 @@ def test_a_newer_release_is_announced(ui):
 def test_no_notice_without_a_newer_release(ui, tag):
     ui.answer = releases(tag)
     ui.fetch()
-    assert "is available" not in ui.page() and "This is the newest version." in ui.page("/settings")
+    assert "is available" not in ui.page() and "This is the newest version." in ui.page("/settings/version")
 
 
 @pytest.mark.parametrize(
@@ -127,7 +127,7 @@ def test_without_an_answer_only_the_settings_page_says_so(ui, answer, reason, ca
     ui.answer = answer
     ui.fetch()
     assert "Version 0.20.0" in ui.page() and "Could not look" not in ui.page()
-    html = ui.page("/settings")
+    html = ui.page("/settings/version")
     assert "Could not look for a newer version" in html and reason in html
     assert reason in caplog.text or "no network" in caplog.text
     caplog.clear()
@@ -149,7 +149,7 @@ def test_the_check_can_be_switched_off(make_client):
     c = make_client(update_check=False)
     check = c.app.state.ui_updates
     assert not check.enabled and not check.due(c.app.state.store)
-    html = c.get("/settings").text
+    html = c.get("/settings/version").text
     assert "Version" in html and "OAS_CONTROL_UPDATE_CHECK" in html
 
 

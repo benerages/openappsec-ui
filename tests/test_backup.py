@@ -132,8 +132,8 @@ def test_the_settings_page_says_that_backups_fail(client, monkeypatch):
     app = client.app
     monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
     asyncio.run(run_backup(app))
-    html = client.get("/settings").text
+    html = client.get("/settings/backups").text
     assert "The last daily copy of the database failed" in html and "not enough space" in html
     monkeypatch.undo()
     asyncio.run(run_backup(app))
-    assert "daily copy of the database failed" not in client.get("/settings").text
+    assert "daily copy of the database failed" not in client.get("/settings/backups").text

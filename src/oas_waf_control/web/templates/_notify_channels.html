@@ -1,19 +1,19 @@
 {# The channels of a user. It asks again as long as a message is on its way. #}
-<div id="channels" class="list"{% if n_channels|selectattr('state.busy')|list %} hx-get="/account/notify/state" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div id="channels" class="channels"{% if n_channels|selectattr('state.busy')|list %} hx-get="/account/notify/state" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {% for c in n_channels %}
-  <div class="entry channel"><div><strong>{{ c.name }}</strong> {% if c.target %}<code>{{ c.target }}</code>{% endif %}
-  <div class="{{ 'danger-text' if c.ready and c.state.error else 'muted' }}">
-  {%- if not c.offered %}Not set up. <a href="/settings/notifications">Settings</a> has what it needs.
-  {%- elif not c.target %}No target yet.
-  {%- elif c.state.busy %}A message is on its way.
-  {%- elif c.state.error %}The last message did not go out ({{ c.state.tried|epochtime }}). {{ c.state.error }}
-  {%- elif c.state.sent %}Works. The last message went out {{ c.state.sent|epochtime }}.
-  {%- else %}Nothing was sent yet.{% endif %}</div>
-  {% if c.ready and not c.state.busy and (c.state.waiting or c.state.given_up or c.state.unknown) %}<div class="muted small-text">
-  {%- if c.state.waiting %}{{ c.state.waiting }} waiting, next try {{ c.state.next_at|epochtime }}. {% endif %}
-  {%- if c.state.given_up %}{{ c.state.given_up }} given up. {% endif %}
-  {%- if c.state.unknown %}{{ c.state.unknown }} may not have arrived, because OAS WAF Control stopped while sending.{% endif %}</div>{% endif %}</div>
-  {% if c.ready %}<form class="inline" method="post" action="/account/notify/test"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="as_user" value="{{ user }}"><input type="hidden" name="channel" value="{{ c.key }}"><button type="submit" class="quiet small">Send a test message<span class="sr-only"> by {{ c.name }}</span></button></form>{% endif %}
+  <div class="set-line channel"><div class="n">{{ c.name }}{% if c.target %} <code>{{ c.target }}</code>{% endif %}
+  <span class="under {{ 'danger-text' if c.ready and c.state.error else 'muted' }}">
+  {%- if not c.offered %}{{ t.CHANNEL_NOT_SET_UP }}
+  {%- elif not c.target %}{{ t.CHANNEL_NO_TARGET }}
+  {%- elif c.state.busy %}{{ t.ON_ITS_WAY }}
+  {%- elif c.state.error %}{{ t.failed(c.state.tried|epochtime, c.state.error) }}
+  {%- elif c.state.sent %}{{ t.works(c.state.sent|epochtime) }}
+  {%- else %}{{ t.NOTHING_SENT }}.{% endif %}</span>
+  {% if c.ready and not c.state.busy and (c.state.waiting or c.state.given_up or c.state.unknown) %}<span class="under muted">
+  {%- if c.state.waiting %}{{ t.waiting(c.state.waiting, c.state.next_at|epochtime) }} {% endif %}
+  {%- if c.state.given_up %}{{ t.given_up(c.state.given_up) }} {% endif %}
+  {%- if c.state.unknown %}{{ t.unknown(c.state.unknown) }}{% endif %}</span>{% endif %}</div>
+  {% if c.ready %}<form method="post" action="/account/notify/test"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="as_user" value="{{ user }}"><input type="hidden" name="channel" value="{{ c.key }}"><button type="submit" class="quiet small">{{ t.TEST }}<span class="sr-only"> {{ c.name }}</span></button></form>{% endif %}
   </div>
 {% endfor %}
 </div>

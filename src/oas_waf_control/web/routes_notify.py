@@ -1,9 +1,12 @@
-"""Messages: what each user chooses on the account page, and what is set once for all in the settings."""
+"""Notifications: what each user chooses, and what is set once for all."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from dataclasses import replace
+from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -32,19 +35,39 @@ from ..notify.prefs import (
 from ..notify.service import Notifier
 from ..notify.targets import Refused, host_of, read_host, read_mail, read_port, read_topic, read_url
 from . import notifications
-from .account_view import account_page_view, notify_context
+from . import settings_texts as t
 from .common import render, serialized
+from .settings_view import saved, settings_page, when
 
 router = APIRouter()
 
 
-OTHER_ACCOUNT = "This page was opened for another account. Reload it and try again."
-MODES = {"starttls": "STARTTLS", "tls": "TLS from the start", "none": "no encryption"}
 PAGE = "/settings/notifications"
+# what belongs to a row of the page; a form without a row has all of it
+SENDING = {
+    "ntfy": ("ntfy",),
+    "mail": ("mail_host", "mail_port", "mail_tls", "mail_user", "mail_sender"),
+    "webhooks": ("webhooks",),
+    "life": (),
+}
+OWN = {
+    "to": ("topic", "mail"),
+    "about": ("ticks", "through"),
+    "sites": ("sites",),
+    "quiet": ("quiet", "quiet_from", "quiet_to"),
+    "summary": ("summary", "summary_time", "summary_day"),
+    "how": ("lang", "addresses"),
+}
 
 
 def _notifier(request: Request) -> Notifier:
     return state(request).notifier
+
+
+def _row(part: str, rows: Mapping[str, object]) -> str:
+    if part and part not in rows:
+        raise HTTPException(400, "There is no such form.")
+    return part
 
 
 def _account(request: Request) -> str:
@@ -54,7 +77,7 @@ def _account(request: Request) -> str:
 def _of_this_account(request: Request, csrf: str | None, as_user: str) -> str:
     verify_csrf(request, csrf)
     if as_user != request.state.user:  # a form left open from before another sign-in
-        raise HTTPException(409, OTHER_ACCOUNT)
+        raise HTTPException(409, t.OTHER_ACCOUNT)
     return _account(request)
 
 
@@ -79,9 +102,11 @@ def save_choice(
     summary_time: str = Form("08:00"),
     summary_day: str = Form("0"),
     addresses: str = Form(""),
+    part: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
     account, notifier = _of_this_account(request, csrf, as_user), _notifier(request)
+    row = _row(part, OWN)
     ticks = {o: frozenset(c for c in CHANNELS if f"{o}:{c}" in tick) for o in OCCASIONS}
     entered = Prefs(
         lang=lang if lang in LANGUAGES else "en",
@@ -98,22 +123,25 @@ def save_choice(
         summary_day=int(summary_day) if summary_day in tuple("0123456") else 0,
         addresses=addresses == "1",
     )
+    if row:  # the rest stays
+        entered = replace(notifier.people.of(account), **{name: getattr(entered, name) for name in OWN[row]})
+    may_choose, may_hook = row in ("", "sites"), row in ("", "to")
     try:
         if entered.topic:
             read_topic(entered.topic)
         if entered.mail:
             read_mail(entered.mail)
-        address = read_url(webhook) if webhook.strip() else ""
-        if not all(is_time(t) for t in (quiet_from, quiet_to, summary_time)):
-            raise Refused("Enter each time as hours and minutes, such as 07:30.")
-        if which == "chosen" and not entered.sites:
-            raise Refused("Choose at least one site, or all sites.")
+        address = read_url(webhook) if may_hook and webhook.strip() else ""
+        if not all(is_time(t) for t in (entered.quiet_from, entered.quiet_to, entered.summary_time)):
+            raise Refused(t.TIMES)
+        if may_choose and which == "chosen" and not entered.sites:
+            raise Refused(t.NO_SITES_CHOSEN)
     except Refused as exc:
-        return account_page_view(request, notify=notify_context(request, entered, str(exc)), status_code=400)
-    if address or webhook_remove == "1":
+        return _page(request, str(exc), 400, refused=row or "to", chosen=entered)
+    if address or (may_hook and webhook_remove == "1"):
         notifier.secrets.set(webhook_of(account), address)
     notifier.people.save(account, entered, time.time())
-    return RedirectResponse("/account?done=notify#notify", status_code=303)
+    return saved(PAGE, row or "own", "notify")
 
 
 @router.post("/account/notify/test")
@@ -122,16 +150,13 @@ def send_test(
 ) -> Response:
     account, notifier = _of_this_account(request, csrf, as_user), _notifier(request)
     if channel not in CHANNELS:
-        raise HTTPException(400, "There is no such channel.")
-
-    def refused(why: str, status_code: int) -> Response:
-        return account_page_view(request, notify=notify_context(request, message=why), status_code=status_code)
+        raise HTTPException(400, t.NO_CHANNEL)
 
     if channel not in notifier.ready(account, notifier.people.of(account)):
-        return refused("This channel has no target yet, or is not set up in the settings.", 409)
+        return _page(request, t.CHANNEL_NOT_READY, 409, refused="to")
     if not notifier.test(account, channel):
-        return refused("There were many test messages in the last hour. Try again later.", 429)
-    return RedirectResponse("/account?done=test#channels", status_code=303)
+        return _page(request, t.MANY_TESTS, 429, refused="to")
+    return RedirectResponse(f"{PAGE}?tested=1#channels", status_code=303)
 
 
 @router.get("/account/notify/state")
@@ -139,15 +164,70 @@ def channel_state(request: Request) -> Response:
     """The channels, polled while a message is on its way."""
     notifier, account = _notifier(request), _account(request)
     rows = notifications.channel_rows(notifier, account, notifier.people.of(account))
-    return render(request, "_notify_channels.html", {"n_channels": rows})
+    return render(request, "_notify_channels.html", {"n_channels": rows, "t": t})
 
 
-# what is set once for all
-def _page(request: Request, message: str = "", status_code: int = 200, **entered: str) -> Response:
-    """`entered`: what a refused change had, without the secrets."""
+def _own(request: Request, chosen: Prefs | None) -> dict[str, Any]:
+    """What this user chose. `chosen`: what was entered, if it was not stored."""
+    notifier, account = _notifier(request), _account(request)
+    stored = notifier.people.of(account)
+    prefs = chosen or stored
+    after = request.query_params.get("saved") in ("own", "about", "summary")
+    return {
+        "n": prefs,
+        "n_stored": stored,
+        "n_channels": notifications.channel_rows(notifier, account, stored),
+        "n_languages": LANGUAGES,
+        "n_sites": sorted({*notifications.site_names(state(request)), *prefs.sites}),
+        "n_gap": notifications.summary_gap(stored) if after else "",
+    }
+
+
+def _page(
+    request: Request,
+    message: str = "",
+    status_code: int = 200,
+    *,
+    refused: str = "",
+    chosen: Prefs | None = None,
+    opened: str = "",
+    entered: Mapping[str, str] | None = None,
+) -> Response:
+    """`refused`: the row whose change was not saved; `chosen` or `entered`: what it had, without the secrets."""
     notifier = _notifier(request)
     common = notifier.common()
-    fields = {
+    people = [
+        (account, account.removeprefix(SSO_PREFIX))
+        for account in notifier.people.all()
+        if account.startswith(SSO_PREFIX) and account != _account(request)
+    ]
+    return settings_page(
+        request,
+        "settings_notifications.html",
+        "notifications",
+        {
+            "c": common,
+            "f": _fields(common) | {"events": "", "factor": "", "senders": "", "rule_site": ""} | dict(entered or {}),
+            "has_token": bool(notifier.secrets.get(NTFY_TOKEN)),
+            "has_password": bool(notifier.secrets.get(MAIL_PASSWORD)),
+            "ntfy_host": host_of(common.ntfy).partition("://")[2],
+            "life_host": host_of(notifier.secrets.get(LIFE)),
+            "life": notifier.life,
+            "life_last": when(datetime.fromtimestamp(notifier.life.at, UTC), state(request).settings.tz),
+            "sites": notifications.site_names(state(request)),
+            "people": people,
+            "way_out": notifications.way_out(),
+            **_own(request, chosen),
+        },
+        status_code,
+        refused=refused,
+        message=message,
+        opened=opened,
+    )
+
+
+def _fields(common: Common) -> dict[str, str]:
+    return {
         "ntfy": common.ntfy,
         "mail_host": common.mail_host,
         "mail_port": str(common.mail_port),
@@ -155,41 +235,15 @@ def _page(request: Request, message: str = "", status_code: int = 200, **entered
         "mail_user": common.mail_user,
         "mail_sender": common.mail_sender,
         "webhooks": "1" if common.webhooks else "",
-        "events": "",
-        "factor": "",
-        "senders": "",
-        "rule_site": "",
-    } | entered
-    people = [
-        (account, account.removeprefix(SSO_PREFIX))
-        for account in notifier.people.all()
-        if account.startswith(SSO_PREFIX) and account != _account(request)
-    ]
-    return render(
-        request,
-        "notifications.html",
-        {
-            "c": common,
-            "f": fields,
-            "message": message,
-            "modes": MODES,
-            "has_token": bool(notifier.secrets.get(NTFY_TOKEN)),
-            "has_password": bool(notifier.secrets.get(MAIL_PASSWORD)),
-            "life_host": host_of(notifier.secrets.get(LIFE)),
-            "life": notifier.life,
-            "sites": notifications.site_names(state(request)),
-            "people": people,
-            "way_out": notifications.way_out(),
-        },
-        status_code=status_code,
-    )
+    }
 
 
 @router.get(PAGE)
-def notifications_page(request: Request) -> Response:
-    return _page(request)
+def notifications_page(request: Request, tested: str = "") -> Response:
+    return _page(request, opened="to" if tested == "1" else "")
 
 
+# what is set once for all
 @router.post(PAGE)
 @serialized(lambda: CHANGES)
 def save_sending(
@@ -207,26 +261,37 @@ def save_sending(
     webhooks: str = Form(""),
     life: str = Form("", max_length=5000),
     life_remove: str = Form(""),
+    part: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
-    notifier = _notifier(request)
+    notifier, row = _notifier(request), _row(part, SENDING)
     before, secrets = notifier.common(), notifier.secrets
+    entered = {
+        "ntfy": ntfy,
+        "mail_host": mail_host,
+        "mail_port": mail_port,
+        "mail_tls": mail_tls,
+        "mail_user": mail_user,
+        "mail_sender": mail_sender,
+        "webhooks": webhooks,
+    }
+    if row:  # the rest stays
+        entered = _fields(before) | {name: entered[name] for name in SENDING[row]}
+    ntfy, mail_host, mail_port, mail_tls, mail_user, mail_sender, webhooks = entered.values()
     token = "" if ntfy_token_remove == "1" else ntfy_token.strip() or secrets.get(NTFY_TOKEN)
     password = "" if mail_password_remove == "1" else mail_password or secrets.get(MAIL_PASSWORD)
     try:
         if ntfy.strip():
             read_url(ntfy)
             if urlsplit(ntfy.strip()).path not in ("", "/") or urlsplit(ntfy.strip()).query:
-                raise Refused(
-                    "Enter the address of the ntfy server without a topic. Each user has a topic of their own."
-                )
+                raise Refused(t.NTFY_TOPIC)
         if not token.isascii() or not token.isprintable():
-            raise Refused("The token has characters that cannot be in one.")
-        if mail_tls not in MODES:
-            raise Refused("Choose how the connection to the mail server is encrypted.")
+            raise Refused(t.BAD_TOKEN)
+        if mail_tls not in t.MODES:
+            raise Refused(t.CHOOSE_ENCRYPTION)
         if mail_host.strip() and not mail_sender.strip():
-            raise Refused("Mail needs the address that it comes from.")
+            raise Refused(t.NEEDS_SENDER)
         after = Common(
             ntfy=ntfy.strip(),
             mail_host=read_host(mail_host) if mail_host.strip() else "",
@@ -244,25 +309,16 @@ def save_sending(
         if _mail_server(after) != _mail_server(before) and not mail_password:
             password = ""
         if password and mail_tls == "none":
-            raise Refused("A password is not sent without encryption. Choose STARTTLS or TLS, or remove the password.")
+            raise Refused(t.NEEDS_ENCRYPTION)
         address = read_url(life) if life.strip() else ""
     except Refused as exc:
-        entered = {
-            "ntfy": ntfy,
-            "mail_host": mail_host,
-            "mail_port": mail_port,
-            "mail_tls": mail_tls,
-            "mail_user": mail_user,
-            "mail_sender": mail_sender,
-            "webhooks": webhooks,
-        }
-        return _page(request, str(exc), 400, **entered)
+        return _page(request, str(exc), 400, refused=row, entered=entered)
     secrets.set(NTFY_TOKEN, token)
     secrets.set(MAIL_PASSWORD, password)
     if address or life_remove == "1":
         secrets.set(LIFE, address)
     state(request).store.set_state(STATE, after.dump())
-    return RedirectResponse(PAGE, status_code=303)
+    return saved(PAGE, row or "sending")
 
 
 def _mail_server(common: Common) -> tuple:
@@ -285,12 +341,13 @@ def save_rule(
     try:
         rule = Rule.read(events, factor, senders)
         if site and site not in common.rules and len(common.rules) >= MAX_SITES:
-            raise Refused("There are too many sites with thresholds of their own.")
+            raise Refused(t.TOO_MANY_RULES)
     except Refused as exc:
-        return _page(request, str(exc), 400, rule_site=site, events=events, factor=factor, senders=senders)
+        entered = {"rule_site": site, "events": events, "factor": factor, "senders": senders}
+        return _page(request, str(exc), 400, refused="rule-site" if site else "rule", entered=entered)
     common = replace(common, rules={**common.rules, site: rule}) if site else replace(common, rule=rule)
     state(request).store.set_state(STATE, common.dump())
-    return RedirectResponse(f"{PAGE}#attack", status_code=303)
+    return saved(PAGE, "rule-site" if site else "rule", "attack")
 
 
 @router.post(f"{PAGE}/rule/remove")
@@ -300,7 +357,7 @@ def remove_rule(request: Request, site: str = Form(""), csrf: str | None = Form(
     common = _notifier(request).common()
     common = replace(common, rules={s: r for s, r in common.rules.items() if s != site})
     state(request).store.set_state(STATE, common.dump())
-    return RedirectResponse(f"{PAGE}#attack", status_code=303)
+    return saved(PAGE, "rule-site", "attack")
 
 
 @router.post(f"{PAGE}/forget")
@@ -308,6 +365,6 @@ def forget_person(request: Request, account: str = Form(""), csrf: str | None = 
     """For users of the provider: Control does not hear when one is removed there."""
     verify_csrf(request, csrf)
     if not account.startswith(SSO_PREFIX):
-        raise HTTPException(400, "Users of this UI are removed on the account page.")
+        raise HTTPException(400, "Users of this interface are removed on the page Users.")
     _notifier(request).forget(account)
-    return RedirectResponse(f"{PAGE}#people", status_code=303)
+    return saved(PAGE, "people", "people")
