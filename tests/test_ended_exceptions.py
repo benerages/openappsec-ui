@@ -116,6 +116,61 @@ def test_the_form_v1beta2_of_the_policy(client, policy):
     assert names(client) == ["stays"]
 
 
+COMMENTED = """
+exceptions:{eol}
+  {top}# app
+  - name: over-1
+    action: skip
+    hostName: ^app$
+    expires: 2020-01-01T00:00:00Z
+  # the move
+  - name: over-2
+    action: skip
+    hostName: ^app$
+    expires: 2020-01-01T00:00:00+01:00
+  # for the editor
+  - {last}
+  # - name: an example
+"""
+
+
+@pytest.mark.parametrize("eol", ["", "  # ours"])
+@pytest.mark.parametrize("top", ["", "# above\n\n  "])
+def test_the_comments_in_the_file_stay(client, policy, eol, top):
+    last = "{name: stays, action: skip, url: ^/c$}"
+    policy.write_text(policy.read_text() + COMMENTED.format(eol=eol, top=top, last=last))
+    before = policy.read_text()
+    look(client)
+    assert names(client) == ["stays"]
+    after = policy.read_text()
+    assert re.findall("#.*", after) == re.findall("#.*", before)
+    assert after.index("# for the editor") < after.index("name: stays") < after.index("# - name: an example")
+
+
+@pytest.mark.parametrize("eol", ["", "  # ours"])
+def test_the_comments_stay_when_the_last_exception_goes(client, policy, eol):
+    last = f"{{name: over-3, action: skip, hostName: ^app$, expires: '{OVER}'}}"
+    policy.write_text(policy.read_text() + COMMENTED.format(eol=eol, top="", last=last))
+    before = policy.read_text()
+    look(client)
+    assert names(client) == []
+    # only the one on the line that goes is gone
+    assert re.findall("#.*", policy.read_text()) == [c for c in re.findall("#.*", before) if c != "# ours"]
+
+
+def test_the_hour_that_comes_twice(client, policy):
+    # 02:30 in Zurich, first in summer time and an hour later in winter time
+    by_hand(
+        policy,
+        item("first", hostName="^app$", expires="2026-10-25T02:30:00+02:00"),
+        item("second", hostName="^app$", expires="2026-10-25T02:30:00+01:00"),
+    )
+    look(client, datetime(2026, 10, 25, 0, 40, tzinfo=UTC))
+    assert names(client) == ["second"]
+    look(client, datetime(2026, 10, 25, 1, 40, tzinfo=UTC))
+    assert names(client) == []
+
+
 # --- what must not break -------------------------------------------------------------------------
 def test_a_change_of_somebody_else_wins(client, policy, monkeypatch):
     by_hand(policy, item("over", hostName="^app$", expires=OVER))
@@ -309,6 +364,23 @@ def test_saving_one_that_was_deleted_meanwhile_says_why(knowing, policy):
     look(knowing)
     r = csrf_post(knowing, "/exceptions/edit", sent)
     assert r.status_code == 404 and "deleted at its end" in words(r.text)
+
+
+@pytest.mark.parametrize("action", ["end", "delete"])
+def test_a_button_for_one_that_was_deleted_meanwhile_says_why(knowing, policy, action):
+    by_hand(policy, item("over", hostName="^app$", expires=OVER))
+    form = {"name": "over", "sha256": sha(knowing)}
+    look(knowing)
+    r = csrf_post(knowing, f"/exceptions/{action}", form)
+    assert r.status_code == 409 and "deleted at its end" in words(r.text) and "no exception named" not in r.text
+
+
+def test_end_now_does_not_choose_between_two_with_one_name(knowing, policy):
+    by_hand(policy, item("two", hostName="^app$", expires=LATER), item("two", hostName="^b$", expires=LATER))
+    before = policy.read_bytes()
+    r = csrf_post(knowing, "/exceptions/end", {"name": "two", "sha256": sha(knowing)})
+    assert r.status_code == 400 and "two exceptions with this name" in words(r.text)
+    assert policy.read_bytes() == before
 
 
 def test_end_now_is_kept_too(knowing, policy):

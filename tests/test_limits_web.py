@@ -301,9 +301,9 @@ def test_end_now(knowing, policy):
     after = knowing.get(r.headers["location"]).text
     assert "Exception ended and deleted: allow only the finding on /a." in words(after)
     assert [e.name for e in exceptions(knowing)] == ["stays"]
-    for name, why in (("runs", "no exception"), ("stays", "has no end")):
+    for name, status, why in (("runs", 409, "is not there any more"), ("stays", 400, "has no end")):
         r = csrf_post(knowing, "/exceptions/end", {"name": name, "sha256": sha(knowing)})
-        assert r.status_code == 400 and why in r.text
+        assert r.status_code == status and why in r.text
     assert knowing.post("/exceptions/end", data={"name": "runs"}, follow_redirects=False).status_code == 403
 
 

@@ -736,6 +736,9 @@ def trust(
     )
 
 
+NOT_THERE = "This exception is not there any more. A temporary one is deleted at its end."
+
+
 @router.post("/exceptions/end")
 def end_now(
     request: Request,
@@ -749,9 +752,12 @@ def end_now(
     host = host.strip()
     try:
         exceptions = _read(request).exceptions
-        exc = next((e for e in exceptions if e.name == name), None)
-        if exc is None:
-            raise ValueError(f"no exception named '{name}'")
+        found = [e for e in exceptions if e.name == name]
+        if not found:
+            return _list(request, host, message=NOT_THERE, status_code=409)
+        if len(found) > 1:
+            raise ValueError("there are two exceptions with this name; correct it in the file")
+        exc = found[0]
         if END not in exc.conditions:
             raise ValueError("this exception has no end; delete it instead")
         policy_file(request).remove_exception(name, sha256)
@@ -809,6 +815,8 @@ def delete(
     host = host.strip()
     try:
         exceptions = _read(request).exceptions
+        if all(e.name != name for e in exceptions):
+            return _list(request, host, message=NOT_THERE, status_code=409)
         again = comes_back(exceptions, [name])
         policy_file(request).remove_exception(name, sha256)
     except PolicyConflict:
@@ -827,9 +835,6 @@ def delete(
         return RedirectResponse(page_url(program, deleted="1"), status_code=303)
     query = urlencode([*([("host", host)] if host else []), ("deleted", "1"), *(("back", rule) for rule in again)])
     return RedirectResponse(f"/exceptions?{query}", status_code=303)
-
-
-NOT_THERE = "This exception is not there any more. A temporary one is deleted at its end."
 
 
 # --- edit -----------------------------------------------------------------------------------

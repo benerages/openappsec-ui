@@ -332,8 +332,24 @@ def _put_before_first(node: CommentedMap | CommentedSeq, rest: str, *, strip_bla
         CommentToken(line.lstrip(" "), CommentMark(len(line) - len(line.lstrip(" "))), None)
         for line in rest.splitlines(keepends=True)
     ]
-    before = node.ca.comment[1] if node.ca.comment and len(node.ca.comment) > 1 and node.ca.comment[1] else []
-    node.ca.comment = [node.ca.comment[0] if node.ca.comment else None, [*before, *lines]]
+    # What stands there already belongs to the key of the node too, and only that is written: add to the same objects.
+    beside, before = ([*node.ca.comment, None, None] if node.ca.comment else [None, None])[:2]
+    if before:
+        before += lines
+    elif beside is not None:
+        beside.value += rest
+    else:
+        node.ca.comment = [None, lines]
+
+
+def _take_heading(node: CommentedSeq) -> str:
+    """Detach the comment lines before the first entry, without those of the line with the key: see delete_key."""
+    lines = node.ca.comment[1] if node.ca.comment and len(node.ca.comment) > 1 else None
+    if not lines:
+        return ""
+    text = "".join(" " * token.start_mark.column + token.value for token in lines)
+    node.ca.comment = None
+    return text
 
 
 def _take_end(node: Any) -> str:
@@ -386,7 +402,7 @@ def seq_delete(seq: CommentedSeq, index: int) -> tuple[str, Any]:
         _put_before_first(seq, rest)
         return "", None
     if not len(seq):
-        rest += _take_end(seq)
+        rest = _take_heading(seq) + rest + _take_end(seq)
     return rest, token
 
 
