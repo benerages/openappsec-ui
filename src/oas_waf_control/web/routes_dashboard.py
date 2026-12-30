@@ -106,12 +106,7 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
         )
     await in_thread(messages.settle)
     waiting = await open_summary(request, default_since(request))
-    to_do = len(lines) + waiting.total
-    shown = [*lines, *map(overview.group_line, waiting.groups[: overview.SHOWN])][: overview.SHOWN]
-    more = None
-    if to_do > len(shown):
-        href = "/events?open=1" if waiting.total else "/sites"
-        more = Todo("", "", overview_texts.more(to_do - len(shown)), href)
+    shown, more = overview.lines_of(lines, waiting.groups, waiting.total)
 
     first = overview.first_tile(whole, sites, policy is not None)
     chart = overview.chart
@@ -121,7 +116,7 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
     return (
         Overview(
             overview_texts.clock(now.astimezone(ZoneInfo(settings.tz))),
-            overview.tiles_of(first, slots, is_counted, to_do, bool(waiting.total)),
+            overview.tiles_of(first, slots, is_counted, None if waiting.error else waiting.total),
             shown,
             more,
             chart("requests", overview_texts.requests_chart(total), slots, (passed, blocked)) if is_counted else None,

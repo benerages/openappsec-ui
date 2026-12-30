@@ -120,6 +120,13 @@ def test_gap_row_shown(client):
     assert "Gap in event collection" in html
 
 
+def test_the_short_gap_of_an_update_is_only_on_the_status_page(client):
+    now = datetime.now(UTC)
+    client.app.state.store.add_gap(to_agent_ts(now - timedelta(minutes=9)), to_agent_ts(now - timedelta(minutes=8)))
+    assert "Gap in event collection" not in client.get("/events").text
+    assert "Gap in reading the log of OAS WAF" in client.get("/agent").text
+
+
 def test_ban_column(make_client):
     c = make_client(crowdsec_lapi_url="http://lapi.example.com:8080", crowdsec_bouncer_key="k")
     c.app.state.crowdsec = CrowdSecClient(

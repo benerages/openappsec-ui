@@ -11,11 +11,13 @@ TODAY = "Today"
 SITES_RUNNING = "Sites online"
 REQUESTS = "Requests in 24 hours"
 BLOCKED = "Blocked"
-TO_DO = "To do"
+OPEN_EVENTS = "Open events"
+ATTENTION = "What needs attention"
 ALL_NUMBERS = "Statistics"
 SHOW_BLOCKED = "Show blocked"
 SHOW_OPEN = "Show open"
 NOTHING_OPEN = "Nothing open"
+OPEN_UNKNOWN = "Not known"
 NOT_COUNTED = "Not counted"
 
 NO_SITE = "No site yet"
@@ -119,8 +121,13 @@ def last_answer(at: str) -> str:
     return f"last answer {at}" if at else "not known"
 
 
-def more(n: int) -> str:
-    return f"{n:,} more"
+def more_events(n: int, others: bool) -> str:
+    """`others`: some of them stand above."""
+    return f"{n:,} {'more ' if others else ''}open event{'' if n == 1 else 's'}"
+
+
+def more_problems(n: int) -> str:
+    return f"{n:,} more problem{'' if n == 1 else 's'}"
 
 
 def span(start: str, end: str) -> str:

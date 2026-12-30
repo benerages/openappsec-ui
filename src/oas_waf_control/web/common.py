@@ -232,6 +232,14 @@ async def render_async(
     return await in_thread(render, request, name, context, status_code)
 
 
+DEFAULT_LABEL = "Default for new sites"  # the default rule, as a name in a list
+
+
+def site_label(host: str) -> str:
+    """The same within a sentence, or the site itself."""
+    return "the default for new sites" if host == DEFAULT_HOST else host
+
+
 def policy_file(request: Request) -> PolicyFile:
     return policy_of(state(request).settings)
 

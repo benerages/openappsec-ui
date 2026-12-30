@@ -30,7 +30,7 @@ from ..protection import (
     size,
 )
 from ..switching import what_happens
-from .common import policy_file, render
+from .common import policy_file, render, site_label
 from .own_rule import own_hosts, write_own_site
 from .policy_writes import CONFLICT, mark_written, write_error
 from .switch_view import Question, ask
@@ -85,7 +85,7 @@ def _page(
         "protection.html",
         {
             "host": host,
-            "label": "All other sites" if host == DEFAULT_HOST else host,
+            "label": site_label(host),
             "is_default": host == DEFAULT_HOST,
             "mode": MODES.get(mode, mode),
             "p": p,
@@ -184,7 +184,7 @@ def save_rules(
                 ("sha256", sha256),
                 ("confirmed", "1"),
             ]
-            place = "all other sites" if host == DEFAULT_HOST else host
+            place = "sites without their own settings" if host == DEFAULT_HOST else host
             back = f"{PAGE}?{urlencode({'host': host})}#rules"
             title = f"Protect private files at {place}?"
             return ask(request, Question(title, "Block them", f"{PAGE}/rules", fields, plan, back))

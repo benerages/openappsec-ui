@@ -10,6 +10,8 @@ from oas_waf_control.agents import STATS
 from oas_waf_control.db import slot_of
 from oas_waf_control.site_health import PREFIX, Answers
 from oas_waf_control.timefmt import to_agent_ts
+from oas_waf_control.web.open_events import OpenSummary
+from oas_waf_control.web.overview import Todo, lines_of
 from support import add, ev
 from test_site_states_web import EXAMINED, answered, hclient  # noqa: F401 - the fixture
 from test_site_states_web import text as words
@@ -51,7 +53,7 @@ def good(hclient, policy, tmp_path, told):  # noqa: F811
 def test_a_good_day_is_green_and_folded_in(good):
     html = good.get("/").text
     assert tile(html, "sites") == ("ok", "Sites online 3 / 3 1 protected, 2 watch only")
-    assert tile(html, "todo") == ("calm", "To do 0 Nothing open")
+    assert tile(html, "open") == ("calm", "Open events 0 Nothing open")
     assert '<details class="fold" id="sites-fold">' in html  # not open
     assert summary(html) == "Sites 3 online 2 watch only"
     assert todo(html) == []
@@ -66,7 +68,7 @@ def test_a_service_without_an_answer(good):
     answered(good, "quiet.example.net", (7300, 200), (90, 502), (10, 502))
     html = good.get("/").text
     assert tile(html, "sites") == ("warn", "Sites online 2 / 3 1 app offline")
-    assert tile(html, "todo")[0] == "calm" and tile(html, "todo")[1].startswith("To do 1")
+    assert tile(html, "open")[0] == "calm" and tile(html, "open")[1].startswith("Open events 0")
     assert re.fullmatch(r"quiet\.example\.net App offline since \d\d:\d\d", todo(html)[0])
     assert summary(html) == "Sites 2 online 1 not online 2 watch only"
     assert re.findall(r'data-site="([^"]+)"', html)[0] == "quiet.example.net"  # problems first
@@ -175,7 +177,7 @@ def test_what_is_over_can_be_closed_until_it_happens_again(good):
     fields = closing(good.get("/_status/overview").text, "times-unexamined")
     assert csrf_post(good, "/settings/messages/close", fields).headers["location"] == "/dashboard"
     html = good.get("/").text
-    assert todo(html) == [] and "To do 0" in tile(html, "todo")[1] and 'class="k-gap"' in html
+    assert todo(html) == [] and "Open events 0" in tile(html, "open")[1] and 'class="k-gap"' in html
     store.add_unexamined(now - timedelta(hours=2), now - timedelta(hours=1))
     assert todo(good.get("/").text)[0].startswith("All sites 2 times not checked")
 
@@ -187,7 +189,30 @@ def test_what_is_open_stands_below_the_problems_and_three_lines_are_enough(good)
     lines = todo(html)
     assert len(lines) == 3 and lines[0].startswith("quiet.example.net")
     assert lines[1] == "app.example.com 1 request found, not blocked, Database attack"
-    assert "3 more" in text(html) and tile(html, "todo")[1].startswith("To do 6")
+    # the tile, its link and the menu count the same: events. A problem is none of them.
+    assert "3 more open events" in text(html) and tile(html, "open")[1].startswith("Open events 5")
+    assert re.search(r'data-tile="open" href="/events\?open=1"', html)
+
+
+def test_with_many_problems_the_rest_of_them_and_the_events_have_a_link_each():
+    problems = [Todo("bad", f"s{n}.example.com", "App offline", "/sites") for n in range(5)]
+    shown, more = lines_of(problems, [], 7)
+    assert shown == problems[:3]
+    assert [(x.what, x.href) for x in more] == [("2 more problems", "/sites"), ("7 open events", "/events?open=1")]
+    assert [x.what for x in lines_of(problems[:3], [], 1)[1]] == ["1 open event"]
+    assert lines_of(problems[:1], [], 0) == (problems[:1], [])
+    elsewhere = Todo("look", "Notifications", "Nobody is notified", "/settings/notifications")
+    shown, more = lines_of([*problems, elsewhere], [], 0)  # the page of the sites does not have it
+    assert shown == [*problems[:3], elsewhere] and [x.what for x in more] == ["2 more problems"]
+
+
+def test_old_events_alone_have_their_link(good, monkeypatch):
+    async def old(*_args):
+        return OpenSummary(total=5)
+
+    monkeypatch.setattr("oas_waf_control.web.routes_dashboard.open_summary", old)
+    html = good.get("/").text
+    assert todo(html) == [] and re.search(r'<li class="more"><a href="/events\?open=1">5 open events', html)
 
 
 def test_that_nobody_hears_of_a_lost_protection_is_a_line_that_can_be_closed(good, monkeypatch):
@@ -205,6 +230,7 @@ def test_an_unreadable_policy_and_an_open_door_are_things_to_do(good, policy):
     policy.write_text("policies: [unclosed\n")
     good.app.state.store.replace_admin_list([("0.0.0.0/0", "")])
     html = good.get("/").text
+    assert tile(html, "open") == ("calm", "Open events – Not known")
     assert tile(html, "sites")[0] == "calm"
     assert [line.split()[0] for line in todo(html)] == ["Protection", "OAS"]
 

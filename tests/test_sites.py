@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import replace
+from pathlib import Path
 
 import httpx
 import pytest
@@ -49,7 +50,51 @@ def test_a_site_without_a_rule_shows_the_default_one(sclient):
     html = sclient.get("/sites").text
     git = row(html, 'data-manual="git.conf"')
     assert "same as the default" in git and "<select" not in git
-    assert "<select" in row(html, 'data-host="Any"') and "All other sites" in html
+    assert "<select" in row(html, 'data-host="Any"') and "Default for new sites" in html
+
+
+def test_the_default_stands_apart_and_says_for_how_many_sites_it_is(sclient, policy):
+    html = sclient.get("/sites").text
+    sites, _, apart = html.partition('<tbody class="apart">')
+    assert 'data-manual="git.conf"' in sites and 'data-host="Any"' not in sites
+    assert 'data-host="Any"' in apart and "data-manual" not in apart
+    # git.example.org and *.example.net; what the list shows does not change it
+    for page in (html, sclient.get("/sites?q=Any").text):
+        assert "Applies to sites without their own settings: currently 2" in page
+
+
+def test_the_default_is_found_by_its_name_and_is_alone_then(sclient):
+    def table(query):
+        return sclient.get(f"/sites?q={query}").text.split('id="site-table"')[1].split("</table>")[0]
+
+    alone, without = table("for+new"), table("git")
+    assert alone.count("<tbody") == 1 and '<tbody class="apart">' in alone and 'data-host="Any"' in alone
+    assert without.count("<tbody") == without.count("</tbody>") == 1 and "apart" not in without
+
+
+def test_the_default_says_that_it_is_for_no_site_now(sclient):
+    extra = Path(sclient.app.state.settings.proxy_extra_conf_dir)
+    for name in ("git", "wild"):
+        (extra / f"{name}.conf").unlink()
+    # nginx's answer to a name that nobody serves is no site
+    (extra / "default.conf").write_text(
+        "server {\n    listen 443 ssl default_server;\n    server_name _;\n    return 444;\n}\n"
+    )
+    assert "Applies to sites without their own settings: currently none" in sclient.get("/sites").text
+
+
+def test_the_default_does_not_count_sites_that_nobody_can_know(client, policy):
+    html = client.get("/sites").text
+    assert "Applies to sites without their own settings<" in html and "currently" not in html
+
+
+def test_the_note_after_a_switch_names_the_default(sclient):
+    for mode, said in (("prevent-learn", "blocks attacks"), ("inactive", "is not checked")):
+        assert f"The default for new sites {said}." in sclient.get(f"/sites?now={mode}&host=Any").text
+    html = sclient.get("/sites?now=prevent-learn&host=app.example.com,Any").text
+    assert "app.example.com, the default for new sites block attacks." in html
+    html = sclient.get("/sites?now=prevent-learn&host=Any,app.example.com").text
+    assert "The default for new sites, app.example.com block attacks." in html
 
 
 def test_open_events_are_counted_for_the_right_row(sclient):

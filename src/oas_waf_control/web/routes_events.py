@@ -37,6 +37,7 @@ from .display import pretty_json
 from .exception_views import back_param, quick_form, safe_back, stored_event
 from .hide_views import REASON_CHOICES, REASON_LABELS, hide_view, source_hide
 from .listing import Chip, Column, Query, Title, remember
+from .overview import TASK_GAP
 from .refused import refused_by_nginx
 from .site_rows import SITES_MAX
 
@@ -306,7 +307,9 @@ async def events_page(request: Request, page: int = 1) -> Response:
 
     gaps = []
     for gap in await in_thread(store.gaps, since):
-        start_dt = parse_agent_time(gap[0])
+        start_dt, end_dt = parse_agent_time(gap[0]), parse_agent_time(gap[1])
+        if start_dt is not None and end_dt is not None and end_dt - start_dt < TASK_GAP:
+            continue  # as after an update; the status page has them
         if start_dt is None or until is None or start_dt <= until:
             gaps.append(gap)
 

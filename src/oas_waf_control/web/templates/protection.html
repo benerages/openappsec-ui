@@ -19,7 +19,7 @@
 <section class="panel" aria-label="What happens now">
   <p class="muted">{% if is_default %}The default: for every site without settings of its own{% if with_it %}, and what is on this page also for {{ with_it|join(', ') }}{% endif %}.{% else %}What happens to a request at this site.{% endif %}</p>
   {{ does(effect) }}
-  <p class="mode-now">{{ 'They are' if is_default else 'The site is' }} set to <strong>{{ mode or 'nothing' }}</strong>. <a href="/sites">Change it in the list of sites</a></p>
+  <p class="mode-now">{{ 'It is' if is_default else 'The site is' }} set to <strong>{{ mode or 'nothing' }}</strong>. <a href="/sites">Change it in the list of sites</a></p>
   {% if not is_default %}<form class="inline" method="post" action="/rules/remove">{{ hidden() }}<button type="submit" class="link">Use the default for this site</button></form>{% endif %}
 </section>
 {% if p.web_mode %}<div class="note warn">The file with the protection settings says by itself what happens to an attack at this site (<code>override-mode</code>), so the choice in the list of sites does not count for it.</div>{% endif %}

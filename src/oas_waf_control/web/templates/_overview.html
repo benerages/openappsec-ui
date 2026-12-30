@@ -5,7 +5,7 @@
   "gate": '<svg class="sym full" viewBox="0 0 64 64" aria-hidden="true"><path d="M6 58V32a26 26 0 0 1 52 0v26H44V33a12 12 0 0 0-24 0v25Z"/><circle cx="32" cy="50" r="6"/></svg>',
   "requests": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17m-5-5 5 5-5 5M21 17H4m5-4-5 4 5 4"/></svg>',
   "blocked": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="M8.5 12h7"/></svg>',
-  "todo": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/></svg>',
+  "open": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/></svg>',
 } %}
 {% macro plot(c, css) %}
 <div class="plot {{ css }}" data-chart="{{ c.key }}">
@@ -40,12 +40,12 @@
   <span class="foot">{% if x.sign %}{{ sign(x.sign) }}{% endif %}<span>{{ x.foot }}</span>{{ chevron() }}</span></a>
 {% endfor %}
 </div>
-{% if o.todo %}
-<section class="box todo" id="todo" aria-label="{{ t.TO_DO }}"><ul>
+{% if o.todo or o.more %}
+<section class="box todo" id="todo" aria-label="{{ t.ATTENTION }}"><ul>
   {% for x in o.todo %}<li data-todo="{{ x.level }}"{% if x.closing %} class="closes"{% endif %}><a href="{{ x.href }}">{{ sign(x.level) }}<span class="who">{{ x.who }}</span> <span class="what">{{ x.what }}</span>{{ chevron() }}</a>
     {%- if x.closing %}<form class="cross" method="post" action="/settings/messages/close"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ x.closing.key }}"><input type="hidden" name="mark" value="{{ x.closing.mark }}"><input type="hidden" name="back" value="/dashboard"><button type="submit" aria-label="{{ t.CLOSE }}: {{ x.closing.title }}" title="{{ t.CLOSE }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>{% endif %}</li>
   {% endfor %}
-  {% if o.more %}<li class="more"><a href="{{ o.more.href }}">{{ o.more.what }}{{ chevron() }}</a></li>{% endif %}
+  {% for x in o.more %}<li class="more"><a href="{{ x.href }}">{{ x.what }}{{ chevron() }}</a></li>{% endfor %}
 </ul></section>
 {% endif %}
 

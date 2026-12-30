@@ -27,7 +27,7 @@ HOURS = 24
 LEAST_GAP = timedelta(minutes=1)  # shorter times without examination are not shown
 TASK_GAP = timedelta(minutes=5)  # and shorter ones than this, as after a restart, are only in the charts
 NOW = timedelta(minutes=3)  # one that ended so lately is still going on, if nothing is examined
-SHOWN = 3  # things to do that have a line
+SHOWN = 3  # problems and open events that have a line
 ROWS = 5  # kinds and countries that have a bar of their own
 LEAST_BAR = 1.5  # percent of the height, so that one request is visible
 SPACE = 1.0  # percent between the parts of a bar
@@ -129,7 +129,7 @@ class Overview:
     now: str
     tiles: list[Tile]
     todo: list[Todo]
-    more: Todo | None
+    more: list[Todo]  # for those without a line
     requests: Chart | None
     found: Chart
     has_gap: bool
@@ -368,11 +368,10 @@ def _dates(slots: Sequence[Slot]) -> list[tuple[str, str]]:
     return [("from", slots[0].start.date().isoformat()), ("to", slots[-1].start.date().isoformat())]
 
 
-def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, to_do: int, has_events: bool) -> list[Tile]:
+def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, open_events: int | None) -> list[Tile]:
     requests, blocked = sum(s.requests for s in slots), sum(s.blocked for s in slots)
     share = f"{100 * blocked / requests:.1f} %" if is_counted and requests >= blocked > 0 else ""
     url = "/events?" + urlencode([("view", "list"), ("action", "blocked"), *_dates(slots)])
-    open_url = "/events?open=1" if has_events or not to_do else "#todo"
     return [
         first,
         Tile(
@@ -385,11 +384,32 @@ def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, to_do: int, h
             "/events/numbers",
         ),
         Tile("blocked", "blocked", t.BLOCKED, f"{blocked:,}", "blocked", t.SHOW_BLOCKED, url, small=share),
-        Tile("todo", "calm", t.TO_DO, f"{to_do:,}", "todo", t.SHOW_OPEN if to_do else t.NOTHING_OPEN, open_url),
+        Tile(
+            "open",
+            "calm",
+            t.OPEN_EVENTS,
+            "–" if open_events is None else f"{open_events:,}",
+            "open",
+            t.OPEN_UNKNOWN if open_events is None else t.SHOW_OPEN if open_events else t.NOTHING_OPEN,
+            "/events?open=1",
+        ),
     ]
 
 
-# --- things to do ---------------------------------------------------------------------------------------
+# --- what needs attention -------------------------------------------------------------------------------
+
+
+def lines_of(problems: Sequence[Todo], groups: Sequence[EventGroup], open_events: int) -> tuple[list[Todo], list[Todo]]:
+    """The first few, problems before events, and a link for the rest of each, so that every number says what it counts."""
+    # the page of the sites has the others about a site; any other problem would be nowhere
+    shown = [p for n, p in enumerate(problems) if n < SHOWN or not p.href.startswith("/sites")]
+    events = [group_line(g) for g in groups[: max(0, SHOWN - len(shown))]]
+    more = []
+    if len(problems) > len(shown):
+        more.append(Todo("", "", t.more_problems(len(problems) - len(shown)), "/sites"))
+    if open_events > len(events):
+        more.append(Todo("", "", t.more_events(open_events - len(events), bool(events)), "/events?open=1"))
+    return shown + events, more
 
 
 def problem_lines(whole: Inspection, sites: Sites, gaps: Sequence[Unexamined], now: datetime, tz: str) -> list[Todo]:

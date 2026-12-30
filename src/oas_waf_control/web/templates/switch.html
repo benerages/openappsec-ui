@@ -8,12 +8,12 @@
 <h1>{{ q.title }}</h1>
 {% set host = q.fields[0][1] %}
 {% if q.action == '/rules/modes' %}
-<p>{% if q.fields[0][0] == 'all' %}This is for every site, whatever the list showed.{% else %}Chosen: {% for name, value in q.fields if name == 'host' %}{{ 'all other sites' if value == default else value }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}</p>
+<p>{% if q.fields[0][0] == 'all' %}This is for every site, whatever the list showed.{% else %}Chosen: {% for name, value in q.fields if name == 'host' %}{{ 'the default for new sites' if value == default else value }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}</p>
 {% endif %}
 {% if q.action == '/rules/remove' %}
 <div class="two">
   <section class="panel"><h2 class="flush">Now</h2>{{ does(plan.before[host]) }}</section>
-  <section class="panel"><h2 class="flush">Then, as for all other sites</h2>{{ does(plan.after[default]) }}</section>
+  <section class="panel"><h2 class="flush">Then, with the default</h2>{{ does(plan.after[default]) }}</section>
 </div>
 <p>The settings that only {{ host }} has go: its protection, limits, countries and rules.{% if q.gone %} Its own exceptions go too: {% for x in q.gone %}“{{ x }}”{{ ', ' if not loop.last }}{% endfor %}.{% endif %} A copy of the protection settings stays in <a href="/settings/backups">Settings, Backups</a>.</p>
 {% endif %}

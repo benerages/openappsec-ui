@@ -72,7 +72,7 @@ def test_hosts_lists_rules_with_labels(client, policy):
     assert re.findall(r'<option value="([^"]*)"', app_row) == ["prevent-learn", "detect-learn", "inactive"]
     assert "Kindergarten" in app_row and "Keep learning" in app_row
     assert "No data yet" in row(html, "shop.example.com")
-    assert "All other sites" in row(html, "Any")
+    assert "Default for new sites" in row(html, "Any")
     assert f'name="sha256" value="{sha(policy)}"' in html
 
 
@@ -339,7 +339,7 @@ def test_backups_show_the_time_in_the_ui_time_zone(client, policy, settings):
     (backups / "local_policy.yaml.20260705-120000").write_text(policy.read_text())
     page = client.get("/settings/backups").text
     assert "05.07.2026 14:00:00" in page and "UTC" not in page  # summer time in Europe/Zurich
-    assert "The last 30 copies are kept." in page
+    assert "The last 30 changes are kept." in page
 
 
 def test_dashboard_axis_labels_are_numeric():

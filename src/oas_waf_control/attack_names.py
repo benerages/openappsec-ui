@@ -25,8 +25,9 @@ NAMES: dict[str, tuple[str, str]] = {
 
 
 def attack_types(text: str) -> list[str]:
-    """The technical words in an event, which joins several with commas."""
-    return [part.strip() for part in text.split(",") if part.strip()]
+    """The technical words in an event, which joins several with commas. Some have none, and a line of the log may not
+    say any."""
+    return [part.strip() for part in (text or "").split(",") if part.strip()]
 
 
 def attack_name(technical: str, german: bool = False) -> str:

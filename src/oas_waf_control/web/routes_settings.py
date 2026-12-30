@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
 import threading
 from collections.abc import Sequence
 from datetime import datetime
@@ -233,8 +232,8 @@ def learning_page(request: Request) -> Response:
 
 
 # --- backups
-def _what_came_after(pf: PolicyFile, names: list[str]) -> list[str]:
-    """For each copy, newest first, the change that it was made for: from it to the next newer version."""
+def _what_came_after(pf: PolicyFile, names: list[str]) -> list[list[str]]:
+    """For each copy, newest first, the changes that it was made for: from it to the next newer version."""
     try:
         with open(pf.path, encoding="utf-8", newline="") as fh:
             newer = fh.read()
@@ -243,22 +242,22 @@ def _what_came_after(pf: PolicyFile, names: list[str]) -> list[str]:
     said = []
     for name in names:
         text = pf.backup_text(name)
-        said.append(", ".join(what_changed(text, newer)))
+        said.append(what_changed(text, newer))
         newer = text
     return said
 
 
-Copy = tuple[str, datetime | None, str]  # file, when, and what the change after it did
+Copy = tuple[str, datetime | None, list[str]]  # file, when, and what was changed then
 COPIES = [
-    Column[Copy]("time", t.BEFORE, lambda c: c[0], falling=True),
-    Column[Copy]("change", t.THIS_CHANGE, lambda c: c[2].lower()),
+    Column[Copy]("time", t.CHANGED_AT, lambda c: c[0], falling=True),
+    Column[Copy]("change", t.WHAT_CHANGED, lambda c: ", ".join(c[2]).lower()),
 ]
 
 
 def _backups_page(
-    request: Request, message: str = "", status_code: int = 200, *, show: str = "", restored: str = ""
+    request: Request, message: str = "", status_code: int = 200, *, restored: str = "", same: bool = False
 ) -> Response:
-    """`show`: a copy to compare with the file; `restored`: the one that has just been restored."""
+    """`restored`: the copy that has just been restored. `same`: it was no other than the present settings."""
     pf = policy_file(request)
     try:
         sha256 = pf.sha256()
@@ -275,12 +274,8 @@ def _backups_page(
         [],
         remember(request, BACKUPS, COPIES, [], changed=request.method != "GET"),
         tie=lambda copy: 0,  # the newest first
-        text=lambda copy: copy[2],
+        text=lambda copy: ", ".join(copy[2]),
     )
-    diff = None
-    if show in names and sha256:
-        now, then = (text.splitlines() for text in (pf.text(), pf.backup_text(show)))
-        diff = "\n".join(difflib.unified_diff(now, then, "now", "after restoring", n=2, lineterm=""))
     return settings_page(
         request,
         "backups.html",
@@ -291,9 +286,8 @@ def _backups_page(
             "keep": KEEP_BACKUPS,
             "sha256": sha256,
             "backup_error": state(request).backup_error,
-            "shown": show if diff is not None else "",
-            "diff": diff,
             "restored": pf.backup_time(restored) if restored in names else None,
+            "same": same,
         },
         status_code,
         message=message,
@@ -301,8 +295,8 @@ def _backups_page(
 
 
 @router.get(BACKUPS)
-def backups_page(request: Request, show: str = "", restored: str = "") -> Response:
-    return _backups_page(request, show=show, restored=restored)
+def backups_page(request: Request, restored: str = "", same: str = "") -> Response:
+    return _backups_page(request, restored=restored, same=bool(same))
 
 
 @router.post(f"{BACKUPS}/restore")
@@ -318,7 +312,8 @@ def restore_backup(
         return _backups_page(request, f"Not restored: {exc}", 400)
     except PolicyWriteError as exc:
         return _backups_page(request, write_error(exc), 500)
-    if new_sha256 != sha256:  # identical content: the agent will not reload, keep the status
-        mark_written(request)
-        write_own_site(state(request))  # an older copy may not have it
+    if new_sha256 == sha256:  # nothing was written, and the agent will not reload: keep the status
+        return RedirectResponse(f"{BACKUPS}?same=1", status_code=303)
+    mark_written(request)
+    write_own_site(state(request))  # an older copy may not have it
     return RedirectResponse(f"{BACKUPS}?{urlencode({'restored': name})}", status_code=303)
