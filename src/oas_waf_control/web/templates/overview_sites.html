@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_macros.html" import state_word %}
+{% block title %}{{ t.CHOOSE_TITLE }}{% endblock %}
+{% block content %}
+<a class="back" href="/dashboard">{{ icon('back') }}{{ t.CHOOSE_BACK }}</a>
+<h1>{{ t.CHOOSE_TITLE }}</h1>
+<p class="muted">{{ t.CHOOSE_LEAD }}</p>
+<p class="muted">{{ t.CHOOSE_SAME }}</p>
+{% if sites %}
+<form method="post" action="/dashboard/sites">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="list scroll"><table class="tb choose-sites">
+    <thead><tr><th>{{ t.CHOOSE_SHOWN }}</th><th>{{ t.CHOOSE_STATE }}</th>{% if is_counted %}<th class="num">{{ t.CHOOSE_REQUESTS }}</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for s in sites %}<tr>
+      <td class="wide"><input type="hidden" name="site" value="{{ s.name }}"><label class="check"><input type="checkbox" name="shown" value="{{ s.name }}" autocomplete="off"{% if s.name|lower not in hidden %} checked{% endif %}> {{ s.name }}</label></td>
+      <td data-l="{{ t.CHOOSE_STATE }}">{{ state_word(s.health) }}</td>
+      {% if is_counted %}<td class="num" data-l="{{ t.CHOOSE_REQUESTS }}">{{ '{:,}'.format(s.requests) }}</td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <div class="actions"><button type="submit">{{ t.CHOOSE_SAVE }}</button> <span class="muted small-text">{{ t.CHOOSE_NEW }}</span></div>
+</form>
+{% else %}<p class="panel">{{ t.NO_SITE }}</p>{% endif %}
+{% endblock %}

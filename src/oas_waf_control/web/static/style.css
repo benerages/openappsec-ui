@@ -395,7 +395,7 @@ details.help > div { position: absolute; right: 0; top: 2rem; z-index: 5; width:
 .fold-box { position: relative; } .fold > summary { list-style: none; } .fold > summary::-webkit-details-marker { display: none; } .fold:not([open]) > summary { border-bottom: 0; } .fold > summary:hover h2 { text-decoration: underline; }
 .fold > summary > .chev { color: var(--muted); transform: rotate(90deg); } .fold[open] > summary > .chev { transform: rotate(-90deg); }
 .fold .counts { display: flex; flex-wrap: wrap; gap: 0.1rem 1rem; font-size: var(--small); color: var(--ink); } .fold .counts span { display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
-.tools { display: none; } .fold[open] ~ .tools { position: absolute; right: 2.9rem; top: 0.65rem; display: flex; align-items: center; gap: 1.1rem; } .fold[open] .counts { margin-right: 7.2rem; }
+.tools { display: none; } .fold[open] ~ .tools { position: absolute; right: 2.9rem; top: 0.65rem; display: flex; align-items: center; gap: 1.1rem; } .fold[open] .counts { margin-right: 14.5rem; } .choose-sites .check { font-weight: 600; }
 .ov-sites { columns: 3; column-gap: 1.25rem; } .ov-site { break-inside: avoid; }
 .ov-site a { display: flex; align-items: center; gap: 0.4rem; height: 1.6rem; border-radius: 4px; color: var(--ink); text-decoration: none; } .ov-site a:hover { background: var(--hover); } .ov-site a:focus-visible { outline-offset: -3px; }
 .ov-site b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

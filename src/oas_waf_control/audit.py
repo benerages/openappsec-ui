@@ -31,7 +31,7 @@ UNKNOWN_USER = "unknown name"  # what was typed as a name can be a password
 class Action:
     words: str
     fields: tuple[str, ...] = ()  # what the form says about it
-    policy: bool = False  # it only writes the protection settings: without a write, nothing was changed
+    policy: bool = False  # only a write of the protection settings, or did(), says that something was changed
 
 
 SIGN_IN, SIGN_OUT = "Sign-in", "Sign-out"
@@ -58,6 +58,7 @@ ACTIONS: Mapping[str, Action] = {
     "/settings/admin/delete": Action("Admin device removed", ("network",)),
     "/settings/asking": Action("Finding outages switched", ("on",)),
     "/settings/backups/restore": Action("Backup restored", ("name",), policy=True),
+    "/dashboard/sites": Action("Sites on the overview chosen", policy=True),
     "/rules/mode": Action("Protection switched", ("host", "mode"), policy=True),
     "/hosts/mode": Action("Protection switched", ("host", "mode"), policy=True),
     "/rules/modes": Action("Protection switched", ("host", "mode"), policy=True),
@@ -134,9 +135,11 @@ async def keep_form(request: Request) -> None:
     }
 
 
-def did(request: Request) -> None:
-    """Say that something was changed, for an answer that does not lead to another page."""
+def did(request: Request, words: Sequence[str] = ()) -> None:
+    """Say that something was changed, for an answer that does not lead to another page. `words`: what it was, if the
+    fields of the form do not say it."""
     request.state.audit_result = DONE
+    request.state.audit_words = list(words)
 
 
 def came_out(request: Request, result: str, user: str = "") -> None:
@@ -218,7 +221,8 @@ def note(request: Request, status: int, writes: Sequence[tuple[str | None, str]]
         before = app.store.audit_count(datetime.now(UTC) - timedelta(hours=1), ip, action.words)
         if before >= REFUSED_AN_HOUR:
             return
-    words = [word for old, new in writes if old is not None for word in what_changed(old, new)]
+    words = list(getattr(request.state, "audit_words", ()))
+    words += [word for old, new in writes if old is not None for word in what_changed(old, new)]
     # the words are about the protection settings, and a site or an nginx file has a name of its own
     said = details(action, form) if not words or path.startswith("/nginx") else []
     if path.startswith("/account/") and result != DONE:

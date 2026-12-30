@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -11,11 +12,12 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
-from ..app_state import state
+from ..app_state import AppState, state
+from ..audit import did
 from ..closed_messages import NOBODY_TOLD, OPEN, PAST, Closed
 from ..csrf import verify_csrf
 from ..db import OverviewEvents, Unexamined
-from ..policy import PolicySnapshot
+from ..policy import HostRule, PolicySnapshot
 from ..protection import Effective
 from ..protection_state import answered_with_503, inspection
 from ..threads import in_thread
@@ -26,13 +28,16 @@ from .first_steps import close, first_steps
 from .open_events import default_since, open_summary
 from .overview import Overview, Todo
 from .overview_charts import RANGES, kept_answers
+from .overview_hidden import hidden_sites, hide
 from .own_rule import own_names
-from .site_states import tiles, traffic_status
+from .site_states import Tile, tiles, traffic_status
 
 log = logging.getLogger(__name__)
 
 router = APIRouter()
 
+CHOOSE = "/dashboard/sites"
+MOST_SITES = 5000  # of a form
 COOKIE = "oas_sites"  # set by app.js: whether the sites are folded out
 
 
@@ -41,6 +46,59 @@ def close_steps(request: Request, csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     close(state(request))
     return RedirectResponse("/dashboard", status_code=303)
+
+
+def _sites(
+    app: AppState,
+    rules: list[HostRule],
+    does: Mapping[str, Effective],
+    by_site: Mapping[str, int],
+    events: OverviewEvents,
+) -> list[Tile]:
+    """Without this interface: whoever sees the page knows that it runs, and it is never examined."""
+    own = own_names(app)
+    found = tiles(app, rules, does, by_site, events.sites)
+    return [site for site in found if not site.row.own and own.isdisjoint(n.lower() for n in site.row.names)]
+
+
+@router.get(CHOOSE)
+async def choose_sites(request: Request) -> Response:
+    """Which sites count on the overview."""
+    app, now = state(request), datetime.now(UTC)
+    since = overview.first_slot(now)
+    events = await in_thread(kept_answers(request).get, ("overview", since), lambda: app.store.overview_events(since))
+    by_site = await in_thread(app.store.traffic_by_site, since) if app.settings.nginx_log_dir else {}
+    rules: list[HostRule] = []
+    try:
+        rules = (await in_thread(policy_file(request).read)).rules
+    except Exception as exc:  # noqa: BLE001 - the choice does not depend on it
+        log.debug("the policy could not be read: %s", exc)
+    found = await in_thread(_sites, app, rules, {}, by_site, events)
+    context = {
+        "sites": sorted(found, key=lambda site: site.name.lower()),
+        "hidden": await in_thread(hidden_sites, app.store),
+        "is_counted": bool(app.settings.nginx_log_dir),
+        "t": overview_texts,
+    }
+    return await render_async(request, "overview_sites.html", context)
+
+
+@router.post(CHOOSE)
+def save_sites(
+    request: Request, site: list[str] = Form([]), shown: list[str] = Form([]), csrf: str | None = Form(None)
+) -> Response:
+    """`site`: those that the form had, so one that came since stays as it is. `shown`: those with a tick."""
+    verify_csrf(request, csrf)
+    asked = {name.lower() for name in site[:MOST_SITES]}
+    ticked = {name.lower() for name in shown[:MOST_SITES]}
+    store = state(request).store
+    before = hidden_sites(store)
+    after = (before - asked) | (asked - ticked)
+    if after != before:
+        hide(store, after)
+        hid, back = sorted(after - before), sorted(before - after)
+        did(request, [f"hidden: {name}" for name in hid] + [f"shown again: {name}" for name in back])
+    return RedirectResponse("/dashboard#sites", status_code=303)
 
 
 async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, list[Effective], bool]:
@@ -73,10 +131,9 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
     except Exception as exc:  # noqa: BLE001 - the page works without the policy, and says so
         log.debug("the policy could not be read: %s", exc)
     rules = policy.rules if policy else []
-    found = await in_thread(tiles, app, rules, does, by_site, events.sites)
-    # whoever sees this page knows that its own site runs, and it is never examined
-    own = await in_thread(own_names, app)
-    found = [site for site in found if not site.row.own and own.isdisjoint(n.lower() for n in site.row.names)]
+    everything = await in_thread(_sites, app, rules, does, by_site, events)
+    hidden = await in_thread(hidden_sites, store)
+    found = [site for site in everything if site.name.lower() not in hidden]
     whole = await in_thread(inspection, store, now)
     is_down = any(row[2] for site in hours.values() for row in site.values())
     closed = frozenset(await in_thread(lambda: answered_with_503(nginx_texts(app))) if gaps and is_down else ())
@@ -107,7 +164,7 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
     waiting = await open_summary(request, default_since(request))
     shown, more = overview.lines_of(lines, waiting.groups, waiting.total)
 
-    first = overview.first_tile(whole, sites, policy is not None)
+    first = overview.first_tile(whole, sites, policy is not None, len(everything) - len(found))
     chart = overview.chart
     passed, blocked = ("passed", overview_texts.PASSED), ("blocked", overview_texts.WAS_BLOCKED)
     reported = ("reported", overview_texts.REPORTED)
@@ -129,6 +186,7 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
             any(s.gap for s in slots),
             sites.lines,
             overview.counts_of(sites),
+            len(everything) - len(found),
             overview.hour_times(now, settings.tz),
             overview.kind_rows(events, slots),
             await in_thread(overview.country_rows, events, app.geoip) if app.geoip.enabled else [],

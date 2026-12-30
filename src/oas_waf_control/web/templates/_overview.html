@@ -49,7 +49,7 @@
 </ul></section>
 {% endif %}
 
-{% if o.requests or o.sites %}
+{% if o.requests or o.sites or o.hidden %}
 <section class="box" aria-labelledby="requests">
   <div class="box-head"><h2 id="requests">{{ t.REQUESTS }}</h2>
     {% if o.requests %}<div class="key">{% if o.has_gap %}<span><i class="k-gap"></i>{{ t.NOT_CHECKED }}</span>{% endif %}<span><i class="k-passed"></i>{{ t.PASSED }}</span><span><i class="k-blocked"></i>{{ t.WAS_BLOCKED }}</span></div>
@@ -64,11 +64,11 @@
   <div class="box-body">{{ plot(o.found, 'low') }}</div>
 </section>
 
-{% if o.sites %}
+{% if o.sites or o.hidden %}
 <section class="box fold-box" aria-labelledby="sites">
   <details class="fold" id="sites-fold"{% if is_open %} open{% endif %}>
     <summary class="box-head"><h2 id="sites">{{ t.SITES }}</h2>
-      <span class="counts">{% for level, words in o.counts %}<span>{{ sign(level) }}{{ words }}</span>{% endfor %}</span>{{ chevron() }}</summary>
+      <span class="counts">{% for level, words in o.counts %}<span>{{ sign(level) }}{{ words }}</span>{% endfor %}{% if o.hidden %}<span class="muted">{{ t.hidden(o.hidden) }}</span>{% endif %}</span>{{ chevron() }}</summary>
     <div class="box-body">
       <ul class="ov-sites" data-times="{{ o.hours|join(' ') }}" data-words="o{{ t.HOUR.ok }}|w{{ t.HOUR.warn }}|b{{ t.HOUR.bad }}|u{{ t.HOUR.unknown }}">
       {% for s in o.sites %}<li class="ov-site {{ s.level }}" data-site="{{ s.name }}"><a href="{{ s.href }}">{{ sign(s.level) }}<b>{{ s.name }}</b>{% if s.word %} <span class="word">{{ s.word }}</span>{% endif %} {{ hours(s) }}</a></li>
@@ -76,7 +76,7 @@
       </ul>
     </div>
   </details>
-  <div class="tools"><a class="small" href="/sites">{{ t.all_sites(o.sites|length) }}</a>{{ help(t.SITES_HELP) }}</div>
+  <div class="tools"><a class="small" href="/dashboard/sites">{{ t.CHOOSE }}</a><a class="small" href="/sites">{{ t.all_sites(o.sites|length + o.hidden) }}</a>{{ help(t.SITES_HELP) }}</div>
 </section>
 {% endif %}
 
