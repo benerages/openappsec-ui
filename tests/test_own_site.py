@@ -259,7 +259,7 @@ def test_a_host_that_another_program_has_too_is_a_warning(make_client, policy, t
 def test_an_interface_that_everybody_reaches_is_a_warning(make_client, policy, allowed, warned):
     """The agent does not examine it, so its sign-in is the only thing in the way."""
     client = make_client(admin_allow=tuple(allowed))
-    for page in ("/settings", "/sites", "/dashboard"):
+    for page in ("/settings/devices", "/sites", "/dashboard"):
         assert ("can be reached from everywhere" in client.get(page).text.lower()) is warned, page
 
 

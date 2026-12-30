@@ -66,7 +66,7 @@ def first_steps(
             app.users is None or not app.users.has_first_password(user),
             "Choose your own password",
             "You still use the one from the log of the container.",
-            "/account",
+            "/settings/users",
             "Change it",
         ),
         Step(

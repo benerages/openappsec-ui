@@ -160,7 +160,7 @@ class Notifier:
         """False if there were enough of them in the last hour."""
         now = time.time() if now is None else now
         prefs = self.people.of(account)
-        message = Message("test", "news", f"test:{channel}:{now:.3f}", now, "/account")
+        message = Message("test", "news", f"test:{channel}:{now:.3f}", now, "/settings/notifications#channels")
         with self.store.change() as db:
             queued = self._queue(db, account, prefs, {channel}, message, now)
         self.wake()

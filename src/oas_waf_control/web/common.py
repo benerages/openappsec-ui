@@ -60,7 +60,7 @@ NAV = (
     NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/tuning", "/hosts", "/rules", "/services")),
     NavItem("/exceptions", "Exceptions", "exceptions", ("/exceptions",)),
     NavItem("/agent", "Agent", "agent", ("/agent",)),
-    NavItem("/settings", "Settings", "settings", ("/settings",)),
+    NavItem("/settings", "Settings", "settings", ("/settings", "/account")),
 )
 BAR_ITEMS = 4  # so many items are in the bar at the bottom of a phone, the rest is under More
 

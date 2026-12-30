@@ -353,4 +353,4 @@ class Watcher:
         newest = self._newest()
         if newest and newest != told.version:
             told.version = newest
-            yield Message("version", "news", f"version:{newest}", at, "/settings", name=newest)
+            yield Message("version", "news", f"version:{newest}", at, "/settings/version", name=newest)

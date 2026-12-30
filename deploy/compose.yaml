@@ -102,7 +102,7 @@ services:
       OAS_CONTROL_PROXY_CERT_PATH: /etc/nginx/certs/live   # the same directory as nginx sees it
       OAS_CONTROL_PROXY_LOG_DIR: /var/log/oas              # the same for the logs
       OAS_CONTROL_NGINX_LOG_DIR: /nginx-logs
-      # where a site is asked whether it runs if nobody visits it (see README.md, "Sites without visitors")
+      # where a site is asked whether it runs if nobody visits it (see README.md, "Find outages")
       OAS_CONTROL_NGINX_ADDRESS: ${OAS_CONTROL_NGINX_ADDRESS:-oas-nginx}
       # Optional: sign in through Authelia, authentik or Keycloak (see README.md, "Sign-in with OpenID
       # Connect"). The UI also needs a network that reaches the provider.

@@ -1,3 +1,5 @@
+import re
+
 from conftest import BASE_URL, csrf_post
 from oas_waf_control.csrf import COOKIE as CSRF_COOKIE
 
@@ -90,7 +92,7 @@ def test_referer_fallback(client):
 def test_lockout_prevented(client):
     r = csrf_post(client, "/settings/admin/delete", {"network": "192.0.2.0/24"})
     assert r.status_code == 400
-    assert "This would lock you out" in r.text
+    assert "This is the device that you use now" in r.text
     assert _list(client) == [("192.0.2.0/24", "from OAS_CONTROL_ADMIN_ALLOW")]
 
 
@@ -105,24 +107,22 @@ def test_update_entry(client):
     r = csrf_post(
         client,
         "/settings/admin/update",
-        {"network": "192.0.2.0/24", "new_network": "192.0.2.0/25", "label": "admin LAN"},
+        {"was": "192.0.2.0/24", "network": "192.0.2.0/25", "label": "admin LAN"},
     )
     assert r.status_code == 303
     assert _list(client) == [("192.0.2.0/25", "admin LAN")]
 
 
 def test_update_lockout_prevented(client):
-    r = csrf_post(
-        client, "/settings/admin/update", {"network": "192.0.2.0/24", "new_network": "192.0.2.128/25", "label": "x"}
-    )
+    r = csrf_post(client, "/settings/admin/update", {"was": "192.0.2.0/24", "network": "192.0.2.128/25", "label": "x"})
     assert r.status_code == 400
     assert "This would lock you out" in r.text
 
 
 def test_override_readonly(make_client):
     c = make_client(admin_allow_override=("192.0.2.10",))
-    r = c.get("/settings")
-    assert "OAS_CONTROL_ADMIN_ALLOW_OVERRIDE is active" in r.text
+    r = c.get("/settings/devices")
+    assert "The operator of this server has set these addresses" in r.text
     assert 'action="/settings/admin"' not in r.text
     r = csrf_post(c, "/settings/admin", {"network": "198.51.100.0/24", "label": "x"})
     assert r.status_code == 409
@@ -131,7 +131,7 @@ def test_override_readonly(make_client):
 
 def test_settings_page_escapes_label(client):
     csrf_post(client, "/settings/admin", {"network": "198.51.100.0/24", "label": "<script>x</script>"})
-    r = client.get("/settings")
+    r = client.get("/settings/devices")
     assert "<script>x</script>" not in r.text
     assert "&lt;script&gt;" in r.text
 
@@ -201,8 +201,8 @@ def test_refused_change_keeps_the_input_and_the_edit_open(client):
     r = csrf_post(
         client,
         "/settings/admin/update",
-        {"network": "192.0.2.0/24", "new_network": "198.51.100.0/24", "label": "elsewhere"},
+        {"was": "192.0.2.0/24", "network": "198.51.100.0/24", "label": "elsewhere"},
     )
     assert r.status_code == 400  # would lock the client out
-    assert "<details open>" in r.text
+    assert re.search(r"<details [^>]* open data-refused>", r.text)
     assert 'value="198.51.100.0/24"' in r.text and 'value="elsewhere"' in r.text

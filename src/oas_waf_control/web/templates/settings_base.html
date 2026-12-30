@@ -1,0 +1,16 @@
+{# A page of the settings: the tiles as a strip above one topic #}
+{% extends "base.html" %}
+{% from "_signs.html" import sign with context %}
+{% set here = tiles|selectattr('key', 'equalto', topic)|first %}
+{% block title %}{% if refused %}{{ t.NOT_SAVED }} · {% elif saved_clock %}{{ t.SAVED }} · {% endif %}{{ here.label }}{% endblock %}
+{% block content %}
+<div class="ov set">
+<h1>{{ t.TITLE }}</h1>
+<a class="back" href="/settings">{{ icon('back') }}{{ t.TITLE }}</a>
+<nav class="strip" aria-label="{{ t.TITLE }}">
+{% for x in tiles %}<a class="{{ 'warn' if x.warn else 'calm' }}" href="{{ x.href }}"{% if x.key == topic %} aria-current="page"{% endif %}{% if x.warn %} title="{{ x.foot }}"{% endif %}><span class="lab">{{ x.label }}</span><span class="w">{% if x.warn %}{{ sign('warn') }}{% endif %}{{ x.number }}{% if x.small %} {{ x.small }}{% endif %}{% if x.warn %}<span class="sr-only">. {{ x.foot }}</span>{% endif %}</span></a>
+{% endfor %}</nav>
+{% if message and not refused %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
+{% block topic %}{% endblock %}
+</div>
+{% endblock %}

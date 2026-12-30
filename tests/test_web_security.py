@@ -95,7 +95,7 @@ def test_unexpected_error_gets_a_page(client, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(routes_settings, "_page", broken)
+    monkeypatch.setattr(routes_settings, "settings_page", broken)
     quiet = TestClient(client.app, base_url=BASE_URL, client=(ADMIN_IP, 50000), raise_server_exceptions=False)
     quiet.cookies = client.cookies
     r = quiet.get("/settings")
