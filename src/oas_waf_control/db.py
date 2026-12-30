@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -1875,6 +1875,16 @@ class Store:
         ):
             found.setdefault(site, {})[hour] = (row[0], row[1], row[2])
         return found
+
+    def forget_sites(self, names: Collection[str], state: Mapping[str, str]) -> None:
+        """The hours of these sites go, in one step with what is stored instead. `names`: in lower case. Events and
+        counts of requests stay."""
+        with self.change() as db:
+            db.executemany("DELETE FROM site_hours WHERE lower(site) = ?", [(name,) for name in names])
+            db.executemany(
+                "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                list(state.items()),
+            )
 
     def add_unexamined(self, start: datetime, end: datetime, part: bool = False) -> None:
         """One that touches others becomes one with them, so the same time can be noted again and again."""

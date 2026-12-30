@@ -16,6 +16,7 @@ from .db import Store
 from .protection_state import EXAMINED, NOT_EXAMINED, SiteState
 
 PREFIX = "answers:"  # of the keys in the table "state", one for each site
+FORGOTTEN = "-"  # instead of the answers of a site that was removed: nothing is taken from its old lines again
 
 NO_ANSWER = frozenset({502, 503, 504})
 NO_ANSWER_IN_TIME = 0  # to a question of Control
@@ -139,7 +140,11 @@ class Answers:
 
 def stored(store: Store) -> dict[str, Answers]:
     """Site -> what its log says."""
-    return {key[len(PREFIX) :]: Answers.load(value) for key, value in store.states(PREFIX).items() if value}
+    return {
+        key[len(PREFIX) :]: Answers.load(value)
+        for key, value in store.states(PREFIX).items()
+        if value not in ("", FORGOTTEN)
+    }
 
 
 @dataclass(frozen=True)

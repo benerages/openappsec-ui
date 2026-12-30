@@ -42,7 +42,7 @@ def test_a_site_with_its_own_rule_is_one_row(sclient):
     assert "http://127.0.0.1:3003" in app and "Primary School" in app
     assert '<option value="detect-learn" selected>Detect' in app
     assert 'data-host="app.example.com"' not in html
-    assert 'data-host="shop.example.com"' in html  # a rule nginx has no block for
+    assert 'data-host="shop.example.com"' not in html  # nginx has no block for this rule
 
 
 def test_a_site_without_a_rule_shows_the_default_one(sclient):
@@ -66,7 +66,6 @@ def test_open_events_are_counted_for_the_right_row(sclient):
     assert "2 open" in row(html, 'data-manual="wild.conf"')
     assert "1 open" in row(html, 'data-host="Any"')
     assert 'href="/events?open=1&amp;site=git.example.org"' in html
-    assert "none open" in row(html, 'data-host="shop.example.com"')
 
 
 def test_a_hidden_group_is_not_counted_as_open(sclient):
@@ -252,7 +251,7 @@ def test_none_open_is_only_said_when_everything_was_checked(sclient, monkeypatch
     from oas_waf_control import open_groups
 
     add(sclient, ev(path="/a"), ev(path="/b", host="Any", http_host="git.example.org"))
-    assert "none open" in row(sclient.get("/sites").text, 'data-host="shop.example.com"')
+    assert "none open" in row(sclient.get("/sites").text, 'data-manual="wild.conf"')
     sclient.app.state.open_cache.clear()
     monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     assert "none open" not in sclient.get("/sites").text

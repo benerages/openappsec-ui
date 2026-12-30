@@ -99,11 +99,6 @@ def test_a_name_beside_the_first_one_finds_the_log(hclient):
     assert "only reports" in text(tile(hclient.get("/dashboard").text, "app.example.com"))
 
 
-def test_a_rule_without_a_site_has_no_state(hclient):
-    cell = row(hclient.get("/sites").text, 'data-host="shop.example.com"').split('data-l="State"')[1].split("</td>")[0]
-    assert "Running" not in cell and "Not known" not in cell
-
-
 def test_names_that_nobody_serves_are_no_sites(hclient):
     """Scanners ask for any name, and nginx answers these from its default server."""
     add(hclient, ev(http_host="evil.example", host="Any"))

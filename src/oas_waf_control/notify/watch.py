@@ -9,7 +9,7 @@ from __future__ import annotations
 import ipaddress
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 from ..db import WINDOW_MINUTES, Store
 from ..policy import name_matches
 from ..protection_state import EXAMINED, inspection
-from ..site_health import stored
+from ..site_health import Answers, stored
 from ..timefmt import parse_agent_time
 from ..trusted import PRIVATE
 from .prefs import FLOOR, common_of
@@ -112,7 +112,8 @@ class _Told:
 
 class Watcher:
     """`sites`: the names that are known here. `trusted`: whether an address is in the list of trusted ones. `newest`: a
-    newer version, if there is one. `seen`: addresses of signed-in users, with the time."""
+    newer version, if there is one. `seen`: addresses of signed-in users, with the time. `no_sites`: the names, in lower
+    case, whose answers are kept although they are no sites; asked only if one of them failed."""
 
     def __init__(
         self,
@@ -123,9 +124,10 @@ class Watcher:
         newest: Callable[[], str],
         certificates: Callable[[], Iterable[Certificate]],
         seen: Mapping[str, float],
+        no_sites: Callable[[Mapping[str, Answers]], Collection[str]] = lambda answers: (),
     ) -> None:
         self._store, self._sites, self._trusted, self._newest = store, sites, trusted, newest
-        self._certificates, self._seen = certificates, seen
+        self._certificates, self._seen, self._no_sites = certificates, seen, no_sites
         self._pending: dict[str, float] = {}  # down or refused -> since when
         self._usual: dict[str, tuple[float, int]] = {}  # site -> when it was counted, and the number
 
@@ -315,6 +317,9 @@ class Watcher:
     # sites, certificates, versions
     def _answers(self, told: _Told, at: float) -> Iterable[Message]:
         found = stored(self._store)
+        if told.sites or any(a.failed for a in found.values()):
+            left_out = self._no_sites(found)
+            found = {site: a for site, a in found.items() if site.lower() not in left_out}
         for site, a in found.items():
             since = told.sites.get(site)
             if since is not None:

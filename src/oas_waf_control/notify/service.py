@@ -12,7 +12,7 @@ import logging
 import os
 import sqlite3
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -25,6 +25,7 @@ from ..config import Settings
 from ..db import Store
 from ..policy import name_matches
 from ..protection_state import EXAMINED, inspection
+from ..site_health import Answers
 from ..threads import run_in
 from . import send
 from .outbox import DAY, Outbox, Row, begin_of
@@ -96,6 +97,7 @@ class Notifier:
         exists: Callable[[str], bool],
         accounts: Callable[[], set[str] | None] = lambda: None,
         sites: Callable[[], Iterable[str]] = _nothing,
+        no_sites: Callable[[Mapping[str, Answers]], Collection[str]] = lambda answers: (),
         trusted: Callable[[str], bool] = lambda address: False,
         newest: Callable[[], str] = str,
         certificates: Callable[[], Iterable[Certificate]] = _nothing,
@@ -111,7 +113,13 @@ class Notifier:
         self.seen: dict[str, float] = {}
         self._send_web, self._send_mail = send_web, send_mail
         self._watcher = Watcher(
-            store, sites=sites, trusted=trusted, newest=newest, certificates=certificates, seen=self.seen
+            store,
+            sites=sites,
+            trusted=trusted,
+            newest=newest,
+            certificates=certificates,
+            seen=self.seen,
+            no_sites=no_sites,
         )
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake: dict[str, asyncio.Event] = {}

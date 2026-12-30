@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from collections.abc import Mapping
 from dataclasses import replace
@@ -17,6 +16,7 @@ from ..app_state import state
 from ..auth import SSO_PREFIX
 from ..csrf import verify_csrf
 from ..notify.prefs import (
+    CHANGES,
     CHANNELS,
     LANGUAGES,
     LIFE,
@@ -41,7 +41,6 @@ from .settings_view import saved, settings_page, when
 
 router = APIRouter()
 
-_LOCK = threading.Lock()  # read, change and write are one step
 
 PAGE = "/settings/notifications"
 # what belongs to a row of the page; a form without a row has all of it
@@ -83,7 +82,7 @@ def _of_this_account(request: Request, csrf: str | None, as_user: str) -> str:
 
 
 @router.post("/account/notify")
-@serialized(lambda: _LOCK)
+@serialized(lambda: CHANGES)
 def save_choice(
     request: Request,
     as_user: str = Form(""),
@@ -246,7 +245,7 @@ def notifications_page(request: Request, tested: str = "") -> Response:
 
 # what is set once for all
 @router.post(PAGE)
-@serialized(lambda: _LOCK)
+@serialized(lambda: CHANGES)
 def save_sending(
     request: Request,
     ntfy: str = Form("", max_length=1000),
@@ -327,7 +326,7 @@ def _mail_server(common: Common) -> tuple:
 
 
 @router.post(f"{PAGE}/rule")
-@serialized(lambda: _LOCK)
+@serialized(lambda: CHANGES)
 def save_rule(
     request: Request,
     site: str = Form("", max_length=253),
@@ -352,7 +351,7 @@ def save_rule(
 
 
 @router.post(f"{PAGE}/rule/remove")
-@serialized(lambda: _LOCK)
+@serialized(lambda: CHANGES)
 def remove_rule(request: Request, site: str = Form(""), csrf: str | None = Form(None)) -> Response:
     verify_csrf(request, csrf)
     common = _notifier(request).common()

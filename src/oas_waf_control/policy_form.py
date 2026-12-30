@@ -16,6 +16,7 @@ class Form:
     access_practices: tuple[str, str] = ("access-control-practices", "access-control-practices")
     trusted_sources: tuple[str, str] = ("trusted-sources", "trusted-sources")
     source_identifiers: tuple[str, str] = ("source-identifiers", "source-identifiers")
+    log_triggers: tuple[str, str] = ("log-triggers", "triggers")
     web_attacks: str = "web-attacks"
     override_mode: str = "override-mode"
     practice_mode: str = ""  # of an entry, for its blocks without a mode of their own
@@ -41,6 +42,7 @@ V2 = Form(
     access_practices=("accessControlPractices", "accessControlPractices"),
     trusted_sources=("trustedSources", "trustedSources"),
     source_identifiers=("sourcesIdentifiers", "sourceIdentifiers"),
+    log_triggers=("logTriggers", "triggers"),
     web_attacks="webAttacks",
     override_mode="overrideMode",
     practice_mode="practiceMode",

@@ -19,6 +19,7 @@ from ..traffic import NO_LOGS, READING, site_of
 from .common import nginx_texts
 from .own_rule import own_names
 from .site_rows import Site, nginx_sites, rows_of
+from .unused_rules import no_sites
 
 
 def find(rows: Iterable[Site], name: str) -> Site | None:
@@ -125,13 +126,15 @@ def tiles(
     access logs and the events do. A name that only a scanner asked for is none."""
     states = site_states(app)
     files = app.proxy_files
-    found = [r for r in rows_of(nginx_sites(files), rules) if r.kind and r.names != ["_"]] if files is not None else []
+    blocks_there = nginx_sites(files) if files is not None else []
+    found = [r for r in rows_of(blocks_there, rules) if r.kind and r.names != ["_"]]
     if files is None:
         hosts = [rule.host for rule in rules]
         named = {n for n in events if rule_for_host(hosts, n) not in ("", DEFAULT_HOST)}
         names = requests.keys() | states.logs | named
     else:  # a log without a server block here, such as one of an nginx on another host; default.access.log is no site
-        names = {n for n in requests if "." in n and find(found, n) is None}
+        left_out = no_sites(app.store, rules, blocks_there, states.answers)
+        names = {n for n in requests if "." in n and find(found, n) is None and n.lower() not in left_out}
     found += [r for r in rows_of([Site(n, [n], "log") for n in sorted(names)], rules) if r.kind]
     for row in found:
         row.does = does.get(row.rule)
