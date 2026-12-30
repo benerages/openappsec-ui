@@ -860,13 +860,23 @@ document.addEventListener("pointermove", function (event) {
   }
 });
 
-// Whether the sites are folded out is kept in a cookie, so that the page comes that way.
+// What is folded out is kept in a cookie, so that the page comes that way and nothing moves while it loads.
+function keepFold(name, isOpen) {
+  document.cookie = name + "=" + (isOpen ? "open" : "closed") + "; path=/; max-age=31536000; samesite=strict" +
+    (location.protocol === "https:" ? "; secure" : "");
+}
 document.addEventListener("toggle", function (event) {
   if (event.target.id === "sites-fold") {
-    document.cookie = "oas_sites=" + (event.target.open ? "open" : "closed") + "; path=/; max-age=31536000; samesite=strict" +
-      (location.protocol === "https:" ? "; secure" : "");
+    keepFold("oas_sites", event.target.open);
   }
 }, true);
+// The pages below an entry of the menu: only what somebody chose counts, not that they are open by themselves there.
+document.addEventListener("click", function (event) {
+  var summary = event.target.closest && event.target.closest(".side .pages > summary");
+  if (summary) {
+    keepFold("oas_menu", !summary.parentElement.open);
+  }
+});
 
 // An open overview is written anew each minute, but not under the hands of somebody who reads a help text or goes
 // through it with the keyboard.
