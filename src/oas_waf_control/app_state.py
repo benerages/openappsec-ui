@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from fastapi.templating import Jinja2Templates
 
     from .agent_status import AgentMonitor
+    from .app_containers import ContainerWatch
     from .auth import Authenticator
     from .config import Settings
     from .crowdsec import CrowdSecClient
@@ -116,6 +117,11 @@ class AppState:
     def site_asker(self) -> SiteAsker:
         """Set when the app starts (lifespan)."""
         return self._raw.site_asker
+
+    @property
+    def container_watch(self) -> ContainerWatch:
+        """Set when the app starts (lifespan)."""
+        return self._raw.container_watch
 
     @property
     def follow_lock(self) -> asyncio.Lock:

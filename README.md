@@ -313,6 +313,7 @@ The overview and the list of sites say for each site whether it is online, and s
 | App offline | nginx answered with 502, 503 or 504 at least twice, for at least 30 seconds, without a good answer in between. A short restart changes nothing. Also when 80 % of the answers in five minutes are such errors and the last one is. |
 | Offline | nginx itself did not answer OAS WAF Control twice. |
 | Visitors get an error page | The same as "App offline", because OAS WAF is away and the site says `waf_agent_down block;`. |
+| Container missing, or container stopped | nginx still runs, but it would not start again, see [below](#containers-that-are-gone). |
 | Some requests fail, or the last answer was an error | Some of these errors among good answers, or one that nobody has followed up. After a restart of the app this can stay for up to five minutes. |
 | Not checked | The site is online, but its requests are not checked although they should be. |
 | Online, not checked | The same on purpose: `waf off;` in nginx, or its protection is off. That is no problem and stays green, and the overview says how many there are. |
@@ -335,6 +336,19 @@ If nobody has visited a site for 15 minutes, OAS WAF Control asks it itself: `GE
 - **What it does not do:** the questions are left out of the numbers of requests and of the events, and OAS WAF does not learn from them. In the access log they have the user agent `OAS-WAF-Control site check` with a mark of your installation.
 
 Settings, Find outages, switches it off. A site that nobody visits is then "not known" after an hour.
+
+<a id="containers-that-are-gone"></a>
+### Containers that are gone
+
+nginx looks for the names in its files when it starts, and does not start if it cannot find one. So if the container of an app was removed, renamed or stopped, a running nginx goes on, but after its next start every site is offline. OAS WAF Control says so at that site and on the overview, also if the site is hidden there, five minutes after the container is gone. Start the container, or change or remove the site.
+
+It looks once a minute, with one question to Docker if all is well. It compares the names in the nginx files that it can read, also in included ones, with the names, compose services and aliases of the containers in the networks of nginx. It says nothing about what it cannot know:
+
+- a name that OAS WAF Control has never seen as one of a container that ran: your name server can know it. A container that is stopped is seen too.
+- addresses, names with a dot, such as `host.docker.internal`, and those that nginx has from `extra_hosts`. If a hosts file is mounted into the nginx container, it says nothing at all.
+- addresses with a variable, and servers of an `upstream` block with `resolve`: nginx starts without them.
+- nginx in the network of the host, or in the network `bridge`: it finds no container by its name.
+- if Docker does not answer, or if it is not clear which container is nginx. It is the one with the name, the compose service or the address in `OAS_CONTROL_NGINX_ADDRESS`, or the one that brings the requests to this interface.
 
 ### Notifications
 

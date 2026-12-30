@@ -11,13 +11,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
-from .site_health import Health
+from .site_health import MISSING, STOPPED, Health
 
 NO_ANSWER, ERRORS, ERROR_PAGE, GONE, NOT_EXAMINED = "no-answer", "errors", "error-page", "gone", "not-examined"
+NO_START = frozenset({MISSING, STOPPED})  # nginx would not start again, for no site at all
 # the key of the state -> kind and level: "bad" if nobody reaches the site, "warn" if nginx does and the service not
 _KINDS = {
     "nginx-gone": (GONE, "bad"),
     "error-page": (ERROR_PAGE, "bad"),
+    MISSING: (MISSING, "warn"),
+    STOPPED: (STOPPED, "warn"),
     "unreachable": (NO_ANSWER, "warn"),
     "failing": (ERRORS, "warn"),
     "not-examined": (NOT_EXAMINED, "warn"),
@@ -34,7 +37,7 @@ class Problem:
     @property
     def is_down(self) -> bool:
         """Whether visitors do not get what they came for."""
-        return self.kind != NOT_EXAMINED
+        return self.kind != NOT_EXAMINED and self.kind not in NO_START
 
 
 def problem_of(site: str, health: Health) -> Problem | None:

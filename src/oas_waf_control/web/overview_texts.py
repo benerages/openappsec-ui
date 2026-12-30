@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from ..site_health import MISSING, STOPPED
 from ..site_problems import ERROR_PAGE, ERRORS, GONE, NO_ANSWER, NOT_EXAMINED
 
 TITLE = "Overview"
@@ -72,6 +73,8 @@ WORDS = {
     ERROR_PAGE: "error page",
     GONE: "offline",
     NOT_EXAMINED: "not checked",
+    MISSING: "container missing",
+    STOPPED: "container stopped",
 }
 
 KINDS = "Attack types"
@@ -165,6 +168,8 @@ def site_since(kind: str, at: str) -> str:
         ERROR_PAGE: "Visitors get an error page",
         GONE: "Site offline",
         NOT_EXAMINED: "Its requests are not checked",
+        MISSING: f"nginx would not start again: {WORDS[MISSING]}",
+        STOPPED: f"nginx would not start again: {WORDS[STOPPED]}",
     }[kind]
     return f"{text} since {at}" if at else text
 

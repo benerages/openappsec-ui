@@ -173,11 +173,16 @@ class Health:
         return ("bad", "warn", "unknown", "ok").index(self.level)
 
 
+# of a container behind the site: nginx would not start without it, see app_containers.py
+MISSING, STOPPED = "container-missing", "container-stopped"
+
 # key -> what a filter calls it, the worst first
 STATES = {
     "nginx-gone": "Offline",
     "unreachable": "App offline",
     "error-page": "Visitors get an error page",
+    MISSING: "Container missing",
+    STOPPED: "Container stopped",
     "failing": "Some requests fail",
     "not-examined": "Not checked",
     "unknown": "Not known yet",
@@ -358,6 +363,19 @@ def health(
         return Health("unknown", "unknown", "Online, but not known whether checked", why, marks, last=_at(a.answer))
     level = "bad" if service.state == "closed" else service.state
     return Health(service.key, level, service.label, service.why, marks, service.since, service.todo, _at(a.answer))
+
+
+def without_container(h: Health, name: str, is_stopped: bool, since: datetime | None) -> Health:
+    """The state of a site whose container nginx would not find any more. It says more than that the app is offline."""
+    if h.key in ("nginx-gone", "error-page"):  # nobody reaches the site now
+        return h
+    key = STOPPED if is_stopped else MISSING
+    what = (
+        f"The container “{name}” is stopped." if is_stopped else f"nginx does not find the container “{name}” any more."
+    )
+    why = f"{what} nginx goes on running, but it would not start again, for any site."
+    todo = "Start the container, or change or remove the site."
+    return Health(key, "bad" if h.level == "bad" else "warn", STATES[key], why, h.marks, since, todo, h.last)
 
 
 Hours = MutableMapping[str, list[int]]  # "YYYY-MM-DDTHH" in UTC -> answers, failures, and down: 0, 1 or 2 for nginx

@@ -79,6 +79,7 @@ def test_the_look_at_templates_sees_text_attributes_and_expressions():
 # modules whose texts stand on pages or in notifications
 MODULES = (
     "agent_status",
+    "app_containers",
     "closed_messages",
     "exception_width",
     "policy_changes",

@@ -20,6 +20,7 @@ from ..access import AccessMiddleware
 from ..admin_followers import sync_followers
 from ..agent_status import AgentMonitor
 from ..agents import keep_one_agent
+from ..app_containers import ContainerWatch
 from ..app_state import app_state, state
 from ..audit import keep_form
 from ..auth import Authenticator
@@ -74,7 +75,7 @@ from .notifications import make_notifier
 from .open_events import default_since, open_summary
 from .own_rule import keep_own_site
 from .security import SecurityHeadersMiddleware
-from .site_states import askable
+from .site_states import askable, behind_sites
 
 log = logging.getLogger(__name__)
 
@@ -251,6 +252,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         keep_one_agent(store, settings.agent_container)
         app_state(app).auth.sessions.attach(store)  # sign-outs are kept there
         app.state.site_asker = SiteAsker(settings, store, lambda: askable(app_state(app)))
+        app.state.container_watch = ContainerWatch(settings, store, lambda: behind_sites(app_state(app)))
         app.state.notifier = make_notifier(app, store)
         tasks: list[asyncio.Task] = []
         if start_background:
@@ -267,6 +269,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
                 tasks.append(asyncio.create_task(app.state.access_log_follower.run()))
             if app_state(app).proxy_files is not None:
                 tasks.append(asyncio.create_task(app.state.site_asker.run()))
+                tasks.append(asyncio.create_task(app.state.container_watch.run()))
                 tasks.append(asyncio.create_task(_settle_loop(app)))
             for check in (app_state(app).nginx_updates, app_state(app).ui_updates):
                 if check.enabled:

@@ -185,7 +185,7 @@ def format_duration(seconds: float) -> str:
     return f"{minutes}m"
 
 
-def _parse_docker_time(value: str) -> datetime | None:
+def parse_docker_time(value: str) -> datetime | None:
     if not value or value.startswith("0001-01-01"):
         return None
     norm = normalize_ts(value)
@@ -194,7 +194,7 @@ def _parse_docker_time(value: str) -> datetime | None:
 
 def format_uptime(started_at: str, now: datetime | None = None) -> str:
     """Uptime from Docker's RFC 3339 StartedAt timestamp, '' if invalid or epoch zero."""
-    dt = _parse_docker_time(started_at)
+    dt = parse_docker_time(started_at)
     if dt is None:
         return ""
     delta = ((now or datetime.now(UTC)) - dt).total_seconds()
@@ -203,7 +203,7 @@ def format_uptime(started_at: str, now: datetime | None = None) -> str:
 
 def started_recently(started_at: str, now: datetime | None = None) -> bool:
     """Whether the container started within RECENT_WINDOW (24h)."""
-    dt = _parse_docker_time(started_at)
+    dt = parse_docker_time(started_at)
     if dt is None:
         return False
     delta = (now or datetime.now(UTC)) - dt

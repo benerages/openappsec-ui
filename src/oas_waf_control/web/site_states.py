@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
+from ..app_containers import Gone, app_names
 from ..app_state import AppState
 from ..asked_sites import BY_NGINX, ELSEWHERE, asked, servers_of
 from ..policy import DEFAULT_HOST, HostRule, rule_for_host
@@ -14,7 +15,7 @@ from ..protection import Effective
 from ..protection_state import NOT_EXAMINED, Inspection, answered_with_503, inspection, site_state
 from ..proxy_hosts import HOST_RE, nginx_name_matches
 from ..site_asker import START_PAGE, Question, check_paths, door, is_on, path_of
-from ..site_health import Answers, Health, health, stored
+from ..site_health import Answers, Health, health, stored, without_container
 from ..traffic import NO_LOGS, READING, site_of
 from .common import nginx_texts
 from .own_rule import own_names
@@ -68,6 +69,7 @@ class SiteStates:
     closed: frozenset[str]  # sites that answer with 503 now, because the agent is away
     now: datetime
     asking: bool = False  # whether Control asks sites without visitors
+    gone: Mapping[str, Gone] = field(default_factory=dict)  # name of a site -> the container that is gone behind it
 
     def of(self, row: Site, logs: Iterable[str]) -> Health:
         """`logs`: the names whose access log belongs to the row. One server block writes one, so the newest counts."""
@@ -91,6 +93,23 @@ class SiteStates:
             if row.kind or row.name in names:
                 row.logs = tuple(sorted(belongs.get(_block(row), [row.name])))
                 row.health = self.of(row, row.logs)
+                gone = next((self.gone[n.lower()] for n in row.names if n != "_" and n.lower() in self.gone), None)
+                if row.kind and gone is not None:
+                    row.health = without_container(row.health, gone.name, gone.is_stopped, gone.since)
+
+
+def behind_sites(app: AppState) -> dict[str, set[str]]:
+    """Name of a site -> the names behind it that can be those of containers."""
+    return app_names(nginx_texts(app), app.settings)
+
+
+def _without_container(app: AppState) -> dict[str, Gone]:
+    """By the files as they are now, so that a change of the site counts at once."""
+    gone = app.container_watch.gone
+    if not gone:
+        return {}
+    found = {site: [gone[n] for n in sorted(names) if n in gone] for site, names in behind_sites(app).items()}
+    return {site: min(those, key=lambda g: g.is_stopped) for site, those in found.items() if those}
 
 
 def site_states(app: AppState, whole: Inspection | None = None) -> SiteStates:
@@ -104,7 +123,10 @@ def site_states(app: AppState, whole: Inspection | None = None) -> SiteStates:
             reading = False
     closed = answered_with_503(nginx_texts(app)) if whole.state == NOT_EXAMINED else []
     asking = app.proxy_files is not None and is_on(app.store) and door(app.settings, app.store) is not None
-    return SiteStates(whole, stored(app.store), frozenset(logs), reading, frozenset(closed), datetime.now(UTC), asking)
+    gone = _without_container(app)
+    return SiteStates(
+        whole, stored(app.store), frozenset(logs), reading, frozenset(closed), datetime.now(UTC), asking, gone
+    )
 
 
 @dataclass

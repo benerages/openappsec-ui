@@ -17,7 +17,7 @@ from ..geoip import GeoIP
 from ..protection import Effective
 from ..protection_state import EXAMINED, NOT_EXAMINED, Inspection
 from ..site_health import Health, hour_state
-from ..site_problems import Problem, answers, problem_of, problems
+from ..site_problems import NO_START, Problem, answers, problem_of, problems
 from ..timefmt import to_agent_ts
 from . import overview_texts as t
 from .site_states import Tile as SiteTile
@@ -342,7 +342,7 @@ def first_tile(whole: Inspection, sites: Sites, is_policy_read: bool, hidden: in
     worst = next(iter(sites.problems), None)
     if whole.state == NOT_EXAMINED:
         css, foot = "bad", t.NOTHING_EXAMINED
-    elif worst is not None and worst.is_down:
+    elif worst is not None and (worst.is_down or worst.kind in NO_START):
         same = sum(p.kind == worst.kind for p in sites.problems)
         css, foot = worst.level, t.of_kind(worst.kind, same)
     elif not total:
@@ -422,7 +422,7 @@ def problem_lines(whole: Inspection, sites: Sites, gaps: Sequence[Unexamined], n
         since = _when(going_on.start, now, zone) if going_on else ""
         found.append(Todo("bad", t.ALL, t.still_not_examined(since, whole.why), "/agent"))
     for p in sites.problems:
-        if p.is_down or whole.state != NOT_EXAMINED:
+        if p.is_down or p.kind in NO_START or whole.state != NOT_EXAMINED:
             href = f"/sites#site-{quote(p.site)}"
             found.append(Todo(p.level, p.site, t.site_since(p.kind, _when(p.since, now, zone)), href))
     return found
