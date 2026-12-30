@@ -277,9 +277,9 @@ def default_action(e: Event, selected: Collection[str]) -> str:
 
 
 def allows_whole_request(exc: PolicyException) -> bool:
-    """An Allow exception with a parameter condition: it lets the whole request through as
-    soon as such a parameter is present, also an attack in another parameter."""
-    return exc.action == "accept" and any(key in PARAM_KEYS for key in exc.conditions)
+    """An Allow exception with a condition on a parameter or a place: it lets the whole request through as
+    soon as there is such a one, also an attack in another parameter."""
+    return exc.action == "accept" and any(key in PARAM_KEYS or key == PLACE for key in exc.conditions)
 
 
 def blocks_ui(exc: PolicyException, ui_host: str, rule_names: Iterable[str] | None = None) -> bool:

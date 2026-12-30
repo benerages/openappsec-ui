@@ -329,6 +329,7 @@ def test_allows_whole_request():
 
     assert allows_whole_request(exc("accept", paramName=["^id$"]))
     assert allows_whole_request(exc("accept", url=["^/a$"], paramValue=["x"]))
+    assert allows_whole_request(exc("accept", url=["^/a$"], paramLocation=["cookie"]))
     assert not allows_whole_request(exc("accept", url=["^/a$"]))
     assert not allows_whole_request(exc("skip", paramName=["^id$"]))
 

@@ -41,15 +41,14 @@ from ..exception_limits import (
     PLACE,
     and_so_on,
     end_of,
-    for_older,
     has_ended,
     in_places,
-    limits_in,
     place_of,
     time_left,
     unknown_keys,
 )
-from ..exception_width import NAMELESS, Width, is_body, open_doubts, width
+from ..exception_width import NAMELESS, Width, is_body, is_for_all, open_doubts, width
+from ..older_version import way_back
 from ..policy import (
     DEFAULT_HOST,
     UNREADABLE,
@@ -271,7 +270,7 @@ def _form(
         fields = list(preselected(event, known(request)))
         texts = {PLACE: place_of(event)} if PLACE in fields else texts
     selected, places = _picked(fields, texts), _chosen(texts, PLACE)
-    limits = limit_fields(request, places=places, methods=_chosen(texts, METHOD), lasts=lasts)
+    limits = limit_fields(request, places=places, methods=_chosen(texts, METHOD), lasts=lasts, sent=event.method)
     action = action or default_action(event, selected)
     rows = []
     for key, label, getter in FIELDS:
@@ -527,12 +526,17 @@ def _end_shown(exc: PolicyException, now: datetime) -> dict[str, Any]:
     return {"over": over, "left": "" if over else time_left(exc, now), "at": exc.conditions[END][0]}
 
 
-def _for_older(exceptions: list[PolicyException]) -> dict[str, list[str]]:
+def _for_older(exceptions: list[PolicyException], titles: dict[str, str]) -> dict[str, Any]:
     """What happens to the exceptions on the way back to a version of OAS WAF without a place, a method or an end."""
-    limited = [exc for exc in exceptions if limits_in(exc)]
+    found = way_back(exceptions)
     return {
-        "changed": [exception_title(exc) for exc in limited if for_older(exc) is not None],
-        "removed": [exception_title(exc) for exc in limited if for_older(exc) is None],
+        **{
+            kind: [titles[exc.name] for exc in getattr(found, kind)] for kind in ("changed", "wider", "blocks", "ended")
+        },
+        "gone": len(found.gone),
+        "comes_back": {
+            rule: [titles[name] for name in names] for rule, names in comes_back(exceptions, found.gone).items()
+        },
     }
 
 
@@ -598,11 +602,11 @@ def _list(
             "updated": updated,
             "updated_title": next((exception_title(e) for e in snapshot.exceptions if e.name == updated), updated),
             "title": exception_title,
-            "broad": {e.name for e in items if allows_whole_request(e)},
+            "broad": {e.name for e in items if allows_whole_request(e) or is_for_all(e)},
             "ends": {e.name: _end_shown(e, now) for e in items if e.conditions.get(END)},
             "ended_title": titles.get(ended, ""),
             "older": older,
-            "for_older": _for_older(snapshot.exceptions),
+            "for_older": _for_older(snapshot.exceptions, titles),
             "cannot_read": {
                 name: and_so_on([LIMIT_LABELS[key].lower() for key in keys])
                 for name, keys in unknown_keys(snapshot.exceptions, known(request)).items()
@@ -615,7 +619,7 @@ def _list(
             "comes_back": {
                 e.name: {rule: [titles[name] for name in names] for rule, names in found.items()}
                 for e in items
-                if (found := comes_back(snapshot.exceptions, e.name))
+                if (found := comes_back(snapshot.exceptions, [e.name]))
             },
             "came_back": [
                 rule for rule in back if rule in hosts and rule not in rules_with_own_exceptions(snapshot.exceptions)
@@ -763,14 +767,12 @@ def make_ready_for_older(request: Request, sha256: str = Form(""), csrf: str | N
     verify_csrf(request, csrf)
     try:
         exceptions = _read(request).exceptions
-        limited = [exc for exc in exceptions if limits_in(exc)]
-        if not limited:
+        found = way_back(exceptions)
+        if not found:
             raise ValueError("no exception has a place, a method or an end")
-        changed = [exc for one in limited if (exc := for_older(one)) is not None]
-        removed = {exc.name for exc in limited} - {exc.name for exc in changed}
-        for exc in changed:
+        for exc in found.changed:
             check_ui_reachable(request, exc)
-        policy_file(request).change_exceptions(changed, sorted(removed), sha256)
+        policy_file(request).change_exceptions(found.changed, sorted(found.gone), sha256)
     except PolicyConflict:
         return _list(request, message=CONFLICT, status_code=409)
     except (ValueError, PolicyInvalid) as err:
@@ -778,10 +780,7 @@ def make_ready_for_older(request: Request, sha256: str = Form(""), csrf: str | N
     except PolicyWriteError as err:
         return _list(request, message=write_error(err), status_code=500)
     mark_written(request)
-    without = rules_with_own_exceptions(exceptions) - rules_with_own_exceptions(
-        exc for exc in exceptions if exc.name not in removed
-    )
-    query = urlencode([("older", "1"), *(("back", rule) for rule in sorted(without))])
+    query = urlencode([("older", "1"), *(("back", rule) for rule in comes_back(exceptions, found.gone))])
     return RedirectResponse(f"/exceptions?{query}", status_code=303)
 
 
@@ -801,7 +800,7 @@ def delete(
     verify_csrf(request, csrf)
     host = host.strip()
     try:
-        again = comes_back(_read(request).exceptions, name)
+        again = comes_back(_read(request).exceptions, [name])
         policy_file(request).remove_exception(name, sha256)
     except PolicyConflict:
         return _list(request, host, message=CONFLICT, status_code=409)

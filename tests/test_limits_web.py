@@ -212,6 +212,34 @@ def test_plain_words_with_all_three(knowing):
     assert fields_of(r.text, "/exceptions/plain")["place"] == ["url", "body"]
 
 
+@pytest.mark.parametrize("entered", [{"site": "app.example.com", "place": "header"}, {"method": "GET"}])
+def test_everything_is_let_through_only_after_a_confirmation(knowing, entered):
+    data = {"action": "accept", **entered, "sha256": sha(knowing)}
+    r = csrf_post(knowing, "/exceptions/plain", data)
+    assert r.status_code == 400 and "not checked for attacks any more" in words(r.text) and not exceptions(knowing)
+    sure = re.findall(r'name="sure" value="(\w+)"', r.text)
+    assert csrf_post(knowing, "/exceptions/plain", {**data, "sure": sure}).status_code == 303
+    assert re.search(r'class="warn-text">Every request', knowing.get("/exceptions").text)
+
+
+def test_a_place_for_a_name_with_num_has_to_be_confirmed(knowing, policy):
+    by_hand(policy, item("one", hostName="^app$", paramName="^items\\[_num\\]$"))
+    sent = fields_of(knowing.get("/exceptions/edit?name=one").text, "/exceptions/edit")
+    r = csrf_post(knowing, "/exceptions/edit", {**sent, "cond_paramLocation": "body"})
+    assert r.status_code == 400 and "_num stands for no number" in words(r.text)
+    assert "paramLocation" not in exceptions(knowing)[0].conditions
+
+
+def test_every_method_can_be_chosen(knowing):
+    event = one(knowing, method="PROPFIND")
+    page = knowing.get(f"/exceptions/new?event={event}").text
+    first = page[page.index('id="picks-cond_method"') :].split("<details")[0]
+    assert 'value="PROPFIND">' in first and page.count('value="PROPFIND"') == 1
+    assert "cond_method" not in fields_of(page)
+    more = knowing.get("/exceptions/plain").text.split("Other methods")[1]
+    assert 'value="REPORT"' in more and 'value="POST"' not in more
+
+
 # --- the list ------------------------------------------------------------------------------------
 def soon(hours=3):
     return (datetime.now(UTC) + timedelta(hours=hours)).isoformat(timespec="seconds")
@@ -336,6 +364,38 @@ def test_the_way_back_to_an_older_version(knowing, policy):
     after = knowing.get(r.headers["location"]).text
     assert "An older version of OAS WAF can read" in words(after) and "Going back to" not in words(after)
     assert csrf_post(knowing, "/exceptions/older", {"sha256": sha(knowing)}).status_code == 400
+
+
+def test_the_way_back_says_what_is_blocked_no_more(knowing, policy):
+    by_hand(
+        policy,
+        item("blk", "drop", hostName="^app$", url="^/admin$", method="POST"),
+        item("over", hostName="^app$", url="^/b$", expires=OVER),
+        item("wide", paramName="^.*$", paramLocation="cookie"),
+    )
+    page = knowing.get("/exceptions").text
+    part = page[page.index("Going back to an older version") :]
+    blocks, wider, ended = (
+        words(re.search(rf"<p>{start}.*?</ul>", part, re.S)[0])
+        for start in ("These block something", "These are deleted, because", "These have ended")
+    )
+    assert "such requests get through again" in blocks and "always block on /admin" in blocks
+    assert "/admin" not in wider and "in a cookie" in wider and "/b" in ended
+    confirm = unescape(re.search(r'action="/exceptions/older" data-confirm="([^"]*)"', part)[1])
+    assert "delete 3 exceptions?" in confirm and "1 of them blocks something" in confirm
+
+
+def test_the_way_back_says_beforehand_what_counts_again(knowing, policy):
+    by_hand(policy, item("own", url="^/c$", paramLocation="raw-body"), item("wide", "accept", url="^/secret$"))
+    text = policy.read_text().replace("exceptions: [own, wide]", "exceptions: [own]")
+    policy.write_text(re.sub(r"(  default:\n)", r"\1    exceptions: [wide]\n", text, count=1))
+    assert {e.name: e.hosts for e in exceptions(knowing)} == {"own": ["app.example.com"], "wide": ["Any"]}
+    page = knowing.get("/exceptions").text
+    part = page[page.index("Going back to an older version") :]
+    again = (
+        "app.example.com then has none of its own, so those of the default count there: allow whole request on /secret"
+    )
+    assert again in words(part) and again in unescape(re.search(r'data-confirm="([^"]*)"', part)[1])
 
 
 def test_an_older_version_that_runs_already_is_said_where_it_matters(client, policy):

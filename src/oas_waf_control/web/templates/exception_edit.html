@@ -32,7 +32,7 @@ Its name and these sites stay as they are.</p>
       </div>
     {% endfor %}
     {{ picks('cond_paramLocation', 'Place', limits.places, 'Where the finding has to stand. Nothing ticked: it counts in every place.') }}
-    {{ picks('cond_method', 'Method', limits.methods, 'Nothing ticked: every method.') }}
+    {{ picks('cond_method', 'Method', limits.methods, 'Nothing ticked: every method.', limits.more_methods) }}
     </div>
     {{ why_not(limits) }}
   </fieldset>

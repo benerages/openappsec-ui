@@ -21,7 +21,7 @@
     <label>Addresses or networks <textarea name="address" class="mono" rows="2" autocomplete="off" spellcheck="false" placeholder="e.g. 192.0.2.10">{{ form.address }}</textarea></label>
     </div>
     {{ picks('place', 'Place', limits.places, 'Where it stands in the request. Nothing ticked: every place.') }}
-    {{ picks('method', 'Method', limits.methods, 'Nothing ticked: every method.') }}
+    {{ picks('method', 'Method', limits.methods, 'Nothing ticked: every method.', limits.more_methods) }}
     {{ why_not(limits) }}
   </fieldset>
   {% if limits.lasts %}<fieldset>

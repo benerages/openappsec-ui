@@ -7,7 +7,6 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -148,16 +147,19 @@ def read_end(lasts: str, until: str, now: datetime, tz: str) -> str:
     try:
         if not _IS_LOCAL.fullmatch(until):
             raise ValueError(until)
-        end = datetime.fromisoformat(until).replace(tzinfo=zone)  # an hour that comes twice: the first one
+        end = datetime.fromisoformat(until).replace(tzinfo=zone)
         if end.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != end.replace(tzinfo=None):
             raise ValueError("There is no such time: the clock is set forward that night. Enter a later one.")
     except (ValueError, OverflowError) as err:
         if "clock" in str(err):
             raise
         raise ValueError("Enter a day and a time until which the exception lasts.") from None
-    if end <= now:
-        raise ValueError("This end is over already. Enter a later time.")
-    return end.isoformat(timespec="seconds")
+    # In UTC, as two times of one zone are compared as the clock shows them. An hour that comes twice is the first one
+    # as long as that is still to come.
+    for one in (end, end.replace(fold=1)):
+        if one.astimezone(UTC) > now.astimezone(UTC):
+            return one.isoformat(timespec="seconds")
+    raise ValueError("This end is over already. Enter a later time.")
 
 
 # --- what OAS WAF would refuse -------------------------------------------------------------------
@@ -223,14 +225,6 @@ def check_limits(conditions: Mapping[str, Sequence[str]]) -> None:
 def known_keys(numbers: Numbers | None) -> set[str] | None:
     """Which of these keys the running OAS WAF reads; None as long as it has not said it."""
     return None if numbers is None else set(LIMIT_KEYS) & numbers.exception_keys
-
-
-def for_older(exc: PolicyException) -> PolicyException | None:
-    """The same for a version that knows none of these keys: only a place beside the name of a field can go, which then
-    counts in every place. None if the exception has to go as a whole: it would let more through, or never end."""
-    if limits_in(exc) == [PLACE] and exc.conditions.get("paramName"):
-        return replace(exc, conditions={key: values for key, values in exc.conditions.items() if key != PLACE})
-    return exc if not limits_in(exc) else None
 
 
 def limits_in(exc: PolicyException) -> list[str]:

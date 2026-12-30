@@ -20,6 +20,7 @@ from ..exception_limits import (
     LIMIT_KEYS,
     LIMIT_LABELS,
     METHOD,
+    METHODS,
     OFFERED_METHODS,
     PLACE,
     PLACES,
@@ -78,6 +79,7 @@ class LimitFields:
 
     places: list[tuple[str, str, bool]] = field(default_factory=list)
     methods: list[tuple[str, str, bool]] = field(default_factory=list)
+    more_methods: list[tuple[str, str, bool]] = field(default_factory=list)  # they stand apart, as few need them
     lasts: list[tuple[str, str, bool]] = field(default_factory=list)
     until: str = ""
     tz: str = ""
@@ -94,8 +96,9 @@ def limit_fields(
     methods: Collection[str] = (),
     lasts: Lasts | None = None,
     has: Mapping[str, list[str]] | None = None,
+    sent: str = "",
 ) -> LimitFields:
-    """`has`: the conditions of an exception that is changed."""
+    """`has`: the conditions of an exception that is changed; `sent`: the method of the event."""
     has, lasts, reads = has or {}, lasts or NO_END, known(request)
     offered = {key for key in LIMIT_KEYS if key in (reads or ()) or key in has}
     tz = state(request).settings.tz
@@ -104,8 +107,10 @@ def limit_fields(
         shown = [*PLACES, *(p for p in places if p not in PLACES)]
         found["places"] = [(p, PLACES.get(p, (p,))[0], p in places) for p in shown]
     if METHOD in offered:
-        shown = [*OFFERED_METHODS, *(m for m in methods if m not in OFFERED_METHODS)]
+        also = [*methods, *([sent] if sent in METHODS else [])]
+        shown = list(dict.fromkeys([*OFFERED_METHODS, *also]))
         found["methods"] = [(m, m, m in methods) for m in shown]
+        found["more_methods"] = [(m, m, False) for m in sorted(METHODS.difference(shown))]
     if END in offered:
         choices = {FOREVER: "Without an end", **HOURS, UNTIL: "Until a day and time"}
         if has.get(END):

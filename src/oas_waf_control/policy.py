@@ -213,14 +213,14 @@ def rules_left_out(exceptions: Collection[PolicyException]) -> dict[str, list[st
     return left_out
 
 
-def comes_back(exceptions: Collection[PolicyException], name: str) -> dict[str, list[str]]:
-    """The rules for which this is the only exception of their own -> those of the default rule that count there as
-    soon as it is gone."""
+def comes_back(exceptions: Collection[PolicyException], names: Collection[str]) -> dict[str, list[str]]:
+    """The rules that have no exceptions of their own but these -> those of the default rule that count there as soon
+    as these are gone."""
     found = {}
     for rule in sorted(rules_with_own_exceptions(exceptions)):
-        if [exc.name for exc in exceptions if rule in exc.hosts] == [name]:
+        if all(exc.name in names for exc in exceptions if rule in exc.hosts):
             of_default = [
-                e.name for e in exceptions if DEFAULT_HOST in e.hosts and e.name != name and _may_concern(e, rule)
+                e.name for e in exceptions if DEFAULT_HOST in e.hosts and e.name not in names and _may_concern(e, rule)
             ]
             if of_default:
                 found[rule] = of_default

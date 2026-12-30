@@ -67,7 +67,7 @@ Edit that exception instead of adding another, unless you need a different one. 
       </div>
       {% endfor %}
       {{ picks('cond_paramLocation', 'Place', limits.places, 'Where the finding has to stand. Nothing ticked: it counts in every place.') }}
-      {{ picks('cond_method', 'Method', limits.methods, 'This request had the method ' ~ method ~ '. Nothing ticked: every method.' if method else 'Nothing ticked: every method.') }}
+      {{ picks('cond_method', 'Method', limits.methods, 'This request had the method ' ~ method ~ '. Nothing ticked: every method.' if method else 'Nothing ticked: every method.', limits.more_methods) }}
       {{ why_not(limits) }}
   </fieldset>
   {% if limits.lasts %}<fieldset>

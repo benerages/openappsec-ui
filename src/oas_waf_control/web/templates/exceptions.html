@@ -4,7 +4,8 @@
 {% from "_listing.html" import list_bar, list_chips, list_head, none_left %}
 {% macro used(e) %}{% set n = uses[e.name] %}{% if e.action == 'suppressLog' %}Its use is not recorded{% else %}<a class="only" href="{{ listed.only('used', 'yes' if n else 'no') }}">{% if n %}Used by {{ n }} {{ 'request' if n == 1 else 'requests' }}{% else %}Not used{% endif %}</a>{% endif %}{% endmacro %}
 {% macro texts(items, word='or') %}{% for i in items %}<code title="{{ i.pattern }}">{{ i.text }}</code>{% if not loop.last %}{{ ', ' if not loop.revindex == 2 else ' ' ~ word ~ ' ' }}{% endif %}{% endfor %}{% endmacro %}
-{% macro then(name) %}{% for rule, others in (comes_back or {}).get(name, {}).items() %} {{ rule }} then has none of its own, so those of the default count there: {{ others|join(', ') }}.{% endfor %}{% endmacro %}
+{% macro counts_again(found) %}{% for rule, others in found.items() %} {{ rule }} then has none of its own, so those of the default count there: {{ others|join(', ') }}.{% endfor %}{% endmacro %}
+{% macro then(name) %}{{ counts_again((comes_back or {}).get(name, {})) }}{% endmacro %}
 {% from "_limits.html" import how_long, why_not %}
 {# the end of an exception, and the button for it #}
 {% macro is_over(e) %}{% if (ends or {}).get(e.name, {}).over %}1{% endif %}{% endmacro %}
@@ -19,8 +20,12 @@
 {% macro not_read(e) %}{% if e.name in (cannot_read or {}) %}<p class="warn-text">This version of OAS WAF cannot read its {{ cannot_read[e.name] }}.</p>{% endif %}{% endmacro %}
 {% macro ready_for_older() %}
   {% if for_older.changed %}<p>These keep the name of the field and lose the place, so they count in every place of a request:</p><ul>{% for x in for_older.changed %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
-  {% if for_older.removed %}<p>These are deleted, because without the place, the method or the end they would let more through:</p><ul>{% for x in for_older.removed %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
-  <form class="inline" method="post" action="/exceptions/older" data-confirm="Change {{ for_older.changed|length }} and delete {{ for_older.removed|length }} exceptions?">
+  {% if for_older.wider %}<p>These are deleted, because without the place, the method or the end they would count for more requests than they should:</p><ul>{% for x in for_older.wider %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+  {% if for_older.blocks %}<p>These block something. <strong>They are deleted, and such requests get through again</strong>, unless OAS WAF finds an attack in them:</p><ul>{% for x in for_older.blocks %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+  {% if for_older.ended %}<p>These have ended, so they have no effect any more. They are deleted:</p><ul>{% for x in for_older.ended %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+  {% if for_older.comes_back %}<p class="warn-text">{{ counts_again(for_older.comes_back)|trim }}</p>{% endif %}
+  {% set blocks = for_older.blocks|length %}
+  <form class="inline" method="post" action="/exceptions/older" data-confirm="Change {{ for_older.changed|length }} and delete {{ for_older.gone }} exceptions?{% if blocks %} {{ blocks }} of them {{ 'blocks' if blocks == 1 else 'block' }} something: such requests get through again.{% endif %}{{ counts_again(for_older.comes_back) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="sha256" value="{{ sha256 }}">
     <button type="submit" class="quiet">Make them readable for an older version</button>
@@ -162,7 +167,7 @@
 {% elif not (listed and listed.query.is_narrowed) %}
 <p class="panel">No {{ 'other ' if trusted }}exceptions yet. Create one from an event, which fills everything in, or with “New exception”. <a href="/events?open=1">Open events</a></p>
 {% endif %}
-{% if sha256 and not cannot_read and (for_older.changed or for_older.removed) %}
+{% if sha256 and not cannot_read and (for_older.changed or for_older.gone) %}
 <details class="more older"><summary>Going back to an older version of OAS WAF</summary>
 <div class="advanced-body">
   <p>An older version may not know the place, the method and the end of an exception. It would then refuse all protection settings. Do this first, and then change the version.</p>

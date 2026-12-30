@@ -159,6 +159,64 @@ def _numbers(patterns: Iterable[str], exc: PolicyException) -> bool:
     return any(stands_for_numbers(p.replace("\\", "")) and not is_body(p, exc) for p in patterns)
 
 
+def is_plain_name(pattern: str, exc: PolicyException) -> bool:
+    """Whether the pattern is for one name only, and for nothing else that OAS WAF gives a name."""
+    literal = "^" + pattern.removeprefix("^").removesuffix("$") + "$"
+    return _is_literal(literal) and not _names_paths(literal, exc) and not _numbers([literal], exc)
+
+
+_NO_NUMBERS: Words = (
+    "Beside a place, the name counts as it was sent, so _num stands for no number. Write [0-9]+ instead of it.",
+)
+_NO_PATH: Words = (
+    "Beside a place, a name is never the path. For a body without fields choose that as the place, and no parameter.",
+)
+
+
+def _without_effect(exc: PolicyException, event: Event | None = None) -> Iterable[Words]:
+    """What was meant in a name beside a place, and is not so. A name that the event has like this is meant as it is."""
+    if PLACE not in exc.conditions:
+        return
+    sent = event.matched_parameter if event else ""
+    names = [name for name in exc.conditions.get("paramName", ()) if not sent or readable(name) != sent]
+    if any(stands_for_numbers(name.replace("\\", "")) for name in names):
+        yield _NO_NUMBERS
+    if any(name.removeprefix("^").replace("\\", "").startswith("/") for name in names):
+        yield _NO_PATH
+
+
+# --- hardly any limit ---
+_LIMITING = ("url", "paramName", "paramValue", "protectionName", "sourceIp", "countryCode")
+_FOR_ANY = re.compile(r"\^?/?\.[*+]\$?")
+_ALWAYS_THERE = {"header": "headers", "path": "a path"}
+
+
+def _hardly_limited(exc: PolicyException) -> Words | None:
+    """Why an exception that has only a place or a method switches the examination off; the site alone is no limit."""
+    known = {*_LIMITING, "hostName", PLACE, METHOD, END}
+    is_limited = any(
+        key not in known or (key in _LIMITING and not any(map(_FOR_ANY.fullmatch, values)))
+        for key, values in exc.conditions.items()
+    )
+    places = exc.conditions.get(PLACE, ())
+    if is_limited or exc.action not in ("skip", "accept") or (exc.action == "skip" and places):
+        return None
+    if always := next((_ALWAYS_THERE[place] for place in places if place in _ALWAYS_THERE), ""):
+        why = f"Every request has {always}"
+    elif places:
+        why = f"Anybody can send something {in_places(places)}"
+        return (f"{why}, so attacks can get through unchecked in requests", *_place(exc), ".")
+    elif METHOD in exc.conditions:
+        why = "Only the method limits this"
+    else:
+        return None
+    return (f"{why}, so requests", *_place(exc), " are not checked for attacks any more.")
+
+
+def is_for_all(exc: PolicyException) -> bool:
+    return _hardly_limited(exc) is not None
+
+
 _NOT_ANY_MORE = " is not checked any more"
 _STILL = " Rules, countries and the request limit still count."
 _STILL_BEFORE = " Countries and the request limit still count."  # the agent asks them before it looks for a field
@@ -176,7 +234,11 @@ def _skipped(exc: PolicyException) -> Words:
     place = _place(exc)
     bodies = [name for name in names if is_body(name, exc)]
     named = _listed([name for name in names if name not in bodies], "a parameter like")
-    where = [*(["as ", *named] if named else []), *([" or "] if named and bodies else [])]
+    is_exact = any(_without_effect(exc)) and all(map(_is_literal, names))
+    where = [
+        *(["under exactly the name " if is_exact else "as ", *named] if named else []),
+        *([" or "] if named and bodies else []),
+    ]
     body = "in a body without parameter names"
     if spot := _where(exc):
         where.append(f" {spot}" if named else spot)
@@ -302,8 +364,11 @@ def _in_front(exc: PolicyException, event: Event) -> Words | None:
 
 
 def _doubts(exc: PolicyException, event: Event | None, seen: Seen) -> Iterable[Words]:
+    yield from _without_effect(exc, event)
     if exc.action not in ("skip", "accept"):
         return
+    if for_all := _hardly_limited(exc):
+        yield for_all
     names = exc.conditions.get("paramName", [])
     own = default_condition_text(event, "paramName") if event else ""
     if any(_names_paths(name, exc) for name in names if name != own):
@@ -338,7 +403,7 @@ def width(exc: PolicyException, event: Event | None = None, seen: Seen | None = 
     """`event`: the one that the exception is made from."""
     names = exc.conditions.get("paramName", []) if exc.action in ("skip", "accept") else []
     passes = _passes(exc)
-    notes = [_NUMBERS_TOO] if _numbers(names, exc) else []
+    notes = [*([_NUMBERS_TOO] if _numbers(names, exc) else []), *_without_effect(exc, event)]
     is_said = "without parameter names" in plain(passes)
     if not is_said and any(_names_paths(name, exc) for name in names):
         notes.insert(0, _PATH_TOO)

@@ -1,7 +1,9 @@
 {# the place, the method and the end of an exception, see limit_form.py: `f` has the choices #}
-{% macro picks(name, legend, choices, help) %}{% if choices %}<div class="cond-row picks" role="group" aria-labelledby="picks-{{ name }}">
+{% macro boxes(name, choices) %}<div class="pick-row">{% for value, text, on in choices %}<label class="check"><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if on %} checked{% endif %}> {{ text }}</label>{% endfor %}</div>{% endmacro %}
+{% macro picks(name, legend, choices, help, more=()) %}{% if choices %}<div class="cond-row picks" role="group" aria-labelledby="picks-{{ name }}">
   <span id="picks-{{ name }}">{{ legend }}</span>
-  <div><div class="pick-row">{% for value, text, on in choices %}<label class="check"><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if on %} checked{% endif %}> {{ text }}</label>{% endfor %}</div>
+  <div>{{ boxes(name, choices) }}
+  {% if more %}<details class="small-text"><summary>Other methods</summary>{{ boxes(name, more) }}</details>{% endif %}
   <p class="muted small-text">{{ help }}</p></div>
 </div>{% endif %}{% endmacro %}
 {% macro how_long(f) %}{% if f.lasts %}<div class="how-long">

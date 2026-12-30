@@ -1,7 +1,8 @@
 """The place, the method and the end of an exception: what is written, what is refused, and what they cover."""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -22,7 +23,8 @@ from oas_waf_control.exception_limits import (
     time_left,
     unknown_keys,
 )
-from oas_waf_control.exception_width import plain, width
+from oas_waf_control.exception_width import is_for_all, plain, width
+from oas_waf_control.older_version import way_back
 from oas_waf_control.plain_exception import build_plain
 from oas_waf_control.policy import PolicyException, PolicyFile
 from oas_waf_control.policy_changes import exception_title, what_changed
@@ -102,6 +104,14 @@ def test_an_exception_ends_at_its_time():
     assert end_of(exc(url="/a")) is None and not has_ended(exc(url="/a"), NOW)
     assert has_ended(exc(expires="soon"), NOW)  # by hand: OAS WAF refuses it, so it is in force nowhere
     assert end_text(one, ZURICH) == "30.12.2026 18:00"
+
+
+@pytest.mark.parametrize("zone", [ZoneInfo(ZURICH), timezone(timedelta(hours=1)), UTC])
+def test_an_end_in_the_second_of_two_equal_hours(zone):
+    now = datetime(2026, 10, 25, 1, 15, tzinfo=UTC).astimezone(zone)  # 02:15 for the second time that night
+    assert read_end("until", "2026-10-25T02:45", now, ZURICH) == "2026-10-25T02:45:00+01:00"
+    with pytest.raises(ValueError, match="over already"):
+        read_end("until", "2026-10-25T02:10", now, ZURICH)
 
 
 # --- what is refused -----------------------------------------------------------------------------
@@ -249,6 +259,68 @@ def test_a_place_leaves_no_doubt_about_other_places():
     assert "URL, body, headers and cookies" in old["Place"][0]
 
 
+def asked(one, event=None):
+    return " ".join(plain(d.text) for d in width(one, event).doubts)
+
+
+@pytest.mark.parametrize(
+    ("one", "words"),
+    [
+        (
+            exc("accept", paramLocation="header"),
+            "Every request has headers, so requests to app.example.com are not checked",
+        ),
+        (exc("accept", paramLocation=["cookie", "path"]), "Every request has a path, so requests"),
+        (
+            exc("accept", paramLocation="cookie", **HOST),
+            "Anybody can send something in a cookie, so attacks can get through unchecked",
+        ),
+        (exc("accept", paramLocation="header", paramName="^.*$"), "Every request has headers"),
+        (exc("accept", ["Any"], method="GET"), "Only the method limits this, so requests to every site with"),
+        (exc("accept", url="^/.*$", method="GET"), "Only the method limits this"),
+        (exc("skip", method="GET"), "Only the method limits this"),
+    ],
+)
+def test_nothing_but_a_place_or_a_method_has_to_be_confirmed(one, words):
+    assert words in asked(one) and is_for_all(one)
+
+
+@pytest.mark.parametrize(
+    "one",
+    [
+        exc("accept", paramLocation="header", url="^/a$"),
+        exc("accept", paramLocation="header", paramName="^x-app$"),
+        exc("accept", method="GET", sourceIp="192.0.2.7"),
+        exc("accept", method="GET", protectionName="^r$"),
+        exc("skip", method="GET", paramLocation="cookie"),
+        exc("skip", paramLocation="cookie"),
+        exc("accept", **HOST),
+        exc("drop", method="TRACE"),
+        exc("suppressLog", method="GET"),
+    ],
+)
+def test_what_is_limited_needs_no_confirmation(one):
+    assert not asked(one) and not is_for_all(one)
+
+
+@pytest.mark.parametrize("action", ["skip", "accept", "drop"])
+@pytest.mark.parametrize(
+    ("name", "why"),
+    [("^items\\[_num\\]$", "_num stands for no number"), ("^/notes/save$", "a name is never the path")],
+)
+def test_a_name_that_a_place_makes_useless_is_said(action, name, why):
+    one = exc(action, paramName=name, paramLocation="body")
+    assert why in asked(one) and why in " ".join(map(plain, width(one).notes))
+    assert why not in asked(exc(action, paramName=name))
+    if action == "skip":
+        assert "Whatever is sent under exactly the name" in said(one)
+
+
+def test_a_name_that_an_event_has_like_this_is_no_mistake():
+    event = ev(matched_location="body", matched_parameter="/a/b", severity="High")
+    assert not asked(exc(paramName="^/a/b$", paramLocation="body"), event)
+
+
 def test_a_confirmation_holds_although_an_end_in_some_hours_moves_on():
     critical = ev(severity="Critical")
     first, second = (
@@ -346,3 +418,34 @@ def test_the_keys_that_oas_waf_knows():
     one = exc(url="/a", method="GET", expires=LATER)
     assert unknown_keys([one], {"expires"}) == {"one": ["method"]}
     assert unknown_keys([one], None) == {}
+
+
+# --- the way back to an older version ------------------------------------------------------------
+@pytest.mark.parametrize("name", ["^a$", "a", "^user\\.name$", "^items\\[\\]$"])
+@pytest.mark.parametrize("action", ["skip", "accept", "drop"])
+def test_only_the_place_beside_a_plain_name_goes(name, action):
+    back = way_back([exc(action, paramName=name, paramLocation="cookie")])
+    assert [e.conditions for e in back.changed] == [{"paramName": [name]}] and not back.gone
+
+
+@pytest.mark.parametrize(
+    "conditions",
+    [
+        {"paramName": "^.*$", "paramLocation": "cookie"},
+        {"paramName": ["^a$", "^b.*$"], "paramLocation": "cookie"},
+        {"paramName": "^items\\[_num\\]$", "paramLocation": "body"},
+        {"paramName": "^/a$", "paramLocation": "body"},
+        {"paramName": "^a$", "paramLocation": "body", "method": "POST"},
+        {"paramValue": "^a$", "paramLocation": "body"},
+    ],
+)
+def test_what_would_count_for_more_goes_as_a_whole(conditions):
+    one = exc(**conditions)
+    back = way_back([one, exc(url="^/a$")])
+    assert back.wider == [one] and back.gone == {"one"} and not back.changed
+
+
+def test_blocks_and_what_has_ended_stand_apart():
+    block, over = exc("drop", url="^/admin$", method="POST"), exc("drop", **HOST, expires=OVER)
+    back = way_back([block, over])
+    assert back.blocks == [block] and back.ended == [over] and not back.wider
