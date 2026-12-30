@@ -295,6 +295,22 @@ def _hours_and_times(db: sqlite3.Connection) -> None:
 
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
+def _audit(db: sqlite3.Connection) -> None:
+    """Version 11: who changed what, see audit.py."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at TEXT NOT NULL,
+            user TEXT NOT NULL,
+            ip TEXT NOT NULL,
+            action TEXT NOT NULL,
+            details TEXT NOT NULL,
+            result TEXT NOT NULL
+        )"""
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS audit_at ON audit(at)")
+
+
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _baseline,
     _indexes_and_unique_admin_list,
@@ -306,9 +322,21 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _sites_details_exceptions,
     _notifications,
     _hours_and_times,
+    _audit,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
+
+
+@dataclass(frozen=True)
+class AuditLine:
+    id: int
+    at: str
+    user: str
+    ip: str
+    action: str
+    details: str  # with a line for each
+    result: str  # see audit.py
 
 
 class NewerDatabase(RuntimeError):
@@ -2043,6 +2071,28 @@ class Store:
     def gaps(self, since: datetime) -> list[tuple[str, str]]:
         rows = self._q("SELECT start, end FROM gaps WHERE end >= ? ORDER BY start DESC", (to_agent_ts(since),))
         return [(r[0], r[1]) for r in rows]
+
+    # audit log
+    def add_audit(
+        self, user: str, ip: str, action: str, details: str, result: str, now: datetime | None = None
+    ) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO audit (at, user, ip, action, details, result) VALUES (?, ?, ?, ?, ?, ?)",
+                (to_agent_ts(now or datetime.now(UTC)), user, ip, action, details, result),
+            )
+
+    def audit(self, limit: int) -> list[AuditLine]:
+        """The newest first."""
+        rows = self._q("SELECT id, at, user, ip, action, details, result FROM audit ORDER BY id DESC LIMIT ?", (limit,))
+        return [AuditLine(*row) for row in rows]
+
+    def audit_since(self, since: datetime) -> int:
+        return self._q("SELECT count(*) FROM audit WHERE at >= ?", (to_agent_ts(since),))[0][0]
+
+    def purge_audit_older_than(self, days: int, now: datetime | None = None) -> int:
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        return self._purge("DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? LIMIT ?)", cutoff)
 
     # admin allow list
     def admin_list(self) -> list[tuple[str, str]]:

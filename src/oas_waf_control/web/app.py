@@ -9,7 +9,7 @@ import os
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
@@ -20,6 +20,7 @@ from ..admin_followers import sync_followers
 from ..agent_status import AgentMonitor
 from ..agents import keep_one_agent
 from ..app_state import app_state, state
+from ..audit import keep_form
 from ..auth import Authenticator
 from ..closed_messages import forget_gone
 from ..config import Settings
@@ -128,6 +129,7 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
         ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
         ("service reports", store.purge_service_reports_older_than, settings.retention_days),
         ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days),
+        ("audit log lines", store.purge_audit_older_than, settings.audit_retention_days),
     )
     while True:
         for what, purge, days in purges:
@@ -277,7 +279,14 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             await app_state(app).agent_monitor.aclose()
             store.close()
 
-    app = FastAPI(title="OAS WAF Control", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app = FastAPI(
+        title="OAS WAF Control",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+        dependencies=[Depends(keep_form)],
+    )
     app.state.settings = settings
     os.makedirs(settings.data_dir, exist_ok=True)
     path = settings.auth_file or users_path(settings)

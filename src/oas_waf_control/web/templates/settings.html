@@ -9,6 +9,7 @@
   "users": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.3c2 .8 3.5 2.9 3.5 5.7"/>',
   "version": '<circle cx="12" cy="12" r="9"/><path d="M12 16.5v-9M8.5 11 12 7.5l3.5 3.5"/>',
   "backups": '<path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4L4.5 8.8M4.5 4.5v4.3h4.3M12 8v4.3l2.8 1.9"/>',
+  "audit": '<path d="M6 3.5h9l3.5 3.5v13.5H6zM9 10h6.5M9 13.5h6.5M9 17h4"/>',
   "learning": '<path d="m2.5 9.5 9.5-5 9.5 5-9.5 5zM6.5 12v4.3c2.2 2 8.8 2 11 0V12"/>',
 } %}
 {% block title %}{{ t.TITLE }}{% endblock %}
@@ -16,7 +17,7 @@
 {% for key, cause in standing.items() %}{% set _ = messages.standing(key, cause) %}{% endfor %}
 <div class="ov">
 <h1>{{ t.TITLE }}</h1>
-<div class="tiles">
+<div class="tiles topics">
 {% for x in tiles %}
 <a class="ov-tile {{ 'warn' if x.warn else 'calm' }}" data-tile="{{ x.key }}" href="{{ x.href }}"><span class="lab">{{ x.label }}</span>
   <span class="num">{{ x.number }}{% if x.small %}<small>{{ x.small }}</small>{% endif %}</span><svg class="sym" viewBox="0 0 24 24" aria-hidden="true">{{ symbols[x.key]|safe }}</svg>

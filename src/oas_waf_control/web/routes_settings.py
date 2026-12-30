@@ -18,12 +18,13 @@ from ..admin_devices import Changed, Device, Items, changed, devices, entered, k
 from ..admin_followers import sync_followers
 from ..app_state import state
 from ..csrf import verify_csrf
+from ..db import AuditLine
 from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
 from ..policy_changes import what_changed
 from ..site_asker import asked_from, door, is_on, set_on
 from . import settings_texts as t
 from .common import open_to_everybody, policy_file, serialized
-from .listing import Column, Listing, remember
+from .listing import Column, Facet, Listing, remember
 from .own_rule import write_own_site
 from .policy_writes import CONFLICT, mark_written, write_error
 from .settings_view import day, lists_behind, saved, settings_page
@@ -228,6 +229,41 @@ def version_page(request: Request) -> Response:
 def learning_page(request: Request) -> Response:
     return settings_page(
         request, "settings_learning.html", "learning", {"learning_on": state(request).tuning.configured}
+    )
+
+
+# --- audit log
+AUDIT_SHOWN = 2000  # lines on the page, the newest; the search and the filters look at these
+AUDIT_COLUMNS = [
+    Column[AuditLine]("time", t.CHANGED_AT, lambda line: line.id, falling=True),
+    Column[AuditLine]("user", t.WHO, lambda line: line.user.lower()),
+    Column[AuditLine]("what", t.WHAT, lambda line: line.action),
+]
+
+
+@router.get("/settings/audit")
+def audit_page(request: Request) -> Response:
+    lines = state(request).store.audit(AUDIT_SHOWN + 1)
+    cut, lines = len(lines) > AUDIT_SHOWN, lines[:AUDIT_SHOWN]
+    facets = [
+        Facet[AuditLine]("user", t.WHO, {u: u for u in sorted({x.user for x in lines})}, lambda line: [line.user]),
+        Facet[AuditLine]("action", t.WHAT, {a: a for a in sorted({x.action for x in lines})}, lambda x: [x.action]),
+        Facet[AuditLine]("result", t.RESULT, t.RESULTS, lambda line: [line.result]),
+    ]
+    listed = Listing(
+        "/settings/audit",
+        lines,
+        AUDIT_COLUMNS,
+        facets,
+        remember(request, "/settings/audit", AUDIT_COLUMNS, facets, changed=False),
+        tie=lambda line: -line.id,
+        text=lambda line: f"{line.user} {line.ip} {line.action} {line.details}",
+    )
+    return settings_page(
+        request,
+        "audit.html",
+        "audit",
+        {"listed": listed, "cut": cut and AUDIT_SHOWN, "days": state(request).settings.audit_retention_days},
     )
 
 

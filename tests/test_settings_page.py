@@ -15,7 +15,7 @@ from oas_waf_control.site_asker import set_on
 from oas_waf_control.web import notifications
 from test_notify_web import FORM, SENDING
 
-TOPICS = ("devices", "notifications", "outages", "countries", "users", "version", "backups", "learning")
+TOPICS = ("devices", "notifications", "outages", "countries", "users", "version", "backups", "audit", "learning")
 DEVICES = "/settings/devices"
 MESSAGES = "/settings/notifications"
 LAPTOP = [(ADMIN_IP, "Laptop"), ("2001:db8:10::50", "Laptop")]

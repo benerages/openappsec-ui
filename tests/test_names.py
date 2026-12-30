@@ -39,7 +39,7 @@ ALLOWED = (
     ("protection_state.py", r"waf_agent_socket"),
     ("sites.html", r"mode: (prevent|detect)-learn"),
     ("protection.html", r"oas-agent"),  # the container, for a variable of it
-    ("settings_texts.py", r"sign-in service|[Ee]xtra service|Service missing|adds the service"),
+    ("settings_texts.py", r"sign-in service|[Ee]xtra service|adds the service|The (learning )?service (is not|adds)"),
 )
 SHOWN = ("title", "aria-label", "placeholder", "data-confirm", "data-l", "alt")
 

@@ -14,6 +14,7 @@ from fastapi.responses import RedirectResponse, Response
 from ruamel.yaml.comments import CommentedMap
 
 from ..app_state import state
+from ..audit import did
 from ..policy import (
     HostRule,
     PolicyConflict,
@@ -156,6 +157,7 @@ async def remove_site(
     if not result.ok:
         prefix = f"{name} was not removed. " if result.status >= 500 else ""
         return await sites_page(request, result.status, error=prefix + result.errors[0], nginx_output=result.output)
+    did(request)
     await in_thread(forget_names, request, going.names)
     if going.rules:
         status, reason = await policy_refused(request, going)

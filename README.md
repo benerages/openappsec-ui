@@ -661,6 +661,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | `OAS_CONTROL_DATA_DIR` | `/data` | Database, its daily copies (`backups`), policy backups, session key and the built-in users (`htpasswd`). |
 | `OAS_CONTROL_RETENTION_DAYS` | `90` | How long events are kept, in days (at least 1). |
 | `OAS_CONTROL_AGENT_LOG_RETENTION_DAYS` | `30` | How long every line the agent logs is kept for the Status page, in days (at least 1). |
+| `OAS_CONTROL_AUDIT_RETENTION_DAYS` | `365` | How long the audit log is kept, in days (at least 1): who changed what in the UI, and who signed in. |
 | `OAS_CONTROL_BACKUP_KEEP_DAYS` | `3` | How many daily copies of the database and the built-in users are kept in `OAS_CONTROL_DATA_DIR/backups`, see [Backups](#backups). `0` turns them off. |
 | `OAS_CONTROL_AUTH_FILE` | empty | htpasswd file with bcrypt entries, managed outside the UI. When set, the UI takes its users from there and the page Users cannot change them. When empty, the UI keeps its users in `OAS_CONTROL_DATA_DIR/htpasswd`. |
 | `OAS_CONTROL_PASSWORD_LOGIN` | `1` | `0` turns the sign-in with a password of this UI off. Needs `OAS_CONTROL_OIDC_ISSUER`. |

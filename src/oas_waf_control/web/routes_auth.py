@@ -95,6 +95,7 @@ def login(
         auth.limiter.fail(ip, username)
         return _form(request, target, username, WRONG, status_code=401)
     auth.limiter.success(ip, username)
+    request.state.audit_user = username
     response = RedirectResponse(target, status_code=303)
     set_session_cookie(response, auth.issue(username, fingerprint))
     return response
@@ -160,6 +161,7 @@ async def oidc_callback(
             response = _failed("failed", target)
         else:
             response = reopen(target)
+            request.state.audit_user = user
             set_session_cookie(response, await in_thread(auth.issue_sso, user))
     response.delete_cookie(FLOW_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
     return response

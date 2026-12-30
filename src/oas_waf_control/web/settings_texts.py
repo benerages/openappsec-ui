@@ -13,6 +13,7 @@ COUNTRIES = "Show countries"
 USERS = "Users"
 VERSION = "Version"
 BACKUPS = "Backups"
+AUDIT = "Audit log"
 LEARNING = "Learning questions"
 HIDDEN = "Hidden notices"
 
@@ -47,7 +48,7 @@ NOT_LOOKED = "Does not look for new ones"
 NOT_LOOKED_YET = "Not looked for new ones yet"
 NO_COPY = "None yet"
 UNDER_SITES = "On the page Sites"
-SERVICE_MISSING = "Service missing"
+SERVICE_MISSING = "Optional, not installed"
 
 # --- admin devices
 DEVICE = "Device or network"
@@ -272,9 +273,29 @@ NO_CHANGE = "nothing"
 ALREADY_SO = "The protection settings are already like this. Nothing was changed."
 CHANGES_SHOWN = 3  # of one change at several places; the others are behind a click
 
+# --- audit log
+AUDIT_HELP = (
+    "Every change made on these pages, and every sign-in, with the user and the address it came from. What was only "
+    "looked at is not here, nor what was changed by hand in a file.",
+    "Nobody can change or delete lines here. They are also in the output of the container.",
+)
+WHO, FROM_ADDRESS, WHAT, RESULT = "User", "Address", "What", "Result"
+RESULTS = {"done": "done", "refused": "refused", "failed": "failed"}
+NO_AUDIT = "Nothing was changed yet."
+IN_24_HOURS = "in 24 hours"
+
 # --- learning questions
 LEARNING_ON = "The questions are on the page"
-LEARNING_OFF = "The questions need the extra learning service."
+LEARNING_OFF = (
+    "The learning service is not installed. OAS WAF learns without it too: each site by itself, by the same rules. "
+    "The service adds three things:"
+)
+LEARNING_ADDS = (
+    ("Questions", "It asks you about what it is not sure of. Your answer guides what is learned."),
+    ("Progress", "It shows for each site how far the learning is, and what to do next."),
+    ("Learning together", "Several OAS WAF in front of the same sites share what they learn."),
+)
+LEARNING_COSTS = "It needs two more containers, one of them a database, with up to 1.3 GB of memory together."
 LEARNING_HELP = (
     "OAS WAF learns what is ordinary for each site by itself. With the extra service it also asks about what it is not "
     "sure of.",
@@ -369,6 +390,14 @@ def restored(at: str, hint: str) -> str:
 
 def restore(at: str) -> str:
     return f"Undo the change of {at}, and every change after it?"
+
+
+def audit_kept(days: int) -> str:
+    return f"Kept for {days} days."
+
+
+def audit_cut(n: int) -> str:
+    return f"These are the newest {n:,} lines. The search looks only at them."
 
 
 def more_changes(n: int) -> str:

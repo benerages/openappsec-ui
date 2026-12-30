@@ -179,6 +179,7 @@ class Settings:
     data_dir: str = "/data"
     retention_days: int = 90
     agent_log_retention_days: int = 30
+    audit_retention_days: int = 365
     backup_keep_days: int = 3
     auth_file: str = ""
     password_login: bool = True
@@ -248,6 +249,7 @@ class Settings:
             data_dir=get("OAS_CONTROL_DATA_DIR", defaults.data_dir),
             retention_days=retention,
             agent_log_retention_days=agent_retention,
+            audit_retention_days=days("OAS_CONTROL_AUDIT_RETENTION_DAYS", defaults.audit_retention_days),
             backup_keep_days=days("OAS_CONTROL_BACKUP_KEEP_DAYS", defaults.backup_keep_days, least=0),
             auth_file=get("OAS_CONTROL_AUTH_FILE", ""),
             password_login=get("OAS_CONTROL_PASSWORD_LOGIN", "1").lower() not in ("0", "false", "no", "off"),
