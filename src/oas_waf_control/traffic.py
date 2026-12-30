@@ -8,11 +8,13 @@ import logging
 import os
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from .config import Settings
-from .db import Store
+from .db import Store, slot_of
+from .site_asker import is_question, known_mark
 from .site_health import PREFIX, Answers, read_answers
 from .threads import in_thread
 
@@ -67,6 +69,7 @@ class AccessLogFollower:
         # the last status, also when it could not be stored (the dashboard prefers this one)
         self.status: str | None = None
         self._now = now or (lambda: datetime.now(UTC))
+        self._own = ""  # what is in the lines of the questions that Control asks itself
 
     def poll_once(self) -> bool:
         """Read what is new; True when a file has more to read right away."""
@@ -78,6 +81,7 @@ class AccessLogFollower:
             return False
         cutoff = self._now() - timedelta(days=self.settings.retention_days)
         more = False
+        self._own = known_mark(self.store)
         problems, found = [], 0
         for name in names:
             site = site_of(name)
@@ -137,25 +141,39 @@ class AccessLogFollower:
             new_head = _fingerprint((prefix + data[:end])[:HEAD_BYTES])  # what the next poll compares
         counts: dict[tuple[str, str, str], tuple[int, int, int]] = {}
         answers: list[tuple[datetime, int]] = []
+        slots: Counter[str] = Counter()
+        hours: dict[str, list[int]] = {}
         for text in data[:end].decode("utf-8", "replace").splitlines():
             parsed = parse_access_line(text)
-            if parsed is None or parsed[1] < cutoff:
+            if parsed is None or parsed[1] < cutoff or is_question(text, self._own):
                 continue
             ip, when, status = parsed
             answers.append((when, status))
+            slots[slot_of(when)] += 1
             bucket = (when.strftime("%Y-%m-%dT%H"), site, ip)
             n, n4, n5 = counts.get(bucket, (0, 0, 0))
             counts[bucket] = (n + 1, n4 + (400 <= status < 500), n5 + (status >= 500))
-        kept = read_answers(answers, Answers.load(self.store.get_state(PREFIX + site)), self._now()).dump()
-        # with the position in one step, so that no line is noted twice
-        self.store.add_traffic(counts, {key: f"{st.st_ino}:{offset + end}:{new_head}", PREFIX + site: kept})
+        with self.store.answers_lock:
+            known = Answers.load(self.store.get_state(PREFIX + site))
+            kept = read_answers(answers, known, self._now(), hours).dump()
+            # with the position in one step, so that no line is noted twice
+            self.store.add_traffic(
+                counts,
+                {key: f"{st.st_ino}:{offset + end}:{new_head}", PREFIX + site: kept},
+                slots,
+                {(hour, site): row for hour, row in hours.items()},
+            )
         return offset + end < st.st_size
 
     def _from_the_end(self, fh, offset: int) -> Answers:
         """What the last lines before the read position say."""
         fh.seek(max(0, offset - TAIL_BYTES))
         lines = fh.read(min(offset, TAIL_BYTES)).decode("utf-8", "replace").splitlines()
-        parsed = [found for text in lines if (found := parse_access_line(text)) is not None]
+        parsed = [
+            found
+            for text in lines
+            if not is_question(text, self._own) and (found := parse_access_line(text)) is not None
+        ]
         return read_answers([(when, status) for _ip, when, status in parsed], Answers(), self._now())
 
     async def run(self) -> None:

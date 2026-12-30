@@ -19,6 +19,7 @@ from ..app_state import state
 from ..csrf import verify_csrf
 from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
 from ..policy_changes import what_changed
+from ..site_asker import asked_from, door, is_on, set_on
 from .common import policy_file, render, serialized
 from .listing import Column, Listing, remember
 from .own_rule import write_own_site
@@ -49,6 +50,12 @@ def _page(request: Request, message: str = "", status_code: int = 200, **form: s
             "learning_on": state(request).tuning.configured,
             "geoip": state(request).geoip.status(),
             "backup_error": state(request).backup_error,
+            "asking": {
+                "on": is_on(store),
+                "door": door(state(request).settings, store),
+                "own": sorted(asked_from(store)),
+                "trouble": state(request).site_asker.trouble,
+            },
             "form": {"network": "", "add_label": "", "edit": "", "new_network": "", "label": "", **form},
             "followers": [a.name for a, _t in read_lists(state(request).settings.proxy_access_dir) if a.follows_admins],
             "behind": [
@@ -81,6 +88,14 @@ def _checked(request: Request, csrf: str | None) -> tuple[list[tuple[str, str]],
 @router.get("/settings")
 def settings_page(request: Request) -> Response:
     return _page(request)
+
+
+@router.post("/settings/asking")
+def switch_asking(request: Request, on: str = Form(""), csrf: str | None = Form(None)) -> Response:
+    """Whether Control asks the sites that nobody visits, see site_asker.py."""
+    verify_csrf(request, csrf)
+    set_on(state(request).store, bool(on))
+    return RedirectResponse("/settings#asking", status_code=303)
 
 
 @router.post("/settings/admin")

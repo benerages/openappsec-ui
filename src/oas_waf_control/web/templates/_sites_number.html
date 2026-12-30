@@ -1,9 +1,0 @@
-{# the first number of the overview; it comes again with the grid of the sites #}
-{%- set running = tiles|selectattr('health.level', 'equalto', 'ok')|list|length %}
-{%- set trouble = tiles|selectattr('health.level', 'in', ['bad', 'warn'])|list %}
-<a href="#sites" id="sites-number"{% if again %} hx-swap-oob="true"{% endif %}>
-  <span class="label">Sites running</span>
-  <strong>{{ running }} of {{ tiles|length }}</strong>
-  <span class="said">{% if trouble %}{% from "_macros.html" import dot %}{{ dot(trouble[0].health.level) }}{{ trouble[0].name }}: {{ trouble[0].health.label|lower }}{% if trouble|length > 1 %}, and {{ trouble|length - 1 }} more{% endif %}
-  {%- elif tiles|length > running %}Of {{ tiles|length - running }} it is not known yet{% elif tiles %}Every site answers{% endif %}</span>
-</a>

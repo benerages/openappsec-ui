@@ -7,17 +7,17 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
-from fastapi import Request
-
-from ..app_state import state
+from ..app_state import AppState
+from ..asked_sites import tell_nothing
 from ..policy import DEFAULT_HOST, HostRule, rule_for_host
 from ..protection import Effective
 from ..protection_state import NOT_EXAMINED, Inspection, answered_with_503, inspection, site_state
-from ..proxy_hosts import nginx_name_matches
+from ..proxy_hosts import HOST_RE, nginx_name_matches
+from ..site_asker import door
 from ..site_health import Answers, Health, health, stored
 from ..traffic import NO_LOGS, READING, site_of
 from .common import nginx_texts
-from .nginx_changes import proxy_files
+from .own_rule import own_names
 from .site_rows import Site, nginx_sites, rows_of
 
 
@@ -33,10 +33,9 @@ def _block(row: Site) -> int:
     return id(row.entry if row.entry is not None else row)
 
 
-def traffic_status(request: Request) -> str:
+def traffic_status(app: AppState) -> str:
     """What the follower of the access logs says. The running one knows it also when the database refused to store it."""
-    follower = getattr(request.app.state, "access_log_follower", None)
-    return getattr(follower, "status", None) or state(request).store.get_state("traffic_status") or ""
+    return getattr(app.access_log_follower, "status", None) or app.store.get_state("traffic_status") or ""
 
 
 @dataclass(frozen=True)
@@ -74,14 +73,14 @@ class SiteStates:
                 belongs.setdefault(_block(row), []).append(name)
         for row in rows:
             if row.kind or row.name in names:
-                row.health = self.of(row, belongs.get(_block(row), [row.name]))
+                row.logs = tuple(sorted(belongs.get(_block(row), [row.name])))
+                row.health = self.of(row, row.logs)
 
 
-def site_states(request: Request, whole: Inspection | None = None) -> SiteStates:
-    app = state(request)
+def site_states(app: AppState, whole: Inspection | None = None) -> SiteStates:
     whole = whole or inspection(app.store)
     logs: set[str] = set()
-    reading = bool(app.settings.nginx_log_dir) and traffic_status(request) in ("", READING, NO_LOGS)
+    reading = bool(app.settings.nginx_log_dir) and traffic_status(app) in ("", READING, NO_LOGS)
     if reading:
         try:
             logs = {site for name in os.listdir(app.settings.nginx_log_dir) if (site := site_of(name))}
@@ -116,7 +115,7 @@ class Tile:
 
 
 def tiles(
-    request: Request,
+    app: AppState,
     rules: list[HostRule],
     does: Mapping[str, Effective],
     requests: Mapping[str, int],
@@ -124,8 +123,8 @@ def tiles(
 ) -> list[Tile]:
     """The sites that are there, those that need somebody first. nginx says which these are; without its files the
     access logs and the events do. A name that only a scanner asked for is none."""
-    states = site_states(request)
-    files = proxy_files(request)
+    states = site_states(app)
+    files = app.proxy_files
     found = [r for r in rows_of(nginx_sites(files), rules) if r.kind and r.names != ["_"]] if files is not None else []
     if files is None:
         hosts = [rule.host for rule in rules]
@@ -158,3 +157,26 @@ def tiles(
         tile.blocked += events.get(name, {}).get("blocked", 0)
         tile.reported += events.get(name, {}).get("detected", 0)
     return sorted(by_name.values(), key=lambda t: (t.health.rank, t.name.lower()))
+
+
+def askable(app: AppState) -> dict[str, str]:
+    """The sites that site_asker.py can ask: what their answers are kept under -> a name of theirs. Only names that
+    nginx has a server block for at the address that is asked: for any other one its default server would answer."""
+    files = app.proxy_files
+    if files is None:
+        return {}
+    rows = nginx_sites(files)
+    own = own_names(app)
+    way = door(app.settings, app.store)
+    left_out = tell_nothing(nginx_texts(app), way.url, app.settings) if way is not None else set()
+    newest: dict[int, tuple[int, str]] = {}
+    for key, answers in stored(app.store).items():
+        row = find(rows, key)
+        if row is not None:
+            newest[_block(row)] = max(newest.get(_block(row), (0, "")), (answers.line, key))
+    found = {}
+    for row in rows:
+        names = [n for n in row.names if HOST_RE.fullmatch(n.lower()) and n.lower() not in left_out]
+        if names and own.isdisjoint(n.lower() for n in row.names):
+            found[newest.get(_block(row), (0, ""))[1] or names[0]] = names[0]
+    return found

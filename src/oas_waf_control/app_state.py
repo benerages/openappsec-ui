@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from .notify.service import Notifier
     from .oidc import OidcClient
     from .proxy_hosts import ProxyHostFiles, Watcher
+    from .site_asker import SiteAsker
     from .traffic import AccessLogFollower
     from .tuning import TuningClient
     from .ui_version import UiUpdateCheck
@@ -110,6 +111,11 @@ class AppState:
     @property
     def access_log_follower(self) -> AccessLogFollower | None:
         return getattr(self._raw, "access_log_follower", None)
+
+    @property
+    def site_asker(self) -> SiteAsker:
+        """Set when the app starts (lifespan)."""
+        return self._raw.site_asker
 
     @property
     def follow_lock(self) -> asyncio.Lock:

@@ -132,14 +132,14 @@ def _inspected(app: AppState) -> tuple[Inspection, list[str]]:
     return found, answered_with_503(nginx_texts(app)) if found.state == NOT_EXAMINED else []
 
 
-def _open_to_everybody(app: AppState) -> bool:
+def open_to_everybody(app: AppState) -> bool:
     return admits_everybody(effective_allow(app.settings, app.store)[0])
 
 
 def standing_marks(app: AppState) -> dict[str, str]:
     """The messages on every page that have a reason now, for forget_gone()."""
     causes = {key: cause for key, (_alarm, cause) in _causes(*_inspected(app)).items()}
-    return {key: mark(cause) for key, cause in causes.items()} | ({OPEN: mark(True)} if _open_to_everybody(app) else {})
+    return {key: mark(cause) for key, cause in causes.items()} | ({OPEN: mark(True)} if open_to_everybody(app) else {})
 
 
 def _inspection_context(app: AppState, messages: Closed) -> dict[str, Any]:
@@ -204,7 +204,7 @@ def header_context(request: Request) -> dict[str, Any]:
         "policy": policy_status(store),
         "messages": messages,
         **_inspection_context(state(request), messages),
-        "open_to_everybody": _open_to_everybody(state(request)),
+        "open_to_everybody": open_to_everybody(state(request)),
         "client_ip": str(getattr(request.state, "client_ip", "")),
         "user": user,
         "ui": state(request).ui_updates.status(store),

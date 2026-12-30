@@ -81,6 +81,7 @@ class Inspection:
 class SiteState:
     state: str
     why: str = ""
+    meant: bool = False  # not examined on purpose: somebody switched it off for this site
 
 
 def _count(value: Any) -> int:
@@ -110,6 +111,25 @@ def read_numbers(at: str, line: str) -> Numbers | None:
 def is_gap(numbers: Numbers) -> bool:
     """Whether requests went past the agent in the minute before."""
     return numbers.connections == 0 or bool(NGINX_ALONE & set(numbers.why))
+
+
+def not_examined(before: str, numbers: Numbers, started: str, created: str) -> list[tuple[datetime, datetime, bool]]:
+    """The times without examination until these numbers: begin, end, and whether it was only a part of the requests.
+    `before`: when the agent wrote the last ones. `started`: its last start. A hole in the log alone proves nothing,
+    and neither does the log of a container that was `created` later: what the one before wrote may be lost."""
+    at = parse_agent_time(numbers.at)
+    if at is None:
+        return []
+    last, start = parse_agent_time(before) if before else None, parse_agent_time(started) if started else None
+    found = []
+    is_same = bool(created) and created <= before
+    if is_same and last is not None and start is not None and last < start <= at and at - last > STALE:
+        found.append((last, start, False))
+    if is_gap(numbers) or numbers.state == "not_ready":
+        minute = at - timedelta(minutes=1)
+        is_part = numbers.connections > 0 and numbers.state != "not_ready"
+        found.append((max(last or minute, minute), at, is_part))
+    return found
 
 
 def _is_within(at: str, length: timedelta, now: datetime) -> bool:
@@ -233,9 +253,9 @@ def site_state(
     if own:
         return SiteState(NOT_EXAMINED, "OAS WAF Control itself, so that you never lock yourself out")
     if waf == "off":
-        return SiteState(NOT_EXAMINED, "switched off in nginx (waf off;)")
+        return SiteState(NOT_EXAMINED, "switched off in nginx (waf off;)", True)
     if does is not None and does.attacks == does.known == "inactive" and not (does.limits or does.countries):
-        return SiteState(NOT_EXAMINED, "its protection is off")
+        return SiteState(NOT_EXAMINED, "its protection is off", True)
     if whole.state != EXAMINED:
         return SiteState(whole.state, whole.why)
     if in_nginx and not waf:

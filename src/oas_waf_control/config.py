@@ -43,6 +43,19 @@ _ORIGIN = re.compile(r"(https?)://([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([0-9]{1,5})
 _DEFAULT_PORT = {"https": 443, "http": 80}
 
 
+def _nginx_address(value: str) -> str:
+    """Scheme, host and port of nginx; https without a scheme."""
+    text = value.lower().rstrip("/")
+    if text and "://" not in text:
+        text = f"https://{text}"
+    found = _ORIGIN.fullmatch(text)
+    if text and (not found or int(found[3] or 1) > 65535):
+        raise ValueError(
+            f"OAS_CONTROL_NGINX_ADDRESS must be a host, such as oas-nginx or http://10.0.0.1:8080: {value}"
+        )
+    return text
+
+
 def _base_url(value: str) -> str:
     """The address of the UI as browsers write an origin. Forms are accepted only from there, so with an
     address no browser sends, every sign-in would fail with a message about a foreign origin."""
@@ -185,6 +198,7 @@ class Settings:
     crowdsec_bouncer_key: str = ""
     geoip_db: str = ""
     nginx_log_dir: str = ""
+    nginx_address: str = ""  # where Control asks the sites, see site_asker.py
     proxy_conf_dir: str = ""
     proxy_extra_conf_dir: str = ""
     proxy_extra_conf_path: str = "/etc/nginx/conf.d"
@@ -255,6 +269,7 @@ class Settings:
             crowdsec_bouncer_key=get("OAS_CONTROL_CROWDSEC_BOUNCER_KEY", ""),
             geoip_db=get("OAS_CONTROL_GEOIP_DB", ""),
             nginx_log_dir=_dir(get("OAS_CONTROL_NGINX_LOG_DIR", "")),
+            nginx_address=_nginx_address(get("OAS_CONTROL_NGINX_ADDRESS", "")),
             proxy_conf_dir=_dir(get("OAS_CONTROL_PROXY_CONF_DIR", "")),
             proxy_extra_conf_dir=_dir(get("OAS_CONTROL_PROXY_EXTRA_CONF_DIR", "")),
             proxy_extra_conf_path=_dir(get("OAS_CONTROL_PROXY_EXTRA_CONF_PATH", "") or defaults.proxy_extra_conf_path),

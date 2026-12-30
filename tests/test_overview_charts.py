@@ -58,7 +58,7 @@ def test_the_tiles_have_the_numbers_and_the_period_before(make_client, policy, t
         *(ev(action="Prevent", minutes_ago=60 * 30 + i) for i in range(2)),
         ev(minutes_ago=60 * 70),
     )
-    html = client.get("/dashboard").text
+    html = client.get("/events/numbers").text
     assert "150" in text(tile(html, "requests")) and "50 % more than in the 24 hours before" in text(
         tile(html, "requests")
     )
@@ -66,8 +66,7 @@ def test_the_tiles_have_the_numbers_and_the_period_before(make_client, policy, t
     assert "<polyline" in tile(html, "requests")
     blocked = client.get(unescape(re.search(r'href="([^"]+)"', tile(html, "blocked"))[1])).text
     assert 'value="blocked" selected' in blocked
-    assert "0 of 1" in text(tile(html, "sites"))
-    assert "before" not in text(tile(client.get("/dashboard?range=7d").text, "requests"))  # nothing is that old
+    assert "before" not in text(tile(client.get("/events/numbers?range=7d").text, "requests"))  # nothing is that old
 
 
 def test_the_kinds_of_findings_link_to_their_events(client, policy):
@@ -77,7 +76,7 @@ def test_the_kinds_of_findings_link_to_their_events(client, policy):
         ev(incident_type="SQL Injection, Path Traversal", path="/b"),
         ev(incident_type='<b>"x', path="/c"),
     )
-    html = client.get("/dashboard").text
+    html = client.get("/events/numbers").text
     part = html.split('id="kinds"')[1].split("</section>")[0]
     assert re.findall(r'class="n">(\d+)<', part) == ["2", "1", "1"]
     assert "type=SQL+Injection" in part and "<b>" not in part and "type=%3Cb%3E%22x" in part
@@ -85,23 +84,23 @@ def test_the_kinds_of_findings_link_to_their_events(client, policy):
 
 def test_countries_are_there_only_with_a_database(client, policy, monkeypatch):
     add(client, ev(source_ip="192.0.2.7"), ev(source_ip="192.0.2.8"), ev(source_ip="198.51.100.9"))
-    assert 'id="countries"' not in client.get("/dashboard").text
+    assert 'id="countries"' not in client.get("/events/numbers").text
     geoip = client.app.state.geoip
     monkeypatch.setattr(geoip, "path", "x.mmdb")
     monkeypatch.setattr(geoip, "country", lambda ip: Country("CH", "Switzerland") if ip.startswith("192") else None)
-    part = text(client.get("/dashboard").text.split('id="countries"')[1].split("</section>")[0])
+    part = text(client.get("/events/numbers").text.split('id="countries"')[1].split("</section>")[0])
     assert "Switzerland 2" in part and "Not known 1" in part
 
 
 def test_the_columns_of_the_findings_open_their_day(client, policy):
     add(client, ev())
-    html = unescape(client.get("/dashboard").text)
+    html = unescape(client.get("/events/numbers").text)
     today = re.search(r'<a class="col"[^>]* href="(/events\?view=list&from=[^"]+)"', html)
     assert today and client.get(today[1]).status_code == 200
 
 
 def test_nothing_yet_is_tidy(client, policy):
-    html = client.get("/dashboard").text
+    html = client.get("/events/numbers").text
     assert "<polyline" not in html and 'id="kinds"' not in html and "NaN" not in html
 
 

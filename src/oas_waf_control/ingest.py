@@ -18,9 +18,10 @@ from .config import Settings
 from .db import Store
 from .events import Event, PolicyLoaded, PolicyRefused, Report, Stats, read_line
 from .log_secrets import line_for_storage
-from .protection_state import is_gap, read_numbers
+from .protection_state import STALE, is_gap, not_examined, read_numbers
+from .site_asker import asked_from, is_own_question
 from .threads import in_thread
-from .timefmt import normalize_ts, to_agent_ts
+from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
 log = logging.getLogger(__name__)
 
@@ -161,6 +162,10 @@ class LogFollower:
         reports: dict[str, str] = {}
         numbers, unexamined = get(STATS) or "", get("unexamined_at") or ""
         line_hash_of = self.state.line_hasher()
+        before = numbers.partition(" ")[0]
+        started, created = get("agent_started_at") or "", get("agent_created_at") or ""
+        gaps: list[tuple[datetime, datetime, bool]] = []
+        own = asked_from(self.store)
         agent_lines: list[tuple[str, str, str, str, str, str, str]] = []
         events: list[tuple[str, str, Event]] = []
         for line in lines:
@@ -176,6 +181,11 @@ class LogFollower:
                 said = read_numbers(log_time, rest)
                 if said is not None and is_gap(said):
                     unexamined = max(unexamined, log_time)
+                if said is not None:
+                    gaps += not_examined(before if before < log_time else "", said, started, created)
+                    before = max(before, log_time)
+                continue
+            if isinstance(parsed, Event) and is_own_question(parsed, own):
                 continue
             if rest.strip() and log_time >= agent_cutoff:
                 agent_lines.append((docker_ts, line_hash, log_time, kind, name, severity, rest))
@@ -209,6 +219,8 @@ class LogFollower:
         if progress and (normalize_ts(progress) >= position or position > horizon):
             state["last_docker_ts"] = progress
         self.store.ingest(agent_lines, events, state)
+        for start, end, part in gaps:  # noting one again changes nothing
+            self.store.add_unexamined(start, end, part)
 
     def _take(self, decoder: StreamDecoder, chunk: bytes) -> None:
         """Decode a chunk and store its complete lines; runs in a worker thread."""
@@ -259,19 +271,38 @@ class LogFollower:
         """And what its health check says. Without an answer about it, the last known state stays."""
         try:
             running = MISSING if response.status_code == 404 else ""
-            state = None
+            state = info = None
             if response.status_code == 200:
                 info = response.json()
                 state = info.get("State") if isinstance(info, dict) else None
                 is_running = state.get("Running") if isinstance(state, dict) else None
                 running = "" if is_running is None else RUNNING if is_running else STOPPED
             before = self.state.get("agent_running")
+            now = _utcnow()
+            if running in (STOPPED, MISSING):
+                away = parse_agent_time(self.state.get("agent_away_since") or "")
+                if away is None:
+                    ended = str(state.get("FinishedAt") or "") if isinstance(state, dict) else ""
+                    seen = parse_agent_time(normalize_ts(self.state.get("last_seen_at") or ""))
+                    # Control may have been away itself: then nobody knows how long the agent was
+                    lately = seen if seen is not None and now - seen <= STALE else now
+                    away = parse_agent_time(normalize_ts(ended)) if ended > "0002" else lately
+                    away = away or now
+                    self.state.set("agent_away_since", to_agent_ts(away))
+                self.store.add_unexamined(away, now)
             if running and running != before:
                 if running == RUNNING and before:  # it was away until now
                     self.state.set("unexamined_at", self._now())
                 self.state.set("agent_running", running)
             if running == RUNNING:
                 started = normalize_ts(str(state.get("StartedAt") or "")) if isinstance(state, dict) else ""
+                away = parse_agent_time(self.state.get("agent_away_since") or "")
+                if away is not None:
+                    self.store.add_unexamined(away, parse_agent_time(started) or now)
+                    self.state.set("agent_away_since", "")
+                created = normalize_ts(str(info.get("Created") or "")) if isinstance(info, dict) else ""
+                if created != (self.state.get("agent_created_at") or ""):
+                    self.state.set("agent_created_at", created)
                 if started and started != self.state.get("agent_started_at"):
                     self.state.set("agent_started_at", started)
                 health = state.get("Health") if isinstance(state, dict) else None

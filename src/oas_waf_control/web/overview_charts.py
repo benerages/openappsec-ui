@@ -1,18 +1,27 @@
-"""The numbers of the overview beside its list of sites: each with the period before, and what the charts show."""
+"""The numbers behind the overview: each with the period before, and what the charts show."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
+
+from fastapi import Request
 
 from ..geoip import GeoIP
 from .display import attack_types, compact
 
 FEW = 20  # below it a share says nothing, so the number of the period before stands there
 SAME = 5  # percent that count as no change
+# range key -> (label, length, bucket)
+RANGES = {
+    "24h": ("24 hours", timedelta(hours=24), "hour"),
+    "7d": ("7 days", timedelta(days=7), "6h"),
+    "30d": ("30 days", timedelta(days=30), "day"),
+}
 ROWS = 8  # bars in a chart; the rest is one number
 ADDRESSES = 1000  # so many of the busiest addresses are asked for their country
 
@@ -106,3 +115,11 @@ class Slow:
                 self._kept.pop(next(iter(self._kept)), None)
             self._kept[key] = (end + min(self.MOST, self.TIMES * (end - start)), value)
         return value
+
+
+def kept_answers(request: Request) -> Slow:
+    """One for the program, so that reading 30 days again and again does not keep the database busy."""
+    app = request.app.state
+    if getattr(app, "overview_kept", None) is None:
+        app.overview_kept = Slow()
+    return app.overview_kept

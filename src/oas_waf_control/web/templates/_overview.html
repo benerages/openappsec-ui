@@ -1,0 +1,97 @@
+{# The overview below the first steps; an open page asks for it again. `o`: see overview.py, `t`: overview_texts.py #}
+{% from "_macros.html" import flag %}
+{% macro chevron() %}<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>{% endmacro %}
+{# a sign for each state, so that the color never says it alone #}
+{% macro sign(level) %}<svg class="sg {{ level }}" viewBox="0 0 16 16" aria-hidden="true">
+{%- if level == 'ok' %}<circle cx="8" cy="8" r="8" fill="currentColor"/><path class="tick" d="m4.4 8.3 2.4 2.4 4.8-5.2"/>
+{%- elif level == 'warn' %}<path d="M8 1 16 15H0z" fill="currentColor"/>
+{%- elif level == 'bad' %}<path d="M8 0l8 8-8 8-8-8z" fill="currentColor"/>
+{%- else %}<circle class="ring" cx="8" cy="8" r="6"/>{% if level == 'look' %}<circle cx="8" cy="8" r="2" fill="currentColor"/>{% endif %}
+{%- endif %}</svg>{% endmacro %}
+{% set symbols = {
+  "gate": '<svg class="sym full" viewBox="0 0 64 64" aria-hidden="true"><path d="M6 58V32a26 26 0 0 1 52 0v26H44V33a12 12 0 0 0-24 0v25Z"/><circle cx="32" cy="50" r="6"/></svg>',
+  "requests": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17m-5-5 5 5-5 5M21 17H4m5-4-5 4 5 4"/></svg>',
+  "blocked": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="M8.5 12h7"/></svg>',
+  "todo": '<svg class="sym" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/></svg>',
+} %}
+{% macro help(lines) %}<details class="help"><summary aria-label="{{ t.HELP }}">?</summary><div>{% for line in lines %}<p>{{ line }}</p>{% endfor %}</div></details>{% endmacro %}
+{% macro plot(c, css) %}
+<div class="plot {{ css }}" data-chart="{{ c.key }}">
+  <svg class="ys" aria-hidden="true">{% for y, label in c.ticks %}<text x="100%" y="{{ y }}%" dy=".32em" text-anchor="end">{{ label }}</text>{% endfor %}</svg>
+  <svg class="area" role="group" aria-label="{{ c.label }}">
+    <defs><pattern id="hatch-{{ c.key }}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6"/></pattern></defs>
+    {% for y, _label in c.ticks %}<line class="{{ 'base' if loop.first else 'gl' }}" x1="0" x2="100%" y1="{{ y }}%" y2="{{ y }}%"/>{% endfor %}
+    {% for col in c.columns %}
+    {%- set tag = 'a' if col.href else 'g' %}
+    <{{ tag }} class="col"{% if col.href %} href="{{ col.href }}"{% else %} role="img"{% endif %} tabindex="{{ 0 if loop.first else -1 }}" aria-label="{{ col.said }}" data-tip="{{ col.tip }}">
+      {%- if col.gap %}<rect class="gap" x="{{ col.x + c.band * 0.05 }}%" y="0" width="{{ (c.band * 0.9)|round(3) }}%" height="100%" fill="url(#hatch-{{ c.key }})"/>{% endif %}
+      {%- for p in col.pieces %}<rect class="{{ p.css }}" x="{{ (col.x + c.band * 0.17)|round(3) }}%" y="{{ p.y }}%" width="{{ (c.band * 0.66)|round(3) }}%" height="{{ p.height }}%"{% if loop.last %} rx="2"{% endif %}/>{% endfor -%}
+      <rect class="hit" x="{{ col.x }}%" y="0" width="{{ c.band|round(3) }}%" height="100%"/></{{ tag }}>
+    {%- endfor %}
+  </svg>
+  <svg class="xs" aria-hidden="true">{% for x, label, always in c.times %}<g{% if not always %} class="wide"{% endif %}><line x1="{{ x }}%" x2="{{ x }}%" y1="0" y2="4"/><text x="{{ x }}%" y="17" text-anchor="{{ 'start' if x < 2 else 'middle' }}">{{ label }}</text></g>{% endfor %}</svg>
+</div>
+{% endmacro %}
+{# the 24 hours of a site: a path for each state #}
+{% macro hours(s) %}<svg class="hours" viewBox="0 0 118 16" preserveAspectRatio="none" role="img" aria-label="{{ s.said }}" data-h="{{ s.hours }}">
+{%- for letter, css in (('o', 'ok'), ('w', 'warn'), ('b', 'bad'), ('u', 'unknown')) if letter in s.hours %}<path class="{{ css }}" d="{% for i in range(24) if s.hours[i] == letter %}M{{ i * 5 }} {{ 11 if letter == 'u' else 0 }}h3V16h-3z{% endfor %}"/>{% endfor %}</svg>{% endmacro %}
+{% macro lying(rows, codes) %}<ul class="ov-rows">{% for r in rows %}<li data-tip="{{ r.said }}">
+  <span class="lab">{% if codes %}{% if r.other %}<span class="flag none" aria-hidden="true"></span>{% else %}{{ flag(place(r.code, r.label)) }}{% endif %}{% endif %}{% if r.href %}<a href="{{ r.href }}">{{ r.label }}</a>{% else %}<span>{{ r.label }}</span>{% endif %}</span>
+  <svg class="track{{ ' other' if r.other }}" aria-hidden="true"><rect width="{{ [r.share, 0.5]|max }}%" height="100%" rx="3"/></svg><span class="val">{{ '{:,}'.format(r.count) }}</span></li>{% endfor %}</ul>{% endmacro %}
+
+<div id="overview" class="ov" hx-get="/_status/overview" hx-trigger="every 60s" hx-swap="outerHTML">
+<div class="ov-head"><h1>{{ t.TITLE }}</h1><span class="small">{{ o.now }}</span></div>
+<div class="tiles">
+{% for x in o.tiles %}
+<a class="ov-tile {{ x.css }}" data-tile="{{ x.key }}" href="{{ x.href }}"><span class="lab">{{ x.label }}</span>
+  <span class="num">{{ x.number }}{% if x.small %}<small>{{ x.small }}</small>{% endif %}</span>{{ symbols[x.symbol]|safe }}
+  <span class="foot">{% if x.sign %}{{ sign(x.sign) }}{% endif %}<span>{{ x.foot }}</span>{{ chevron() }}</span></a>
+{% endfor %}
+</div>
+{% if o.todo %}
+<section class="box todo" id="todo" aria-label="{{ t.TO_DO }}"><ul>
+  {% for x in o.todo %}<li data-todo="{{ x.level }}"{% if x.closing %} class="closes"{% endif %}><a href="{{ x.href }}">{{ sign(x.level) }}<span class="who">{{ x.who }}</span> <span class="what">{{ x.what }}</span>{{ chevron() }}</a>
+    {%- if x.closing %}<form class="cross" method="post" action="/settings/messages/close"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ x.closing.key }}"><input type="hidden" name="mark" value="{{ x.closing.mark }}"><input type="hidden" name="back" value="/dashboard"><button type="submit" aria-label="{{ t.CLOSE }}: {{ x.closing.title }}" title="{{ t.CLOSE }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>{% endif %}</li>
+  {% endfor %}
+  {% if o.more %}<li class="more"><a href="{{ o.more.href }}">{{ o.more.what }}{{ chevron() }}</a></li>{% endif %}
+</ul></section>
+{% endif %}
+
+{% if o.requests or o.sites %}
+<section class="box" aria-labelledby="requests">
+  <div class="box-head"><h2 id="requests">{{ t.REQUESTS }}</h2>
+    {% if o.requests %}<div class="key">{% if o.has_gap %}<span><i class="k-gap"></i>{{ t.NOT_CHECKED }}</span>{% endif %}<span><i class="k-passed"></i>{{ t.PASSED }}</span><span><i class="k-blocked"></i>{{ t.WAS_BLOCKED }}</span></div>
+    {{ help(t.REQUESTS_HELP) }}{% endif %}</div>
+  <div class="box-body">{% if o.requests %}{{ plot(o.requests, 'tall') }}{% else %}<p class="small">{{ t.NO_LOGS }}</p>{% endif %}</div>
+</section>
+{% endif %}
+<section class="box" aria-labelledby="found">
+  <div class="box-head"><h2 id="found">{{ t.FOUND }}</h2>
+    <div class="key"><span><i class="k-blocked"></i>{{ t.WAS_BLOCKED }}</span><span><i class="k-reported"></i>{{ t.REPORTED }}</span></div>
+    {{ help(t.FOUND_HELP) }}</div>
+  <div class="box-body">{{ plot(o.found, 'low') }}</div>
+</section>
+
+{% if o.sites %}
+<section class="box fold-box" aria-labelledby="sites">
+  <details class="fold" id="sites-fold"{% if is_open %} open{% endif %}>
+    <summary class="box-head"><h2 id="sites">{{ t.SITES }}</h2>
+      <span class="counts">{% for level, words in o.counts %}<span>{{ sign(level) }}{{ words }}</span>{% endfor %}</span>{{ chevron() }}</summary>
+    <div class="box-body">
+      <ul class="ov-sites" data-times="{{ o.hours|join(' ') }}" data-words="o{{ t.HOUR.ok }}|w{{ t.HOUR.warn }}|b{{ t.HOUR.bad }}|u{{ t.HOUR.unknown }}">
+      {% for s in o.sites %}<li class="ov-site {{ s.level }}" data-site="{{ s.name }}"><a href="{{ s.href }}">{{ sign(s.level) }}<b>{{ s.name }}</b>{% if s.word %} <span class="word">{{ s.word }}</span>{% endif %} {{ hours(s) }}</a></li>
+      {% endfor %}
+      </ul>
+    </div>
+  </details>
+  <div class="tools"><a class="small" href="/sites">{{ t.all_sites(o.sites|length) }}</a>{{ help(t.SITES_HELP) }}</div>
+</section>
+{% endif %}
+
+{% if o.kinds or o.countries %}
+<div class="pair">
+  {% if o.kinds %}<section class="box" aria-labelledby="kinds"><div class="box-head"><h2 id="kinds">{{ t.KINDS }}</h2></div><div class="box-body">{{ lying(o.kinds, false) }}</div></section>{% endif %}
+  {% if o.countries %}<section class="box" aria-labelledby="countries"><div class="box-head"><h2 id="countries">{{ t.COUNTRIES }}</h2></div><div class="box-body">{{ lying(o.countries, true) }}</div></section>{% endif %}
+</div>
+{% endif %}
+</div>

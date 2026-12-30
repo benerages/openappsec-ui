@@ -93,11 +93,10 @@ def test_a_scanner_can_be_hidden_with_one_click_and_shown_again(client, policy):
     assert section(client.get("/events?open=1").text)
 
 
-def test_the_overview_counts_them_apart(client, policy):
+def test_the_overview_counts_them_apart(client, policy, told):
     add(client, ev(), scan(), scan("/dump.sql", "192.0.2.67"))
     said = words(client.get("/dashboard").text)
-    assert "1 thing to look at" in said
-    assert "2 of them asked for files that no site offers" in said and "need nothing" in said
+    assert "1 Show open" in said and "example.com 1 request" in said
 
 
 def test_what_the_engine_finds_in_the_path_of_a_scanner_is_noise_too(client, policy):

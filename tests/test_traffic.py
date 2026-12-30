@@ -233,7 +233,7 @@ def test_failed_database_write_is_reported(follower, logs, monkeypatch):
     real_add = follower.store.add_traffic
     calls = []
 
-    def add_traffic(counts, state):
+    def add_traffic(counts, state, *_more):
         calls.append(state)
         if len(calls) == 1:
             raise sqlite3.OperationalError("database or disk is full")

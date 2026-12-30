@@ -29,6 +29,13 @@
   {% endif %}
 </div>
 
+<div class="beside"><details><summary>Somebody is blocked?</summary>
+  <form class="lookup" method="get" action="/events">
+    <label for="lookup">The reference number on the page that they see</label>
+    <div><input id="lookup" name="ref" class="mono" autocomplete="off" spellcheck="false" required><button type="submit" class="quiet">Find</button></div>
+  </form></details>
+  <a href="/events/numbers">Numbers and addresses</a></div>
+
 {% if matching %}<div class="note" role="status">{{ matching }} events have a reference number that begins with <code>{{ reference }}</code>. Enter more of it to find the one.</div>
 {% elif reference %}<div class="note warn" role="status">No event has the reference number <code>{{ reference }}</code>. It needs at least the first {{ reference_least }} characters, and events are kept for {{ request.app.state.settings.retention_days }} days.{% if refused %} {% include "_refused_by_nginx.html" %}{% endif %}</div>{% endif %}
 {% if just_hidden %}{% set hide, n = just_hidden %}<div class="note ok" role="status">Hidden: {{ n }} event{{ '' if n == 1 else 's' }} from <code>{{ hide.source_ip }}</code>. They are under Hidden, and nothing changes for the address. {{ hide_post('/events/hides/remove', hide, 'Undo') }}</div>{% endif %}

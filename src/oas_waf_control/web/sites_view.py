@@ -276,7 +276,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         row.does = done.get(row.rule)
         row.examined = site_state(whole, row.waf, row.does, own=row.own, in_nginx=bool(row.kind))
     try:
-        states = await in_thread(site_states, request, whole)
+        states = await in_thread(site_states, state(request), whole)
         states.fill(rows)
     except sqlite3.Error as exc:  # nginx and the modes can be managed without them
         log.warning("cannot read the state of the sites: %s", exc)

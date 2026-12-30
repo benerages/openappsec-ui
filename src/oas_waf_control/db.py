@@ -10,7 +10,8 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -258,6 +259,39 @@ def _notifications(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS notify_queue_due ON notify_queue(channel, state, due)")
 
 
+def _hours_and_times(db: sqlite3.Connection) -> None:
+    """Version 10: for the overview, what each site answered in each hour, all requests of each half hour, and the
+    times in which requests were not examined. The hours before come from the counts. An hour with nothing but errors
+    of the server stays open there: the counts do not say which ones."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS site_hours (
+            hour TEXT NOT NULL,
+            site TEXT NOT NULL,
+            answers INTEGER NOT NULL,
+            failures INTEGER NOT NULL,
+            down INTEGER NOT NULL,
+            PRIMARY KEY (hour, site)
+        ) WITHOUT ROWID"""
+    )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS traffic_slots (slot TEXT PRIMARY KEY, requests INTEGER NOT NULL) WITHOUT ROWID"
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS unexamined (
+            id INTEGER PRIMARY KEY, start TEXT NOT NULL, end TEXT NOT NULL, part INTEGER NOT NULL)"""
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS unexamined_end ON unexamined(end)")
+    db.execute(
+        "INSERT OR IGNORE INTO site_hours (hour, site, answers, failures, down) "
+        "SELECT hour, site, requests - c4xx - c5xx, c5xx, 0 FROM traffic_site_hour WHERE requests > c4xx + c5xx"
+    )
+    for half, share in (("00", "sum(requests) - sum(requests) / 2"), ("30", "sum(requests) / 2")):
+        db.execute(
+            "INSERT OR IGNORE INTO traffic_slots (slot, requests) "
+            f"SELECT hour || ':{half}', {share} FROM traffic_site_hour GROUP BY hour"
+        )
+
+
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
@@ -270,6 +304,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _rules_countries_references,
     _sites_details_exceptions,
     _notifications,
+    _hours_and_times,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -557,8 +592,46 @@ class DashboardEvents:
     addresses: list[tuple[str, int]] = field(default_factory=list, compare=False)  # as many as were asked for
 
 
+@dataclass
+class OverviewEvents:
+    """What was blocked or only reported. What an exception let through is not in it."""
+
+    slots: dict[str, tuple[int, int]] = field(default_factory=dict)  # half hour -> blocked, only reported
+    kinds: dict[str, int] = field(default_factory=dict)  # attack type as the event has it
+    addresses: list[tuple[str, int]] = field(default_factory=list)  # the busiest ones
+    sites: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    @property
+    def blocked(self) -> int:
+        return sum(n for n, _reported in self.slots.values())
+
+    @property
+    def reported(self) -> int:
+        return sum(n for _blocked, n in self.slots.values())
+
+
+@dataclass(frozen=True)
+class Unexamined:
+    """A time in which requests were not examined. `part`: only some of them."""
+
+    start: datetime
+    end: datetime
+    part: bool = False
+
+
+TOUCH = timedelta(seconds=90)  # the agent writes once a minute: times closer than this are one
+
+
 PURGE_BATCH = 5000
 MASK_BATCH = 2000
+
+
+def slot_of(when: datetime) -> str:
+    """The half hour, as the table traffic_slots names it."""
+    at = when.astimezone(UTC)
+    return f"{at:%Y-%m-%dT%H}:{'00' if at.minute < 30 else '30'}"
+
+
 REFERENCE_LEAST = 6  # characters of a reference number that are enough to look for it
 SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
 
@@ -566,6 +639,7 @@ SIMILAR_DAYS = 30  # how far back pattern suggestions look for similar requests
 class Store:
     def __init__(self, path: str) -> None:
         self._lock = threading.Lock()
+        self.answers_lock = threading.Lock()  # read, change and write what is known of a site are one step
         self._path = path
         self._health_written = float("-inf")  # time.monotonic() of the last write by check_health
         self._removals = 0  # times events were removed; see events_stamp
@@ -1648,10 +1722,52 @@ class Store:
             rules.setdefault(site, rule)
         return DashboardEvents(totals, by_hour, top_ips[:5], sites, rules, by_rule, kinds, top_ips)
 
-    # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH"
-    def add_traffic(self, counts: dict[tuple[str, str, str], tuple[int, int, int]], state: dict[str, str]) -> None:
-        """Add (requests, 4xx, 5xx) per (hour, site, address) and write the read positions in
-        the same transaction, so a restart neither loses nor repeats lines."""
+    def overview_events(self, since: datetime, addresses: int = 1000) -> OverviewEvents:
+        """In one statement that reads the events once, like dashboard_events."""
+        rows = self._q(
+            f"""
+            WITH m AS MATERIALIZED (
+                SELECT site, source_ip, incident_type, action = 'Prevent' AS blocked,
+                       substr(event_time, 1, 14) || iif(substr(event_time, 15, 1) < '3', '00', '30') AS slot
+                FROM events WHERE event_time >= ? AND (action = 'Prevent' OR override NOT IN ('Accept', 'Ignore'))
+                    AND NOT {_HARMLESS} AND NOT {_CHECK})
+            SELECT 'slot', slot, sum(blocked), sum(NOT blocked) FROM m GROUP BY slot
+            UNION ALL
+            SELECT 'site', site, sum(blocked), sum(NOT blocked) FROM m GROUP BY site
+            UNION ALL
+            SELECT 'type', incident_type, count(*), 0 FROM m GROUP BY incident_type
+            UNION ALL
+            SELECT * FROM (SELECT 'ip', source_ip, count(*) AS n, 0 FROM m GROUP BY source_ip
+                           ORDER BY n DESC, source_ip LIMIT ?)""",
+            (to_agent_ts(since), addresses),
+        )
+        found = OverviewEvents()
+        for tag, key, n, reported in rows:
+            if tag == "slot":
+                found.slots[key] = (n, reported)
+            elif tag == "site":
+                found.sites[key] = {"blocked": n, "detected": reported}
+            elif tag == "type":
+                found.kinds[key] = n
+            else:
+                found.addresses.append((key, n))
+        return found
+
+    # traffic from nginx access logs; hour is UTC, "YYYY-MM-DDTHH", and a slot is its half hour, "YYYY-MM-DDTHH:30"
+    def add_traffic(
+        self,
+        counts: dict[tuple[str, str, str], tuple[int, int, int]],
+        state: dict[str, str],
+        slots: Mapping[str, int] | None = None,
+        hours: Mapping[tuple[str, str], Sequence[int]] | None = None,
+    ) -> None:
+        """Add (requests, 4xx, 5xx) per (hour, site, address), requests per slot, and answers, failures and down (0 to
+        2) per (hour, site), and write the read positions in the same transaction, so a restart neither loses nor
+        repeats lines. Without `slots` the requests count in the first half of their hour."""
+        if slots is None:
+            slots = Counter()
+            for (hour, _site, _ip), (n, _n4, _n5) in counts.items():
+                slots[f"{hour}:00"] += n
         with self._lock:
             self._db.execute("BEGIN")
             try:
@@ -1671,6 +1787,17 @@ class Store:
                     "ON CONFLICT(hour, site) DO UPDATE SET requests = requests + excluded.requests, "
                     "c4xx = c4xx + excluded.c4xx, c5xx = c5xx + excluded.c5xx",
                     [(*key, *value) for key, value in per_site.items()],
+                )
+                self._db.executemany(
+                    "INSERT INTO traffic_slots (slot, requests) VALUES (?, ?) "
+                    "ON CONFLICT(slot) DO UPDATE SET requests = requests + excluded.requests",
+                    list(slots.items()),
+                )
+                self._db.executemany(
+                    "INSERT INTO site_hours (hour, site, answers, failures, down) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour, site) DO UPDATE SET answers = answers + excluded.answers, "
+                    "failures = failures + excluded.failures, down = max(down, excluded.down)",
+                    [(*key, *value) for key, value in (hours or {}).items()],
                 )
                 self._db.executemany(
                     "INSERT INTO state (key, value) VALUES (?, ?) "
@@ -1735,6 +1862,51 @@ class Store:
         """Requests per site from the hour of `since` on."""
         return {r[0]: r[1] for r in self._q(self._TRAFFIC_BY_SITE, (self._hour(since),))}
 
+    def traffic_slots(self, since: datetime) -> dict[str, int]:
+        """Requests of all sites per half hour."""
+        rows = self._q("SELECT slot, requests FROM traffic_slots WHERE slot >= ?", (slot_of(since),))
+        return {r[0]: r[1] for r in rows}
+
+    def site_hours(self, since: datetime) -> dict[str, dict[str, tuple[int, int, int]]]:
+        """Site -> hour -> answers, failures and down, from the hour of `since` on."""
+        found: dict[str, dict[str, tuple[int, int, int]]] = {}
+        for hour, site, *row in self._q(
+            "SELECT hour, site, answers, failures, down FROM site_hours WHERE hour >= ?", (self._hour(since),)
+        ):
+            found.setdefault(site, {})[hour] = (row[0], row[1], row[2])
+        return found
+
+    def add_unexamined(self, start: datetime, end: datetime, part: bool = False) -> None:
+        """One that touches others becomes one with them, so the same time can be noted again and again."""
+        if end <= start:
+            return
+        first, last = to_agent_ts(start), to_agent_ts(end)
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                near = self._db.execute(
+                    "SELECT id, start, end FROM unexamined WHERE part = ? AND end >= ? AND start <= ?",
+                    (int(part), to_agent_ts(start - TOUCH), to_agent_ts(end + TOUCH)),
+                ).fetchall()
+                first, last = min([first, *(r[1] for r in near)]), max([last, *(r[2] for r in near)])
+                self._db.executemany("DELETE FROM unexamined WHERE id = ?", [(r[0],) for r in near])
+                self._db.execute("INSERT INTO unexamined (start, end, part) VALUES (?, ?, ?)", (first, last, int(part)))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
+
+    def unexamined(self, since: datetime) -> list[Unexamined]:
+        """The times that ended after `since`, the first one first."""
+        found = []
+        for start, end, part in self._q(
+            "SELECT start, end, part FROM unexamined WHERE end >= ? ORDER BY start", (to_agent_ts(since),)
+        ):
+            first, last = parse_agent_time(start), parse_agent_time(end)
+            if first is not None and last is not None:
+                found.append(Unexamined(first, last, bool(part)))
+        return found
+
     def purge_traffic_older_than(self, days: int, now: datetime | None = None) -> int:
         """Rows per address removed; the sums per site and hour go with them."""
         cutoff = self._hour((now or datetime.now(UTC)) - timedelta(days=days))
@@ -1747,6 +1919,14 @@ class Store:
             "(SELECT hour, site FROM traffic_site_hour WHERE hour < ? LIMIT ?)",
             cutoff,
         )
+        self._purge(
+            "DELETE FROM site_hours WHERE (hour, site) IN (SELECT hour, site FROM site_hours WHERE hour < ? LIMIT ?)",
+            cutoff,
+        )
+        self._purge(
+            "DELETE FROM traffic_slots WHERE slot IN (SELECT slot FROM traffic_slots WHERE slot < ? LIMIT ?)", cutoff
+        )
+        self._purge("DELETE FROM unexamined WHERE id IN (SELECT id FROM unexamined WHERE end < ? LIMIT ?)", cutoff)
         return removed
 
     # service profiles
