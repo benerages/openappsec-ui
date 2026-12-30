@@ -43,6 +43,7 @@ from ..proxy_hosts import (
 from ..threads import in_thread
 from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
+from .site_removal import remove_site
 from .sites_view import DONE, manual_covers_ui, sites_page
 
 router = APIRouter()
@@ -338,23 +339,30 @@ async def edit(
 
 @router.post("/nginx/delete")
 async def delete(
-    request: Request, host: str = Form(""), version: str = Form(""), csrf: str | None = Form(None)
+    request: Request,
+    host: str = Form(""),
+    version: str = Form(""),
+    sha256: str = Form(""),
+    confirmed: str = Form(""),
+    csrf: str | None = Form(None),
 ) -> Response:
+    """With a question. What the policy has only for this site goes too."""
     verify_csrf(request, csrf)
-    files = required_files(request)
+    files, reloader = required_files(request), required_reloader(request)
     if await in_thread(files.get, host) is None:
         raise HTTPException(404, NO_HOST)
     if host == ui_host(request):
         return await sites_page(request, 400, error=f"{host} serves this UI and cannot be removed from here.")
-    return await _removed(request, host, apply_change(files, required_reloader(request), host, None, expected=version))
-
-
-async def _removed(request: Request, name: str, change) -> Response:
-    result = await attempt(required_files(request), change, refused="Not removed")
-    if result.ok:
-        return RedirectResponse("/sites?" + urlencode({"done": "removed", "host": name}), status_code=303)
-    prefix = f"{name} was not removed. " if result.status >= 500 else ""
-    return await sites_page(request, result.status, error=prefix + result.errors[0], nginx_output=result.output)
+    return await remove_site(
+        request,
+        "form",
+        host,
+        "/nginx/delete",
+        [("host", host), ("version", version)],
+        lambda: apply_change(files, reloader, host, None, expected=version),
+        confirmed=confirmed == "1",
+        sha256=sha256,
+    )
 
 
 @router.post("/nginx/preview")
@@ -473,7 +481,12 @@ async def manual_edit(
 
 @router.post("/nginx/files/delete")
 async def manual_delete(
-    request: Request, name: str = Form(""), version: str = Form(""), csrf: str | None = Form(None)
+    request: Request,
+    name: str = Form(""),
+    version: str = Form(""),
+    sha256: str = Form(""),
+    confirmed: str = Form(""),
+    csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
     item, current_text = await _file(request, name)
@@ -482,18 +495,16 @@ async def manual_delete(
     host = ui_host(request)
     if reason := manual_refusal(current_text, None, host):
         return await sites_page(request, 400, error=f"{name} {reason}.")
-    return await _removed(
+    files, reloader = required_files(request), required_reloader(request)
+    return await remove_site(
         request,
+        "file",
         name,
-        apply_manual_change(
-            required_files(request),
-            required_reloader(request),
-            name,
-            None,
-            expected=version,
-            ui_host=host,
-            check_writable=True,
-        ),
+        "/nginx/files/delete",
+        [("name", name), ("version", version)],
+        lambda: apply_manual_change(files, reloader, name, None, expected=version, ui_host=host, check_writable=True),
+        confirmed=confirmed == "1",
+        sha256=sha256,
     )
 
 

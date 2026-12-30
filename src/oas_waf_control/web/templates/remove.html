@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% set n = going.exceptions|length %}
+{% set title = 'Remove ' ~ ('the site ' if kind == 'form' else 'the file ' if kind == 'file' else 'the settings of ') ~ what ~ '?' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<a class="back" href="/sites">{{ icon('back') }}Back, change nothing</a>
+<h1>{{ title }}</h1>
+{% if again %}<div class="note warn" role="alert">{{ again }}</div>{% endif %}
+{% if kind %}
+<p>nginx loads its configuration without {{ 'this file' if kind == 'file' else 'its server block' }}. If another server block matches the name, for example with a wildcard, it answers instead.</p>
+{% endif %}
+{% if going.unread %}
+<div class="note warn">The policy could not be read, so settings that it has for this site stay: {{ going.unread }}</div>
+{% elif going.rules %}
+{% set whose = 'Its settings' if kind or going.rules|length == 1 else 'Their settings' %}
+<p><strong>{{ whose }}{% if n %} and {{ n }} exception{{ '' if n == 1 else 's' }} go too{% elif kind %} go too{% else %} go{% endif %}.</strong></p>
+<details class="more">
+  <summary>What goes</summary>
+  <ul>
+    {% for rule in going.rules %}<li>Settings of <code>{{ rule.host }}</code></li>{% endfor %}
+    {% for title in going.titles %}<li>Exception: {{ title }}</li>{% endfor %}
+  </ul>
+</details>
+{% endif %}
+<p class="muted">Events and counts of requests stay.{% if going.rules %} A copy of the policy stays in <a href="/settings/backups">Settings, Backups</a>.{% endif %}</p>
+<form method="post" action="{{ action }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for name, value in fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <div class="actions"><button type="submit" class="danger">Remove</button> <a class="button quiet" href="/sites">Change nothing</a></div>
+</form>
+{% endblock %}

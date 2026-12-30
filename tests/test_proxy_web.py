@@ -97,7 +97,7 @@ class RefusesOnce(FakeReloader):
 def test_a_refused_change_says_whether_nginx_confirmed_the_previous_files(pclient, conf, path, confirmed):
     csrf_post(pclient, "/nginx", form())
     pclient.app.state.reloader = RefusesOnce() if confirmed else FakeReloader(False, "nginx: [emerg] broken")
-    r = csrf_post(pclient, path, form(access="public", version=version(conf)))
+    r = csrf_post(pclient, path, form(access="public", version=version(conf), confirmed="1"))
     error = re.search(r'role="alert">(.*?)</div>', r.text, re.S).group(1)
     assert r.status_code == 502 and "was not applied" in error
     assert ("nginx runs the previous" in error) is confirmed
@@ -116,7 +116,7 @@ def test_edit_and_delete(pclient, conf):
     assert r.status_code == 303
     h = parse_host_file((conf / "app.example.com.conf").read_text())
     assert h.upstream == "http://192.0.2.1:4000" and h.websockets is False
-    r = csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": version(conf)})
+    r = csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": version(conf), "confirmed": "1"})
     assert r.status_code == 303 and not (conf / "app.example.com.conf").exists()
 
 
@@ -171,7 +171,7 @@ def test_stale_edit_and_delete_are_refused(pclient, conf):
         r = csrf_post(pclient, "/nginx/edit", form(upstream="http://192.0.2.1:9", version=stale))
         assert r.status_code == 409 and "changed since" in r.text
         assert "http://192.0.2.1:9" in r.text  # the input is kept
-        r = csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": stale})
+        r = csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": stale, "confirmed": "1"})
         assert r.status_code == 409 and "changed since" in r.text
     assert (conf / "app.example.com.conf").read_text() == now
 
@@ -187,10 +187,15 @@ def test_recreated_host_is_another_version(pclient, conf):
     """Deleted and created again with the same values: an old page must not apply to the new one."""
     csrf_post(pclient, "/nginx", form())
     opened = version(conf)
-    csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": opened})
+    csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": opened, "confirmed": "1"})
     assert csrf_post(pclient, "/nginx", form()).status_code == 303
     assert version(conf) != opened
-    assert csrf_post(pclient, "/nginx/delete", {"host": "app.example.com", "version": opened}).status_code == 409
+    assert (
+        csrf_post(
+            pclient, "/nginx/delete", {"host": "app.example.com", "version": opened, "confirmed": "1"}
+        ).status_code
+        == 409
+    )
 
 
 def leave_unfinished(conf, files):
@@ -455,6 +460,7 @@ def test_manual_protects_ui_host_regex_and_default_server(mclient, extra_conf):
         {
             "name": "git.example.com.conf",
             "version": file_version(MANUAL_VHOST),
+            "confirmed": "1",
         },
     )
     assert r_git.status_code == 303 and not git_file.exists()

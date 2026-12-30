@@ -52,6 +52,7 @@ from . import (
     routes_plain_exception,
     routes_protection,
     routes_proxy,
+    routes_remove,
     routes_service_fields,
     routes_services,
     routes_settings,
@@ -318,6 +319,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_status.router)
     app.include_router(routes_messages.router)
     app.include_router(routes_switch.router)
+    app.include_router(routes_remove.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_protection.router)
     app.include_router(routes_access.router)

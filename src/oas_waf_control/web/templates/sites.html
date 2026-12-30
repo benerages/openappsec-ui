@@ -24,6 +24,14 @@
 {% if done %}<div class="note ok" role="status">{% if done_host %}<code>{{ done_host }}</code>: {% endif %}{{ done }}</div>{% endif %}
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% if policy_error %}<div class="note error" role="alert">{{ policy_error }}</div>{% endif %}
+{% if left_over %}<div class="note error" role="alert">
+  <p><code>{{ left_over.name }}</code> was removed, nginx does not serve it any more. Its settings are still in the policy. {{ left_over.why }}</p>
+  <form class="inline" method="post" action="/rules/unused/remove">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="confirmed" value="1">
+    {% for host in left_over.hosts %}<input type="hidden" name="host" value="{{ host }}">{% endfor %}
+    <button type="submit">Try again</button>
+  </form>
+</div>{% endif %}
 {% call closable(messages, 'site-events-unread', events_error) %}The events could not be read, so they are not counted here: {{ events_error }}{% endcall %}
 {% call closable(messages, 'nginx-unsettled', unsettled) %}A change of <code>{{ unsettled }}</code> was not finished and is being undone, but nginx
   has not confirmed yet that it loaded the previous configuration, so it may run something else than the list below
@@ -101,7 +109,7 @@
       {% if s.kind %}<div class="under"><code>{{ r.upstream }}</code></div>
       {% elif s.rule == default %}<div class="under">the default, for every site without its own settings</div>
       {% elif s.own %}<div class="under">OAS WAF Control itself</div>
-      {% elif enabled %}<div class="under">only in the policy; nginx has no site of this name here</div>{% endif %}
+      {% elif enabled %}<div class="under">only in the policy; {{ 'for a part of a site or a pattern' if has_blocks else 'nginx has no site of this name here' }}</div>{% endif %}
       {% endif %}
     </td>
     <td data-l="State">
@@ -155,7 +163,7 @@
       {% if s.kind == 'form' %}
       <a href="/nginx/edit?host={{ r.host|urlencode }}">Edit</a>
       {% if r.host != ui_host %}
-      <form class="inline" method="post" action="/nginx/delete" data-confirm="Remove the site {{ r.host }}? Its server block is removed. If another one matches the name, for example with a wildcard, it answers instead.">
+      <form class="inline" method="post" action="/nginx/delete">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ r.host }}">
         <input type="hidden" name="version" value="{{ s.version }}">
@@ -168,7 +176,7 @@
       <a href="/nginx/files/edit?name={{ r.filename|urlencode }}">{{ 'Edit' if r.writable and r.editable_encoding else 'View' }}</a>
       {% if r.filename in adoptable %}<a href="/nginx/files/move?name={{ r.filename|urlencode }}">Move to form</a>{% endif %}
       {% if r.writable and r.filename not in ui_files and not r.is_default_server %}
-      <form class="inline" method="post" action="/nginx/files/delete" data-confirm="Remove {{ r.filename }}? nginx will reload without this file.">
+      <form class="inline" method="post" action="/nginx/files/delete">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="name" value="{{ r.filename }}">
         <input type="hidden" name="version" value="{{ r.version }}">
@@ -188,6 +196,38 @@
 {% elif listed.total %}{{ none_left(listed) }}
 {% elif not policy_error %}
 <p class="muted">No sites yet.</p>
+{% endif %}
+
+{% if unused %}
+<details class="more" id="unused">
+  <summary>Settings without a site ({{ unused|length }})</summary>
+  <div class="advanced-body">
+  <p>Only in the policy; nginx has no site of this name here. Keep them if another nginx serves the site, or if its file cannot be read here.</p>
+  <table class="tb">
+    <thead><tr><th>Name</th><th>Mode</th><th>Exceptions</th><th></th></tr></thead>
+    <tbody>
+    {% for u in unused %}
+    <tr>
+      <td class="wide"><a href="/sites/protection?host={{ u.host|urlencode }}">{{ u.host }}</a></td>
+      <td data-l="Mode">{{ modes.get(u.mode, u.mode) or '–' }}</td>
+      <td data-l="Exceptions">{% if u.exceptions %}<a href="/exceptions?host={{ u.host|urlencode }}">{{ u.exceptions|length }}</a>{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td><form class="inline" method="post" action="/rules/unused/remove">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ u.host }}">
+        <button type="submit" class="quiet" aria-label="Remove the settings of {{ u.host }}">Remove</button>
+      </form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if unused|length > 1 %}
+  <form class="inline" method="post" action="/rules/unused/remove">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}">
+    {% for u in unused %}<input type="hidden" name="host" value="{{ u.host }}">{% endfor %}
+    <button type="submit" class="quiet">Remove all {{ unused|length }}</button>
+  </form>
+  {% endif %}
+  </div>
+</details>
 {% endif %}
 
 {% if nginx_release and (nginx_release.checked or not nginx_release.failed) %}<p class="muted" id="nginx-version">Running: {% include "_nginx_version.html" %}</p>{% endif %}
