@@ -51,6 +51,9 @@ REFUSALS = (b"<center>nginx", b"<center>openresty", b"<dl><dt>Reference number</
 _SWITCH, _MARK, _PEER, _FROM, _REACHED = "ask_sites", "ask_mark", "nginx_peer", "asked_from", "ask_reached"
 KEPT = 4  # own addresses
 
+# with these nginx refuses by itself, and a service can too: the page tells which of both it was
+REFUSED = frozenset({400, 403, 408, 413, 414, 421, 429, 431})
+
 REFUSED_NAME = 1  # instead of a status: nginx does not know the name of the site
 CLOSED = 444  # nginx closed the connection without an answer
 
@@ -182,14 +185,14 @@ class SiteAsker:
                 client.stream("GET", url + "/", headers=headers, extensions={"sni_hostname": name}) as r,
             ):
                 await self._note_own_address(r)
-                if r.status_code != 403:
+                if r.status_code not in REFUSED:
                     return Said(r.status_code)
                 page = b""
                 async for chunk in r.aiter_bytes():
                     page += chunk
                     if len(page) >= PAGE:
                         break
-                return Said(403, any(mark in page for mark in REFUSALS))
+                return Said(r.status_code, any(mark in page for mark in REFUSALS))
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             return Said(REFUSED_NAME, True) if _is_ssl(exc) else Said(NGINX_GONE)
         except (httpx.TimeoutException, TimeoutError):

@@ -112,15 +112,17 @@ def is_gap(numbers: Numbers) -> bool:
     return numbers.connections == 0 or bool(NGINX_ALONE & set(numbers.why))
 
 
-def not_examined(before: str, numbers: Numbers, started: str) -> list[tuple[datetime, datetime, bool]]:
+def not_examined(before: str, numbers: Numbers, started: str, created: str) -> list[tuple[datetime, datetime, bool]]:
     """The times without examination until these numbers: begin, end, and whether it was only a part of the requests.
-    `before`: when the agent wrote the last ones. `started`: its last start. A hole in the log alone proves nothing."""
+    `before`: when the agent wrote the last ones. `started`: its last start. A hole in the log alone proves nothing,
+    and neither does the log of a container that was `created` later: what the one before wrote may be lost."""
     at = parse_agent_time(numbers.at)
     if at is None:
         return []
     last, start = parse_agent_time(before) if before else None, parse_agent_time(started) if started else None
     found = []
-    if last is not None and start is not None and last < start <= at and at - last > STALE:
+    is_same = bool(created) and created <= before
+    if is_same and last is not None and start is not None and last < start <= at and at - last > STALE:
         found.append((last, start, False))
     if is_gap(numbers) or numbers.state == "not_ready":
         minute = at - timedelta(minutes=1)

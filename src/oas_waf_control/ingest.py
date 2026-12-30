@@ -18,7 +18,7 @@ from .config import Settings
 from .db import Store
 from .events import Event, PolicyLoaded, PolicyRefused, Report, Stats, read_line
 from .log_secrets import line_for_storage
-from .protection_state import is_gap, not_examined, read_numbers
+from .protection_state import STALE, is_gap, not_examined, read_numbers
 from .site_asker import asked_from, is_own_question
 from .threads import in_thread
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
@@ -162,7 +162,8 @@ class LogFollower:
         reports: dict[str, str] = {}
         numbers, unexamined = get(STATS) or "", get("unexamined_at") or ""
         line_hash_of = self.state.line_hasher()
-        before, started = numbers.partition(" ")[0], get("agent_started_at") or ""
+        before = numbers.partition(" ")[0]
+        started, created = get("agent_started_at") or "", get("agent_created_at") or ""
         gaps: list[tuple[datetime, datetime, bool]] = []
         own = asked_from(self.store)
         agent_lines: list[tuple[str, str, str, str, str, str, str]] = []
@@ -181,7 +182,7 @@ class LogFollower:
                 if said is not None and is_gap(said):
                     unexamined = max(unexamined, log_time)
                 if said is not None:
-                    gaps += not_examined(before if before < log_time else "", said, started)
+                    gaps += not_examined(before if before < log_time else "", said, started, created)
                     before = max(before, log_time)
                 continue
             if isinstance(parsed, Event) and is_own_question(parsed, own):
@@ -270,7 +271,7 @@ class LogFollower:
         """And what its health check says. Without an answer about it, the last known state stays."""
         try:
             running = MISSING if response.status_code == 404 else ""
-            state = None
+            state = info = None
             if response.status_code == 200:
                 info = response.json()
                 state = info.get("State") if isinstance(info, dict) else None
@@ -282,8 +283,11 @@ class LogFollower:
                 away = parse_agent_time(self.state.get("agent_away_since") or "")
                 if away is None:
                     ended = str(state.get("FinishedAt") or "") if isinstance(state, dict) else ""
-                    known = ended if ended > "0002" else self.state.get("last_seen_at") or ""
-                    away = parse_agent_time(normalize_ts(known)) or now
+                    seen = parse_agent_time(normalize_ts(self.state.get("last_seen_at") or ""))
+                    # Control may have been away itself: then nobody knows how long the agent was
+                    lately = seen if seen is not None and now - seen <= STALE else now
+                    away = parse_agent_time(normalize_ts(ended)) if ended > "0002" else lately
+                    away = away or now
                     self.state.set("agent_away_since", to_agent_ts(away))
                 self.store.add_unexamined(away, now)
             if running and running != before:
@@ -296,6 +300,9 @@ class LogFollower:
                 if away is not None:
                     self.store.add_unexamined(away, parse_agent_time(started) or now)
                     self.state.set("agent_away_since", "")
+                created = normalize_ts(str(info.get("Created") or "")) if isinstance(info, dict) else ""
+                if created != (self.state.get("agent_created_at") or ""):
+                    self.state.set("agent_created_at", created)
                 if started and started != self.state.get("agent_started_at"):
                     self.state.set("agent_started_at", started)
                 health = state.get("Health") if isinstance(state, dict) else None

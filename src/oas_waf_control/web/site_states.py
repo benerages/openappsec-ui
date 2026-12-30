@@ -8,10 +8,12 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from ..app_state import AppState
+from ..asked_sites import tell_nothing
 from ..policy import DEFAULT_HOST, HostRule, rule_for_host
 from ..protection import Effective
 from ..protection_state import NOT_EXAMINED, Inspection, answered_with_503, inspection, site_state
 from ..proxy_hosts import HOST_RE, nginx_name_matches
+from ..site_asker import door
 from ..site_health import Answers, Health, health, stored
 from ..traffic import NO_LOGS, READING, site_of
 from .common import nginx_texts
@@ -159,12 +161,14 @@ def tiles(
 
 def askable(app: AppState) -> dict[str, str]:
     """The sites that site_asker.py can ask: what their answers are kept under -> a name of theirs. Only names that
-    nginx has a server block for: for any other one its default server would answer."""
+    nginx has a server block for at the address that is asked: for any other one its default server would answer."""
     files = app.proxy_files
     if files is None:
         return {}
     rows = nginx_sites(files)
     own = own_names(app)
+    way = door(app.settings, app.store)
+    left_out = tell_nothing(nginx_texts(app), way.url, app.settings) if way is not None else set()
     newest: dict[int, tuple[int, str]] = {}
     for key, answers in stored(app.store).items():
         row = find(rows, key)
@@ -172,7 +176,7 @@ def askable(app: AppState) -> dict[str, str]:
             newest[_block(row)] = max(newest.get(_block(row), (0, "")), (answers.line, key))
     found = {}
     for row in rows:
-        names = [n for n in row.names if HOST_RE.fullmatch(n.lower())]
+        names = [n for n in row.names if HOST_RE.fullmatch(n.lower()) and n.lower() not in left_out]
         if names and own.isdisjoint(n.lower() for n in row.names):
             found[newest.get(_block(row), (0, ""))[1] or names[0]] = names[0]
     return found

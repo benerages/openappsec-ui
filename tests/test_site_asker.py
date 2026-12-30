@@ -99,6 +99,8 @@ def test_no_usable_answer_twice_is_an_outage(store, answer):
     [
         httpx.Response(403, content=NGINX_403),
         httpx.Response(403, content=b"x" * 5000 + b"<dl><dt>Reference number</dt><dd>1</dd></dl>"),  # of OAS WAF
+        httpx.Response(400, content=NGINX_403.replace(b"403 Forbidden", b"400 Bad Request")),
+        httpx.Response(429, content=NGINX_403),
         httpx.RemoteProtocolError("closed without an answer"),
     ],
 )
@@ -246,3 +248,33 @@ def test_only_names_that_nginx_serves_are_asked_and_never_this_interface(hclient
         "git.example.org": "git.example.org",
         "quiet.example.net": "quiet.example.net",
     }
+
+
+def test_only_sites_whose_service_the_question_reaches_are_asked(hclient, tmp_path):  # noqa: F811
+    """nginx gives a question on another port to another site, and may answer "/" by itself."""
+    https, passes = "listen 443 ssl;", "location / { proxy_pass http://a:1; }"
+    to_https = "server { listen 80; server_name %s; return 301 https://$host$request_uri; }"
+    for name, body in {
+        "other-port": f"listen 8443 ssl; {passes}",
+        "plain": f"listen 80; {passes}",
+        "own-start": f"{https} location = / {{ return 302 /web/; }} {passes}",
+        "own-always": f"{https} return 301 https://example.com; {passes}",
+        "both-ports": f"listen 10.0.0.1:80; listen [::]:443 ssl; {passes}",
+        "included": f"include /etc/nginx/listen.conf; {passes}",
+        "in-an-if": f"{https} if ($a) {{ return 400; }} {passes}",
+        "only-moved": f"{https} return 301 https://example.com;",
+        "deeper": f"{https} location / {{ return 404; }} location /app/ {{ proxy_pass http://a:1; }}",
+    }.items():
+        host = f"{name}.example.com"
+        text = f"server {{ server_name {host}; {body} }}\n" + (to_https % host if name == "in-an-if" else "")
+        (tmp_path / "extra" / f"{name}.conf").write_text(text)
+    app = app_state(hclient.app)
+
+    def asked(address):
+        app.store.set_state("nginx_peer", "")
+        object.__setattr__(app.settings, "nginx_address", address)
+        return {n.partition(".")[0] for n in askable(app).values()} - {"app", "git", "quiet"}
+
+    assert asked("https://oas-nginx") == {"both-ports", "included", "in-an-if", "only-moved"}
+    assert asked("http://oas-nginx") == {"plain", "both-ports", "included"}
+    assert asked("https://oas-nginx:8443") == {"other-port", "included"}

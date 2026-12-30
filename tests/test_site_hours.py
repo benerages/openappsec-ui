@@ -126,9 +126,29 @@ def test_minutes_without_a_connection_of_nginx_have_a_begin_and_an_end(store, fo
 
 
 def test_a_stop_of_the_agent_that_nobody_watched_is_known_by_its_new_start(store, follower):
+    store.set_state("agent_created_at", to_agent_ts(NOW - timedelta(days=1)))
     store.set_state("agent_started_at", to_agent_ts(NOW + timedelta(seconds=1800)))
     follower._handle_lines([stats(0), stats(1860)])
     assert times(store) == [(0, 1800, False)]
+
+
+def test_a_new_container_says_nothing_about_the_time_of_the_one_before(store, follower, monkeypatch):
+    """Control was away for a day, and the agent got a new container meanwhile: the log of the old one is gone."""
+    import httpx
+
+    clock = [NOW + timedelta(days=1)]
+    monkeypatch.setattr("oas_waf_control.ingest._utcnow", lambda: clock[0])
+    follower._handle_lines([stats(0)])
+    store.set_state("last_seen_at", to_agent_ts(NOW))
+    new = {"Created": to_agent_ts(clock[0]) + "Z"}
+    follower._note_running(
+        httpx.Response(200, json={**new, "State": {"Running": False, "FinishedAt": "0001-01-01T00:00:00Z"}})
+    )
+    clock[0] += timedelta(seconds=20)
+    started = to_agent_ts(clock[0]) + "Z"
+    follower._note_running(httpx.Response(200, json={**new, "State": {"Running": True, "StartedAt": started}}))
+    follower._handle_lines([stats(86400 + 80)])
+    assert times(store) == [(86400, 86420, False)]
 
 
 def test_a_hole_in_the_log_alone_proves_nothing(store, follower):
