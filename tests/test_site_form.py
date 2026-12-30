@@ -1,0 +1,439 @@
+"""The form of a site: what it sends stays, rare settings are folded in and their heads say what is set."""
+
+import re
+from html import unescape
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+from conftest import csrf_post
+from oas_waf_control.proxy_hosts import ProxyHost, file_version
+from oas_waf_control.web.site_form import view
+from support import FakeReloader
+
+CERTS = Path(__file__).parent / "fixtures" / "certs"
+MOVED = """server {
+    listen 443 ssl;
+    server_name git.example.com;
+    ssl_certificate /live/wild/fullchain.pem;
+    ssl_certificate_key /live/wild/privkey.pem;
+    location / {
+        proxy_pass http://192.0.2.20:8080;
+    }
+}
+"""
+
+
+class Fields(HTMLParser):
+    """Everything the form with the id proxy-form sends: each name with the values it can have."""
+
+    def __init__(self):
+        super().__init__()
+        self.inside, self.select, self.found = False, "", {}
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self.inside = a.get("id") == "proxy-form"
+        if not (self.inside or a.get("form") == "proxy-form"):
+            return
+        if tag == "select":
+            self.select = a["name"]
+            self.found.setdefault(f"select {self.select}", set())
+        elif tag == "option":
+            self.found[f"select {self.select}"].add(a.get("value"))
+        elif tag == "textarea":
+            self.found.setdefault(f"textarea {a['name']}", set())
+        elif tag in ("input", "button") and a.get("name"):
+            kind = a.get("type", "text") if tag == "input" else "button"
+            # what the user types is no part of the form
+            value = a.get("value") if kind in ("checkbox", "radio", "button") or a["name"] == "cert_picked" else ""
+            self.found.setdefault(f"{kind} {a['name']}", set()).add(value)
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.inside = False
+
+
+def fields(html):
+    parser = Fields()
+    parser.feed(html)
+    return {name: sorted(values, key=str) for name, values in sorted(parser.found.items())}
+
+
+def site(**kw):
+    return {
+        "host": "cloud.example.com",
+        "upstream": "https://192.0.2.12:8443",
+        "cert": "wild",
+        "access": "file:office",
+        "redirect_http": "1",
+        "websockets": "1",
+        "http3": "on",
+        "hsts": "on",
+        "custom_location": "proxy_read_timeout 300s;",
+        **kw,
+    }
+
+
+@pytest.fixture
+def dirs(tmp_path):
+    for name in ("proxy", "conf.d", "snippets"):
+        (tmp_path / name).mkdir()
+    for name in ("office", "family", "vpn"):
+        (tmp_path / "snippets" / f"{name}.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")
+    (tmp_path / "conf.d" / "git.conf").write_text(MOVED)
+    return tmp_path
+
+
+@pytest.fixture
+def full(make_client, dirs):
+    """Everything is set up: access lists, HTTP/3, a sign-in and client certificates."""
+    c = make_client(
+        proxy_conf_dir=str(dirs / "proxy"),
+        proxy_extra_conf_dir=str(dirs / "conf.d"),
+        proxy_access_dir=str(dirs / "snippets"),
+        proxy_cert_dir=str(CERTS),
+        proxy_cert_path="/live",
+        proxy_http3=True,
+        proxy_sign_in="Login=authelia http://authelia:9091",
+        proxy_client_ca="Staff=/ca.pem",
+    )
+    c.app.state.reloader = FakeReloader()
+    return c
+
+
+@pytest.fixture
+def plain(make_client, tmp_path):
+    (tmp_path / "p").mkdir()
+    c = make_client(proxy_conf_dir=str(tmp_path / "p"), proxy_cert_dir=str(CERTS), proxy_cert_path="/live")
+    c.app.state.reloader = FakeReloader()
+    return c
+
+
+def saved(c, dirs, **kw):
+    assert csrf_post(c, "/nginx", site(**kw)).status_code == 303
+    return file_version((dirs / "proxy" / "cloud.example.com.conf").read_text())
+
+
+@pytest.fixture
+def sites(full, plain, dirs):
+    """The pages of the form in the cases that have different fields."""
+    pages = {"new, nothing set up": plain.get("/nginx/new").text, "new": full.get("/nginx/new").text}
+    version = saved(full, dirs)
+    pages["edit"] = full.get("/nginx/edit?host=cloud.example.com").text
+    pages["error"] = csrf_post(full, "/nginx/edit", site(version=version, max_body="20 MB")).text
+    moved = csrf_post(full, "/nginx/files/move", {"name": "git.conf", "version": file_version(MOVED)})
+    assert moved.status_code == 303
+    pages["edit, moved from a file"] = full.get("/nginx/edit?host=git.example.com").text
+    return pages
+
+
+# what the form sent before it was arranged anew: taken from the pages of 1.0.0-rc.7 with fields()
+ACCESS = ["file:family", "file:office", "file:vpn", "private", "public"]
+COMMON = {
+    "button test": ["1"],
+    "checkbox no_request_buffering": ["1"],
+    "checkbox no_response_buffering": ["1"],
+    "checkbox noindex": ["1"],
+    "checkbox upstream_host": ["1"],
+    "hidden cert_picked": [""],
+    "hidden csrf": [""],
+    "select agent_down": ["block", "pass"],
+    "select cert": ["", "other", "wild"],
+    "select frame": ["", "DENY", "SAMEORIGIN"],
+    "select hsts": ["", "on", "preload"],
+    "select waf": ["off", "on"],
+    "text host": [""],
+    "text max_body": [""],
+    "text upstream": [""],
+    "textarea custom_location": [],
+    "textarea custom_server": [],
+}
+SET_UP = {
+    "checkbox access": ACCESS,
+    "checkbox client_cert_optional": ["1"],
+    "select client_ca": ["", "staff"],
+    "select http3": ["", "on"],
+    "select sign_in": ["", "login"],
+}
+OWN_FILE = {"checkbox redirect_http": ["1"], "checkbox websockets": ["1"]}
+BEFORE = {
+    "new, nothing set up": {**COMMON, **OWN_FILE, "checkbox access": ["private", "public"]},
+    "new": {**COMMON, **OWN_FILE, **SET_UP},
+    "edit": {**COMMON, **OWN_FILE, **SET_UP, "hidden version": [""]},
+    "error": {**COMMON, **OWN_FILE, **SET_UP, "hidden version": [""]},
+    "edit, moved from a file": {
+        **COMMON,
+        **SET_UP,
+        "hidden version": [""],
+        "select agent_down": ["", "block", "pass"],
+        "select waf": ["", "off", "on"],
+    },
+}
+
+
+def test_the_form_sends_every_field_it_sent_before(sites):
+    for case, html in sites.items():
+        assert fields(html) == dict(sorted(BEFORE[case].items())), case
+
+
+def test_no_field_stands_twice(sites):
+    for case, html in sites.items():
+        names = re.findall(r'<(?:select|textarea|input)[^>]* name="(\w+)"', html.split('id="proxy-form"')[1])
+        assert sorted(n for n in set(names) if names.count(n) > 1) == ["access"], case
+
+
+def host(**kw):
+    return ProxyHost(
+        **{"host": "cloud.example.com", "upstream": "http://192.0.2.12", "cert": "wild", "access": "private", **kw}
+    )
+
+
+def said(h, **kw):
+    return {key: group.said for key, group in view(h, **kw).groups.items()}
+
+
+def test_a_folded_head_says_the_usual():
+    assert said(host()) == {
+        "waf": "Requests are checked",
+        "browser": "As usual",
+        "app": "As usual",
+        "own": "None",
+    }
+
+
+def test_a_folded_head_says_what_is_set():
+    h = host(http3="on", hsts="on", custom_location="proxy_read_timeout 300s;")
+    assert said(h)["browser"] == "HTTP/3 on, HSTS two years" and said(h)["own"] == "1 line of your own"
+    h = host(
+        redirect_http=False,
+        hsts="preload",
+        frame="DENY",
+        noindex=True,
+        custom_location="a 1;\n\nb 2;",
+        custom_server="location /x {\n}\n",
+    )
+    assert said(h)["browser"] == (
+        "No redirect to HTTPS, HSTS with subdomains, never inside other pages, not for search engines"
+    )
+    assert said(h)["own"] == "4 lines of your own"
+    assert said(host(frame="SAMEORIGIN"))["browser"] == "Only inside its own pages"
+
+
+def test_the_head_of_the_checks_says_when_requests_pass_unchecked():
+    assert said(host(waf="off"))["waf"] == "Requests are not checked"
+    assert said(host(agent_down="block"))["waf"] == "Requests are checked, 503 if OAS WAF does not answer"
+    assert said(host(waf="", agent_down="", adopted=True))["waf"] == "As nginx.conf says"
+
+
+def test_the_head_of_the_connection_says_what_differs():
+    h = host(max_body="20m", websockets=False, upstream_host=True, request_buffering=False, response_buffering=False)
+    assert said(h)["app"] == "Requests up to 20m, no websockets, host name of the upstream, no buffering"
+    assert said(host(response_buffering=False))["app"] == "No response buffering"
+    # a site that was moved from a file has these in its own lines
+    assert said(host(websockets=False, redirect_http=False, adopted=True)) == {
+        "waf": "Requests are checked",
+        "browser": "As usual",
+        "app": "As usual",
+        "own": "None",
+    }
+
+
+def opened(h, **kw):
+    return sorted(key for key, group in view(h, **kw).groups.items() if group.open)
+
+
+def test_groups_are_folded_until_something_calls_for_them():
+    assert opened(host(http3="on", custom_location="a 1;")) == []
+
+
+def test_a_group_with_an_error_is_open_and_the_error_stands_at_its_field():
+    errors = [
+        "Maximum body size: a number with an optional k, m or g, for example 20m.",
+        "Custom server configuration: Unclosed '{' starting on line 1.",
+        "Upstream: http:// or https://, a host or address.",
+        "nginx did not answer.",
+    ]
+    form = view(host(), errors=errors)
+    assert opened(host(), errors=errors) == ["app", "own"]
+    assert form.at["max_body"] == errors[:1] and form.at["custom_server"] == errors[1:2]
+    assert form.at["upstream"] == errors[2:3] and form.groups["app"].errors == 1
+    assert sum(len(found) for found in form.at.values()) == 3  # what belongs to no field stands above the form only
+
+
+@pytest.mark.parametrize(
+    "error, field, group",
+    [
+        ("Host name: a full name like app.example.com, letters, digits, dots and dashes.", "host", ""),
+        ("app.example.com already exists; edit it instead.", "host", ""),
+        ("Certificate: pick one of the listed certificates.", "cert", ""),
+        ("Access: pick at least one of the listed choices.", "access", ""),
+        ("Sign-in: the site has an auth_request of its own for all pages.", "sign_in", ""),
+        ("This site is Login itself. Behind its own sign-in, nobody could sign in any more.", "sign_in", ""),
+        ("Client certificate: the site also listens without TLS.", "client_ca", ""),
+        ("OAS WAF: pick one of the listed choices.", "waf", "waf"),
+        ("HTTP/3: it is not set up (OAS_CONTROL_PROXY_HTTP3).", "http3", "browser"),
+        ("HSTS and framing: pick one of the listed choices.", "hsts", "browser"),
+        (
+            "HSTS with preload needs the redirect from HTTP to HTTPS: browsers' lists accept a site only with it.",
+            "hsts",
+            "browser",
+        ),
+        ("Custom location configuration: at most 100 bytes.", "custom_location", "own"),
+    ],
+)
+def test_each_message_of_the_check_finds_its_field(error, field, group):
+    form = view(host(), errors=[error])
+    assert form.at[field] == [error]
+    assert opened(host(), errors=[error]) == ([group] if group else [])
+
+
+def test_a_group_with_a_value_that_is_not_saved_yet_is_open():
+    stored = host(hsts="on")
+    assert opened(host(hsts="on"), stored=stored) == [] and not view(host(hsts="on"), stored=stored).unsaved
+    assert opened(host(hsts="on", max_body="1g", custom_server="a 1;"), stored=stored) == ["app", "own"]
+    assert opened(host(hsts="off"), stored=stored) == ["browser"]
+    assert opened(host(hsts="on", waf="off"), stored=stored) == ["waf"]
+    changed = view(host(hsts="on", upstream="http://192.0.2.13"), stored=stored)
+    assert changed.unsaved and not [g for g in changed.groups.values() if g.open]
+
+
+def text(html):
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]*>", " ", html))).strip()
+
+
+def heads(html):
+    """The rows that fold out: name and what they say, and whether they are open."""
+    rows = re.findall(r'<details class="set-row" data-group="(\w+)"( open)?>\s*<summary>(.*?)</summary>', html, re.S)
+    return {key: (text(summary), bool(is_open)) for key, is_open, summary in rows}
+
+
+def test_the_page_shows_the_heads_folded(sites):
+    assert heads(sites["edit"]) == {
+        "waf": ("Checks by OAS WAF Requests are checked", False),
+        "browser": ("HTTPS and browsers HTTP/3 on, HSTS two years", False),
+        "app": ("Connection to the app As usual", False),
+        "own": ("nginx lines of your own 1 line of your own", False),
+    }
+    assert {said for said, is_open in heads(sites["new"]).values() if not is_open} == {
+        "Checks by OAS WAF Requests are checked",
+        "HTTPS and browsers HSTS two years",
+        "Connection to the app As usual",
+        "nginx lines of your own None",
+    }
+
+
+def test_the_page_opens_the_group_with_the_error_and_says_it_at_the_field(sites):
+    html = sites["error"]
+    assert {key for key, (_said, is_open) in heads(html).items() if is_open} == {"app"}
+    message = "Maximum body size: a number with an optional k, m or g, for example 20m."
+    assert f'<div class="note error" role="alert"><a href="#f-max_body">{message}</a></div>' in html
+    field = re.search(r'<div class="sf[^"]*" id="f-max_body">.*?</div>\s*</div>', html, re.S)[0]
+    assert f'<p class="sf-error" id="e-max_body">{message}</p>' in field
+    assert re.search(r'<input [^>]*name="max_body"[^>]*aria-invalid="true"[^>]*aria-describedby="e-max_body"', field)
+    assert "aria-invalid" not in sites["edit"]
+
+
+def test_the_page_opens_the_group_whose_value_was_only_tested(full, dirs):
+    version = saved(full, dirs)
+    r = csrf_post(full, "/nginx/edit", site(version=version, test="1", noindex="1"))
+    assert r.status_code == 200 and {key for key, (_said, is_open) in heads(r.text).items() if is_open} == {"browser"}
+    assert re.search(r"<span data-unsaved>Unsaved changes</span>", r.text)
+    again = full.get("/nginx/edit?host=cloud.example.com").text
+    assert re.search(r"<span data-unsaved hidden>Unsaved changes</span>", again)
+
+
+def facts(html):
+    found = re.search(r'<dl class="site-facts">(.*?)</dl>', html, re.S)
+    return dict(re.findall(r"<dt>(.*?)</dt><dd[^>]*>(.*?)</dd>", text_keeping(found[1]))) if found else {}
+
+
+def text_keeping(html):
+    """The text of the terms and what they say, without the signs."""
+    return re.sub(r"\s+", " ", re.sub(r"<svg.*?</svg>|</?(?:span|code)[^>]*>", "", html, flags=re.S))
+
+
+def test_the_page_says_first_what_the_site_is(sites, full, dirs):
+    assert facts(sites["edit"]) == {
+        "App": "https://192.0.2.12:8443",
+        "Who may open it": "office",
+        "Certificate": "wild",
+        "Requests": "Checked by OAS WAF",
+    }
+    assert facts(sites["new"]) == {}
+    version = file_version((dirs / "proxy" / "cloud.example.com.conf").read_text())
+    form = site(version=version, access=["file:office", "file:vpn", "private"], waf="off", sign_in="login")
+    assert csrf_post(full, "/nginx/edit", form).status_code == 303
+    assert facts(full.get("/nginx/edit?host=cloud.example.com").text) == {
+        "App": "https://192.0.2.12:8443",
+        "Who may open it": "office and 2 more lists, with sign-in",
+        "Certificate": "wild",
+        "Requests": "Not checked",
+    }
+
+
+def test_the_facts_are_those_of_the_saved_site_while_the_form_holds_others(full, dirs):
+    version = saved(full, dirs)
+    r = csrf_post(full, "/nginx/edit", site(version=version, upstream="192.0.2.99", access="public"))
+    assert r.status_code == 400 and 'value="192.0.2.99"' in r.text
+    assert facts(r.text)["App"] == "https://192.0.2.12:8443" and facts(r.text)["Who may open it"] == "office"
+
+
+def picks(html):
+    """The choices of who may open the site, in their order: value, whether chosen, and the part they stand in."""
+    part = html.split('id="access-choices"')[1].split("</fieldset>")[0]
+    public, lists = part.split('class="who-lists"')
+    found = re.findall(r'name="access" value="([^"]*)"( checked)?', lists)
+    return [(v, bool(c), "lists") for v, c in found], re.findall(r'name="access" value="([^"]*)"( checked)?', public)
+
+
+def test_public_stands_apart_from_the_access_lists(sites):
+    lists, public = picks(sites["edit"])
+    assert public == [("public", "")]
+    assert [value for value, _chosen, _part in lists] == ["private", "file:family", "file:office", "file:vpn"]
+    assert [value for value, chosen, _part in lists if chosen] == ["file:office"]
+
+
+def test_with_many_access_lists_the_chosen_ones_come_first(full, dirs):
+    for n in range(12):
+        (dirs / "snippets" / f"list{n:02}.conf").write_text("allow 192.0.2.0/24;\ndeny all;\n")
+    saved(full, dirs, access=["file:office", "file:list07"])
+    lists, _public = picks(full.get("/nginx/edit?host=cloud.example.com").text)
+    assert [value for value, _chosen, _part in lists][:3] == ["file:list07", "file:office", "private"]
+    assert len(lists) == 16 and [chosen for _value, chosen, _part in lists] == [True, True] + [False] * 14
+
+
+def test_an_explanation_that_needs_a_choice_names_it(sites):
+    """Without scripts they all show; style.css and app.js hide those whose choice is not made."""
+    html = sites["edit"]
+    assert re.search(r'<p class="sf-hint" id="h-upstream" data-when="https"[^>]*>With <code>https://</code>', html)
+    assert re.search(r'<p class="sf-hint when-hsts"[^>]*>A browser that has seen this', html)
+    assert re.search(r'<p class="sf-hint when-preload"[^>]*>This holds for every subdomain', sites["new"])
+
+
+def test_the_buttons_have_one_main_one(sites):
+    for case in ("new", "edit"):
+        bar = re.search(r'<div class="save-bar.*?</div>', sites[case], re.S)[0]
+        buttons = re.findall(r"<button ([^>]*)>([^<]*)</button>", bar)
+        # the first one is what the Enter key sends
+        assert [(label, "quiet" in attrs) for attrs, label in buttons] == [
+            ("Add and reload nginx" if case == "new" else "Save and reload nginx", False),
+            ("Test only", True),
+            ("Preview", True),
+        ]
+        assert "nginx tests the change first" in text(bar) and 'href="/sites"' in bar
+
+
+def test_the_pages_of_a_file_keep_their_fields_and_have_the_same_buttons(full):
+    """A file written by hand, and the page that moves it to the form."""
+    sent = r'<(?:input|textarea|button)[^>]* name="(\w+)"'
+    edit = full.get("/nginx/files/edit?name=git.conf").text.split('id="manual-proxy-form"')[1].split("</form>")[0]
+    assert re.findall(sent, edit) == ["csrf", "name", "version", "content", "test"]
+    move = full.get("/nginx/files/move?name=git.conf").text.split('action="/nginx/files/move"')[1].split("</form>")[0]
+    assert re.findall(sent, move) == ["csrf", "name", "version", "test"]
+    for part, main in ((edit, "Save and reload nginx"), (move, "Move to the form and reload nginx")):
+        buttons = re.findall(r"<button ([^>]*)>([^<]*)</button>", part)
+        assert [(label, "quiet" in attrs) for attrs, label in buttons] == [(main, False), ("Test only", True)]
+        assert "nginx tests the change first" in part and 'href="/sites"' in part

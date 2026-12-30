@@ -249,24 +249,24 @@ window.addEventListener("pageshow", sendAgain);
 
 // The settings: a form with data-watch says "Not saved" as soon as a field differs from what the page came with, and
 // also after the server refused it. Leaving the page then brings the question of the browser.
+function fieldDiffers(field) {
+  if (!field.name || field.type === "hidden" || field.autocomplete === "current-password") {
+    return false; // a browser fills in the present password by itself
+  }
+  if (field.type === "checkbox" || field.type === "radio") {
+    return field.checked !== field.defaultChecked;
+  }
+  if (field.options) {
+    var options = Array.from(field.options);
+    var first = Math.max(0, options.findIndex(function (option) { return option.defaultSelected; }));
+    return field.selectedIndex !== first;
+  }
+  return "defaultValue" in field && field.value !== field.defaultValue;
+}
 (function () {
   var leaving = null; // the row whose form is being sent, or was given up
-  function differs(field) {
-    if (!field.name || field.type === "hidden" || field.autocomplete === "current-password") {
-      return false; // a browser fills in the present password by itself
-    }
-    if (field.type === "checkbox" || field.type === "radio") {
-      return field.checked !== field.defaultChecked;
-    }
-    if (field.options) {
-      var options = Array.from(field.options);
-      var first = Math.max(0, options.findIndex(function (option) { return option.defaultSelected; }));
-      return field.selectedIndex !== first;
-    }
-    return "defaultValue" in field && field.value !== field.defaultValue;
-  }
   function isOpen(form) {
-    return form.hasAttribute("data-refused") || Array.from(form.elements).some(differs);
+    return form.hasAttribute("data-refused") || Array.from(form.elements).some(fieldDiffers);
   }
   function tell(form) {
     var row = form.closest(".set-row"), open = isOpen(form);
@@ -490,6 +490,45 @@ document.addEventListener("click", function (event) {
     stopAuto(effect);
   }
 });
+
+// The form of a site, and that of a file of nginx: it says "Unsaved changes" as soon as a field differs from what the
+// page came with, also when the server sent it back, and leaving the page then brings the question of the browser.
+(function () {
+  var form = document.querySelector("form[data-guard]");
+  if (!form) {
+    return;
+  }
+  var sign = form.querySelector("[data-unsaved]"), came = sign && !sign.hidden, sent = false;
+  function open() {
+    return came || Array.from(form.elements).some(fieldDiffers);
+  }
+  function tell() {
+    if (sign) {
+      sign.hidden = !open();
+    }
+  }
+  // the word about https:// stands there only for an address with https://
+  var upstream = form.elements.upstream, word = form.querySelector('[data-when="https"]');
+  function https() {
+    if (upstream && word) {
+      word.hidden = !/^\s*https:/i.test(upstream.value);
+    }
+  }
+  form.addEventListener("input", function () { tell(); https(); });
+  form.addEventListener("change", tell);
+  form.addEventListener("submit", function (event) { sent = !event.defaultPrevented; });
+  window.addEventListener("pageshow", function () { // a browser may have put back what was entered before
+    sent = false;
+    tell();
+    https();
+  });
+  window.addEventListener("beforeunload", function (event) {
+    if (!sent && open()) {
+      event.preventDefault();
+    }
+  });
+  https();
+})();
 
 // Proxy host form: until a certificate is picked, suggest the one whose names cover the host.
 document.addEventListener("input", function (event) {

@@ -41,6 +41,7 @@ from ..traffic import site_of
 from . import learning_texts
 from .countries import place
 from .display import short_path
+from .site_form import field_of, site_form
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
@@ -193,6 +194,8 @@ def make_templates(tz: str) -> Jinja2Templates:
     templates.env.globals["asset"] = asset
     templates.env.globals["load_hint"] = LOAD_HINT
     templates.env.globals["place"] = place
+    templates.env.globals["site_form"] = site_form
+    templates.env.globals["field_of"] = field_of
     templates.env.globals["country"] = lambda ip: None  # create_app puts the OAS_CONTROL_GEOIP_DB lookup here
     return templates
 

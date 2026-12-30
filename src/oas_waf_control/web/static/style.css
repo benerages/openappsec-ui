@@ -727,6 +727,53 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .words-known td:nth-child(1) { grid-area: 1 / 1; } .words-known td:nth-child(5) { grid-area: 1 / 2; } .words-known td:is(:nth-child(2), :nth-child(3), :nth-child(4)) { grid-column: 1 / -1; }
   .learning :is(.whole, .big, .set-said) { padding-inline: 0.75rem; } .ov .feed li { grid-template-columns: minmax(0, 1fr); padding: 0.65rem 0.75rem; } .steps3, .steps3.four { grid-template-columns: minmax(0, 1fr); gap: 0.7rem; padding: 0.75rem; } .steps3 div { padding: 0; border: 0; } .kv { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; padding: 0.75rem; } .kv dd + dt { margin-top: 0.6rem; }
 }
+/* ---------- the form of a site: boxes like the settings; one field, one place; rare things folded in ---------- */
+.site-page { max-width: 76rem; } .site-page .back { justify-self: start; margin-bottom: -0.6rem; } .site-page .note { max-width: none; margin: 0; } .site-page pre.raw { margin: 0.5rem 0 0; } .site-page .note.error a { color: inherit; }
+.site-facts { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); gap: 0.5rem; margin: 0; }
+.site-facts > div { min-width: 0; padding: 0.42rem 0.7rem 0.48rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.site-facts dt { font-size: 0.8rem; color: var(--muted); } .site-facts dd { display: flex; align-items: center; gap: 0.35rem; margin: 0; font-weight: 700; overflow-wrap: anywhere; } .site-facts dd.mono { font-size: 0.9rem; line-height: 1.6; }
+.site-form { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.site-form > .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; } .site-form > .across { grid-column: 1 / -1; }
+.site-form .box > :last-child, .site-form .box > .set-row:last-child:not([open]) > summary { border-radius: 0 0 var(--radius) var(--radius); } .site-form .box.across > .set-row:not([open]) > summary { border-radius: var(--radius); }
+.site-form .box-head .mark { margin-left: 0; } .site-form .box-head .small { margin-right: auto; } .site-form .box-head h2 + .small { margin-left: -0.5rem; } .site-form .box-head h2:has(+ :is(.small, .mark)) { margin-right: 0; } .site-form .box-head .mark { margin-right: auto; }
+.site-form .set-row[open] > summary .val > span { display: none; } /* the fields below say it */
+.sf { position: relative; display: grid; grid-template-columns: 11rem minmax(0, 1fr) 1.5rem; gap: 0.3rem 0.8rem; align-items: start; padding: 0.7rem 1rem; }
+.sf + .sf, .who + .sf { border-top: 1px solid var(--line); }
+label.sf-n { display: block; padding-top: 0.45rem; color: var(--ink); font-size: inherit; font-weight: 600; }
+.sf-c { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; min-width: 0; } .sf-c > :is(input, select, textarea) { width: 100%; font-size: 0.94rem; } .sf-c > input[size] { width: auto; justify-self: start; }
+.sf-c > label.check { margin: 0.25rem 0 0; font-size: inherit; }
+.sf-c > .help { position: absolute; top: 1.15rem; right: 1rem; }
+.sf-hint, .sf-error { max-width: none; margin: 0; font-size: var(--small); color: var(--muted); } .sf-hint.warn { color: var(--warn-text); font-weight: 600; }
+.sf-error { color: var(--danger-text); font-weight: 600; } .sf-error::before { content: ""; display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.4rem; background: currentColor; transform: rotate(45deg) scale(0.85); }
+:is(.sf, .who) [aria-invalid="true"] { border-color: var(--block); box-shadow: 0 0 0 1px var(--block); }
+/* an explanation that needs a choice shows with it; where :has() is not known, all of them show */
+.sf:has(select[name="hsts"] option:is([value=""], [value="off"]):checked) .when-hsts, .sf:has(select[name="hsts"] option:not([value="preload"]):checked) .when-preload, .sf:has(select[name="client_ca"] option[value=""]:checked) .when-ca { display: none; }
+.set-body > .sf { grid-template-columns: minmax(0, 1fr) 1.5rem; padding: 0; border: 0; } .set-body > .sf + .sf { border: 0; } .set-body label.sf-n { padding: 0.15rem 0 0; color: var(--muted); font-size: var(--small); font-weight: 400; }
+.set-body .sf-c { grid-column: 1 / -1; } .set-body .sf-c > .help { top: 0; right: 0; } .set-body .sf-check .sf-c > label.check { margin: 0; }
+.set-body textarea.conf-editor { field-sizing: content; min-height: 4.5rem; max-height: 70vh; font-size: 0.88rem; }
+/* who may open the site: everybody, or the addresses of access lists; what is chosen stands out */
+fieldset.who { margin: 0; padding: 0.6rem 1rem 0.9rem; border: 0; border-radius: 0; background: none; }
+.who label.check { align-items: center; min-width: 0; min-height: 2.2rem; margin: 0; padding: 0.25rem 0.6rem; border-radius: var(--radius); font-size: inherit; overflow-wrap: anywhere; } .who label.check input { margin: 0; }
+.who label.check:hover { background: var(--hover); } .who label.check:has(:checked) { background: var(--soft); font-weight: 600; } .who label.check:has(:checked) .muted { font-weight: 400; color: var(--ink); }
+.who-or { display: flex; align-items: center; gap: 0.7rem; margin: 0.45rem 0; padding-left: 0.6rem; font-size: var(--small); color: var(--muted); } .who-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.who-lists { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.15rem 0.5rem; }
+.who:has(.who-all :checked) .who-lists label:not(:has(:checked)) { color: var(--muted); }
+.who .sf-error { margin: 0.5rem 0 0 0.6rem; }
+/* the buttons stay in reach */
+.save-bar { --small: 0.82rem; position: sticky; bottom: 0.75rem; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.6rem; padding: 0.6rem 1rem; background: var(--surface); border: 1px solid var(--control); border-radius: var(--radius); box-shadow: 0 6px 20px rgb(10 20 40 / 0.18); }
+.save-said { flex: 1 1 16rem; max-width: none; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.7rem; padding: 0 0.4rem; font-size: var(--small); color: var(--muted); }
+.save-how { display: none; } .save-bar .cancel { font-size: 0.94rem; } form.save-bar, form > .save-bar:last-child { margin-top: 1rem; }
+#preview:not(:empty) { scroll-margin-top: 1rem; } #preview h2 { margin: 0.5rem 0; }
+@media (max-width: 64rem) { .site-form { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 48rem) {
+  .site-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .site-page .back { margin-bottom: -0.4rem; }
+  .sf { grid-template-columns: minmax(0, 1fr) 1.5rem; padding: 0.7rem 0.75rem; } .sf-c { grid-column: 1 / -1; } label.sf-n { padding-top: 0.1rem; } .sf-c > .help { top: 0.7rem; right: 0.75rem; }
+  fieldset.who { padding-inline: 0.75rem; } .site-form .set-said { padding-inline: 0.75rem; } .who label.check { min-height: 2.75rem; } .who-lists { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+  .save-bar { bottom: calc(4.2rem + env(safe-area-inset-bottom)); padding: 0.5rem; } .save-bar > button:first-of-type { flex: 1 1 60%; } .save-said { flex: 1 1 6rem; padding: 0; order: 5; } .site-form .save-said .how { display: none; } .save-how { display: block; margin: -0.4rem 0.2rem 0; font-size: var(--small); color: var(--muted); }
+  :is(#manual-proxy-form, form.save-bar) .save-said { flex-basis: 100%; }
+}
+@media (forced-colors: active) { .save-bar > button:first-of-type { border-width: 3px; } .who label.check:has(:checked) { outline: 2px solid Highlight; outline-offset: -2px; } .sf-error::before { forced-color-adjust: none; background: CanvasText; } :is(.sf, .who) [aria-invalid="true"] { outline: 2px solid Mark; } }
+@media print { .save-bar { display: none; } }
 @media (forced-colors: active) { .v::before, .ladder i.on, .dot { forced-color-adjust: none; } .ladder i, .way i { outline: 1px solid CanvasText; } .way i { forced-color-adjust: none; } .side nav a[aria-current] { outline: 2px solid Highlight; } }
 @media print { .side, .bar, .actions { display: none; } .shell { display: block; } }
 
