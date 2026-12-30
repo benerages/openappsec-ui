@@ -705,7 +705,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | `OAS_CONTROL_UPDATE_CHECK` | `1` | Look for a newer version of OAS WAF on GitHub twice a day; `0` turns it off. See [Updating](#updating). |
 | `OAS_CONTROL_NOTIFY_ALLOW` | empty | Comma-separated networks where messages may go although the UI is in them itself, and private ones where webhooks may go, see [Notifications](#notifications). |
 | `OAS_CONTROL_NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `OAS_CONTROL_PROXY_CONF_DIR` is set; `0` turns it off. |
-| `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |
+| `TZ` | `Europe/Zurich` | Time zone for displayed times, the end of an exception and the periods of the overview. `compose.yaml` does not start without it. |
 
 ### Users and passwords
 
