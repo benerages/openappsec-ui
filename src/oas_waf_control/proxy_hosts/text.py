@@ -211,7 +211,15 @@ def manual_waf(text: str, *, with_files: bool = False) -> str:
     return found.pop() if len(found) == 1 else "some"
 
 
-_NO_SERVERS = ("map", "geo", "split_clients", "upstream", "types")  # blocks beside the server blocks
+_NO_SERVERS = (
+    "map",
+    "geo",
+    "geoip2",
+    "split_clients",
+    "upstream",
+    "types",
+    "otel_exporter",
+)  # blocks beside the server blocks
 _ROOTS = (["/"], ["^~", "/"])
 
 

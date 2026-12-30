@@ -583,6 +583,7 @@ def test_a_link_may_be_a_site(sclient, tmp_path):
     "text",
     [
         "# nothing\n",
+        "geoip2 /etc/nginx/country.mmdb { $country country iso_code; }\n",
         "upstream app { server 192.0.2.1; }\nlog_format a '$uri';\ngeo $x { default 0; }\n",
         "server { listen 80 default_server; return 301 https://$host$request_uri; }",
         "server { listen 443 ssl default_server; listen 443 quic; ssl_reject_handshake on; }",
