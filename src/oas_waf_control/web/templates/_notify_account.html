@@ -2,6 +2,7 @@
 <section id="notify" aria-labelledby="notify-title">
 <h2 id="notify-title">Notifications</h2>
 {% if n_message %}<div class="note error" role="alert">{{ n_message }}</div>{% endif %}
+{% if n_gap %}<div class="note warn" role="status">{{ n_gap }}</div>{% endif %}
 {% include "_no_way_out.html" %}
 <p>These are yours alone. Without a target, or without a tick, nothing is sent.</p>
 {% include "_notify_channels.html" %}

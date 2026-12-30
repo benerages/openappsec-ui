@@ -15,7 +15,7 @@ OTHER = "*"  # instead of names that were asked for and that no site has
 
 @dataclass(frozen=True)
 class Message:
-    """`state`: begin, end, or news for what has no end."""
+    """`state`: begin, end, or news for what has no end and for an attack that goes on."""
 
     occasion: str
     state: str
@@ -151,6 +151,14 @@ class _Words:
         )
 
     def attack_begin(self) -> tuple[str, str]:
+        return self.say("Larger attack", "Grösserer Angriff") + f": {self._first()}", self._ten_minutes()
+
+    def attack_news(self) -> tuple[str, str]:
+        since = self.say(f"Since {self.time(self.m.since)}.", f"Seit {self.time(self.m.since)}.")
+        title = self.say("The attack goes on", "Der Angriff dauert an")
+        return f"{title}: {self._first()}", f"{since} {self._ten_minutes()}"
+
+    def _ten_minutes(self) -> str:
         m = self.m
         sites = self.places(m.sites)
         text = self.say(
@@ -168,7 +176,7 @@ class _Words:
                 " Das meiste kam aus dem eigenen Netz. Ist es ein eigenes Programm, lässt sich aus einem Ereignis eine "
                 "Ausnahme machen.",
             )
-        return self.say("Larger attack", "Grösserer Angriff") + f": {self._first()}", text
+        return text
 
     def _first(self) -> str:
         return self.places(self.m.sites) if len(self.m.sites) == 1 else self._number(len(self.m.sites))

@@ -24,6 +24,12 @@ ALONE = ("gone", "test")  # occasions that count alone
 Body = Callable[[str], dict]
 
 
+def begin_of(key: str) -> str | None:
+    """The key of the beginning, for a message about something that goes on or is over."""
+    what, _, state = key.rpartition(":")
+    return f"{what}:begin" if state == "end" or state.startswith("news-") else None
+
+
 @dataclass(frozen=True)
 class Row:
     id: int
@@ -102,10 +108,13 @@ class Outbox:
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (account, channel, occasion, key, json.dumps(body(channel), ensure_ascii=False), now, when, when),
             )
-        if key.endswith(":end"):  # what waits after a failure goes first: nobody hears of the end before the beginning
+        if (begin := begin_of(key)) is not None:
+            # what waits after a failure goes first: nobody hears of the end, or that it goes on, before the beginning
+            about = begin.removesuffix("begin")
             db.execute(
-                "UPDATE notify_queue SET due = min(due, ?) WHERE account = ? AND key = ? AND state = 'waiting'",
-                (when, account, key.removesuffix(":end") + ":begin"),
+                "UPDATE notify_queue SET due = min(due, ?) "
+                "WHERE account = ? AND substr(key, 1, ?) = ? AND state = 'waiting'",
+                (when, account, len(about), about),
             )
         return added
 
