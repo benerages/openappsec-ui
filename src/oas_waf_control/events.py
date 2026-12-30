@@ -9,6 +9,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
+from . import learned
+
 WEB_REQUEST = "Web Request"
 POLICY_LOADED = "Web AppSec Policy Loaded Successfully"
 POLICY_REFUSED = "Web AppSec Policy Not Loaded"
@@ -193,7 +195,7 @@ class Stats:
     """The numbers that the agent writes once a minute."""
 
 
-type Line = Event | PolicyLoaded | PolicyRefused | Stats | None
+type Line = Event | PolicyLoaded | PolicyRefused | Stats | learned.LearnedLine | None
 
 
 def _s(value: Any) -> str:
@@ -249,12 +251,14 @@ def country_of(incident_type: Any, details: Any) -> str:
 
 
 def _event(doc: Any, line: str) -> Line:
-    """An Event, what an agent did with the policy, its numbers, or None for any other line."""
+    """An Event, what an agent did with the policy, its numbers, what it learned, or None for any other line."""
     if not isinstance(doc, dict):
         return None
     name = doc.get("eventName")
     if doc.get("kind") == "stats" and name is None:
         return Stats()
+    if doc.get("kind") == learned.KIND and name is None:
+        return learned.read(doc)
     if doc.get("eventAudience") != "Security":
         return None
     if name == POLICY_LOADED:

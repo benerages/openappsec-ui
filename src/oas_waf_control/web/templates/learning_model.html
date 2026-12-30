@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ t.MODEL_PAGE }}{% endblock %}
+{% block content %}
+<div class="ov learning">
+<h1>{{ t.MODEL_PAGE }}</h1>
+<p class="lead">{{ t.MODEL_LEAD }}</p>
+<section class="box" aria-labelledby="name">
+  {% if model %}
+  <div class="big"><h2 id="name">{{ t.OWN_MODEL if model.own else model.name|visible or t.WITHOUT_NAME }}</h2><span class="tag good">{{ t.IN_USE }}</span></div>
+  <dl class="kv">
+    {% if model.is_older %}<dt>{{ t.MODEL }}</dt><dd>{{ t.WITHOUT_NAME_TEXT }}</dd>{% endif %}
+    {% if model.signs is not none and model.pairs is not none %}<dt>{{ t.KNOWS }}</dt><dd>{{ t.signs(model.signs, model.pairs) }}</dd>{% endif %}
+    <dt>{{ t.FROM }}</dt><dd>{{ t.FROM_OWN if model.own else t.part_of(model.version) }}</dd>
+    {% if model.sha256 %}<dt>{{ t.CHECKSUM }}</dt><dd><code>{{ model.sha256 }}</code></dd>{% endif %}
+    {% if not model.own %}<dt>{{ t.LICENCE }}</dt><dd>{{ t.APACHE }}</dd>{% endif %}
+  </dl>
+  {% else %}<div class="box-head"><h2 id="name">{{ t.MODEL }}</h2></div><p class="set-said">{{ t.NO_MODEL }}</p>{% endif %}
+</section>
+<section class="box" aria-labelledby="judged">
+  <div class="box-head"><h2 id="judged">{{ t.JUDGED }}</h2></div>
+  <div class="steps3">{% for title, text in t.STEPS %}<div><strong>{{ title }}</strong><span class="under">{{ text }}</span></div>{% endfor %}</div>
+</section>
+<section class="box" aria-labelledby="service">
+  <div class="box-head"><h2 id="service">{{ t.SERVICE }}</h2><span class="small">{{ t.INSTALLED if has_questions else t.NOT_INSTALLED }}</span></div>
+  {% if has_questions %}<p class="set-said">{{ t.SERVICE_ON }} <a href="/tuning">{{ t.QUESTIONS }}</a></p>{% endif %}
+  <dl class="kv">
+    <dt>{{ t.ADDS }}</dt><dd><ul>{% for x in t.SERVICE_ADDS %}<li>{{ x }}</li>{% endfor %}</ul></dd>
+    {% if not has_questions %}<dt>{{ t.NEEDS }}</dt><dd>{{ t.SERVICE_NEEDS }}</dd>
+    <dt>{{ t.INSTALL }}</dt><dd><code>compose.learning.yaml</code> {{ t.SERVICE_README }}</dd>{% endif %}
+  </dl>
+</section>
+</div>
+{% endblock %}

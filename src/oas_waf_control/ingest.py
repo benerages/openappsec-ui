@@ -17,6 +17,7 @@ from .agents import MISSING, RUNNING, STATS, STOPPED, AgentState
 from .config import Settings
 from .db import Store
 from .events import Event, PolicyLoaded, PolicyRefused, Report, Stats, read_line
+from .learned import Learned, LearnedLine
 from .log_secrets import line_for_storage
 from .protection_state import STALE, is_gap, not_examined, read_numbers
 from .site_asker import asked_from, is_own_question
@@ -168,6 +169,7 @@ class LogFollower:
         own = asked_from(self.store)
         agent_lines: list[tuple[str, str, str, str, str, str, str]] = []
         events: list[tuple[str, str, Event]] = []
+        learned: list[Learned] = []
         for line in lines:
             docker_ts, rest = split_ts(line)
             line_hash = line_hash_of(line)
@@ -184,6 +186,10 @@ class LogFollower:
                 if said is not None:
                     gaps += not_examined(before if before < log_time else "", said, started, created)
                     before = max(before, log_time)
+                continue
+            if isinstance(parsed, LearnedLine):
+                if parsed.said is not None:
+                    learned.append(parsed.said)
                 continue
             if isinstance(parsed, Event) and is_own_question(parsed, own):
                 continue
@@ -218,7 +224,7 @@ class LogFollower:
         position = normalize_ts(get("last_docker_ts") or "")
         if progress and (normalize_ts(progress) >= position or position > horizon):
             state["last_docker_ts"] = progress
-        self.store.ingest(agent_lines, events, state)
+        self.store.ingest(agent_lines, events, state, learned, horizon)
         for start, end, part in gaps:  # noting one again changes nothing
             self.store.add_unexamined(start, end, part)
 

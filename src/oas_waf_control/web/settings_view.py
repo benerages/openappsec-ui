@@ -147,11 +147,6 @@ def _audit(request: Request) -> Tile:
     return Tile("audit", t.AUDIT, f"{n:,}", t.IN_24_HOURS, t.last(when(at, tz)) if at else t.NO_COPY)
 
 
-def _learning(request: Request) -> Tile:
-    on = state(request).tuning.configured
-    return Tile("learning", t.LEARNING, t.ON if on else t.OFF, "", t.UNDER_SITES if on else t.SERVICE_MISSING)
-
-
 _TILES: tuple[Callable[[Request], Tile], ...] = (
     _devices,
     _notifications,
@@ -161,7 +156,6 @@ _TILES: tuple[Callable[[Request], Tile], ...] = (
     _version,
     _backups,
     _audit,
-    _learning,
 )
 
 

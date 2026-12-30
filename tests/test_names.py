@@ -39,7 +39,7 @@ ALLOWED = (
     ("protection_state.py", r"waf_agent_socket"),
     ("sites.html", r"mode: (prevent|detect)-learn"),
     ("protection.html", r"oas-agent"),  # the container, for a variable of it
-    ("settings_texts.py", r"sign-in service|[Ee]xtra service|adds the service|The (learning )?service (is not|adds)"),
+    ("settings_texts.py", r"sign-in service"),
 )
 SHOWN = ("title", "aria-label", "placeholder", "data-confirm", "data-l", "alt")
 
@@ -90,6 +90,8 @@ MODULES = (
     "web/exception_views",
     "web/first_steps",
     "web/overview_texts",
+    "web/learning_texts",
+    "web/learning_view",
     "web/notifications",
     "web/routes_account",
     "web/routes_exceptions",

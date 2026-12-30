@@ -198,3 +198,41 @@ def group(path, param="content", http_host="app.example.com", **kw):
         latest_source="192.0.2.7",
     )
     return EventGroup(**{**base, **kw})
+
+
+# what the agent says about its learning
+
+
+def field(name, words=(), types=(), place="body", waits=None):
+    """`waits`: from so many senders, on so many days."""
+    more = {} if waits is None else {"sources": waits[0], "days": waits[1]}
+    return {"place": place, "name": name, "words": list(words), "types": list(types), "in_force": waits is None, **more}
+
+
+def _time(value):
+    return to_agent_ts(value)[:19] if isinstance(value, datetime) else value
+
+
+def learned_line(at, asset="wiki.example.com", since="2026-12-01T09:33:00", fields=(), **more):
+    said = {
+        "kind": "learned",
+        "time": _time(at),
+        "asset": asset,
+        "part": 1,
+        "parts": 1,
+        "since": _time(since),
+        "visitors": 63,
+        "visitors_full": False,
+        "learned": sum(len(f["words"]) + len(f["types"]) for f in fields if isinstance(f, dict) and "types" in f),
+        "waiting": 0,
+        "fields": fields,
+        "left_out": 0,
+    }
+    return json.dumps({**said, **more}, separators=(",", ":"))  # as the agent writes it
+
+
+def add_learned(store, at, horizon=None, **kw):
+    """Store such a line the way the log follower does."""
+    said = read_line(learned_line(at, **kw))[1].said
+    assert said is not None
+    store.ingest([], [], {}, [said], to_agent_ts(horizon) if horizon else "9999")

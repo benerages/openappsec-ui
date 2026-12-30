@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_learning.html" import state_tag, told, words with context %}
+{% from "_listing.html" import list_bar, list_chips, list_head %}
+{% block title %}{{ t.WORDS_PAGE }}{% endblock %}
+{% block content %}
+<div class="ov learning">
+<h1>{{ t.WORDS_PAGE }}</h1>
+{% if found.error %}<div class="note error" role="alert">{{ found.error }}</div>{% endif %}
+{{ told(model, found.said) }}
+<section class="box" aria-labelledby="all">
+  <div class="box-head"><h2 id="all">{{ t.ALL }}</h2><span class="small">{{ t.KINDS_ONLY }}</span></div>
+  {% if listed.total or listed.query.is_narrowed %}<div class="box-body set-list">{{ list_bar(listed, t.SEARCH) }}{{ list_chips(listed) }}</div>{% endif %}
+  {% if entries %}
+  <table class="lt words-known">
+    <thead><tr>{{ list_head(listed, 'time') }}{{ list_head(listed, 'site') }}{{ list_head(listed, 'field') }}<th>{{ t.ORDINARY }}</th><th>{{ t.STATE }}</th></tr></thead>
+    <tbody>
+    {% for x in entries %}<tr data-word><td class="muted" data-l="{{ t.SINCE }}">{{ x.at }}</td>
+      <td data-l="{{ t.SITE }}"><a href="/learning/site?host={{ x.asset|urlencode }}">{{ x.name|visible }}</a></td>
+      <td data-l="{{ t.FIELD }}"><code>{{ x.field|visible }}</code><span class="under">{{ x.place }}</span></td>
+      <td data-l="{{ t.ORDINARY }}">{{ x.kinds|join(', ') }}{% if x.kinds and x.words %}: {% endif %}{{ words(x) }}</td>
+      <td data-l="{{ t.STATE }}">{{ state_tag(x) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif listed.query.is_narrowed %}<p class="set-said">Nothing matches these filters. <a href="{{ listed.clear }}">Remove them</a></p>
+  {% else %}<p class="set-said">{{ t.NO_WORDS }}</p>{% endif %}
+</section>
+{% if previous or next %}
+<nav class="row pager" aria-label="Pages">
+  {% if previous %}<a href="{{ previous }}">{{ t.NEWER }}</a>{% endif %}
+  {% if next %}<a href="{{ next }}">{{ t.OLDER }}</a>{% endif %}
+</nav>
+{% endif %}
+</div>
+{% endblock %}

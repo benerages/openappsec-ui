@@ -8,13 +8,14 @@ import logging
 import os
 import sys
 from contextlib import asynccontextmanager
+from functools import partial
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from .. import backup, features
+from .. import backup, features, learned
 from ..access import AccessMiddleware
 from ..admin_followers import sync_followers
 from ..agent_status import AgentMonitor
@@ -47,6 +48,7 @@ from . import (
     routes_events,
     routes_exceptions,
     routes_hides,
+    routes_learning,
     routes_messages,
     routes_notify,
     routes_numbers,
@@ -74,6 +76,7 @@ from .site_states import askable
 log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_SECONDS = 24 * 3600
+LEARNED_DAYS = 90  # so long a word stays that is no longer ordinary
 BACKUP_CHECK_SECONDS = 3600
 SETTLE_INTERVAL_SECONDS = 60
 UPDATE_INTERVAL_SECONDS = 60
@@ -129,6 +132,7 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
         ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
         ("service reports", store.purge_service_reports_older_than, settings.retention_days),
         ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days),
+        ("learned words", partial(learned.purge, store), LEARNED_DAYS),
         ("audit log lines", store.purge_audit_older_than, settings.audit_retention_days),
     )
     while True:
@@ -342,6 +346,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.include_router(routes_exceptions.router)
     app.include_router(routes_plain_exception.router)
     app.include_router(routes_settings.router)
+    app.include_router(routes_learning.router)
     app.include_router(routes_tuning.router)
     app.include_router(routes_agent.router)
 

@@ -44,6 +44,7 @@ PATHS = (
     "/events",
     "/exceptions",
     "/hosts",
+    "/learning",
     "/login",
     "/logout",
     "/nginx",

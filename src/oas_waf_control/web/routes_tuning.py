@@ -1,4 +1,4 @@
-"""Sites, tab Learning: suggestions from the learning service, decisions on them and changes
+"""Learning questions: suggestions from the learning service, decisions on them and changes
 to decisions made."""
 
 from __future__ import annotations

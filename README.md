@@ -23,6 +23,7 @@
 - **This interface:** OAS WAF never checks it, because its own forms hold patterns that look like attacks. The UI writes a rule for its address into the policy, with practices that are off, and no page changes it. The sign-in and the list of admin addresses protect it.
 - **Trusted addresses:** a list of addresses and networks, such as your own as an admin, whose requests are let through and logged, for one site or for all (see [Trusted addresses](#trusted-addresses)).
 - **Sites:** one list of every site with its protection ("Block attacks", "Watch only" or "Off"), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access, whether OAS WAF checks the requests) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
+- **Learning:** how well OAS WAF knows each site, what it learned to be ordinary in which field and when, what still waits, and which model it uses. OAS WAF tells this from version 1.0.0-rc.7 on; words that are no longer ordinary stay in the list for 90 days.
 - **Learning questions:** if a learning service (`oas-learnd`) runs beside the agent, say whether what it asks about is harmless or an attack, with an overview of the sites that have open questions. An answer can be changed later, or taken back so that the question is open again.
 - **Audit log (under Settings):** who changed what on these pages and who signed in, also what was refused, with the time and the address. Passwords and tokens are never in it, and nobody can change or delete lines in the UI. Every line is also in the log of the container.
 - **Status:** live status and numbers of the container of OAS WAF (health check, uptime, restarts, CPU, memory, processes), what OAS WAF says about itself, the other containers, problems in the protection settings, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored; each says which change came after it.
@@ -112,7 +113,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Add address" 
 
 - Docker with Compose v2 on Linux
 - a host name for the UI and a TLS certificate for it (the UI sets secure cookies, so it works only over HTTPS)
-- the agent of OAS WAF, `oas-agent`, with a policy file; `oas-learnd` is needed for the learning levels and the Learning tab only
+- the agent of OAS WAF, `oas-agent`, with a policy file; `oas-learnd` is needed for the learning levels and the learning questions only
 
 ## Installation
 

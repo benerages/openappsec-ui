@@ -36,6 +36,7 @@ from ..textfiles import read_regular
 from ..threads import in_thread
 from ..timefmt import fmt_agent_time, parse_agent_time
 from ..traffic import site_of
+from . import learning_texts
 from .countries import place
 from .display import short_path
 
@@ -50,6 +51,7 @@ class NavItem:
     label: str
     icon: str
     paths: tuple[str, ...]  # the item is marked as current on these pages and those below them
+    below: tuple[NavItem, ...] = ()  # pages of its own in the menu; the last one that covers a page is the current one
 
     def covers(self, path: str) -> bool:
         return any(path == p or path.startswith(p + "/") for p in self.paths)
@@ -58,8 +60,19 @@ class NavItem:
 NAV = (
     NavItem("/dashboard", "Overview", "home", ("/dashboard",)),
     NavItem("/events?open=1", "Events", "events", ("/events",)),
-    NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/tuning", "/hosts", "/rules", "/services")),
+    NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/hosts", "/rules", "/services")),
     NavItem("/exceptions", "Exceptions", "exceptions", ("/exceptions",)),
+    NavItem(
+        "/learning",
+        learning_texts.TITLE,
+        "learning",
+        ("/learning", "/tuning"),
+        (
+            NavItem("/learning", learning_texts.BY_SITE, "", ("/learning",)),
+            NavItem("/learning/words", learning_texts.WORDS_PAGE, "", ("/learning/words",)),
+            NavItem("/learning/model", learning_texts.MODEL_PAGE, "", ("/learning/model",)),
+        ),
+    ),
     NavItem("/agent", "Status", "agent", ("/agent",)),
     NavItem("/settings", "Settings", "settings", ("/settings", "/account")),
 )
@@ -185,7 +198,6 @@ def site_tabs(app: AppState) -> list[tuple[str, str, str]]:
     files = app.proxy_files
     tabs = [
         ("sites", "Sites", "/sites"),
-        *([("learning", "Learning questions", "/tuning")] if app.tuning.configured else []),
         *([("access", "Access lists", "/nginx/access")] if files is not None and files.access_dir else []),
         *([("services", "Apps", "/services")] if features.SERVICES else []),
     ]
@@ -196,12 +208,15 @@ def header_context(request: Request) -> dict[str, Any]:
     store = state(request).store
     path = "/dashboard" if request.url.path == "/" else request.url.path
     current = next((item for item in NAV if item.covers(path)), None)
+    current_below = next((item for item in reversed(current.below) if item.covers(path)), None) if current else None
     user = getattr(request.state, "user", "")
     messages = Closed(store, user, csrf=csrf_token(request), back=_way_back(request))
     return {
         "nav": NAV,
         "bar": NAV[:BAR_ITEMS],
         "current": current,
+        "current_below": current_below,
+        "learning_on": learning_texts.ON,
         "site_tabs": site_tabs(state(request)),
         "policy": policy_status(store),
         "messages": messages,

@@ -216,7 +216,7 @@ def test_one_menu_item_is_current(client, policy):
     for path, label in (
         ("/", "Overview"),
         ("/events", "Events"),
-        ("/tuning", "Sites"),
+        ("/tuning", "Learning"),
         ("/nginx/access", "Sites"),
         ("/settings/backups", "Settings"),
     ):
