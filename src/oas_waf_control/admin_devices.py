@@ -60,7 +60,7 @@ def own_device(found: Sequence[Device], ip: IPv4Address | IPv6Address) -> Device
     covering = [
         (net.prefixlen, -i, device)
         for i, device in enumerate(found)
-        for net in map(ip_network, device.networks)
+        for net in (ip_network(normalize_network(network)) for network in device.networks)
         if net.version == ip.version and ip in net
     ]
     return max(covering, key=lambda c: c[:2])[2] if covering else None
@@ -80,7 +80,8 @@ def entered(fields: Sequence[str]) -> list[str]:
 
 
 def _check(items: Items, was: Sequence[str]) -> None:
-    if not was or not set(was) <= {network for network, _label in items}:
+    """`was` has to be all of a device: an address that it got since must not stay behind unnoticed."""
+    if not any(set(was) == set(device.networks) for device in devices(items)):
         raise Changed
 
 

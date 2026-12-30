@@ -65,3 +65,16 @@ def test_the_own_device_is_the_closest_one():
     assert own("192.0.2.50").name == "Laptop" and own("2001:db8:10::50").name == "Laptop"
     assert own("192.0.2.9").name == "Home" and own("198.51.100.1").name == "Everybody"
     assert own("2001:db8:99::1") is None
+
+
+def test_a_device_that_got_another_address_since_is_not_changed():
+    """Another window added the second one: a removal must not leave it behind and say that the device is gone."""
+    with pytest.raises(Changed):
+        without(LAPTOP, ["192.0.2.50"])
+    with pytest.raises(Changed):
+        changed(LAPTOP, ["192.0.2.50"], ["192.0.2.51"], "Laptop")
+
+
+def test_an_address_stored_in_the_ipv6_form_is_the_own_device_too():
+    items = [("0.0.0.0/0", "Everybody"), ("::ffff:192.0.2.50", "Laptop")]
+    assert own_device(devices(items), ipaddress.ip_address("192.0.2.50")).name == "Laptop"

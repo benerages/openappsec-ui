@@ -127,11 +127,14 @@ def _version(request: Request) -> Tile:
 
 
 def _backups(request: Request) -> Tile:
-    copies = policy_file(request)
-    names, tz = copies.backups(), state(request).settings.tz
+    failed = bool(state(request).backup_error)
+    copies, tz = policy_file(request), state(request).settings.tz
+    try:
+        names = copies.backups()
+    except OSError:  # the other topics are still there
+        return Tile("backups", t.BACKUPS, "–", "", t.COPY_FAILED if failed else t.NOT_KNOWN, failed)
     newest = copies.backup_time(names[0]) if names else None
     foot = t.last(when(newest, tz)) if newest else t.NO_COPY
-    failed = bool(state(request).backup_error)
     return Tile("backups", t.BACKUPS, str(len(names)), "", t.COPY_FAILED if failed else foot, failed)
 
 

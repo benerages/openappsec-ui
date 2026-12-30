@@ -10,6 +10,7 @@ from conftest import ADMIN_IP, TEST_USER, csrf_post
 from oas_waf_control.access import SEED_LABEL
 from oas_waf_control.notify.prefs import Prefs
 from oas_waf_control.notify.service import Life
+from oas_waf_control.policy import PolicyFile
 from oas_waf_control.site_asker import set_on
 from oas_waf_control.web import notifications
 from test_notify_web import FORM, SENDING
@@ -319,3 +320,12 @@ def test_users_from_a_file_of_the_operator(make_client, tmp_path):
     login(c)
     assert tiles(c)["users"][1] == "Users 1 Signed in: admin"
     assert 'type="password"' not in c.get("/settings/users").text
+
+
+def test_copies_that_cannot_be_listed_do_not_close_the_other_pages(client, monkeypatch):
+    def refuse(self):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(PolicyFile, "backups", refuse)
+    assert client.get(DEVICES).status_code == 200
+    assert tiles(client)["backups"][2] == "Not known"
