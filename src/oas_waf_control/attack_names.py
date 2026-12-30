@@ -35,8 +35,8 @@ def attack_name(technical: str, german: bool = False) -> str:
 
 
 def attack_names(text: str, german: bool = False) -> str:
-    """The same for all types of an event."""
-    return ", ".join(attack_name(name, german) for name in attack_types(text))
+    """The same for all types of an event. Some have none, and a line of the log may not say any."""
+    return ", ".join(attack_name(name, german) for name in attack_types(text or ""))
 
 
 def with_technical(text: str) -> str:

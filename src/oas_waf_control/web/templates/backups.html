@@ -11,24 +11,25 @@
 {{ none_left(listed) }}
 {% if backups %}
 <div class="scroll">
-<table class="tb">
+<table class="tb copies">
   <thead><tr>{{ list_head(listed, 'time') }}{{ list_head(listed, 'change') }}<th></th></tr></thead>
   <tbody>
-  {% for name, saved, change in backups %}
+  {% for name, saved, changes in backups %}
   <tr data-backup="{{ name }}">
-    <td data-l="{{ t.BEFORE }}"><strong>{% if saved %}{{ saved|localtime }}{% else %}–{% endif %}</strong></td>
-    <td class="wide" data-l="{{ t.THIS_CHANGE }}">{{ change or t.NO_CHANGE_SINCE }}</td>
-    <td class="wide"><div class="links">
-      {% if name == shown %}<a href="/settings/backups">{{ t.CLOSE }}</a>{% else %}<a href="/settings/backups?show={{ name|urlencode }}">{{ t.WHAT_CHANGES }}</a>{% endif %}
+    <td data-l="{{ t.CHANGED_AT }}"><strong>{% if saved %}{{ saved|localtime }}{% else %}–{% endif %}</strong></td>
+    <td class="wide" data-l="{{ t.WHAT_CHANGED }}">
+      {% for change in changes[:t.CHANGES_SHOWN] %}<div>{{ change }}</div>{% else %}<span class="muted">{{ t.NO_CHANGE }}</span>{% endfor %}
+      {% if changes|length > t.CHANGES_SHOWN %}<details><summary>{{ t.more_changes(changes|length - t.CHANGES_SHOWN) }}</summary>{% for change in changes[t.CHANGES_SHOWN:] %}<div>{{ change }}</div>{% endfor %}</details>{% endif %}
+    </td>
+    <td class="wide">
       <form class="inline" method="post" action="/settings/backups/restore" data-confirm="{{ t.restore(saved|localtime if saved else name) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
         <input type="hidden" name="name" value="{{ name }}">
-        <button type="submit" class="link">{{ t.RESTORE }}</button>
-      </form></div>
+        <button type="submit" class="quiet">{{ t.RESTORE }}</button>
+      </form>
     </td>
   </tr>
-  {% if name == shown %}<tr class="diff"><td class="wide" colspan="3">{% if diff %}<pre class="raw">{{ diff }}</pre>{% else %}<p class="muted">{{ t.NO_DIFFERENCE }}</p>{% endif %}</td></tr>{% endif %}
   {% endfor %}
   </tbody>
 </table>

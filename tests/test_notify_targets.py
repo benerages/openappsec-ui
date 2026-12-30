@@ -242,6 +242,8 @@ def test_of_a_mail_server_only_the_number_is_said_and_no_password_goes_in_clear(
     assert "550" in str(failed.value) and "secret" not in str(failed.value)
     with pytest.raises(Failed):
         mail(server.port, user="waf", password="pw")
+    with pytest.raises(Failed, match=r"from this sender \(550\)\. No password is set\."):
+        mail(MailServer(refuse="MAIL").port, user="waf")
     with pytest.raises(Failed):  # it offers no encryption
         mail(MailServer().port, tls="starttls")
 

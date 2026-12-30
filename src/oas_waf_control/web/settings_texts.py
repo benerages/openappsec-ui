@@ -261,16 +261,15 @@ COFFEE_LINK = "buy me a coffee"
 
 # --- backups
 BACKUPS_HELP = (
-    "Each change made here first saves a copy of the protection settings. Restoring one puts them back to how they were "
-    "before that change, and before every later one.",
+    "This list shows each change of the protection settings. Restore puts them back to how they were before that change; "
+    "the later ones are undone too.",
     "The database of OAS WAF Control is copied once a day by itself, see the README.",
 )
 RESTORE = "Restore"
-BEFORE, THIS_CHANGE = "Before", "This change"
-NO_COPIES = "No copies yet. One is saved before every change made here."
-WHAT_CHANGES, CLOSE = "What restoring changes", "Close"
-NO_DIFFERENCE = "Nothing: the protection settings are the same."
-NO_CHANGE_SINCE = "no change since"
+CHANGED_AT, WHAT_CHANGED = "When", "What was changed"
+NO_COPIES = "Nothing was changed yet."
+NO_CHANGE = "nothing"
+CHANGES_SHOWN = 3  # of one change at several places; the others are behind a click
 
 # --- learning questions
 LEARNING_ON = "The questions are on the page"
@@ -362,15 +361,21 @@ def remove_webhook(host: str) -> str:
 
 
 def restored(at: str, hint: str) -> str:
-    return f"Restored the version from {at}. The one before it was kept as a new copy. {hint}"
+    return (
+        f"The change of {at} and every later one were undone. This can be undone too, see the top of the list. {hint}"
+    )
 
 
 def restore(at: str) -> str:
-    return f"Put the protection settings back to how they were at {at}? Every change since then is undone."
+    return f"Undo the change of {at}, and every change after it?"
+
+
+def more_changes(n: int) -> str:
+    return f"{n} more"
 
 
 def newest_kept(n: int) -> str:
-    return f"The last {n} copies are kept."
+    return f"The last {n} changes are kept."
 
 
 def failed(at: str, why: str) -> str:

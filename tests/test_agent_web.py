@@ -89,6 +89,15 @@ def test_agent_line_says_which_request_and_what_happened(client):
     assert html.count('<span class="v blocked">blocked</span>') == 1 and rows(html) == 2
 
 
+def test_a_request_in_which_nothing_was_found_has_no_attack_type(client):
+    data = {"httpHostName": "app.example.com", "httpUriPath": "/", "securityAction": "Accept"}
+    line(client, 1, 5, kind="security", name="Web Request", raw=json.dumps({"eventData": data}))
+    line(client, 2, 5, raw=json.dumps({"eventData": data | {"waapIncidentType": ""}}))
+    r = client.get("/agent")
+    assert r.status_code == 200 and rows(r.text) == 2
+    assert r.text.count('<div class="muted small-text">app.example.com</div>') == 2
+
+
 def test_agent_page_lists_the_gaps(client):
     store = client.app.state.store
     start = to_agent_ts(datetime.now(UTC) - timedelta(hours=3))

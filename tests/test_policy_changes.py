@@ -1,5 +1,6 @@
 """What a change of the policy was, in words, from the file before and after it."""
 
+import os
 import re
 from dataclasses import replace
 from html import unescape
@@ -72,17 +73,29 @@ def test_anything_else(file):
     assert what_changed(before, "policies: [") == ["a version that cannot be read"]
 
 
+def test_of_many_changes_at_once_the_first_ones_are_enough(client, file):
+    sha = file.sha256()
+    for n in range(9):
+        sha = ProtectionFile(file).add_rule(f"s{n}.example.com", sha)
+    first = file.backups()[-1]
+    for name in file.backups()[:-1]:
+        os.unlink(os.path.join(file.backup_dir, name))
+    row = re.search(rf'<tr data-backup="{first}">.*?</tr>', client.get("/settings/backups").text, re.S)[0]
+    shown, _, more = row.partition("<details")
+    assert shown.count("got settings of its own") == 3 and more.count("got settings of its own") == 6
+    assert "<summary>6 more</summary>" in more
+
+
 def test_the_backups_say_what_came_after_them(client, policy, file):
     file.set_mode(APP, "prevent", file.sha256())
     file.set_mode("Any", "prevent", file.sha256())
     html = unescape(client.get("/settings/backups").text)
     rows = re.findall(r"<tr data-backup=.*?</tr>", html, re.S)
     assert "the default set to “Block attacks”" in rows[0] and f"{APP} set to “Block attacks”" in rows[1]
+    # when, what was changed, and the button; nothing else to choose
+    assert "What was changed" in html and "What restoring changes" not in html
+    assert all(row.count("<button") == 1 and "<a " not in row for row in rows)
     oldest = file.backups()[-1]
-    diff = unescape(client.get(f"/settings/backups?show={oldest}").text)
-    assert "-    mode: prevent" in diff and "+    mode: detect-learn" in diff
-    assert '<tr class="diff"><td class="wide" colspan="3"><pre' in diff  # in a row of its own, as wide as the list
-    assert client.get("/settings/backups?show=../../etc/passwd").status_code == 200
     r = csrf_post(client, "/settings/backups/restore", {"name": oldest, "sha256": file.sha256()})
     page = client.get(r.headers["location"]).text
-    assert "Restored the version from" in page and "kept as a new copy" in page
+    assert "and every later one were undone" in page

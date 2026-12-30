@@ -331,7 +331,6 @@ dl.fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); ga
 dl.fields dt { color: var(--muted); }
 dl.fields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 pre.raw { margin: 0 0 1.2rem; padding: 0.9rem 1.1rem; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--radius); font: 0.9rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-tr.diff pre.raw { margin: 0; }
 pre.diff .add { color: var(--ok-text); font-weight: 600; }
 pre.diff .del { color: var(--danger-text); }
 
@@ -635,6 +634,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
   .tb tr:last-child { border-bottom: 0; } .tb td { padding: 0; border: 0; } .tb td.num { text-align: left; }
   .tb td.wide { grid-column: 1 / -1; } .tb td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 0.85rem; }
   .tb td:empty { display: none; }
+  .tb.copies tr { grid-template-columns: 11rem minmax(0, 1fr) auto; } .tb.copies td { grid-column: auto; } .tb.copies td[data-l]::before { content: none; }
   .tb.trusted tr { grid-template-columns: 1.5fr 1fr 1fr auto; align-items: center; padding: 0.5rem 1rem; } .tb.trusted td[data-l]::before { content: none; }
   .sites td { vertical-align: top; } .sites td[data-l="State"] { min-width: 0; } .sites td[data-l="State"] .runs { flex-wrap: wrap; } .sites td[data-l="Protection"] { grid-column: span 2; } .learn > :last-child { white-space: normal; }
 }
@@ -645,6 +645,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
 }
 @media (min-width: 82.01rem) { .tb form.row { flex-wrap: nowrap; } }
 @media (max-width: 48rem) {
+  .tb.copies tr { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } .tb.copies td:nth-child(2) { grid-area: 2 / 1 / auto / -1; }
   .shell { display: block; }
   main { padding: 1.1rem 1rem 6.5rem; }
   h1 { font-size: 1.45rem; }
