@@ -21,7 +21,7 @@ import math
 import re
 import secrets
 import ssl
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -58,6 +58,7 @@ START_PAGE = "/"
 _CHECK = "check_path:"  # and the name of a site, in lower case
 _PATHS = "asked_paths"  # the check addresses entered last: the log of the agent can still hold events about them
 KEPT_PATHS = 200
+_LAST = "asked_last:"  # what the last question to a site got, under the name that its answers have
 PATH_MAX = 200  # characters
 # one path in the form in which nginx and the agent have it too: nothing to decode, no parameter and no way back
 _PATH = re.compile(r"(?!/?.*//)(?!.*/\.\.?(?:/|\Z))/[A-Za-z0-9._~!$&'()*+,;=:@/-]*")
@@ -89,27 +90,31 @@ def path_of(paths: Mapping[str, str], names: Collection[str]) -> str:
     return next((paths[name.lower()] for name in names if name.lower() in paths), "")
 
 
-def keep_check_path(store: Store, names: Sequence[str], path: str) -> None:
-    """`names`: all of one site. The next question goes there soon, and what the last one got says nothing any more."""
-    own = [name.lower() for name in names]
+def keep_check_path(store: Store, names: Collection[str], path: str, kept: Collection[str] = ()) -> None:
+    """`names`: all of one site, so that it stays if one of them goes. `kept`: what the answers of the site are kept
+    under, if it is another name. The next question goes there soon, and what the last one got says nothing any more."""
+    own = {name.lower() for name in names}
+    is_path = bool(path) and path != START_PAGE
     with store.answers_lock:
         for name in own:
-            if store.get_state(_CHECK + name):
-                store.set_state(_CHECK + name, "")
-        if path and path != START_PAGE:
-            store.set_state(_CHECK + own[0], path)
-            kept = [p for p in (store.get_state(_PATHS) or "").split() if p != path]
-            store.set_state(_PATHS, " ".join([path, *kept][:KEPT_PATHS]))
+            if is_path or store.get_state(_CHECK + name):
+                store.set_state(_CHECK + name, path if is_path else "")
+        if is_path:
+            others = [p for p in (store.get_state(_PATHS) or "").split() if p != path]
+            store.set_state(_PATHS, " ".join([path, *others][:KEPT_PATHS]))
         for key, answers in stored(store).items():
-            if key.lower() in own:
+            if key.lower() in own or key in kept:
                 answers.asked = answers.refused = 0
                 store.set_state(PREFIX + key, answers.dump())
+                store.set_state(_LAST + key, "")
 
 
 def forget_check_paths(store: Store, names: Collection[str]) -> None:
     """`names`: in lower case."""
-    for name in check_paths(store).keys() & set(names):
-        store.set_state(_CHECK + name, "")
+    for prefix in (_CHECK, _LAST):
+        for key, value in store.states(prefix).items():
+            if value and key.removeprefix(prefix).lower() in names:
+                store.set_state(key, "")
 
 
 def asked_paths(store: Store) -> frozenset[str]:
@@ -202,6 +207,26 @@ class Said:
     by_nginx: bool = False
 
 
+@dataclass(frozen=True)
+class Last:
+    """The last question to a site and what it got."""
+
+    at: int
+    said: Said
+
+
+def last_questions(store: Store) -> dict[str, Last]:
+    """By the names that the answers are kept under. A question of before 1.0.0-rc.8 is not in it."""
+    found = {}
+    for key, text in store.states(_LAST).items():
+        try:
+            at, status, by_nginx = map(int, text.split())
+        except ValueError:
+            continue
+        found[key.removeprefix(_LAST)] = Last(at, Said(status, bool(by_nginx)))
+    return found
+
+
 def _is_ssl(exc: BaseException | None) -> bool:
     while exc is not None:
         if isinstance(exc, ssl.SSLError):
@@ -290,7 +315,8 @@ class SiteAsker:
             if not said.by_nginx:
                 note_hour(hours, answers, now, said.status)
             rows = {(hour, key): row for hour, row in hours.items()}
-            self.store.add_traffic({}, {PREFIX + key: answers.dump()}, hours=rows)
+            last = f"{int(now.timestamp())} {said.status} {int(said.by_nginx)}"
+            self.store.add_traffic({}, {PREFIX + key: answers.dump(), _LAST + key: last}, hours=rows)
 
     async def look(self) -> bool:
         """Ask the sites whose turn it is. False if nginx cannot be reached."""

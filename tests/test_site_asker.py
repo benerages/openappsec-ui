@@ -349,10 +349,10 @@ def test_a_new_check_address_is_tried_soon(store):
     a.note_asked(datetime(2026, 12, 15, 12, tzinfo=UTC), 403, by_nginx=True)
     store.set_state(PREFIX + "app.example.com", a.dump())
     keep_check_path(store, ["App.example.com", "www.app.example.com"], "/health")
-    assert check_paths(store) == {"app.example.com": "/health"}
+    assert check_paths(store) == {"app.example.com": "/health", "www.app.example.com": "/health"}
     kept = stored(store)["app.example.com"]
     assert (kept.asked, kept.refused, kept.answer) == (0, 0, a.answer)
-    keep_check_path(store, ["app.example.com"], "")
+    keep_check_path(store, ["app.example.com", "www.app.example.com"], "")
     assert check_paths(store) == {}
 
 
@@ -378,3 +378,61 @@ def test_only_the_place_that_answers_the_check_address_counts(hclient, tmp_path)
         **dict.fromkeys(("app", "git", "quiet"), "/"),
         **dict.fromkeys(("start", "longest", "before-patterns", "own-lines"), "/health"),
     }
+
+
+def asked_at(hclient, tmp_path, body, path="/health"):  # noqa: F811
+    """What is asked for a file with these server blocks and this check address."""
+    (tmp_path / "extra" / "shop.conf").write_text(body)
+    app = app_state(hclient.app)
+    object.__setattr__(app.settings, "nginx_address", "https://oas-nginx")
+    keep_check_path(app.store, ["shop.example", "www.shop.example"], path)
+    return next(((q.name, q.path) for q in askable(app).values() if "shop" in q.name), None)
+
+
+SHOP = "server {{ listen 443 ssl; server_name shop.example; {} }}\n"
+
+
+@pytest.mark.parametrize("ssl", ["", "include /etc/nginx/ssl.conf; "])
+def test_a_name_that_only_redirects_is_not_asked_beside_one_with_an_app(hclient, tmp_path, ssl):  # noqa: F811
+    www = f"server {{ listen 443 ssl; server_name www.shop.example; {ssl}location / {{ return 301 https://shop.example$uri; }} }}\n"
+    app = "location / { return 302 /start; } location /health { proxy_pass http://a:1; }"
+    assert asked_at(hclient, tmp_path, www + SHOP.format(app)) == ("shop.example", "/health")
+    assert asked_at(hclient, tmp_path, www + SHOP.format(app), "") is None  # nginx answers "/" of both by itself
+    assert asked_at(hclient, tmp_path, www, "") == ("www.shop.example", "/")  # there is nothing else
+
+
+PHP = "location ~ \\.php$ { fastcgi_pass php:9000; }"
+API = "location /api/ { proxy_pass http://a:1; }"
+
+
+@pytest.mark.parametrize(
+    ("body", "is_asked"),
+    [
+        (f"location / {{ root /srv/www; try_files $uri /index.html; }} {API}", False),
+        (f"location / {{ root /srv/www; }} {API}", False),
+        (f"location / {{ root /srv/www; try_files $uri $uri/ =404; }} {API}", False),
+        (f"location / {{ index a.html b.html; try_files $uri $uri/ /x/; }} {API}", False),
+        (f"error_page 404 @lost; location @lost {{ root /srv; }} location / {{ root /srv/www; }} {API}", False),
+        (f"rewrite ^/health$ /api/health last; location / {{ root /srv/www; }} {API}", True),
+        (f"location / {{ root /srv/www; include /etc/nginx/x.conf; }} {API}", True),
+        ("location / { root /srv/www; try_files $uri @app; } location @app { proxy_pass http://a:1; }", True),
+        ("root /srv/www; try_files $uri @app; location @app { proxy_pass http://a:1; }", True),
+        (f"root /srv/www; location / {{ try_files $uri $uri/ /index.php?$args; }} {PHP}", True),
+        ("root /srv/www; location / { error_page 404 = @app; } location @app { proxy_pass http://a:1; }", True),
+        (f"root /srv/www; location / {{ rewrite ^ /api/ last; }} {API}", True),
+        (f"location / {{ content_by_lua_file /x.lua; }} {API}", True),
+        # the nearest location counts, also inside another one
+        ("location /he { return 404; location /health { proxy_pass http://a:1; } } location / { return 404; }", True),
+        ("location / { proxy_pass http://a:1; location = /health { return 200; } }", False),
+        ("location /he { return 404; location ~ th$ { proxy_pass http://a:1; } }", True),
+        ("location ^~ /he { proxy_pass http://a:1; } location ~ health { return 404; }", True),
+        ("location /he { proxy_pass http://a:1; } location ~health { return 404; }", False),
+    ],
+)
+def test_a_check_address_that_nginx_surely_answers_by_itself_is_not_asked(hclient, tmp_path, body, is_asked):  # noqa: F811
+    assert (asked_at(hclient, tmp_path, SHOP.format(body)) is not None) == is_asked
+
+
+def test_a_start_page_from_files_is_asked_as_before(hclient, tmp_path):  # noqa: F811
+    body = SHOP.format(f"location / {{ root /srv/www; }} {API}")
+    assert asked_at(hclient, tmp_path, body, "") == ("shop.example", "/")

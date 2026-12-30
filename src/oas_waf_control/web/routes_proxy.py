@@ -41,9 +41,9 @@ from ..proxy_hosts import (
     validate_manual_config,
     written,
 )
-from ..site_asker import keep_check_path, wrong_path
+from ..site_asker import wrong_path
 from ..threads import in_thread
-from .check_address import Check, check_of
+from .check_address import Check, check_of, keep_check, move_check
 from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
 from .programs_view import look
@@ -119,10 +119,7 @@ def _check_of(request: Request, names: list[str], value: str | None = None) -> C
 
 
 def _keep_check(request: Request, names: list[str], path: str) -> None:
-    """The next question about this site goes to that path. nginx has nothing to do with it."""
-    app = state(request)
-    keep_check_path(app.store, names, path)
-    app.site_asker.look_again()
+    keep_check(state(request), names, path)
 
 
 def _keeps_client(h: ProxyHost, settings: Settings, client: IPAddress, confirmed: bool):
@@ -574,6 +571,8 @@ async def manual_edit(
         return await again(result.status, result.errors, result.output)
     if test == "1":
         return await _manual_form(request, item, content, version=version, tested=TESTED, nginx_output=result.warnings)
+    names = (await _file(request, name))[0].server_names
+    await in_thread(move_check, state(request), item.server_names, names)
     return await _finished(request, "saved", name, result.warnings)
 
 

@@ -1,14 +1,16 @@
 """The check address of a site: where it is entered, and what the pages say about it."""
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html import unescape
 
 import pytest
 
 from conftest import csrf_post
-from oas_waf_control.site_asker import check_paths, set_on
-from oas_waf_control.site_health import PREFIX, Answers
+from oas_waf_control.app_state import app_state
+from oas_waf_control.site_asker import Said, check_paths, set_on
+from oas_waf_control.site_health import PREFIX, Answers, stored
+from oas_waf_control.web.site_states import askable
 from test_site_form import dirs, facts, full, saved, site  # noqa: F401 - the fixtures
 from test_site_states_web import hclient  # noqa: F401 - the fixture
 
@@ -33,6 +35,13 @@ def form(c, host=HOST):
 def about(html):
     """What stands at the field."""
     return text(re.search(r'<div class="sf[^"]*" id="f-check_path">.*?</div>\s*</div>', html, re.S)[0])
+
+
+def got(c, host, status, by_nginx=False, minutes=0):
+    """A question of Control was answered like this."""
+    asker = c.app.state.site_asker
+    asker._now = lambda: datetime.now(UTC) - timedelta(minutes=minutes)
+    asker._note(host, Said(status, by_nginx))
 
 
 def edited(c, **kw):
@@ -86,16 +95,12 @@ def test_the_form_says_what_the_last_question_brought(asking, dirs):  # noqa: F8
     assert "nginx answers /health by itself, without the app" in about(form(asking))
     assert edited(asking, check_path="/ready").status_code == 303
     assert "by itself" not in about(form(asking))
-    a = Answers()
-    a.note_asked(datetime.now(UTC), 200)
-    asking.app.state.store.set_state(PREFIX + HOST, a.dump())
+    got(asking, HOST, 200)
     assert "Last question: the app answered" in about(form(asking))
-    a.note_asked(datetime.now(UTC), 403, by_nginx=True)
-    asking.app.state.store.set_state(PREFIX + HOST, a.dump())
+    got(asking, HOST, 403, by_nginx=True)
     said = about(form(asking))
     assert "Last question: nginx itself answered (403), which says nothing about the app" in said
-    a.note_asked(datetime.now(UTC), 502)
-    asking.app.state.store.set_state(PREFIX + HOST, a.dump())
+    got(asking, HOST, 502)
     assert "Last question: the app did not answer (502)" in about(form(asking))
     assert edited(asking, check_path="/ready", sign_in="login", access="public").status_code == 303
     assert "nginx asks for a sign-in at /ready" in about(form(asking))
@@ -117,6 +122,77 @@ def test_a_site_from_a_file_has_it_on_the_page_of_the_file(asking, dirs):  # noq
     r = csrf_post(asking, "/nginx/files/check", {**send, "check_path": "//x"})
     assert r.status_code == 400 and 'id="e-check_path"' in r.text and check_paths(asking.app.state.store)
     assert csrf_post(asking, "/nginx/files/check", {**send, "name": "none.conf"}).status_code == 404
+
+
+def test_the_last_question_is_told_apart_from_a_later_visitor(asking, dirs):  # noqa: F811
+    saved(asking, dirs, check_path="/health")
+    store = asking.app.state.store
+    for asked, visitor, said in ((200, 502, "the app answered"), (502, 200, "the app did not answer (502)")):
+        got(asking, HOST, asked, minutes=30)
+        a = stored(store)[HOST]
+        a.add(datetime.now(UTC), visitor)
+        store.set_state(PREFIX + HOST, a.dump())
+        assert f"Last question: {said}, 30 minutes ago" in about(form(asking))
+    assert edited(asking, check_path="/ready").status_code == 303
+    assert "Not asked yet" in about(form(asking))
+    a = Answers()  # as an older version kept it
+    a.note_asked(datetime.now(UTC) - timedelta(minutes=5), 200)
+    store.set_state(PREFIX + HOST, a.dump())
+    assert "Last question: 5 minutes ago. What it got is not known." in about(form(asking))
+
+
+def shop(c, dirs, text=None):  # noqa: F811
+    """What the page of this file says at the field."""
+    if text is not None:
+        (dirs / "conf.d" / "shop.conf").write_text(text)
+    return about(c.get("/nginx/files/edit?name=shop.conf").text)
+
+
+BLOCK = "server {{ listen 443 ssl; server_name {}; {} }}\n"
+PASSES = "location / { proxy_pass http://a:1; }"
+SHOP_CHECK = {"name": "shop.conf", "check_path": "/health"}
+
+
+def test_answers_under_a_name_that_only_a_pattern_has_are_found(asking, dirs):  # noqa: F811
+    store = asking.app.state.store
+    a = Answers()
+    a.add(datetime.now(UTC) - timedelta(hours=3), 200)
+    store.set_state(PREFIX + "x.shop.example", a.dump())
+    shop(asking, dirs, BLOCK.format("*.shop.example shop.example", PASSES))
+    csrf_post(asking, "/nginx/files/check", SHOP_CHECK)
+    (key,) = [key for key, q in askable(app_state(asking.app)).items() if q.name == "shop.example"]
+    got(asking, key, 403, by_nginx=True)
+    assert "nginx itself answered (403)" in shop(asking, dirs)
+    csrf_post(asking, "/nginx/files/check", {**SHOP_CHECK, "check_path": "/ready"})
+    assert "Not asked yet" in shop(asking, dirs) and stored(store)[key].asked == 0
+
+
+def test_the_page_says_when_nginx_answers_from_files(asking, dirs):  # noqa: F811
+    shop(
+        asking,
+        dirs,
+        BLOCK.format("shop.example", "location / { root /srv; } location /api/ { proxy_pass http://a:1; }"),
+    )
+    got(asking, "shop.example", 200)
+    said = shop(asking, dirs)
+    assert "nginx answers / from files, without the app" in said and "Last question: an answer came" in said
+    csrf_post(asking, "/nginx/files/check", SHOP_CHECK)
+    assert "nginx answers /health by itself, without the app" in shop(asking, dirs)
+
+
+def test_it_stays_when_the_file_gets_other_names(asking, dirs):  # noqa: F811
+    def edit(names):
+        page = asking.get("/nginx/files/edit?name=shop.conf").text
+        version = re.search(r'name="version" value="([^"]*)"', page)[1]
+        send = {"name": "shop.conf", "version": version, "content": BLOCK.format(names, PASSES)}
+        assert csrf_post(asking, "/nginx/files/edit", send).status_code == 303
+        return check_paths(asking.app.state.store)
+
+    shop(asking, dirs, BLOCK.format("www.shop.example shop.example", PASSES))
+    csrf_post(asking, "/nginx/files/check", SHOP_CHECK)
+    assert edit("shop.example") == {"shop.example": "/health"}  # nothing stays for a later site of the old name
+    assert edit("new.example shop.example") == {"new.example": "/health", "shop.example": "/health"}
+    assert edit("other.example") == {"other.example": "/health"}
 
 
 def test_only_a_site_that_can_be_asked_has_it(asking, dirs):  # noqa: F811

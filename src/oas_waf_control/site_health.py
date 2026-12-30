@@ -226,13 +226,15 @@ def _which_error(status: int) -> str:
 APP_ANSWERED = "the app answered"
 
 
-def said_of(a: Answers) -> str:
-    """What the last question of Control got."""
-    if a.refused:
-        how = "does not know this name" if a.refused == 1 else f"itself answered ({a.refused})"
+def said_of(status: int, by_nginx: bool) -> str:
+    """What a question of Control got."""
+    if by_nginx:
+        how = "does not know this name" if status == 1 else f"itself answered ({status})"
         return f"nginx {how}, which says nothing about the app"
-    if a.failed and a.failed_last >= a.asked:
-        return f"the app did not answer ({_which_error(a.status)})"
+    if status == NGINX_GONE:
+        return "nginx did not answer"
+    if status in NO_ANSWER or status <= 0:
+        return f"the app did not answer ({_which_error(status)})"
     return APP_ANSWERED
 
 
