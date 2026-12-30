@@ -12,8 +12,8 @@ from ..protection import Effective
 from ..protection_state import SiteState
 from ..proxy_hosts import ManualConfig, ProxyHost
 from ..site_health import Health
-from .routes_events import SITES_MAX
 
+SITES_MAX = 200  # site names in one address
 URL_MAX = 2000  # characters of a link that names the sites it lists
 
 

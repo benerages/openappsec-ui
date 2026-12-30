@@ -22,6 +22,8 @@ class Form:
     as_the_site: str = "as-top-level"
     minimum_confidence: str = "minimum-confidence"
     rule_modes: str = "rule-modes"
+    large_body: str = "large-body"
+    inspection_limit: str = "inspection-limit-kb"
     rate_limit: str = "rate-limit"
     geo_filter: str = "geo-filter"
     identifiers: str = "identifiers"
@@ -45,6 +47,8 @@ V2 = Form(
     as_the_site="inherited",
     minimum_confidence="minimumConfidence",
     rule_modes="ruleModes",
+    large_body="largeBody",
+    inspection_limit="inspectionLimitKb",
     rate_limit="rateLimit",
     geo_filter="geoFilter",
     identifiers="sourcesIdentifiers",

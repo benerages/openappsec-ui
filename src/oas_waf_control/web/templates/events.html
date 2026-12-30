@@ -30,7 +30,7 @@
 </div>
 
 {% if matching %}<div class="note" role="status">{{ matching }} events have a reference number that begins with <code>{{ reference }}</code>. Enter more of it to find the one.</div>
-{% elif reference %}<div class="note warn" role="status">No event has the reference number <code>{{ reference }}</code>. It needs at least the first {{ reference_least }} characters, and events are kept for {{ request.app.state.settings.retention_days }} days.</div>{% endif %}
+{% elif reference %}<div class="note warn" role="status">No event has the reference number <code>{{ reference }}</code>. It needs at least the first {{ reference_least }} characters, and events are kept for {{ request.app.state.settings.retention_days }} days.{% if refused %} {% include "_refused_by_nginx.html" %}{% endif %}</div>{% endif %}
 {% if just_hidden %}{% set hide, n = just_hidden %}<div class="note ok" role="status">Hidden: {{ n }} event{{ '' if n == 1 else 's' }} from <code>{{ hide.source_ip }}</code>. They are under Hidden, and nothing changes for the address. {{ hide_post('/events/hides/remove', hide, 'Undo') }}</div>{% endif %}
 {% if saved %}<div class="note ok" role="status">Exception {{ saved }} saved. {{ load_hint }}</div>{% endif %}
 
@@ -110,6 +110,8 @@
 
 {% if harmless %}<p class="muted">{{ harmless }} more request{{ '' if harmless == 1 else 's' }} matched an exception and {{ 'needs' if harmless == 1 else 'need' }} nothing from you. <a href="{{ harmless_url }}">Show them too</a></p>
 {% elif filters.harmless %}<p class="muted">With the requests that need nothing from you. <a href="{{ harmless_url }}">Leave them out</a></p>{% endif %}
+
+{% if checks %}<p class="muted">{{ checks }} check{{ '' if checks == 1 else 's' }} from this server {{ 'is' if checks == 1 else 'are' }} not listed here, because {{ 'it needs' if checks == 1 else 'they need' }} nothing from you. <a href="{{ checks_url }}">Show the check{{ '' if checks == 1 else 's' }}</a></p>{% endif %}
 
 {% set can_hide = segment == 'open' and split %}
 {% if can_hide and hidden_count %}<p class="muted">{{ hidden_count }} group{{ '' if hidden_count == 1 else 's' }} hidden. <a href="{{ hidden_url }}">Show the hidden groups</a></p>{% endif %}
@@ -228,7 +230,7 @@
     <td class="wide" data-l="Request">{{ long_path(e.method ~ ' ' ~ e.path|visible, 36) }} {{ exceptions_badge(names) }}{% set hide = event_hide(e) if event_hide and not names else none %}{% if hide %} <span class="hide-mark">Hidden: {{ reason_labels[hide.reason] }}</span>{% endif %}</td>
     {% set ban = bans.get(e.source_ip) if show_bans else none %}
     <td data-l="Source"><code{% if ":" not in e.source_ip %} class="addr"{% endif %}{% if ban is sameas false %} title="not banned"{% endif %}>{{ e.source_ip }}</code>{{ country_code(e.source_ip) }}{% if ban is sameas true %} <span class="ban" title="banned by CrowdSec">banned</span>{% endif %}</td>
-    <td data-l="Attack type">{% for name in e.incident_type|attack_types %}<a class="only" href="{{ only_url('type', name) }}" title="Only events of this type">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+    <td data-l="Attack type">{% if e.is_check %}<a class="only" href="{{ only_url('found', 'check') }}" title="Only the checks from this server">Check</a>{% endif %}{% for name in e.incident_type|attack_types if not e.is_check %}<a class="only" href="{{ only_url('type', name) }}" title="Only events of this type">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
     <td data-l="Severity">{% if e.severity in severities %}<a class="only" href="{{ only_url('severity', e.severity) }}" title="Only events of this severity">{{ e.severity }}</a>{% else %}{{ e.severity }}{% endif %}</td>
     <td data-l="Result">{% set r = verdict(e) %}<a class="only" href="{{ only_url('action', 'blocked' if r.css == 'blocked' else 'detected') }}" title="Only events with this result"><span class="v {{ r.css }}">{{ r.short }}</span></a></td>
   </tr>
@@ -239,6 +241,8 @@
 {% elif view == 'list' %}
 <p class="muted">No events match these filters. Events appear here as soon as the agent reports an attack.</p>
 {% endif %}
+
+{% if refused and not reference %}<p class="muted">{% include "_refused_by_nginx.html" %}</p>{% endif %}
 
 {% if prev_url or next_url %}
 <nav class="row pager" aria-label="Pages">

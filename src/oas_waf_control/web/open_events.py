@@ -28,7 +28,7 @@ async def open_summary(request: Request, since: datetime) -> OpenSummary:
     except Exception as exc:  # noqa: BLE001 - pages that show this number work without the policy
         return OpenSummary(error=str(exc))
     state = request.app.state
-    event_filter = EventFilter(since=since, until=None, flagged_only=True)
+    event_filter = EventFilter(since=since, until=None, flagged_only=True, without_checks=True)
     scan = await cached_scan(
         state.open_lock, state.open_cache, state.store, event_filter, snapshot.exceptions, snapshot.sha256
     )

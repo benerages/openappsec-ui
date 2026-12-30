@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
-from .events import GEO_FILTER, NOT_AN_ATTACK, Event, country_of, exception_ids, rule_id
+from .events import GEO_FILTER, NOT_AN_ATTACK, Event, country_of, exception_ids, is_check, rule_id
 from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
@@ -267,6 +267,7 @@ class EventFilter:
     incident_exact: str | None = None  # attack type, exact; `incident` is a substring search
     host_exact: str | None = None  # rule (asset), exact; unlike `host`, "" matches only events without one
     flagged_only: bool = False  # without the requests in which the agent found nothing (Event.harmless)
+    without_checks: bool = False  # without the checks from this server (Event.is_check)
     sites: tuple[str, ...] | None = None  # any of these request host names, exact; for events without one, their rule
     found: str = ""  # what found it: a key of FOUND_BY
     upto_id: int | None = None  # only events stored up to this id: what was there at one moment
@@ -427,6 +428,11 @@ _HARMLESS = (
     "(incident_type = '' AND matched_location = '' AND matched_parameter = '' AND matched_sample = '' "
     "AND action = 'Detect' AND severity = 'Info' AND override IN ('Accept', 'None'))"
 )
+# Event.is_check in SQL. The first part keeps its work to the few events that can be one.
+_CHECK = (
+    "(CASE WHEN source_ip IN ('127.0.0.1', '::1') AND path IN ('/.env', '/') THEN is_check(source_ip, method, path, "
+    "query, action, override, incident_type, matched_parameter, matched_sample, raw) ELSE 0 END)"
+)
 
 
 def _keep(exclude) -> str:
@@ -444,6 +450,7 @@ FOUND_BY = {
     "limit": f"incident_type IN ({_LIMITS})",
     "country": f"incident_type = '{GEO_FILTER}'",
     "rule": f"signature != '' AND incident_type NOT IN ({_LIMITS}, '{GEO_FILTER}')",
+    "check": _CHECK,
     "model": f"signature = '' AND incident_type NOT IN ({_LIMITS}, '{GEO_FILTER}', '')",
 }
 # the orders of single events; the newest first among equal ones
@@ -485,6 +492,8 @@ def _where(f: EventFilter) -> tuple[str, list]:
         params.extend(f.sites)
     if f.flagged_only:
         where.append(f"NOT {_HARMLESS}")
+    if f.without_checks:
+        where.append(f"NOT {_CHECK}")
     if f.incident:
         where.append("instr(lower(incident_type), lower(?)) > 0")
         params.append(f.incident)
@@ -528,6 +537,7 @@ class Store:
         self._make_private()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
+        self._db.create_function("is_check", 10, is_check, deterministic=True)
         self._db.execute("PRAGMA journal_mode=WAL")
         try:
             self._migrate()
@@ -771,6 +781,11 @@ class Store:
         clause, params = _where(replace(f, flagged_only=False))
         return self._q(f"SELECT count(*) FROM events {clause or 'WHERE 1'} AND {_HARMLESS}", params)[0][0]
 
+    def count_checks(self, f: EventFilter) -> int:
+        """How many of the matching events are checks from this server."""
+        clause, params = _where(replace(f, without_checks=False))
+        return self._q(f"SELECT count(*) FROM events {clause or 'WHERE 1'} AND {_CHECK}", params)[0][0]
+
     def oldest_event(self, f: EventFilter, before: datetime) -> str | None:
         """The time of the oldest matching event before this one. Events without a valid time do not count."""
         clause, params = _where(replace(f, since=None))
@@ -965,7 +980,7 @@ class Store:
             found = f"signature = '' AND severity IN ({', '.join('?' * len(severities))})"
         rows = self._q(
             f"""SELECT site, path, incident_type, signature, count(*) AS n, max(id) FROM events
-                WHERE event_time >= ? AND action = 'Detect' AND NOT {_SETTLED} AND NOT {_HARMLESS} AND {found}
+                WHERE event_time >= ? AND action = 'Detect' AND NOT {_SETTLED} AND NOT {_HARMLESS} AND NOT {_CHECK} AND {found}
                 GROUP BY site, path, incident_type, signature ORDER BY n DESC LIMIT 5000""",
             [to_agent_ts(since), *(severities or ())],
         )
@@ -1449,7 +1464,8 @@ class Store:
 
     def dashboard_events(self, since: datetime, addresses: int = 5) -> DashboardEvents:
         """Blocked: action Prevent. By exception: the agent overrode its verdict (waapOverride
-        Accept or Ignore). Detected only: the rest. Requests in which it found nothing do not count.
+        Accept or Ignore). Detected only: the rest. Requests in which it found nothing and checks
+        from this server do not count.
 
         Every number comes out of SQL in one statement, which reads the events once: per hour and
         kind, per site, rule and kind, per attack type, the busiest addresses and the number of addresses.
@@ -1462,7 +1478,7 @@ class Store:
                        CASE WHEN action = 'Prevent' THEN 'blocked'
                             WHEN override IN ('Accept', 'Ignore') THEN 'by_exception'
                             ELSE 'detected' END AS kind
-                FROM events WHERE event_time >= ? AND NOT {_HARMLESS})
+                FROM events WHERE event_time >= ? AND NOT {_HARMLESS} AND NOT {_CHECK})
             SELECT 'hour', hour, '', kind, count(*) FROM m GROUP BY hour, kind
             UNION ALL
             SELECT 'site', site, host, kind, count(*) FROM m GROUP BY site, host, kind
@@ -1575,7 +1591,8 @@ class Store:
             rows = self._q(
                 f"""SELECT CASE WHEN action = 'Prevent' THEN 'blocked'
                              WHEN override IN ('Accept', 'Ignore') THEN 'by_exception' ELSE 'detected' END, count(*)
-                        FROM events WHERE event_time >= ? AND event_time < ? AND NOT {_HARMLESS} GROUP BY 1""",
+                        FROM events WHERE event_time >= ? AND event_time < ? AND NOT {_HARMLESS} AND NOT {_CHECK}
+                        GROUP BY 1""",
                 (first, end),
             )
             events |= {kind: n for kind, n in rows}

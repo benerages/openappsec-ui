@@ -1,0 +1,2 @@
+{# `refused`: see refused.py #}
+nginx itself can refuse a visitor too, because of an access list or a rule in the file of the site. OAS WAF has no event for that. Look at {% if refused.site[0] == '/sites' %}the page {% endif %}<a href="{{ refused.site[0] }}">{{ refused.site[1] }}</a>{% for href, name in refused.lists %}{{ ' and ' if loop.last else ', ' }}{% if refused.site[0] != '/sites' and loop.first %}its access {{ 'list' if refused.lists|length == 1 else 'lists' }} {% endif %}<a href="{{ href }}">{{ name }}</a>{% endfor %}.

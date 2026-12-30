@@ -40,6 +40,22 @@
 </form>
 </section>
 
+<section id="texts">
+<h2>Long texts</h2>
+{{ saved('texts') }}
+{% if chosen_length %}<div class="note" role="status">{{ chosen_length }} is chosen and not saved yet.</div>{% endif %}
+<form method="post" action="/sites/protection/texts">
+  {{ hidden() }}
+  <div class="form-stack beside">
+  {{ choice('up_to', 'Examine texts up to', text_lengths, p.texts_kb) }}
+  <p class="muted">A long article, a form or JSON. {% if p.long_texts != 'block' %}Pictures, videos and other files are not meant: of these, only the start is examined.{% endif %} Longer texts take more time, so choose only what the site needs. {% for size, memory in more_memory.items() %}{{ '' if loop.first else ' and ' }}{{ size }}{% endfor %} need a version of OAS WAF after 1.0.0-rc.1 and more memory for its container: {% for size, memory in more_memory.items() %}{{ '' if loop.first else ' and ' }}{{ memory }} MiB{% endfor %}. Set <code>mem_limit</code> and <code>memswap_limit</code> in its Compose file to the same number. With less, texts over 5 MiB can be blocked because the memory is missing, whatever you choose below.</p>
+  {{ choice('longer', 'If a text is longer', long_texts, p.long_texts) }}
+  <p class="muted">While the mode is Prevent. In Detect a longer text is only reported.{% if 'rules' in p.inherited %} This comes from the default.{% endif %}</p>
+  </div>
+  <div class="actions"><button type="submit">Save</button></div>
+</form>
+</section>
+
 <section id="limits">
 <h2>Limits for requests</h2>
 {{ saved('limits') }}

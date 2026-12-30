@@ -36,6 +36,8 @@ from .display import pretty_json
 from .exception_views import back_param, quick_form, safe_back, stored_event
 from .hide_views import REASON_CHOICES, REASON_LABELS, hide_view, source_hide
 from .listing import Chip, Column, Query, Title, remember
+from .refused import refused_by_nginx
+from .site_rows import SITES_MAX
 
 router = APIRouter()
 
@@ -44,13 +46,12 @@ SCAN_SOURCES = 20  # addresses in the row that puts the scanners together
 SCANS_SHOWN = 100  # and paths
 DEFAULT_DAYS = 7
 ANY_SITE = "*"  # in the filter form; an empty name is that of events without one
-SITES_MAX = 200  # site names in one address
 SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("hidden", "Hidden", "h"), ("all", "All", ""))
 SEGMENT_OF = {value: key for key, _label, value in SEGMENTS if value}
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
 
-FOUND_BY = {"model": "the model", "rule": "a rule", "limit": "a limit", "country": "a country"}
+FOUND_BY = {"model": "the model", "rule": "a rule", "limit": "a limit", "country": "a country", "check": "a check"}
 # the titles of the single events that sort; what the rows are is known to the database only
 COLUMNS: tuple[Column, ...] = tuple(
     Column(key, label, lambda _row: "", falling=key in ("time", "severity"))
@@ -210,6 +211,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         flagged_only="harmless" not in filters,
         sites=tuple(sites) if sites else None,
         found=filters["found"],
+        without_checks=view != "list" and filters["found"] != "check",  # the menu counts without them too
     )
     by, falling = order.sort or "time", order.falling or not order.sort
     per_page = PER_PAGE
@@ -287,6 +289,8 @@ async def events_page(request: Request, page: int = 1) -> Response:
     left_out = event_filter.flagged_only and not matching
     harmless = await in_thread(store.count_harmless, event_filter) if left_out else 0
 
+    checks = await in_thread(store.count_checks, event_filter) if event_filter.without_checks else 0
+
     # older events are one click away: from the day of the oldest one that matches the filters
     pages = max(1, -(-total // per_page))
     older_from = None
@@ -351,6 +355,7 @@ async def events_page(request: Request, page: int = 1) -> Response:
         for column in COLUMNS
         for sort, words in ((column.key, "rising"), ("-" + column.key, "falling"))
     ]
+    searched = bool(reference or any(k in FILTER_LABELS for k, _v in [*base, *narrowed]))
     names = {"action": {"blocked": "Blocked", "detected": "Reported only"}, "found": FOUND_BY}
     chips = []
     for key, value in [*base, *narrowed]:
@@ -494,6 +499,13 @@ async def events_page(request: Request, page: int = 1) -> Response:
                     *narrowed,
                 ]
             ),
+            "checks": checks,
+            "checks_url": url(
+                [("view", "list"), *[(k, v) for k, v in base if k != "open"], *narrowed, ("found", "check")]
+            ),
+            "refused": await in_thread(refused_by_nginx, request, sites or [])
+            if searched and not (events or groups or scans)
+            else None,
             "page": page,
             "pages": pages,
             "older_url": days_url(older_from) if older_from else "",

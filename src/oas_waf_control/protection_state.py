@@ -204,7 +204,12 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
         )
     if state == EXAMINED and numbers is not None:
         if NGINX_ALONE & set(numbers.why):
-            text = "In the last minute nginx decided about requests without OAS WAF."
+            text = (
+                "In the last minute not every worker of nginx had a connection to OAS WAF. What the others got was not "
+                "examined."
+                if "connections" in numbers.why
+                else "In the last minute nginx decided about requests without OAS WAF."
+            )
             alarms.append(Alarm("warn", "Some requests were not examined", text, key="alarm-alone"))
         elif _is_within(agent.get("unexamined_at") or "", RECENTLY, now):
             text = (

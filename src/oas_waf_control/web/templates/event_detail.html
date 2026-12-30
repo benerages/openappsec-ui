@@ -3,7 +3,7 @@
 {% block title %}Event{% endblock %}
 {% block content %}
 <a class="back" href="{{ back }}">{{ icon('back') }}Events</a>
-<h1>{{ event.incident_type or ('Request that an exception matched' if event.settled else 'Event') }}{% if event.site %} on {{ event.site }}{% endif %}</h1>
+<h1>{{ 'Check' if event.is_check else event.incident_type or ('Request that an exception matched' if event.settled else 'Event') }}{% if event.site %} on {{ event.site }}{% endif %}</h1>
 <p class="muted">{% if pane.n > 1 %}The newest of {{ pane.n }} events in this group{% else %}Event{% endif %}{% if event.event_time %}, {{ event.event_time|agenttime }}{% endif %}</p>
 {% include "_after_saving.html" %}
 <div class="detail">

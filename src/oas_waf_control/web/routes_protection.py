@@ -1,4 +1,4 @@
-"""Sites: base rules, confidence, limits, countries and the sources that teach, for one rule of the policy."""
+"""Sites: base rules, confidence, long texts, limits, countries and the sources that teach, for one rule of the policy."""
 
 from __future__ import annotations
 
@@ -17,12 +17,17 @@ from ..protection import (
     BLOCK_MODES,
     CONFIDENCES,
     COUNTS,
+    LONG_FILES_TOO,
+    LONG_TEXT_CHOICES,
     RULE_MODES,
+    TEXTS_CHOICES,
+    TEXTS_MEMORY,
     UNITS,
     Limit,
     Protection,
     ProtectionFile,
     effective,
+    size,
 )
 from ..switching import what_happens
 from .common import policy_file, render
@@ -37,6 +42,7 @@ BLANK_ROWS = 2  # for new limits
 KEPT = " What you entered is still here."
 SAVED = {
     "rules": "Known bad paths and confidence saved.",
+    "texts": "Long texts saved.",
     "limits": "Limits saved.",
     "countries": "Countries saved.",
     "sources": "Sources saved.",
@@ -53,9 +59,11 @@ def _page(
     message: str = "",
     done: str = "",
     done_at: str = "",
+    up_to: int | None = None,
     status_code: int = 200,
 ) -> Response:
-    """`shown`: what was entered and not saved, with the version of the file that it was for."""
+    """`shown`: what was entered and not saved, with the version of the file that it was for. `up_to`: a longer
+    text that is chosen and not saved, in KiB."""
     file = policy_file(request)
     try:
         snapshot, found = file.read(), ProtectionFile(file).read()
@@ -64,6 +72,13 @@ def _page(
     if host not in found:
         raise HTTPException(404, "The policy has no such rule.")
     p = shown or found[host]
+    known = found[host].texts_kb
+    if shown is None and up_to in TEXTS_CHOICES and up_to != known:
+        p, chosen = replace(p, texts_kb=up_to), size(up_to)
+    else:
+        chosen = ""
+    lengths = sorted({*TEXTS_CHOICES, *(kb for kb in (known, p.texts_kb) if isinstance(kb, int))})
+    keeps_block = found[host].long_texts in LONG_FILES_TOO
     mode = next((rule.mode for rule in snapshot.rules if rule.host == host), "")
     return render(
         request,
@@ -86,6 +101,10 @@ def _page(
             "rule_modes": RULE_MODES,
             "block_modes": BLOCK_MODES,
             "confidences": CONFIDENCES,
+            "text_lengths": {kb: size(kb) + (": needs more memory" if kb in TEXTS_MEMORY else "") for kb in lengths},
+            "more_memory": {size(kb): mib for kb, mib in TEXTS_MEMORY.items()},
+            "long_texts": LONG_TEXT_CHOICES | (LONG_FILES_TOO if keeps_block else {}),
+            "chosen_length": chosen,
             "units": UNITS,
             "counts": COUNTS,
             "message": message,
@@ -97,10 +116,14 @@ def _page(
 
 
 @router.get(PAGE)
-def protection_page(request: Request, host: str = DEFAULT_HOST, saved: str = "") -> Response:
+def protection_page(request: Request, host: str = DEFAULT_HOST, saved: str = "", up_to: str = "") -> Response:
     if host in own_hosts(state(request)):  # nothing to set there
         return RedirectResponse("/sites", status_code=303)
-    return _page(request, host, done=SAVED.get(saved, ""), done_at=saved)
+    return _page(request, host, done=SAVED.get(saved, ""), done_at=saved, up_to=_length(up_to))
+
+
+def _length(text: str) -> int | None:
+    return int(text) if re.fullmatch("[0-9]{1,5}", text) else None
 
 
 def _save(
@@ -166,6 +189,21 @@ def save_rules(
             title = f"Block known bad paths at {place}?"
             return ask(request, Question(title, "Block them", f"{PAGE}/rules", fields, plan, back))
     return _save(request, host, "rules", sha256, csrf, enter)
+
+
+@router.post(PAGE + "/texts")
+def save_texts(
+    request: Request,
+    host: str = Form(""),
+    up_to: str = Form(""),
+    longer: str = Form(""),
+    sha256: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    def enter(p: Protection) -> Protection:
+        return replace(p, texts_kb=_length(up_to) or up_to, long_texts=longer)
+
+    return _save(request, host, "texts", sha256, csrf, enter)
 
 
 @router.post(PAGE + "/limits")
@@ -244,9 +282,11 @@ def add_rule(
     host: str = Form(""),
     mode: str = Form(""),
     sha256: str = Form(""),
+    up_to: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
-    """A rule of its own for a site that nginx has and the default rule decides for, by default with its mode."""
+    """A rule of its own for a site that nginx has and the default rule decides for, by default with its mode. `up_to`: the
+    longer text for which the site needs one, see protection_page."""
     verify_csrf(request, csrf)
     host = host.strip().lower()
     if not re.fullmatch(r"(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*", host) or host == DEFAULT_HOST.lower():
@@ -260,4 +300,5 @@ def add_rule(
     except PolicyWriteError as exc:
         return _page(request, DEFAULT_HOST, message=write_error(exc), status_code=500)
     mark_written(request)
-    return RedirectResponse(f"{PAGE}?{urlencode({'host': host, 'saved': 'added'})}", status_code=303)
+    more, place = ({"up_to": up_to}, "#texts") if _length(up_to) in TEXTS_CHOICES else ({}, "")
+    return RedirectResponse(f"{PAGE}?{urlencode({'host': host, 'saved': 'added', **more})}{place}", status_code=303)

@@ -108,7 +108,7 @@ def test_an_entry_that_is_the_only_one_goes_again(pf):
 
 def test_nothing_is_written_for_what_stays(pf):
     sha = pf.policy.sha256()
-    assert change(pf, SHOP, "rules", "limits", "countries", "sources") == sha and text(pf) == POLICY
+    assert change(pf, SHOP, "rules", "texts", "limits", "countries", "sources") == sha and text(pf) == POLICY
 
 
 def test_without_any_practice(pf):
@@ -119,6 +119,32 @@ def test_without_any_practice(pf):
         "    web-attacks:\n      override-mode: as-top-level\n      minimum-confidence: medium\n      rule-modes:\n"
         "        base: inactive\n"
     )
+
+
+def test_long_texts_for_one_site_alone(pf):
+    found = pf.read()[APP]
+    assert (found.texts_kb, found.long_texts) == (2048, "files")  # what the agent does without a word
+    change(pf, SHOP, "texts", texts_kb=8192, long_texts="check-start")
+    after = pf.read()
+    assert (after[SHOP].texts_kb, after[SHOP].long_texts) == (8192, "check-start")
+    assert (after[APP].texts_kb, after["Any"].texts_kb) == (2048, 2048) and after[SHOP].confidence == "high"
+    new, gone = added(pf)
+    assert gone == [] and "      inspection-limit-kb: 8192" in new and "      large-body: check-start" in new
+
+
+def test_long_texts_in_the_other_form(pf):
+    write(pf, BETA2.replace("PRACTICE", "inherited").replace("BLOCK", "inherited").replace("XX", "AQ"))
+    change(pf, "Any", "texts", texts_kb=4096)
+    assert "inspectionLimitKb: 4096" in text(pf) and "largeBody" not in text(pf)
+    change(pf, "Any", "texts", long_texts="check-start")
+    assert "largeBody: check-start" in text(pf) and pf.read()["Any"].texts_kb == 4096
+
+
+@pytest.mark.parametrize("values", [{"texts_kb": 63}, {"texts_kb": 16385}, {"long_texts": "pass"}])
+def test_long_texts_that_the_agent_refuses(pf, values):
+    with pytest.raises(ValueError):
+        change(pf, APP, "texts", **values)
+    assert text(pf) == POLICY
 
 
 def test_limits(pf):
@@ -524,6 +550,8 @@ def resolved(content):
     [
         ("rules", {"base": "prevent"}, ("web-attacks", "rule-modes", "base")),
         ("rules", {"confidence": "medium"}, ("web-attacks", "minimum-confidence")),
+        ("texts", {"long_texts": "check-start"}, ("web-attacks", "large-body")),
+        ("texts", {"texts_kb": 16384}, ("web-attacks", "inspection-limit-kb")),
         ("limits", {"limits_mode": "detect"}, ("rate-limit", "override-mode")),
         ("countries", {"deny": ["AQ", "BV"]}, ("geo-filter", "deny")),
         ("sources", {"min_sources": 1}, ("minNumOfSources",)),
@@ -536,7 +564,9 @@ def test_a_change_leaves_every_other_key_as_it_is(pf, host, section, values, tou
     change(pf, host, section, **values)
     after, rest_after = resolved(text(pf))
     assert rest_after == rest
-    top = {"rules": "practices", "sources": "trusted-sources"}.get(section, "access-control-practices")
+    top = {"rules": "practices", "texts": "practices", "sources": "trusted-sources"}.get(
+        section, "access-control-practices"
+    )
 
     def without(entry, path):
         head, *more = path

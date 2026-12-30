@@ -32,6 +32,7 @@ from ..exception_width import NAMELESS, Seen, Width, plain, width
 from ..field_names import normalised_path, why_not_offered
 from ..policy import DEFAULT_HOST, PolicyException, asset_of, rules_left_out
 from ..policy_changes import exception_title
+from ..protection import ProtectionFile, longer_texts, size
 from .common import known_sites, policy_file, ui_host
 from .display import readable
 
@@ -163,6 +164,18 @@ def without_name(event: Event) -> str:
 AUTO = "auto"  # the short form sends no effect: it follows from the checked fields
 
 
+def _longer_texts(request: Request, event: Event, rule: str) -> dict[str, Any]:
+    """How long a text may be at this site, in words, and the next choice in KiB. `site`: its name, if it can get
+    settings of its own."""
+    now = int(ProtectionFile(policy_file(request)).read()[rule].texts_kb)
+    site = event.http_host.lower()
+    return {
+        "now": size(now),
+        "next": longer_texts(now),
+        "site": site if rule == DEFAULT_HOST and site in known_sites(request) else "",
+    }
+
+
 def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
     """What the event pane shows: the event, the exceptions that cover it and a short form for a
     new one. Everything the short form leaves out is on the full form (More options)."""
@@ -193,6 +206,7 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         for key, label in QUICK_FIELDS
         if (text := default_condition_text(event, key)) and (key != "paramValue" or key in checked)
     ]
+    texts = _longer_texts(request, event, rule) if event.is_long_text and not policy_error else None
     meaning = None
     if offered and not policy_error:
         draft = build_exception(event, set(checked), default_action(event, checked), "", datetime.now(UTC))
@@ -215,6 +229,7 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         # only whether to hint at the full form, which works the patterns out
         "patterns": _has_similar(request, event),
         "default_rule": rule == DEFAULT_HOST,
+        "texts": texts,
         "protection_url": "/sites/protection?" + urlencode({"host": rule}, safe="*"),
         "wildcard_rule": rule if "*" in rule else "",
         "full_url": "/exceptions/new?" + urlencode(params),

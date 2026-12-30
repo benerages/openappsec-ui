@@ -671,9 +671,13 @@ _WHY = {
     "rules": "A rule pack was refused, or the version that the policy asks for is missing.",
     "services": "A learning service did not answer the agent three times in a row. It goes on with what it has.",
     "state": "The agent could not save what it has learned, for example because the disk is full.",
-    "connections": "nginx could not connect to the agent within the last minute.",
+    "connections": "Within the last minute, a worker of nginx had no connection to the agent, so its requests were not "
+    "examined. The log of the agent and the one of nginx say why.",
+    "no_nginx": "No worker of nginx is connected to the agent, so no request is examined.",
     "module": "nginx decided about a request without the agent within the last minute.",
     "late": "A request was not examined to its end within the last minute.",
+    "sender_work": "A request was not examined within the last minute, because its sender took too much work while "
+    "others waited. The event Request Rate Limit has the address.",
     "one_sender": "Requests wait, and nearly all of them come from one address. Behind another proxy, nginx has to be "
     "told the address of the client.",
     "loading": "The agent has been loading a file for more than a minute. What was in force before stays.",

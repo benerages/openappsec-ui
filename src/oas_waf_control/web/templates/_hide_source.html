@@ -1,4 +1,4 @@
 {# takes what an address sends out of the list, without an exception #}
-{% if pane.event.source_ip and not pane.source_hide and not pane.event.settled %}
+{% if pane.event.source_ip and not pane.source_hide and not pane.event.settled and not pane.event.is_check %}
 <form class="hide-source" method="post" action="/events/hides/source"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ pane.back }}"><input type="hidden" name="source_ip" value="{{ pane.event.source_ip }}"><button type="submit" class="link">Hide this source</button> <label>as <select name="reason" class="small">{% for value, label in reason_choices.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label></form>
 {% endif %}

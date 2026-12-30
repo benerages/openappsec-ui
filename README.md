@@ -15,10 +15,10 @@
 ## What it does
 
 - **Overview:** whether each site runs, whether requests are examined right now, what to look at, what was blocked, only reported or let through by an exception, what really happens at each site (attacks, known bad paths, limits, countries), requests per hour (from the nginx access logs), how that compares with the period before, the kinds of findings, the countries (with a country database) and the busiest addresses, for the last 24 hours, 7 days or 30 days. A new installation starts with four first steps. Whoever is blocked can be found by the number on the page that they see.
-- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per site by path, attack type and parameter. The open groups are the ones no exception covers yet. Requests for files that no site offers, as scanners send them, are one closed row at the top and count as nothing to look at. The list starts with the last 7 days; one click adds the older ones. Requests that an exception matched although nothing was found in them are left out; a link shows them. Each group shows the source address of its newest event, and with a GeoIP file every address shows its country.
+- **Events:** what was blocked, or what would have been blocked in detect mode, grouped per site by path, attack type and parameter. The open groups are the ones no exception covers yet. Requests for files that no site offers, as scanners send them, are one closed row at the top and count as nothing to look at. The list starts with the last 7 days; one click adds the older ones. Requests that an exception matched although nothing was found in them are left out; a link shows them. The same holds for [checks from the server itself](#checks-from-the-server-itself). Each group shows the source address of its newest event, and with a GeoIP file every address shows its country.
 - **Hiding:** an event group or a source address can be hidden from Open as "Bad actor" or "Noise" without touching the policy. The Hidden tab lists them with "Show again". A Bad actor hide ends when a later attack from it was not blocked and not changed by an exception; the group then returns to Open, marked "came back". Noise hides stay until you remove them. Hiding never deletes events.
 - **Exceptions:** create one in `local_policy.yaml` next to the event with a short form, or with every field: edit the condition patterns, take a suggested broader rule when similar events appear, preview the change, and edit it later. Before you save, it says in plain words what is not examined any more and for whom, and what reaches further than it looks, such as a finding in a header, has to be confirmed. The page of the event then says when the change is in force and whether a request has met it, and takes it back with one click. Events an exception already matches are marked.
-- **Protection of a site:** the known bad paths (as the mode says, block, only write events, off), the confidence from which an attack is blocked, limits for requests and failed logins, countries, and the addresses that teach the agent. A change counts for one site: an entry of the policy that other sites use too is copied for it first.
+- **Protection of a site:** the known bad paths (as the mode says, block, only write events, off), the confidence from which an attack is blocked, how long a text may be (2 to 16 MiB) and what happens to a longer one, limits for requests and failed logins, countries, and the addresses that teach the agent. A change counts for one site: an entry of the policy that other sites use too is copied for it first.
 - **This interface:** the agent never examines it, because its own forms hold patterns that look like attacks. The UI writes a rule for its address into the policy, with practices that are off, and no page changes it. The sign-in and the list of admin addresses protect it.
 - **Trusted addresses:** a list of addresses and networks, such as your own as an admin, whose requests are let through and logged, for one site or for all (see [Trusted addresses](#trusted-addresses)).
 - **Sites:** one list of every site with its mode (prevent, detect or inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access, whether the agent examines the requests) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
@@ -278,6 +278,18 @@ The sites on the overview, the exceptions, the access lists, the copies of the p
 ### Closing a message
 
 A yellow message at the top of a page has a cross. Closed means gone for you, on every device, until its reason changes, until it goes away and comes back, or until its time is over: 7 days for a warning, 30 days for a hint. A red message, such as "The policy was refused", cannot be closed. It can be made a narrow line for an hour, and the menu keeps saying the same. Settings lists what you closed, with "Show again".
+
+### Checks from the server itself
+
+Two requests from the server itself show whether a site is examined. Send them to an address of nginx on the loopback interface, and only over the loopback interface, so that the address of the sender is `127.0.0.1` or `::1`:
+
+```sh
+for path in '/.env' '/?q=%3Cscript%3Ealert(1)%3C/script%3E'; do
+  curl -sk -o /dev/null -w '%{http_code}\n' -A 'Mozilla/5.0 (oas livetest)' --resolve app.example.com:443:127.0.0.1 "https://app.example.com$path"
+done
+```
+
+Events shows them as "Check" and says whether they were blocked. They do not count as attacks on the overview and do not wait for a decision. Only the address of the connection can make a request a check, never a header. A request whose address nginx took from a header is an ordinary event, and so is one whose headers in the event say that another program passed it on.
 
 ### Whether a site runs
 

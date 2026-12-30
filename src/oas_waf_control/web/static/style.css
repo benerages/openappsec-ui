@@ -105,6 +105,8 @@ main { width: 100%; max-width: 82rem; padding: 1.7rem 1.9rem 3rem; min-width: 0;
 .alarm.small, .note.small { display: flex; align-items: center; gap: 0.6rem; padding: 0.15rem 1rem; } .alarm.small .dot { margin: 0; }
 .again { margin: 0; } .small > .again { margin-left: auto; }
 @media (max-width: 48rem) { .cross button { width: 2.75rem; min-height: 2.75rem; } .again button.link { min-height: 2.75rem; } }
+/* the shapes have to be told apart without their colors */
+.sys .dot { width: 0.8rem; height: 0.8rem; vertical-align: -0.08rem; } .sys .dot.warn { width: 0.95rem; height: 0.85rem; }
 .sys .state { color: inherit; text-decoration: none; }
 
 /* ---------- several sites at once ---------- */
@@ -318,7 +320,7 @@ pre.diff .del { color: var(--danger-text); }
 .steps li::before { content: counter(step); width: 1.8rem; height: 1.8rem; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--soft); color: var(--accent); font-weight: 650; }
 .steps li > div { flex: 1 1 16rem; } .steps li p { margin: 0.1rem 0 0; color: var(--muted); }
 .steps li[data-done] { padding: 0.3rem 0; color: var(--muted); font-size: 0.94rem; } .steps li[data-done] + li[data-done] { border-top: 0; } .steps li[data-done] strong { font-weight: 500; } .steps li[data-done]::before { background: none; border: 1px solid var(--line); color: var(--muted); } .steps li .v { margin-left: 0.4rem; }
-.lookup label { display: block; margin-bottom: 0.35rem; color: var(--muted); } .lookup div { display: flex; gap: 0.5rem; } .lookup input { flex: 1; min-width: 0; }
+.lookup label { display: block; margin-bottom: 0.35rem; color: var(--muted); } .lookup div { display: flex; gap: 0.5rem; } .lookup input { flex: 1; min-width: 0; } .lookup + p { margin-top: 0.6rem; }
 .two { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 2.1rem; margin-bottom: 1.9rem; }
 .two.charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0.6rem; }
 .two section section, .two > div > section + section { margin-top: 1.4rem; }
