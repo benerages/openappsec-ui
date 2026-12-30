@@ -1,4 +1,4 @@
-{% from "_macros.html" import said, who_said %}
+{% from "_macros.html" import gone, said, who_said %}
 {% from "_limits.html" import temporary %}
 {% set e = pane.event %}
 {% if e.is_check %}
@@ -9,7 +9,7 @@
 {% if pane.existing %}
 <div class="quick">
   <h2>{{ 'Decided by' if e.settled else 'With' }} {{ 'an exception' if pane.existing|length == 1 else pane.existing|length ~ ' exceptions' }}</h2>
-  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.title }}</a>: {{ said(x.meaning.passes) }} {{ who_said(x.meaning.who) }}{% else %}{{ x.label }}: {{ x.effect }}{% endif %}</p>{% endfor %}
+  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.title }}</a>: {{ said(x.meaning.passes) }} {{ who_said(x.meaning.who) }}{% else %}{{ gone(x) }}{% endif %}</p>{% endfor %}
   {% if not e.settled %}<p class="muted small-text">If it was saved a moment ago, OAS WAF may not have loaded it yet.</p>{% endif %}
 </div>
 {% endif %}

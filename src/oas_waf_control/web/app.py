@@ -70,6 +70,7 @@ from . import (
 from .begin_again import tidy
 from .common import STATIC_DIR, asset, make_templates, standing_marks
 from .countries import place_of
+from .ended_exceptions import keep_none_ended
 from .errors import install_error_pages
 from .notifications import make_notifier
 from .open_events import default_since, open_summary
@@ -84,7 +85,7 @@ LEARNED_DAYS = 90  # so long a word stays that is no longer ordinary
 BACKUP_CHECK_SECONDS = 3600
 SETTLE_INTERVAL_SECONDS = 60
 UPDATE_INTERVAL_SECONDS = 60
-OWN_SITE_SECONDS = 60
+POLICY_SECONDS = 60
 MESSAGES_SECONDS = 60
 OPEN_SECONDS = 60
 
@@ -133,6 +134,7 @@ async def _purge_loop(store: Store, settings: Settings) -> None:
     # each purge on its own, so one that fails does not keep the others' data past its retention
     purges = (
         ("events", store.purge_older_than, settings.retention_days),
+        ("ended exceptions", store.purge_ended_exceptions_older_than, settings.retention_days),  # events name them
         ("traffic counts", store.purge_traffic_older_than, settings.retention_days),
         ("service reports", store.purge_service_reports_older_than, settings.retention_days),
         ("agent log lines", store.purge_agent_log_older_than, settings.agent_log_retention_days),
@@ -196,10 +198,13 @@ async def _settle_loop(app: FastAPI) -> None:
         await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
 
 
-async def _own_site_loop(app: FastAPI) -> None:
+async def _policy_loop(app: FastAPI) -> None:
+    """What this program changes in the policy by itself, one after the other: at the same time, one would only find
+    that the other has just written the file."""
     while True:
         await keep_own_site(app)
-        await asyncio.sleep(OWN_SITE_SECONDS)
+        await keep_none_ended(app)
+        await asyncio.sleep(POLICY_SECONDS)
 
 
 async def _messages_loop(app: FastAPI) -> None:
@@ -258,7 +263,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         if start_background:
             tasks.append(asyncio.create_task(LogFollower(settings, store).run()))
             tasks.append(asyncio.create_task(app_state(app).notifier.run()))
-            tasks.append(asyncio.create_task(_own_site_loop(app)))
+            tasks.append(asyncio.create_task(_policy_loop(app)))
             tasks.append(asyncio.create_task(_messages_loop(app)))
             tasks.append(asyncio.create_task(_open_loop(app)))
             tasks.append(asyncio.create_task(_purge_loop(store, settings)))
@@ -332,6 +337,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     app.state.follow_failed = {}  # access lists that could not follow the admin list, and why
     app.state.backup_error = ""
     app.state.own_site_error = ""
+    app.state.ended_error = ""
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
     app.include_router(routes_notify.router)

@@ -155,7 +155,7 @@ def concerns(request: Request) -> bool:
     return request.method == ("GET" if path == CALLBACK_PATH else "POST") and path in ACTIONS
 
 
-def _clean(text: str) -> str:
+def clean(text: str) -> str:
     text = "".join(c if c.isprintable() else " " for c in text).strip()
     return text if len(text) <= VALUE_MAX else text[: VALUE_MAX - 1] + "…"
 
@@ -167,7 +167,7 @@ def _shown(field: str, value: str) -> str:
         return MODES[value]
     if field == "on":
         return "on" if value else "off"
-    return _clean(value)
+    return clean(value)
 
 
 def details(action: Action, form: Mapping[str, list[str]]) -> list[str]:
@@ -217,7 +217,7 @@ def note(request: Request, status: int, writes: Sequence[tuple[str | None, str]]
     if not result:
         return
     form = getattr(request.state, "audit_form", {})
-    action, user = ACTIONS[path], _clean(_who(request, form))
+    action, user = ACTIONS[path], clean(_who(request, form))
     ip = str(getattr(request.state, "client_ip", "") or "")
     before = 0
     if path in SIGN_INS and result != DONE:
@@ -230,7 +230,7 @@ def note(request: Request, status: int, writes: Sequence[tuple[str | None, str]]
     said = details(action, form) if not words or path.startswith("/nginx") else []
     if path.startswith("/account/") and result != DONE:
         said = []  # what was refused as a name can be a password in the wrong field
-    said += [_clean(word) for word in words]
+    said += [clean(word) for word in words]
     if path == LOGIN_PATH and status == 429:
         said.append("too many wrong tries: locked for a while")
     if before == REFUSED_AN_HOUR - 1:

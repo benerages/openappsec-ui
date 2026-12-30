@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..app_state import state
+from ..audit import did
 from ..csrf import verify_csrf
 from ..events import Event, exception_id
 from ..exception_builder import (
@@ -40,6 +41,7 @@ from ..exception_limits import (
     METHOD,
     PLACE,
     and_so_on,
+    end_is_unreadable,
     end_of,
     has_ended,
     in_places,
@@ -66,6 +68,8 @@ from ..timefmt import fmt_agent_time
 from ..trusted import ALL_SITES, build_trusted, covered_by, is_trusted, read_networks
 from .common import DEFAULT_LABEL, policy_file, render
 from .display import readable
+from .ended_exceptions import remember as remember_ended
+from .ended_exceptions import remembered
 from .exception_views import (
     ACTION_CHOICES,
     AUTO,
@@ -294,7 +298,7 @@ def _form(
         snapshot = _read(request)
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
         budget = MatchBudget()
-        existing = covering_details(event, snapshot.exceptions, budget)
+        existing = covering_details(event, snapshot.exceptions, budget, state(request).store)
         match_incomplete = budget.incomplete
     except PolicyInvalid as exc:
         sha256, hosts, existing, match_incomplete = "", [], [], False
@@ -498,10 +502,8 @@ def _listed(
         Facet[PolicyException](
             "ends",
             "End",
-            {"later": "Ends later", "ended": "Has ended", "no": "Without an end"} if has_any_end else {},
-            lambda e: (
-                [] if not has_any_end else ["ended" if has_ended(e) else "later" if END in e.conditions else "no"]
-            ),
+            {"yes": "With an end", "no": "Without an end"} if has_any_end else {},
+            lambda e: [] if not has_any_end else ["yes" if END in e.conditions else "no"],
         ),
     ]
     query = remember(request, "/exceptions", columns, facets, changed=request.method != "GET")
@@ -523,7 +525,12 @@ def _listed(
 def _end_shown(exc: PolicyException, now: datetime) -> dict[str, Any]:
     """What the list says about the end of an exception."""
     over = has_ended(exc, now)
-    return {"over": over, "left": "" if over else time_left(exc, now), "at": exc.conditions[END][0]}
+    return {
+        "over": over,
+        "unreadable": end_is_unreadable(exc),
+        "left": "" if over else time_left(exc, now),
+        "at": " ".join(exc.conditions[END]),
+    }
 
 
 def _for_older(exceptions: list[PolicyException], titles: dict[str, str]) -> dict[str, Any]:
@@ -554,7 +561,7 @@ def _list(
     ended: str = "",
     older: bool = False,
 ) -> Response:
-    """The page. `ended`: the exception that was just ended; `older`: they were just made ready for an older OAS WAF. `back`: rules that have just lost their last own exception, see comes_back. `trusted`: the names of entries just added; `form`: input for a trusted address that was
+    """The page. `ended`: the name of the exception that was just ended; `older`: they were just made ready for an older OAS WAF. `back`: rules that have just lost their last own exception, see comes_back. `trusted`: the names of entries just added; `form`: input for a trusted address that was
     not saved, `message` says why; `applied`: the default rule's exceptions were just attached to every rule."""
     try:
         snapshot = _read(request)
@@ -604,7 +611,8 @@ def _list(
             "title": exception_title,
             "broad": {e.name for e in items if allows_whole_request(e) or is_for_all(e)},
             "ends": {e.name: _end_shown(e, now) for e in items if e.conditions.get(END)},
-            "ended_title": titles.get(ended, ""),
+            "ended_title": next((x["title"] for x in remembered(state(request).store, [exception_id(ended)])), ""),
+            "ended_error": state(request).ended_error,
             "older": older,
             "for_older": _for_older(snapshot.exceptions, titles),
             "cannot_read": {
@@ -728,6 +736,9 @@ def trust(
     )
 
 
+NOT_THERE = "This exception is not there any more. A temporary one is deleted at its end."
+
+
 @router.post("/exceptions/end")
 def end_now(
     request: Request,
@@ -736,20 +747,20 @@ def end_now(
     host: str = Form(""),
     csrf: str | None = Form(None),
 ) -> Response:
-    """Let an exception with an end stop now. It stays in the file, without an effect."""
+    """Delete an exception before its end."""
     verify_csrf(request, csrf)
     host = host.strip()
-    now = datetime.now(ZoneInfo(state(request).settings.tz)).replace(microsecond=0)
     try:
-        exc = next((e for e in _read(request).exceptions if e.name == name), None)
-        if exc is None:
-            raise ValueError(f"no exception named '{name}'")
+        exceptions = _read(request).exceptions
+        found = [e for e in exceptions if e.name == name]
+        if not found:
+            return _list(request, host, message=NOT_THERE, status_code=409)
+        if len(found) > 1:
+            raise ValueError("there are two exceptions with this name; correct it in the file")
+        exc = found[0]
         if END not in exc.conditions:
             raise ValueError("this exception has no end; delete it instead")
-        if has_ended(exc, now):
-            raise ValueError("this exception has ended already")
-        conditions = {**exc.conditions, END: [now.isoformat()]}
-        policy_file(request).update_exception(name, exc.action, exc.comment, conditions, sha256)
+        policy_file(request).remove_exception(name, sha256)
     except PolicyConflict:
         return _list(request, host, message=CONFLICT, status_code=409)
     except (ValueError, PolicyInvalid) as err:
@@ -757,7 +768,10 @@ def end_now(
     except PolicyWriteError as err:
         return _list(request, host, message=write_error(err), status_code=500)
     mark_written(request)
-    query = urlencode([*([("host", host)] if host else []), ("ended", name)])
+    remember_ended(state(request), exc)
+    did(request, [f"name: {name}"])
+    again = comes_back(exceptions, [name])
+    query = urlencode([*([("host", host)] if host else []), ("ended", name), *(("back", rule) for rule in again)])
     return RedirectResponse(f"/exceptions?{query}", status_code=303)
 
 
@@ -800,7 +814,10 @@ def delete(
     verify_csrf(request, csrf)
     host = host.strip()
     try:
-        again = comes_back(_read(request).exceptions, [name])
+        exceptions = _read(request).exceptions
+        if all(e.name != name for e in exceptions):
+            return _list(request, host, message=NOT_THERE, status_code=409)
+        again = comes_back(exceptions, [name])
         policy_file(request).remove_exception(name, sha256)
     except PolicyConflict:
         return _list(request, host, message=CONFLICT, status_code=409)
@@ -809,6 +826,9 @@ def delete(
     except PolicyWriteError as err:
         return _list(request, host, message=write_error(err), status_code=500)
     mark_written(request)
+    for exc in exceptions:
+        if exc.name == name and END in exc.conditions:
+            remember_ended(state(request), exc)
     if event and not again:
         return RedirectResponse(_event_page(event, back, deleted="1"), status_code=303)
     if program and not again:
@@ -823,7 +843,7 @@ def _existing(request: Request, name: str) -> tuple[PolicyException, str]:
     for item in snapshot.exceptions:
         if item.name == name:
             return item, snapshot.sha256
-    raise HTTPException(status_code=404, detail="Exception not found")
+    raise HTTPException(status_code=404, detail=NOT_THERE)
 
 
 def _entered(

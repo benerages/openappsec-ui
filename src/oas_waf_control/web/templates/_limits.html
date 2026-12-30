@@ -15,11 +15,11 @@
 {% macro temporary(f) %}{% if f.lasts %}<details class="temporary">
   <summary class="button quiet">Temporary</summary>
   <div>
-    <p id="ends-after">How long should the exception be valid?</p>
+    <p id="ends-after">How long should the exception be valid? Then it is deleted.</p>
     <div class="ends" role="group" aria-labelledby="ends-after">{% for value, text in f.hours %}<button type="submit" name="lasts" value="{{ value }}" class="quiet">{{ text }}</button>{% endfor %}</div>
     <label for="ends-at">Or until a day and time <span class="small-text">({{ f.tz }})</span></label>
     <div class="ends"><input type="datetime-local" name="until" id="ends-at" value="{{ f.until }}"><button type="submit" name="lasts" value="until" class="quiet">Create</button></div>
   </div>
 </details>{% endif %}{% endmacro %}
 {% macro why_not(f) %}{% if f.why_not %}<p class="muted small-text">{{ f.why_not }}</p>{% endif %}{% endmacro %}
-{% macro time_help() %}<p class="muted small-text">An exception with an end has to name a site or an address. At the end it stops by itself.</p>{% endmacro %}
+{% macro time_help(short=false) %}<p class="muted small-text">{% if not short %}An exception with an end has to name a site or an address. {% endif %}At its end it is deleted by itself.</p>{% endmacro %}

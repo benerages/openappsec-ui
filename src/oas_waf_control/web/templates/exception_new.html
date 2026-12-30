@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import gone %}
 {% from "_limits.html" import how_long, picks, time_help, why_not %}
 {% block title %}New exception{% endblock %}
 {% block content %}
@@ -9,9 +10,11 @@
 {% if n > 1 %}<p>Based on the newest of {{ n }} events in this group.</p>{% endif %}
 
 {% if event.settled %}<div class="note warn" role="status">An exception decided about this request already, so it needs no other one.</div>{% elif event.harmless %}<div class="note warn" role="status">OAS WAF found nothing in this request and did not block it, so it needs no exception. An exception would let attacks on this path through as well.</div>{% endif %}
-{% if existing %}<div class="note warn" role="status">There is an exception for this event already:
+{% set there = existing|selectattr('name')|list %}
+{% for x in existing if not x.name %}<p>{{ gone(x) }}</p>{% endfor %}
+{% if there %}<div class="note warn" role="status">There is an exception for this event already:
 <ul>
-{% for x in existing %}<li><a href="/exceptions/edit?name={{ x.name|urlencode }}"><code>{{ x.name }}</code></a>: {{ x.effect }} It belongs to {{ x.scope }}.</li>{% endfor %}
+{% for x in there %}<li><a href="/exceptions/edit?name={{ x.name|urlencode }}"><code>{{ x.name }}</code></a>: {{ x.effect }} It belongs to {{ x.scope }}.</li>{% endfor %}
 </ul>
 Edit that exception instead of adding another, unless you need a different one. One of the default counts for every site, so a change there affects them all. If it was saved a moment ago, OAS WAF may not have loaded it yet (see the menu).</div>{% endif %}
 {% if match_incomplete %}<div class="note warn" role="status">Not every exception was compared with this event: a pattern takes too long to match. There may be one for it that is not listed here.</div>{% endif %}

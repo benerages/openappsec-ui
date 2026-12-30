@@ -275,7 +275,8 @@ CHANGES_SHOWN = 3  # of one change at several places; the others are behind a cl
 # --- audit log
 AUDIT_HELP = (
     "Every change made on these pages, and every sign-in, with the user and the address it came from. What was only "
-    "looked at is not here, nor what was changed by hand in a file.",
+    "looked at is not here, nor what was changed by hand in a file. OAS WAF Control deletes temporary exceptions at "
+    "their end by itself; it stands there as the user then.",
     "Nobody can change or delete lines here. They are also in the output of the container.",
 )
 WHO, FROM_ADDRESS, WHAT, RESULT = "User", "Address", "What", "Result"
