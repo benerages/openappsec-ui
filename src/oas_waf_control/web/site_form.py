@@ -1,13 +1,15 @@
 """What the form of a site says beside its fields: the settings that are folded in say in their heads what is
 set, a message of the check stands at its field, and the facts above the form are those of the saved site."""
 
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import Request
 
-from ..proxy_hosts import ProxyHost, lifted
+from ..proxy_hosts import ProxyHost, directives, lifted
+from ..proxy_hosts.text import manual_waf
 
 # the groups that are folded in: key, name, and the fields of the site
 GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -22,14 +24,20 @@ GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 # the fields that stand open, in the boxes above the groups
 ALWAYS = ("upstream", "cert", "accesses", "sign_in", "client_ca", "client_cert_optional")
-# how a message of validation.py begins -> the field of the form it is about
+# how a message of validation.py, or a refusal that comes after it, begins -> the field of the form it is about
 AT: tuple[tuple[str, str], ...] = (
     ("Host name:", "host"),
-    ("Upstream:", "upstream"),
+    ("Address of the app:", "upstream"),
     ("Certificate:", "cert"),
-    ("Access:", "access"),
+    ("Who may open the site:", "access"),
+    ("no access choice", "access"),
+    ("the access choice", "access"),
+    ("Public cannot be combined", "access"),
+    ("with satisfy any,", "access"),
     ("Sign-in", "sign_in"),
+    ("OAS_CONTROL_PROXY_SIGN_IN does not offer", "sign_in"),
     ("Client certificate:", "client_ca"),
+    ("OAS_CONTROL_PROXY_CLIENT_CA does not offer", "client_ca"),
     ("Maximum body size:", "max_body"),
     ("HSTS", "hsts"),
     ("OAS WAF:", "waf"),
@@ -66,11 +74,14 @@ class SiteForm:
 
 def field_of(error: str) -> str:
     """The field a message is about, "" for one about the whole change."""
+    error = re.sub(r"^Not saved: ", "", error)  # what nginx_changes.attempt() puts in front of a refusal
     if " already exists; edit it instead." in error:
         return "host"
     if error.startswith("This site is ") and "sign-in" in error:
         return "sign_in"
-    return next((name for start, name in AT if error.startswith(start)), "")
+    if error.startswith("this would lock you out") and "the chosen access" in error:
+        return "access"
+    return next((name for start, name in AT if error.lower().startswith(start.lower())), "")
 
 
 def _capital(words: list[str], usual: str) -> str:
@@ -78,7 +89,22 @@ def _capital(words: list[str], usual: str) -> str:
     return said[:1].upper() + said[1:] if said else usual
 
 
-def _waf(h: ProxyHost) -> str:
+def checked(h: ProxyHost) -> str:
+    """Whether the requests of a site are checked: "on", "off", "some" of them, or "" where nginx.conf says it.
+    The switch of the form says it for the site, and a `waf` in its own lines says it anew for what stands there.
+    A file these lines include is not read."""
+    switch = f"waf {h.waf};" if h.waf else ""
+    text = f"server {{\n{switch}\n{h.custom_server}\nlocation / {{\n{h.custom_location}\nproxy_pass http://app;\n}}\n}}"
+    found = manual_waf(text)
+    return found if found in ("on", "off", "some") else h.waf
+
+
+def _waf(h: ProxyHost, written: Mapping[str, str]) -> str:
+    state = checked(h)
+    if state == "some":
+        return "Requests are partly not checked: see nginx lines of your own"
+    if state != h.waf:
+        return f"Requests are {'' if state == 'on' else 'not '}checked: nginx lines of your own turn the checks {state}"
     if not h.waf and not h.agent_down:
         return "As nginx.conf says"
     words = [{"on": "requests are checked", "off": "requests are not checked"}.get(h.waf, "checks as nginx.conf says")]
@@ -87,37 +113,59 @@ def _waf(h: ProxyHost) -> str:
     return _capital(words, "")
 
 
-def _browser(h: ProxyHost) -> str:
-    words = []
+def _as_written(words: list[str], names: list[str]) -> list[str]:
+    """`names`: the options that a file sets which was moved here, and the form leaves as they are."""
+    if not names:
+        return words
+    return [*words, " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])) + " as written in the file"]
+
+
+def _browser(h: ProxyHost, written: Mapping[str, str]) -> str:
+    words, file = [], []
     if not h.redirect_http and not h.adopted:
         words.append("no redirect to HTTPS")
     if h.http3 == "on":
         words.append("HTTP/3 on")
+    elif "http3" in written:
+        words.append("HTTP/3 off") if h.http3 else file.append("HTTP/3")
     if h.hsts in ("on", "preload"):
         words.append("HSTS two years" if h.hsts == "on" else "HSTS with subdomains")
+    elif "hsts" in written:
+        words.append("HSTS off") if h.hsts else file.append("HSTS")
     if h.frame in ("SAMEORIGIN", "DENY"):
         words.append("only inside its own pages" if h.frame == "SAMEORIGIN" else "never inside other pages")
+    elif "frame" in written:
+        words.append("framing as the app says") if h.frame else file.append("framing")
     if h.noindex:
         words.append("not for search engines")
-    return _capital(words, "As usual")
+    elif "noindex" in written:
+        file.append("search engines")
+    return _capital(_as_written(words, file), "As usual")
 
 
-def _app(h: ProxyHost) -> str:
-    words = []
+def _app(h: ProxyHost, written: Mapping[str, str]) -> str:
+    words, file = [], []
     if h.max_body:
         words.append(f"requests up to {h.max_body}")
     if not h.websockets and not h.adopted:
         words.append("no websockets")
     if h.upstream_host:
         words.append("host name of the upstream")
+    elif "upstream_host" in written:
+        file.append("Host header")
     if not h.request_buffering and not h.response_buffering:
         words.append("no buffering")
     elif not h.request_buffering or not h.response_buffering:
         words.append("no request buffering" if not h.request_buffering else "no response buffering")
-    return _capital(words, "As usual")
+    file += [
+        f"{name} buffering"
+        for name in ("request", "response")
+        if getattr(h, f"{name}_buffering") and f"{name}_buffering" in written
+    ]
+    return _capital(_as_written(words, file), "As usual")
 
 
-def _own(h: ProxyHost) -> str:
+def _own(h: ProxyHost, written: Mapping[str, str]) -> str:
     lines = sum(1 for line in f"{h.custom_location}\n{h.custom_server}".splitlines() if line.strip())
     return f"{lines} line{'' if lines == 1 else 's'} of your own" if lines else "None"
 
@@ -135,26 +183,49 @@ def _differs(h: ProxyHost, stored: ProxyHost, names: Iterable[str]) -> bool:
     return any(not _same(getattr(h, name), getattr(stored, name)) for name in names)
 
 
-def _who(h: ProxyHost, labels: dict[str, str]) -> str:
+def _own_rules(h: ProxyHost) -> bool:
+    """Whether the own lines of a site hold rules about who may open it, or part of it."""
+    return any(
+        line[0] in ("allow", "deny", "auth_basic", "auth_request", "auth_jwt") and line[1:] != ["off"]
+        for line in directives(f"{h.custom_server}\n{h.custom_location}")
+    )
+
+
+def _who(h: ProxyHost, labels: dict[str, str]) -> Fact:
     keys = h.accesses
+    gone = [key for key in keys if key not in labels]  # a list that is gone lets nobody in: it stands first
     if keys == ["public"] or not keys:
         said = "Everybody"
     else:
         more = len(keys) - 1
-        said = labels.get(keys[0], keys[0]) + (f" and {more} more list{'' if more == 1 else 's'}" if more else "")
+        first = f"{gone[0].removeprefix('file:')} (not available any more)" if gone else labels[keys[0]]
+        said = first + (f" and {more} more list{'' if more == 1 else 's'}" if more else "")
     extra = [word for word, on in (("sign-in", h.sign_in), ("client certificate", h.client_ca)) if on]
-    return said + (f", with {' and '.join(extra)}" if extra else "")
+    if h.client_ca and h.client_cert_optional:  # nobody needs one then
+        extra.pop()
+    said += f", with {' and '.join(extra)}" if extra else ""
+    said += ", client certificate optional" if h.client_ca and h.client_cert_optional else ""
+    said += ", plus rules in the nginx lines" if _own_rules(h) else ""
+    return Fact("Who may open it", said, "warn" if gone and keys != ["public"] else "")
 
 
 def facts(h: ProxyHost, labels: dict[str, str]) -> list[Fact]:
     """What a site is, at a glance."""
-    checked = {"on": Fact("Requests", "Checked by OAS WAF", "ok"), "off": Fact("Requests", "Not checked", "warn")}
+    requests = {
+        "on": Fact("Requests", "Checked by OAS WAF", "ok"),
+        "off": Fact("Requests", "Not checked", "warn"),
+        "some": Fact("Requests", "Partly not checked: see nginx lines of your own", "warn"),
+    }
     return [
         Fact("App", h.upstream, mono=True),
-        Fact("Who may open it", _who(h, labels)),
+        _who(h, labels),
         Fact("Certificate", h.cert or "None"),
-        checked.get(h.waf, Fact("Requests", "As nginx.conf says")),
+        requests.get(checked(h), Fact("Requests", "As nginx.conf says")),
     ]
+
+
+# what the form of a new site comes with, see new_form() in routes_proxy.py
+NEW = ProxyHost(host="", upstream="", cert="", access="", hsts="on")
 
 
 def view(
@@ -163,9 +234,12 @@ def view(
     stored: ProxyHost | None = None,
     labels: dict[str, str] | None = None,
     sent: bool = False,
+    written: Mapping[str, str] | None = None,
 ) -> SiteForm:
     """`stored`: the site as it is saved, None for a new one. `sent`: the form came back from the server, so what
-    it holds is not saved. `labels`: the names of the access choices by their keys."""
+    it holds is not saved. `labels`: the names of the access choices by their keys. `written`: what the file of a
+    site that was moved here says about the options of the form."""
+    before = stored if stored is not None else NEW if sent else None  # a new site: what was entered stays in sight
     at: dict[str, list[str]] = {}
     for error in errors:
         if name := field_of(error):
@@ -173,15 +247,20 @@ def view(
     groups = {}
     for key, name, names in GROUPS:
         wrong = sum(len(found) for at_name, found in at.items() if at_name in names)
-        changed = stored is not None and _differs(h, stored, names)
-        groups[key] = Group(key, name, SAID[key](h), bool(wrong or changed), wrong)
+        changed = before is not None and _differs(h, before, names)
+        groups[key] = Group(key, name, SAID[key](h, written or {}), bool(wrong or changed), wrong)
     every = [name for _key, _name, names in GROUPS for name in names]
     unsaved = _differs(h, stored, (*ALWAYS, *every)) if stored is not None else sent
     return SiteForm(groups, at, unsaved, facts(stored, labels or {}) if stored is not None else [])
 
 
 def site_form(
-    request: Request, h: ProxyHost, errors: Sequence[str], accesses: Sequence[Any], editing: bool
+    request: Request,
+    h: ProxyHost,
+    errors: Sequence[str],
+    accesses: Sequence[Any],
+    editing: bool,
+    written: Mapping[str, str] | None = None,
 ) -> SiteForm:
     """For the template: the form of `h` on the page that answers `request`."""
     stored, sent = None, request.method == "POST"
@@ -191,4 +270,4 @@ def site_form(
     elif editing and files is not None:
         entry = files.entry(h.host)
         stored = lifted(entry[0], request.app.state.settings) if entry else None
-    return view(h, errors, stored, {a.key: a.label for a in accesses}, sent)
+    return view(h, errors, stored, {a.key: a.label for a in accesses}, sent, written)

@@ -7,10 +7,12 @@
    below it its own word. An explanation that needs a choice shows with that choice only, see style.css and app.js;
    without them all of them show. #}
 {% set written = written or {} %}
-{% set f = site_form(request, h, errors, accesses, editing) %}
+{% set f = site_form(request, h, errors, accesses, editing, written) %}
 {% macro help(about) %}<details class="help"><summary aria-label="Help: {{ about }}">?</summary><div>{{ caller() }}</div></details>{% endmacro %}
-{# for the field `name`: whether it is wrong, and where its message and its explanation `hint` stand #}
-{% macro told(name, hint='') %}{% set wrong = f.at.get(name) %}{% if wrong %} aria-invalid="true"{% endif %}{% if wrong or hint %} aria-describedby="{{ [('e-' ~ name) if wrong, hint]|select|join(' ') }}"{% endif %}{% endmacro %}
+{# for the field `name`: whether it is wrong, and where its message and its explanation `hint` stand. `maybe`: the
+   explanations that hold for some choices only, `now` those of them that hold for the present one. A description is
+   read out even when it is hidden, so only what applies is named; app.js keeps that in step with the choice. #}
+{% macro told(name, hint='', maybe='', now='') %}{% set wrong = f.at.get(name) %}{% set by = [('e-' ~ name) if wrong, hint, now]|select|join(' ') %}{% if wrong %} aria-invalid="true"{% endif %}{% if by %} aria-describedby="{{ by }}"{% endif %}{% if maybe %} data-maybe="{{ maybe }}"{% endif %}{% endmacro %}
 {% macro wrong(name) %}{% for e in f.at.get(name, []) %}<p class="sf-error"{% if loop.first %} id="e-{{ name }}"{% endif %}>{{ e }}</p>{% endfor %}{% endmacro %}
 {# a field: `label` names the field with the id `i-<name>`; without a label the caller brings a checkbox #}
 {% macro field(name, label='') %}<div class="sf{{ ' sf-check' if not label }}{{ ' sf-wrong' if f.at.get(name) }}" id="f-{{ name }}">
@@ -29,6 +31,7 @@
 
 {% if is_ui_host %}<div class="note warn" role="status">This host serves this UI. A change that denies your address ({{ client_ip }}) is refused, but a wrong upstream, or a sign-in that does not work, can still lock you out.</div>{% endif %}
 {% if tested %}<div class="note ok" role="status">{{ tested }}</div>{% endif %}
+{% if preview_text %}<div class="note" role="status">Nothing was changed. <a href="#preview">The preview</a> stands below the form.</div>{% endif %}
 {% for e in errors %}{% set at = field_of(e) %}<div class="note error" role="alert">{% if at %}<a href="#{{ 'access-choices' if at == 'access' else 'f-' ~ at }}">{{ e }}</a>{% else %}{{ e }}{% endif %}</div>{% endfor %}
 {% if nginx_output %}<div><h2>nginx said</h2><pre class="raw">{{ nginx_output }}</pre></div>{% endif %}
 
@@ -56,7 +59,7 @@
     {% endcall %}
     {% call field('upstream', 'Address of the app') %}
       <input id="i-upstream" name="upstream" value="{{ h.upstream }}" class="mono" required autocomplete="off"
-             placeholder="http://127.0.0.1:3000"{{ told('upstream', 'h-upstream') }}>
+             placeholder="http://127.0.0.1:3000"{{ told('upstream', maybe='h-upstream', now='h-upstream' if h.upstream.strip().lower().startswith('https:') else '') }}>
       <p class="sf-hint" id="h-upstream" data-when="https">With <code>https://</code>, nginx encrypts the connection but does not check the certificate of the
         upstream unless you set that up. The README says how.</p>
     {% endcall %}
@@ -89,7 +92,7 @@
         {% for missing in h.accesses if missing not in accesses|map(attribute='key') %}
         <label class="check">
           <input type="checkbox" name="access" value="{{ missing }}" checked>
-          <span>{{ missing }} <span class="muted">(not available any more)</span></span>
+          <span>{{ missing|replace('file:', '', 1) }} <span class="muted">(not available any more)</span></span>
         </label>
         {% endfor %}
         {% for a in lists %}
@@ -109,7 +112,7 @@
         {% if h.sign_in and h.sign_in not in sign_ins|map(attribute='key') %}<option value="{{ h.sign_in }}" selected>{{ h.sign_in }} (not in OAS_CONTROL_PROXY_SIGN_IN any more)</option>{% endif %}
       </select>
       <p class="sf-hint" id="h-sign_in">Holds for the whole site and in addition to the access lists.</p>
-      {% call help('sign-in') %}<p>Holds for the whole site, also for locations added under “nginx lines of your own”, and in addition to Access.</p>
+      {% call help('sign-in') %}<p>Holds for the whole site, also for locations added under “nginx lines of your own”, and in addition to the access lists.</p>
         <p>The app gets the name of the user in headers. A location of your own that sets headers itself has to set these too, otherwise a client can send its own.</p>{% endcall %}
     {% endcall %}
     {% endif %}
@@ -164,14 +167,14 @@
       {% endcall %}
       {% endif %}
       {% call field('hsts', 'HTTPS only (HSTS)') %}
-        <select id="i-hsts" name="hsts"{{ told('hsts', 'h-hsts') }}>
+        <select id="i-hsts" name="hsts"{{ told('hsts', maybe='h-hsts h-preload', now={'on': 'h-hsts', 'preload': 'h-hsts h-preload'}.get(h.hsts, '')) }}>
           {% if written.hsts %}<option value="">As written: {{ written.hsts }}</option>{% endif %}
           <option value="{{ 'off' if written.hsts }}"{% if h.hsts == 'off' %} selected{% endif %}>Off</option>
           <option value="on"{% if h.hsts == 'on' %} selected{% endif %}>This site, for two years</option>
           <option value="preload"{% if h.hsts == 'preload' %} selected{% endif %}>With all subdomains, and for the browsers' preload list</option>
         </select>
         <p class="sf-hint when-hsts" id="h-hsts">A browser that has seen this opens the site only with HTTPS for two years, even after you turn it off here.</p>
-        <p class="sf-hint when-preload">This holds for every subdomain, also those this server does not serve, and a place on the preload list takes months to undo.</p>
+        <p class="sf-hint when-preload" id="h-preload">This holds for every subdomain, also those this server does not serve, and a place on the preload list takes months to undo.</p>
       {% endcall %}
       {% call field('frame', 'Show inside other pages (X-Frame-Options)') %}
         <select id="i-frame" name="frame">
@@ -232,6 +235,6 @@
   </div>
   <p class="save-how across">{{ how }}</p>{# where the bar has no room for it #}
 </form>
-<div id="preview"></div>
+<div id="preview">{% if preview_text %}<h2>Configuration</h2><pre class="raw">{{ preview_text }}</pre>{% endif %}</div>
 </div>
 {% endblock %}

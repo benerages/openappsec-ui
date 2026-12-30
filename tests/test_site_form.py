@@ -1,6 +1,7 @@
 """The form of a site: what it sends stays, rare settings are folded in and their heads say what is set."""
 
 import re
+from dataclasses import replace
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -253,7 +254,7 @@ def test_a_group_with_an_error_is_open_and_the_error_stands_at_its_field():
     errors = [
         "Maximum body size: a number with an optional k, m or g, for example 20m.",
         "Custom server configuration: Unclosed '{' starting on line 1.",
-        "Upstream: http:// or https://, a host or address.",
+        "Address of the app: http:// or https://, a host or address.",
         "nginx did not answer.",
     ]
     form = view(host(), errors=errors)
@@ -269,7 +270,24 @@ def test_a_group_with_an_error_is_open_and_the_error_stands_at_its_field():
         ("Host name: a full name like app.example.com, letters, digits, dots and dashes.", "host", ""),
         ("app.example.com already exists; edit it instead.", "host", ""),
         ("Certificate: pick one of the listed certificates.", "cert", ""),
-        ("Access: pick at least one of the listed choices.", "access", ""),
+        ("Who may open the site: pick at least one of the listed choices.", "access", ""),
+        # what is refused after the check comes with these words in front, see nginx_changes.attempt()
+        ("Not saved: HTTP/3: without it, this site would not listen for HTTPS at all.", "http3", "browser"),
+        ("Not saved: no access choice is selected; pick at least one.", "access", ""),
+        ("Not saved: the access choice 'file:office' is not offered (any more); pick another one.", "access", ""),
+        (
+            "Not saved: this would lock you out: ui.example.com serves this UI, and your address 192.0.2.9 is "
+            "not allowed by the chosen access.",
+            "access",
+            "",
+        ),
+        ("Not saved: OAS_CONTROL_PROXY_SIGN_IN does not offer 'login'.", "sign_in", ""),
+        ("Not saved: OAS_CONTROL_PROXY_CLIENT_CA does not offer 'staff'.", "client_ca", ""),
+        (
+            "Custom server configuration: waf is set under “Checks by OAS WAF”. Take it out here.",
+            "custom_server",
+            "own",
+        ),
         ("Sign-in: the site has an auth_request of its own for all pages.", "sign_in", ""),
         ("This site is Login itself. Behind its own sign-in, nobody could sign in any more.", "sign_in", ""),
         ("Client certificate: the site also listens without TLS.", "client_ca", ""),
@@ -437,3 +455,203 @@ def test_the_pages_of_a_file_keep_their_fields_and_have_the_same_buttons(full):
         buttons = re.findall(r"<button ([^>]*)>([^<]*)</button>", part)
         assert [(label, "quiet" in attrs) for attrs, label in buttons] == [(main, False), ("Test only", True)]
         assert "nginx tests the change first" in part and 'href="/sites"' in part
+
+
+# ---- what a review of the new form found ----
+
+MOVED_WITH_OPTIONS = """server {
+    listen 443 ssl;
+    listen 443 quic;
+    server_name wiki.example.com;
+    ssl_certificate /live/wild/fullchain.pem;
+    ssl_certificate_key /live/wild/privkey.pem;
+    add_header Strict-Transport-Security "max-age=300" always;
+    add_header X-Frame-Options DENY always;
+    add_header X-Robots-Tag noindex always;
+    auth_basic "Private";
+    auth_basic_user_file /etc/nginx/pw;
+    location / {
+        proxy_pass http://192.0.2.20:8080;
+        proxy_set_header Host other.example.com;
+        proxy_request_buffering on;
+    }
+}
+"""
+
+
+def fact(h, name, **kw):
+    return next((x.said, x.level) for x in view(h, stored=h, **kw).facts if x.name == name)
+
+
+def test_the_tile_says_not_checked_when_lines_of_the_site_turn_the_checks_off():
+    assert fact(host(), "Requests") == ("Checked by OAS WAF", "ok")
+    assert fact(host(waf="off"), "Requests") == ("Not checked", "warn")
+    assert fact(host(custom_location="waf off;"), "Requests") == ("Not checked", "warn")
+    partly = host(custom_server="location /api/ {\n    waf off;\n    proxy_pass http://192.0.2.9;\n}")
+    assert fact(partly, "Requests") == ("Partly not checked: see nginx lines of your own", "warn")
+    # a location without an app behind it takes no requests away from the checks
+    assert fact(host(custom_server="location = /ok {\n    waf off;\n    return 204;\n}"), "Requests")[1] == "ok"
+    assert fact(host(waf="off", custom_location="waf on;"), "Requests") == ("Checked by OAS WAF", "ok")
+    assert fact(host(waf="", agent_down="", adopted=True), "Requests") == ("As nginx.conf says", "")
+    assert fact(host(custom_location="waf off"), "Requests") == ("Checked by OAS WAF", "ok")  # no nginx text: as chosen
+
+
+def test_the_head_of_the_checks_says_what_lines_of_the_site_do_to_them():
+    assert said(host(custom_location="waf off;", agent_down="block"))["waf"] == (
+        "Requests are not checked: nginx lines of your own turn the checks off"
+    )
+    partly = host(custom_server="location /api/ {\n    waf off;\n    proxy_pass http://192.0.2.9;\n}")
+    assert said(partly)["waf"] == "Requests are partly not checked: see nginx lines of your own"
+    assert said(host(waf="off", custom_location="waf on;"))["waf"] == (
+        "Requests are checked: nginx lines of your own turn the checks on"
+    )
+
+
+def test_the_page_of_a_site_with_waf_off_in_its_own_lines_does_not_say_checked(full, dirs):
+    saved(full, dirs, custom_location="waf off;", access="public")
+    html = full.get("/nginx/edit?host=cloud.example.com").text
+    assert facts(html)["Requests"] == "Not checked" and "Checked by OAS WAF</dd>" not in html
+    assert heads(html)["waf"][0] == (
+        "Checks by OAS WAF Requests are not checked: nginx lines of your own turn the checks off"
+    )
+
+
+def test_the_heads_of_a_moved_site_name_what_the_file_sets():
+    h = host(redirect_http=False, websockets=False, adopted=True)
+    file = {"http3": "On", "hsts": "max-age=300", "frame": "DENY", "noindex": "noindex"}
+    assert said(h, written=file)["browser"] == "HTTP/3, HSTS, framing and search engines as written in the file"
+    assert said(replace(h, hsts="on", http3="off", frame="off"), written=file)["browser"] == (
+        "HTTP/3 off, HSTS two years, framing as the app says, search engines as written in the file"
+    )
+    assert said(replace(h, hsts="off", noindex=True), written={"hsts": "max-age=300"})["browser"] == (
+        "HSTS off, not for search engines"
+    )
+    file = {"upstream_host": "other.example.com", "request_buffering": "on", "response_buffering": "on"}
+    assert (
+        said(h, written=file)["app"] == "Host header, request buffering and response buffering as written in the file"
+    )
+    assert said(replace(h, upstream_host=True, request_buffering=False), written=file)["app"] == (
+        "Host name of the upstream, no request buffering, response buffering as written in the file"
+    )
+    assert said(h, written={})["browser"] == "As usual" and said(h, written={})["app"] == "As usual"
+
+
+def test_the_page_of_a_moved_site_names_in_its_heads_what_the_file_sets(full, dirs):
+    (dirs / "conf.d" / "wiki.conf").write_text(MOVED_WITH_OPTIONS)
+    moved = csrf_post(full, "/nginx/files/move", {"name": "wiki.conf", "version": file_version(MOVED_WITH_OPTIONS)})
+    assert moved.status_code == 303
+    html = full.get("/nginx/edit?host=wiki.example.com").text
+    assert heads(html)["browser"] == (
+        "HTTPS and browsers HTTP/3, HSTS, framing and search engines as written in the file",
+        False,
+    )
+    assert heads(html)["app"] == (
+        "Connection to the app Host header and request buffering as written in the file",
+        False,
+    )
+    assert facts(html)["Who may open it"] == "Everybody, plus rules in the nginx lines"
+
+
+def test_the_tile_of_who_may_open_it_says_what_holds():
+    labels = {"file:office": "office", "private": "Private networks"}
+    who = lambda h: fact(h, "Who may open it", labels=labels)  # noqa: E731
+    assert who(host(access="file:office", sign_in="login", client_ca="staff")) == (
+        "office, with sign-in and client certificate",
+        "",
+    )
+    optional = host(access="file:office", sign_in="login", client_ca="staff", client_cert_optional=True)
+    assert who(optional) == ("office, with sign-in, client certificate optional", "")
+    assert who(host(access="public", client_ca="staff", client_cert_optional=True)) == (
+        "Everybody, client certificate optional",
+        "",
+    )
+    assert who(host(access="public", custom_server='auth_basic "Private";')) == (
+        "Everybody, plus rules in the nginx lines",
+        "",
+    )
+    assert who(host(access="public", custom_location="allow 192.0.2.0/24;\ndeny all;"))[0] == (
+        "Everybody, plus rules in the nginx lines"
+    )
+    assert who(host(access="public", custom_server="auth_basic off;")) == ("Everybody", "")
+    # a list that is gone is no list that lets somebody in
+    assert who(host(access="file:gone")) == ("gone (not available any more)", "warn")
+    assert who(host(access="private", extra_access=["file:gone", "file:office"])) == (
+        "gone (not available any more) and 2 more lists",
+        "warn",
+    )
+
+
+def test_the_page_marks_a_chosen_access_list_that_is_gone(full, dirs):
+    saved(full, dirs)
+    (dirs / "snippets" / "office.conf").unlink()
+    tile = re.search(
+        r"<dt>Who may open it</dt><dd[^>]*>(.*?)</dd>", full.get("/nginx/edit?host=cloud.example.com").text
+    )
+    assert 'class="sg warn"' in tile[1] and text(tile[1]) == "office (not available any more)"
+
+
+def test_a_new_site_that_came_back_has_the_groups_open_that_hold_something():
+    new = host(hsts="on")
+    assert opened(new, sent=True) == [] and opened(new) == []
+    changed = host(hsts="on", waf="off", noindex=True, custom_location="a 1;")
+    assert opened(changed, sent=True) == ["browser", "own", "waf"]
+    assert opened(host(hsts=""), sent=True) == ["browser"]  # turned off: also a choice
+
+
+def test_the_page_of_a_new_site_with_an_error_keeps_what_was_entered_in_sight(full):
+    form = site(host="new.example.com", upstream="bad", waf="off", noindex="1", http3="", custom_location="a 1;")
+    r = csrf_post(full, "/nginx", form)
+    assert r.status_code == 400
+    assert {key for key, (_said, is_open) in heads(r.text).items() if is_open} == {"waf", "browser", "own"}
+
+
+def test_the_messages_begin_with_the_name_of_their_field(full):
+    r = csrf_post(full, "/nginx", site(host="new.example.com", upstream="bad", access=[]))
+    for message, at in (
+        ("Address of the app: http:// or https://, a host or address", "f-upstream"),
+        ("Who may open the site: pick at least one of the listed choices.", "access-choices"),
+    ):
+        assert f'<a href="#{at}">{message}' in r.text
+    assert "Upstream:" not in r.text and "Access:" not in r.text
+    r = csrf_post(full, "/nginx", site(host="new.example.com", custom_server="waf off;"))
+    assert "Custom server configuration: waf is set under “Checks by OAS WAF”. Take it out here." in r.text
+    assert "in addition to Access" not in r.text and "in addition to the access lists" in r.text
+
+
+def described(html, name):
+    tag = re.search(rf'<(?:input|select)[^>]* name="{name}"[^>]*>', html)[0]
+    found = re.search(r'aria-describedby="([^"]*)"', tag)
+    return found[1].split() if found else []
+
+
+def test_a_field_is_described_only_by_what_applies_to_its_choice(full, dirs):
+    """What a choice hides must not be read out: a description is read even when it is hidden."""
+    new = full.get("/nginx/new").text
+    assert described(new, "upstream") == [] and described(new, "hsts") == ["h-hsts"]
+    version = saved(full, dirs, hsts="preload")
+    edit = full.get("/nginx/edit?host=cloud.example.com").text
+    assert described(edit, "upstream") == ["h-upstream"] and described(edit, "hsts") == ["h-hsts", "h-preload"]
+    assert '<p class="sf-hint when-preload" id="h-preload">' in edit
+    form = site(version=version, hsts="", upstream="192.0.2.12")
+    wrong = csrf_post(full, "/nginx/edit", form).text
+    assert described(wrong, "upstream") == ["e-upstream"] and described(wrong, "hsts") == []
+    # app.js keeps this in step with the choice, from what could apply
+    assert re.search(r'name="upstream"[^>]* data-maybe="h-upstream"', new)
+    assert re.search(r'name="hsts"[^>]* data-maybe="h-hsts h-preload"', new)
+
+
+def test_the_preview_without_scripts_is_the_whole_page(full, dirs):
+    version = saved(full, dirs)
+    form = site(version=version, noindex="1")
+    part = csrf_post(full, "/nginx/preview", form, headers={"HX-Request": "true"})
+    assert part.status_code == 200 and part.text.lstrip().startswith("<h2>Configuration</h2>")
+    page = csrf_post(full, "/nginx/preview", form)
+    assert page.status_code == 200 and "<h1>Edit cloud.example.com</h1>" in page.text
+    assert 'action="/nginx/edit"' in page.text and f'name="version" value="{version}"' in page.text
+    preview = page.text.split('<div id="preview">')[1]
+    assert "<h2>Configuration</h2>" in preview and "X-Robots-Tag" in preview and 'href="#preview"' in page.text
+    assert re.search(r'name="noindex" value="1" checked', page.text)  # the form keeps what was entered
+    assert re.search(r"<span data-unsaved>Unsaved changes</span>", page.text)
+    new = csrf_post(full, "/nginx/preview", site(host="new.example.com", upstream="bad"))
+    assert "<h1>Add a site</h1>" in new.text and 'action="/nginx"' in new.text
+    assert '<a href="#f-upstream">Address of the app:' in new.text and '<div id="preview"></div>' in new.text

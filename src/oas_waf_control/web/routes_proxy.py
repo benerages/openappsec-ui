@@ -171,8 +171,10 @@ async def _form(
     picked: bool = False,
     tested: str = "",
     risk: str = "",
+    preview_text: str = "",
 ) -> Response:
-    """version: the file the edit is based on. picked: the user chose the certificate, do not suggest one."""
+    """version: the file the edit is based on. picked: the user chose the certificate, do not suggest one.
+    preview_text: the preview for a browser without scripts, it stands below the form."""
     ctx = await in_thread(_context, request)
     if h.adopted:
         ctx.update(
@@ -198,6 +200,7 @@ async def _form(
             "picked": picked,
             "tested": tested,
             "risk": risk,
+            "preview_text": preview_text,
             "is_ui_host": editing and h.host == ui_host(request),
         },
         status_code=status_code,
@@ -370,7 +373,15 @@ async def delete(
 
 
 @router.post("/nginx/preview")
-async def preview(request: Request, h: ProxyHost = Depends(host_form), csrf: str | None = Form(None)) -> Response:
+async def preview(
+    request: Request,
+    h: ProxyHost = Depends(host_form),
+    cert_picked: str = Form(""),
+    version: str = Form(""),
+    csrf: str | None = Form(None),
+) -> Response:
+    """The text alone for the form that asks with a script. Without scripts the button sends the form, and the
+    answer is the whole page with the preview below it."""
     verify_csrf(request, csrf)
     settings, files = state(request).settings, proxy_files(request)
     existing = await in_thread(files.get, h.host) if files is not None else None
@@ -383,7 +394,9 @@ async def preview(request: Request, h: ProxyHost = Depends(host_form), csrf: str
             text = await in_thread(render, h, settings)
         except ValueError as exc:
             errors = [str(exc)]
-    return await render_async(request, "_proxy_preview.html", {"errors": errors, "text": text})
+    if "HX-Request" in request.headers:
+        return await render_async(request, "_proxy_preview.html", {"errors": errors, "text": text})
+    return await _form(request, h, bool(version), errors, version=version, picked=cert_picked == "1", preview_text=text)
 
 
 async def _file(request: Request, name: str) -> tuple[ManualConfig, str]:

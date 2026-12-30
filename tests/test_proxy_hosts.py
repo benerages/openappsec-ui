@@ -1400,7 +1400,7 @@ def test_whether_nginx_asks_the_agent(settings):
     for wrong in ("", "cpp", "on; deny all"):
         assert validate(host(waf=wrong), settings) and validate(host(agent_down=wrong), settings)
     # twice in one block, nginx would refuse it
-    assert "is a choice of the form" in " ".join(validate(host(custom_server="waf off;"), settings))
+    assert "is set under “Checks by OAS WAF”" in " ".join(validate(host(custom_server="waf off;"), settings))
     assert validate(host(custom_server="location /a { waf off; proxy_pass http://a; }"), settings) == []
 
 

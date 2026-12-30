@@ -60,7 +60,7 @@ def test_create_writes_and_reloads(pclient, conf):
 
 def test_create_invalid_shows_errors_and_writes_nothing(pclient, conf):
     r = csrf_post(pclient, "/nginx", form(upstream="http://x:1; deny all"))
-    assert r.status_code == 400 and "Upstream:" in r.text
+    assert r.status_code == 400 and "Address of the app:" in r.text
     assert list(conf.iterdir()) == [] and pclient.app.state.reloader.calls == 0
     assert 'value="app.example.com"' in r.text  # input kept
 

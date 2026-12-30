@@ -89,7 +89,7 @@ def _own_waf(h: ProxyHost, settings: Settings) -> list[str]:
         return []  # reported as such
     if not found:
         return []
-    return [f"Custom server configuration: {found[0].values[0]} is a choice of the form above. Take it out here."]
+    return [f"Custom server configuration: {found[0].values[0]} is set under “Checks by OAS WAF”. Take it out here."]
 
 
 def open_to_all(
@@ -140,7 +140,7 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     m = UPSTREAM_RE.fullmatch(h.upstream)
     if not m or (m.group("port") and not 1 <= int(m.group("port")) <= 65535):
         errors.append(
-            "Upstream: http:// or https://, a host or address, an optional port and path, "
+            "Address of the app: http:// or https://, a host or address, an optional port and path, "
             "for example http://127.0.0.1:3000."
         )
     if h.cert not in {c.name for c in certificates(settings)}:
@@ -148,14 +148,14 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     choices = {a.key: a for a in access_choices(settings)}
     keys = h.accesses
     if not keys:
-        errors.append("Access: pick at least one of the listed choices.")
+        errors.append("Who may open the site: pick at least one of the listed choices.")
     elif any(k not in choices for k in keys):
-        errors.append("Access: pick only from the listed choices.")
+        errors.append("Who may open the site: pick only from the listed choices.")
     elif len(keys) > 1:
         try:
             combine_access(keys, settings, choices=choices)
         except ChangeRefused as exc:
-            errors.append(f"Access: {exc}.")
+            errors.append(f"Who may open the site: {exc}.")
     if h.max_body and not BODY_RE.fullmatch(h.max_body):
         errors.append("Maximum body size: a number with an optional k, m or g, for example 20m.")
     off = (OFF,) if h.adopted else ()
@@ -179,7 +179,7 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
         errors.append(f"This site is {service.label} itself. Behind its own sign-in, nobody could sign in any more.")
     errors += _clashes(h, settings) + _own_waf(h, settings)
     if reason := open_to_all(h, settings, choices):
-        errors.append(f"Access: {reason}.")
+        errors.append(f"Who may open the site: {reason}.")
     if h.hsts == "preload" and not h.redirect_http and not h.adopted:
         errors.append(
             "HSTS with preload needs the redirect from HTTP to HTTPS: browsers' lists accept a site only with it."
@@ -187,7 +187,7 @@ def validate(h: ProxyHost, settings: Settings) -> list[str]:
     known = None if h.adopted else template_variables(settings)
     if known is not None:
         if keys != ["public"] and (reason := template_lacks_access(settings, len(keys) > 1)):
-            errors.append(f"Access: {reason}.")
+            errors.append(f"Who may open the site: {reason}.")
         plain = switch_directives(
             ProxyHost(h.host, h.upstream, h.cert, h.access, extra_access=h.extra_access), settings
         )

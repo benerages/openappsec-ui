@@ -771,7 +771,20 @@ fieldset.who { margin: 0; padding: 0.6rem 1rem 0.9rem; border: 0; border-radius:
   fieldset.who { padding-inline: 0.75rem; } .site-form .set-said { padding-inline: 0.75rem; } .who label.check { min-height: 2.75rem; } .who-lists { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
   .save-bar { bottom: calc(4.2rem + env(safe-area-inset-bottom)); padding: 0.5rem; } .save-bar > button:first-of-type { flex: 1 1 60%; } .save-said { flex: 1 1 6rem; padding: 0; order: 5; } .site-form .save-said .how { display: none; } .save-how { display: block; margin: -0.4rem 0.2rem 0; font-size: var(--small); color: var(--muted); }
   :is(#manual-proxy-form, form.save-bar) .save-said { flex-basis: 100%; }
+  /* the form of a site is long: only its main button stays in reach, the rest of the bar stands at the end */
+  .site-form > .save-bar { position: static; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; background: none; border: 0; box-shadow: none; }
+  @supports (display: contents) {
+    .site-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .site-form > * { grid-column: 1 / -1; } .site-form > .save-bar { display: contents; }
+    .site-form > .save-bar > button:first-of-type { position: sticky; bottom: calc(4.4rem + env(safe-area-inset-bottom)); z-index: 4; box-shadow: 0 0 0 0.3rem var(--bg), 0 6px 20px rgb(10 20 40 / 0.18); }
+    .site-form > .save-bar > .quiet { grid-column: auto; }
+  }
+  .site-form > .save-bar > button:first-of-type { grid-column: 1 / -1; } .site-form > .save-bar > .cancel { justify-self: start; align-self: center; padding: 0.4rem 0.2rem; } .site-form > .save-bar > .save-said { order: 0; display: block; align-self: center; text-align: right; }
 }
+/* what has the focus must not stand behind the bar (and the menu below it): the page keeps that room free, and
+   a low window, also one that is enlarged, has no room for a bar that stays */
+html:has(.save-bar) { scroll-padding-bottom: 8rem; }
+@media (max-width: 48rem) { html:has(.save-bar) { scroll-padding-bottom: 13rem; } html:has(.site-form) { scroll-padding-bottom: 9.5rem; } }
+@media (max-height: 40rem) { .save-bar, .site-form > .save-bar > button:first-of-type { position: static; } html:has(.save-bar) { scroll-padding-bottom: 6rem; } }
 @media (forced-colors: active) { .save-bar > button:first-of-type { border-width: 3px; } .who label.check:has(:checked) { outline: 2px solid Highlight; outline-offset: -2px; } .sf-error::before { forced-color-adjust: none; background: CanvasText; } :is(.sf, .who) [aria-invalid="true"] { outline: 2px solid Mark; } }
 @media print { .save-bar { display: none; } }
 @media (forced-colors: active) { .v::before, .ladder i.on, .dot { forced-color-adjust: none; } .ladder i, .way i { outline: 1px solid CanvasText; } .way i { forced-color-adjust: none; } .side nav a[aria-current] { outline: 2px solid Highlight; } }
