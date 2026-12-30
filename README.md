@@ -345,6 +345,7 @@ nginx looks for the names in its files when it starts, and does not start if it 
 It looks once a minute, with one question to Docker if all is well. It compares the names in the nginx files that it can read, also in included ones, with the names, compose services and aliases of the containers in the networks of nginx. It says nothing about what it cannot know:
 
 - a name that OAS WAF Control has never seen as one of a container that ran: your name server can know it. A container that is stopped is seen too.
+- a name that nginx has found although the container was gone: it started later, and runs.
 - addresses, names with a dot, such as `host.docker.internal`, and those that nginx has from `extra_hosts`. If a hosts file is mounted into the nginx container, it says nothing at all.
 - addresses with a variable, and servers of an `upstream` block with `resolve`: nginx starts without them.
 - nginx in the network of the host, or in the network `bridge`: it finds no container by its name.

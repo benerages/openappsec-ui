@@ -37,6 +37,7 @@ EVERY = 60.0  # seconds between two looks
 TIMEOUT = 5.0
 LASTS = timedelta(minutes=5)  # shorter ones are restarts and updates
 STEADY = timedelta(minutes=2)  # an nginx that has run for so long has found all names
+NEVER = datetime.max.replace(tzinfo=UTC)  # for a name that nginx has from elsewhere
 STATE = "container_names"  # of the table "state": name -> when a container had it last, as JSON
 
 FOUND = frozenset({"running", "paused"})  # Docker answers for these names
@@ -175,6 +176,7 @@ class ContainerWatch:
 
     async def _look(self, client: httpx.AsyncClient, now: datetime) -> list[Gone]:
         wanted = {name for names in (await in_thread(self._sites)).values() for name in names}
+        self._first = {name: at for name, at in self._first.items() if name in wanted}
         way = await in_thread(door, self._settings, self._store)
         if not wanted or way is None:
             return []
@@ -196,6 +198,7 @@ class ContainerWatch:
             if any(c.state in FOUND for c in there):
                 seen[name] = now
             elif all(c.state in STOPPED for c in there) and (there or name in seen):
+                self._aliases = {}  # another container can have got the name: the next look asks again
                 if now - self._first.setdefault(name, now) >= LASTS:
                     since = await self._ended(client, there) if there else seen[name]
                     found.append(Gone(name, bool(there), since))
@@ -213,6 +216,8 @@ class ContainerWatch:
                 if gone.name in own or after:  # nginx knows the name from somewhere else
                     found.remove(gone)
                     seen.pop(gone.name, None)
+                if after:  # also when nginx starts again, until a container has the name
+                    self._first[gone.name] = NEVER
         await in_thread(self._store.set_state, STATE, json.dumps({n: at.isoformat() for n, at in seen.items()}))
         return found
 
@@ -223,7 +228,8 @@ class ContainerWatch:
             return {}
 
     async def _add_aliases(self, client: httpx.AsyncClient, containers: Iterable[_Container]) -> None:
-        """The list does not have them. Each container is asked once, and again if its name or its networks change."""
+        """The list does not have them. Each container is asked once, and again if its name or its networks change
+        or a name is not found."""
         kept = {}
         for c in containers:
             key = (c.id, frozenset(c.names), c.networks)

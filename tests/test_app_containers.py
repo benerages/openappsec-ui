@@ -204,6 +204,34 @@ def test_an_nginx_that_started_since_then_finds_the_name(stand, gone):
     assert stand.look(*gone, first=nginx(State=started)) == {}
 
 
+def test_a_name_from_elsewhere_stays_one_when_nginx_starts_again(stand):
+    old = box("app", state="exited")  # stopped long ago, and nginx has the name from its name server
+    first = nginx(State={"Running": True, "StartedAt": (START + timedelta(hours=1)).isoformat()})
+    stand.now += timedelta(hours=2)
+    assert stand.look(old, first=first) == {}
+    stand.docker = [nginx(State={"Running": True, "StartedAt": stand.now.isoformat()}), old]
+    asyncio.run(stand.watch.look(stand.now + timedelta(seconds=30)))
+    assert stand.watch.gone == {}
+
+
+def test_an_alias_that_moves_to_another_container_is_noticed(stand):
+    stand.look(box("one", aliases=["app"]), box("two"))
+    assert stand.look(box("one"), box("two", aliases=["app"])) == {}
+    assert stand.look(box("two")) == {"app": False}
+    assert stand.look(box("two", aliases=["app"])) == {}
+
+
+def test_a_site_that_comes_back_waits_again(stand):
+    stand.look(box("app"))
+    assert stand.look() == {"app": False}
+    stand.names = ("other",)
+    stand.look(box("other"))
+    stand.names = ("app",)
+    stand.docker = [nginx(), box("app", state="exited", finished=stand.now)]
+    asyncio.run(stand.watch.look(stand.now))
+    assert stand.watch.gone == {}
+
+
 def test_an_nginx_that_starts_again_and_again_does_not_find_it(stand):
     stand.look(box("app"))
     stand.docker = [nginx()]
