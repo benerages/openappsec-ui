@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
-from .events import GEO_FILTER, NOT_AN_ATTACK, Event, country_of, exception_ids, is_check, rule_id
+from .events import GEO_FILTER, NOT_AN_ATTACK, RATE_LIMIT, Event, country_of, exception_ids, is_check, rule_id
 from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
@@ -227,6 +228,36 @@ def _sites_details_exceptions(db: sqlite3.Connection) -> None:
     )
 
 
+def _notifications(db: sqlite3.Connection) -> None:
+    """Version 9: what each user wants to be told and where, and the messages that wait or went out. See notify/."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS notify_users (
+            account TEXT PRIMARY KEY,
+            prefs TEXT NOT NULL,
+            summary_at REAL NOT NULL DEFAULT 0
+        )"""
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS notify_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account TEXT NOT NULL,
+            channel TEXT NOT NULL,
+            occasion TEXT NOT NULL,
+            key TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created REAL NOT NULL,
+            first_due REAL NOT NULL,
+            due REAL NOT NULL,
+            state TEXT NOT NULL DEFAULT 'waiting',
+            tries INTEGER NOT NULL DEFAULT 0,
+            tried REAL NOT NULL DEFAULT 0,
+            error TEXT NOT NULL DEFAULT '',
+            UNIQUE (account, channel, key)
+        )"""
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS notify_queue_due ON notify_queue(channel, state, due)")
+
+
 # Numbered steps: step n brings the database from user_version n - 1 to n. A released step is never
 # changed; a new one is appended.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
@@ -238,6 +269,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _service_profiles,
     _rules_countries_references,
     _sites_details_exceptions,
+    _notifications,
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 HEALTH_WRITE_SECONDS = 15.0  # Store.check_health writes at most this often
@@ -453,6 +485,12 @@ FOUND_BY = {
     "check": _CHECK,
     "model": f"signature = '' AND incident_type NOT IN ({_LIMITS}, '{GEO_FILTER}', '')",
 }
+# what may be part of a larger attack: found or limited by rate, and not let through by an exception
+_ATTACK = (
+    f"NOT {_HARMLESS} AND NOT {_CHECK} AND override != 'Accept' AND NOT (override = 'Ignore' AND incident_type = '') "
+    f"AND incident_type NOT IN ({', '.join(repr(name) for name in sorted(NOT_AN_ATTACK - {RATE_LIMIT}))})"
+)
+WINDOW_MINUTES = 10  # of usual_events
 # the orders of single events; the newest first among equal ones
 EVENT_ORDERS = {
     "time": "event_time",
@@ -550,6 +588,15 @@ class Store:
             self._small = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
             try:
                 self._small.execute("PRAGMA query_only=ON")
+                # What runs in the background asks on a third one, so that no page and no new event waits for it.
+                self._aside_lock = threading.Lock()
+                self._aside = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+                try:
+                    self._aside.execute("PRAGMA query_only=ON")
+                    self._aside.create_function("is_check", 10, is_check, deterministic=True)
+                except BaseException:
+                    self._aside.close()
+                    raise
             except BaseException:
                 self._small.close()
                 raise
@@ -705,6 +752,8 @@ class Store:
     def close(self) -> None:
         with self._small_lock:
             self._small.close()
+        with self._aside_lock:
+            self._aside.close()
         with self._lock:
             self._db.close()
 
@@ -716,6 +765,27 @@ class Store:
         """A short read of what is committed, see __init__."""
         with self._small_lock:
             return self._small.execute(sql, params).fetchall()
+
+    def short(self, sql: str, params: tuple = ()) -> list[tuple]:
+        """The same for the parts beside this one, for what a page asks. A page never uses aside()."""
+        return self._q_small(sql, params)
+
+    def aside(self, sql: str, params: tuple | list = ()) -> list[tuple]:
+        """A read for the background that may take longer, of what is committed, see __init__."""
+        with self._aside_lock:
+            return self._aside.execute(sql, params).fetchall()
+
+    @contextmanager
+    def change(self) -> Iterator[sqlite3.Connection]:
+        """Several short statements that count all or not at all."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._db
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._rollback()
+                raise
 
     @contextmanager
     def _excluding(self, exclude: list[tuple[str, str, str, str]] | None):
@@ -737,6 +807,64 @@ class Store:
             )
             self._db.execute("DELETE FROM temp.excluded_groups")
             self._db.executemany("INSERT OR IGNORE INTO temp.excluded_groups VALUES (?, ?, ?, ?)", exclude)
+
+    # for the messages, see notify/watch.py
+    def attack_counts(self, since: datetime, until: datetime) -> list[tuple[str, str, str, int, int, str]]:
+        """Site, sender, attack type, events, blocked ones of them and the time of the first."""
+        return self.aside(
+            f"SELECT site, source_ip, incident_type, count(*), sum(action = 'Prevent'), min(event_time) FROM events "
+            f"WHERE event_time >= ? AND event_time <= ? AND {_ATTACK} GROUP BY site, source_ip, incident_type",
+            (to_agent_ts(since), to_agent_ts(until)),
+        )
+
+    def usual_events(self, site: str, since: datetime, until: datetime) -> int:
+        """So many events or fewer had 95 % of all windows of ten minutes at this site, those without one included."""
+        rows = self.aside(
+            f"SELECT count(*) AS n FROM events WHERE site = ? AND event_time >= ? AND event_time < ? AND {_ATTACK} "
+            "GROUP BY substr(event_time, 1, 15) ORDER BY n DESC",  # 2026-12-29T12:3 stands for ten minutes
+            (site, to_agent_ts(since), to_agent_ts(until)),
+        )
+        windows = int((until - since).total_seconds() // (WINDOW_MINUTES * 60))
+        above = windows - math.ceil(windows * 0.95)
+        return rows[above][0] if len(rows) > above else 0
+
+    def blocked_clients(self, since: datetime) -> list[tuple[str, str, int, int, str, str]]:
+        """Site, sender, blocked requests, the newest event with its attack type and time. Without the checks from this
+        server and without what an exception blocks on purpose."""
+        return self.aside(
+            f"SELECT site, source_ip, count(*), max(id), incident_type, event_time FROM events "
+            f"WHERE event_time >= ? AND action = 'Prevent' AND override != 'Drop' AND source_ip != '' AND NOT {_CHECK} "
+            "GROUP BY site, source_ip",
+            (to_agent_ts(since),),
+        )
+
+    def good_days(self, site: str, ip: str, since: datetime, until: datetime) -> tuple[int, int, int]:
+        """On how many days this address got good answers of the site, how many, and of how many requests."""
+        hours, hour = [], since.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        while hour < until:
+            hours.append(self._hour(hour))
+            hour += timedelta(hours=1)
+        rows = self.aside(
+            "SELECT substr(hour, 1, 10), sum(requests - c4xx - c5xx), sum(requests) FROM traffic "
+            f"WHERE hour IN ({', '.join('?' * len(hours))}) AND site = ? AND ip = ? GROUP BY 1",
+            [*hours, site, ip],
+        )
+        return sum(good > 0 for _day, good, _all in rows), sum(r[1] for r in rows), sum(r[2] for r in rows)
+
+    def summary_counts(self, since: datetime, until: datetime) -> tuple[dict[str, tuple[int, int]], dict[str, int]]:
+        """Site -> blocked and only reported events, and site -> requests."""
+        span = (to_agent_ts(since), to_agent_ts(until))
+        events = self.aside(
+            "SELECT site, sum(action = 'Prevent'), sum(action != 'Prevent') FROM events WHERE event_time >= ? "
+            f"AND event_time < ? AND NOT {_HARMLESS} AND NOT {_CHECK} "
+            "AND (action = 'Prevent' OR override NOT IN ('Accept', 'Ignore')) GROUP BY site",
+            span,
+        )
+        requests = self.aside(
+            "SELECT site, sum(requests) FROM traffic_site_hour WHERE hour >= ? AND hour < ? GROUP BY site",
+            (self._hour(since), self._hour(until)),
+        )
+        return {site: (blocked, reported) for site, blocked, reported in events}, dict(requests)
 
     # events
     @staticmethod

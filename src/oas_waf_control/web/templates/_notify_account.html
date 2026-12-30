@@ -1,0 +1,65 @@
+{# What this user wants to be told, and where. #}
+<section id="notify" aria-labelledby="notify-title">
+<h2 id="notify-title">Notifications</h2>
+{% if n_message %}<div class="note error" role="alert">{{ n_message }}</div>{% endif %}
+{% include "_no_way_out.html" %}
+<p>These are yours alone. Without a target, or without a tick, nothing is sent.</p>
+{% include "_notify_channels.html" %}
+
+<form class="notify" method="post" action="/account/notify">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="as_user" value="{{ user }}">
+  <h3>Where to</h3>
+  <div class="row targets">
+    <label>Topic at ntfy <input name="topic" value="{{ n.topic }}" class="mono" maxlength="64" autocomplete="off" spellcheck="false"></label>
+    <label>Mail address <input type="email" name="mail" value="{{ n.mail }}" autocomplete="email"></label>
+    <label>Address of a webhook <input name="webhook" class="mono" autocomplete="off" spellcheck="false" placeholder="{{ 'kept; enter another one to replace it' if n_channels[2].target else 'https://' }}"></label>
+  </div>
+  <p class="muted small-text">Whoever knows your topic can read it, so choose one that nobody guesses. The address of the webhook is not shown again.</p>
+  {% if n_channels[2].target %}<label class="check"><input type="checkbox" name="webhook_remove" value="1"> Remove the webhook at {{ n_channels[2].target }}</label>{% endif %}
+
+  <h3>What about</h3>
+  <div class="list">
+  <table class="ticks">
+    <thead><tr><th scope="col">About</th>{% for c in n_channels %}<th scope="col">{{ c.name }}</th>{% endfor %}<th scope="col">In quiet hours</th></tr></thead>
+    <tbody>
+    {% for key, (title, more) in n_about.items() %}
+    <tr><th scope="row">{{ title }}{% if more %}<div class="under muted">{{ more }}</div>{% endif %}</th>
+      {% for c in n_channels %}<td><input type="checkbox" name="tick" value="{{ key }}:{{ c.key }}" aria-label="{{ title }}, {{ c.name }}"{% if c.key in n.ticks[key] %} checked{% endif %}></td>{% endfor %}
+      <td>{% if key != 'summary' %}<input type="checkbox" name="through" value="{{ key }}" aria-label="{{ title }}, also in quiet hours"{% if key in n.through %} checked{% endif %}>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <div class="columns">
+  <div>
+  <h3>Which sites</h3>
+  <label class="check"><input type="radio" name="which" value="all"{% if not n.sites %} checked{% endif %}> All sites</label>
+  <label class="check"><input type="radio" name="which" value="chosen"{% if n.sites %} checked{% endif %}> Only these</label>
+  {% if n_sites %}<details class="more"{% if n.sites %} open{% endif %}><summary>Sites</summary>
+  {% for s in n_sites %}<label class="check"><input type="checkbox" name="site" value="{{ s }}"{% if s in n.sites %} checked{% endif %}> {{ s }}</label>{% endfor %}
+  </details>{% else %}<p class="muted">No site is known here yet.</p>{% endif %}
+  <p class="muted small-text">What is not about a site, such as the protection, comes in any case.</p>
+  </div>
+  <div>
+  <h3>When</h3>
+  <label class="check"><input type="checkbox" name="quiet" value="1"{% if n.quiet %} checked{% endif %}> Quiet hours</label>
+  <div class="row"><label>From <input type="time" name="quiet_from" value="{{ n.quiet_from }}" required></label>
+  <label>To <input type="time" name="quiet_to" value="{{ n.quiet_to }}" required></label></div>
+  <p class="muted small-text">What has no tick in the last column waits until they are over.</p>
+  <div class="row"><label>Summary <select name="summary">{% for key, label in (('off', 'off'), ('daily', 'every day'), ('weekly', 'every week')) %}<option value="{{ key }}"{% if n.summary == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>At <input type="time" name="summary_time" value="{{ n.summary_time }}" required></label>
+  <label>Day of a weekly one <select name="summary_day">{% for d in n_days %}<option value="{{ loop.index0 }}"{% if n.summary_day == loop.index0 %} selected{% endif %}>{{ d }}</option>{% endfor %}</select></label></div>
+  </div>
+  <div>
+  <h3>How</h3>
+  <label>Language <select name="lang">{% for key, label in n_languages.items() %}<option value="{{ key }}"{% if n.lang == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label class="check"><input type="checkbox" name="addresses" value="1"{% if n.addresses %} checked{% endif %}> Addresses of visitors also by ntfy and webhook</label>
+  <p class="muted small-text">A mail always has them. Nothing of what a visitor sent is ever in a message.</p>
+  </div>
+  </div>
+  <div class="actions"><button type="submit">Save notifications</button></div>
+  <p class="muted small-text">The topic and the mail address are in the database and so in its daily copies. The address of the webhook is not in the copies.</p>
+</form>
+</section>

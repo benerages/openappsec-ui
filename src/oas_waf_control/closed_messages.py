@@ -48,6 +48,7 @@ MESSAGES: Mapping[str, Message] = {
     "alarm-gap": Message("Requests were not examined"),
     "alarm-countries": Message("Countries may not be in force"),
     OPEN: Message("This interface can be reached from everywhere"),
+    "nobody-told": Message("Nobody gets a message when the protection is gone", "hint"),
     "no-trusted": Message("No trusted address is entered"),
     "policy-unread": Message("The policy could not be read", "bad"),
     "policy-waiting": Message("The agent has not loaded the newest policy"),

@@ -24,6 +24,7 @@
 - **Sites:** one list of every site with its mode (prevent, detect or inactive), learning level, access and open events. Add and edit nginx sites (host name, upstream, certificate, access, whether the agent examines the requests) in a form, edit existing hand-written `.conf` files as text or move them to the form, and edit the access lists the sites use. nginx tests every change in a copy of its configuration before any file is written.
 - **Learning:** if a learning service (`oas-learnd`) runs beside the agent, review its suggestions and decide on them, with an overview of the hosts that have open ones. A decision can be changed later, or undone so that the suggestion is open again.
 - **Agent:** live status and metrics for the agent container (health check, uptime, restarts, CPU, memory, processes), what the agent says about itself, sibling stack services, problems of the policy, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored; each says which change came after it.
+- **Notifications:** each user chooses what to be told, by ntfy, mail or a webhook, for example that the protection is gone or that a larger attack began (see [Notifications](#notifications)).
 - **Users:** sign in with your own users. The first one is created on the first start; the Account page changes passwords and user names and adds or removes users. People can also [sign in through OpenID Connect](#sign-in-with-openid-connect), with Authelia, authentik or Keycloak.
 
 It works on phones as well, in light and dark colors, and loads nothing from other servers.
@@ -119,6 +120,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Trust address
 |---|---|
 | [deploy/compose.yaml](deploy/compose.yaml) | the agent, nginx, the socket proxy and the UI |
 | [deploy/compose.learning.yaml](deploy/compose.learning.yaml) | `oas-learnd` and its database, for suggestions and for several agents that learn together |
+| [deploy/compose.notify.yaml](deploy/compose.notify.yaml) | a network that leads outside, for the messages of the UI |
 | [deploy/.env.example](deploy/.env.example) | settings to copy to `.env` |
 | [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the module, names the socket of the agent and redirects HTTP to HTTPS |
 | [deploy/nginx/conf.d/oas-waf-control.conf](deploy/nginx/conf.d/oas-waf-control.conf) | the UI's server block, and a commented one for an application |
@@ -174,7 +176,7 @@ docker compose up -d --wait
 
 `OAS_VERSION` in `.env` sets the version of all images; the [releases page](https://github.com/oas-waf/oas-waf/releases) lists them. The UI keeps its database, policy backups and users in the volume `oas-waf-control-data`.
 
-**New versions:** the menu shows the running version and says when there is a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the releases of OAS WAF and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, add a network that is not `internal` to the service `oas-waf-control` in `compose.yaml` (`networks: [ui, oas-backend, docker-api, egress]`, and `egress: {}` under `networks:` at the end). `OAS_CONTROL_UPDATE_CHECK=0` turns it off. The UI never updates itself.
+**New versions:** the menu shows the running version and says when there is a newer release; the Settings page also says when the UI last looked. For this it asks GitHub twice a day for the releases of OAS WAF and sends nothing about your installation. It needs a network with internet access for that, which the networks in `deploy/` do not give it; without one the Settings page says that it could not check. To allow it, use [deploy/compose.notify.yaml](deploy/compose.notify.yaml) as well, which adds one for the UI alone. `OAS_CONTROL_UPDATE_CHECK=0` turns it off. The UI never updates itself.
 
 The database has a schema version. On start the UI brings an older database up to date, step by step, and refuses to start with a database a newer version has written: to go back to an older version, restore a copy of the database from before the update (see [Backups](#backups)).
 
@@ -306,6 +308,80 @@ The overview and the list of sites say for each site whether it runs, and since 
 | Not known yet | Nobody has visited the site for an hour, or it has no access log that can be read. |
 
 A change shows within about 15 seconds after the visit that proves it, and an open overview asks again every 30 seconds. An error 503 that the program sends itself, for example during its own maintenance, cannot be told from one of nginx.
+
+### Notifications
+
+OAS WAF Control can tell each admin what cannot wait until somebody looks: by [ntfy](https://ntfy.sh/), by mail, or by a webhook. Nothing is sent until somebody has entered a target.
+
+**1. A way out.** All networks of the UI are internal. [deploy/compose.notify.yaml](deploy/compose.notify.yaml) adds one that leads outside, for the UI alone and without a published port:
+
+```sh
+docker compose -f compose.yaml -f compose.notify.yaml up --detach --wait
+```
+
+Without it the pages say why nothing can be sent. The same network lets the UI look for newer versions.
+
+**2. Once for all**, under Settings, Notifications: the address of the ntfy server with a token if it needs one, the mail server, whether webhooks are allowed, and from when on an attack is a larger one.
+
+**3. Each user alone**, on the Account page: the targets, which occasion goes to which channel, all sites or chosen ones, quiet hours with the occasions that still come through, a summary once a day or a week, English or German, and a test message for each channel. A new user begins with "Protection is gone" and "Larger attack", which has an effect once there is a target. As long as nobody would hear that the protection is gone, the overview says so in a line that can be closed.
+
+| Occasion | When |
+| --- | --- |
+| Protection is gone | For a minute, OAS WAF does not answer, requests are not examined or nobody knows whether they are, or a new policy was refused. And once when it is over. |
+| Larger attack | Within 10 minutes a site gets at least 20 events, and at least 3 times what is usual there, or events from 5 senders. "Usual" is what 95 % of all windows of 10 minutes in the last 14 days stayed below, those without events included, but at least 5. One message for the whole server names all sites; a second one follows after 30 minutes without a new reason. Requests that an exception let through, refused countries and limits other than the rate do not count. The numbers can be changed for all sites and for a single one. With 50 events there are fewer messages. |
+| Probably somebody of your own is blocked | A blocked request from a trusted address or from one where somebody was signed in to OAS WAF Control in the last 12 hours, or three within 10 minutes from an address that got at least 20 good answers of this site on at least 3 of the last 14 days. This last one needs the access logs. At most one message per hour and site, and one per day for the same address. |
+| A site does not answer | For five minutes nginx got only errors (502, 503, 504) from the service, by the access log of the site. And once when it answers again. |
+| A certificate was not renewed | A fifth of its whole life is left, but at most three weeks, and once more when it has ended. This needs `OAS_CONTROL_PROXY_CERT_DIR`. |
+| A new version | There is a newer release of OAS WAF. |
+| Summary | Every day or every week at the chosen time. |
+
+[Checks from the server itself](#checks-from-the-server-itself) never cause a message.
+
+**What is in a message:** the site, the kind, the number, the time and a link to the page of OAS WAF Control. Never anything of what a visitor sent. Addresses of visitors are in mails; by ntfy and webhook only if the user ticks it. Host names that no site has are called "other names". The links open only for those who may use this interface.
+
+**Sending:** messages wait in the database, so a restart loses none that had not begun, and none goes out twice. One that was being sent when the UI stopped is not repeated; the Account page says that it may not have arrived. After a failure the UI tries again, first after 30 seconds and in the end every three hours, and gives up after a day. A channel that fails is shown on the Account page. After 20 messages in an hour a user gets one that says so, and then only what is about the protection until the hour is over. Test messages are limited to 10 per hour.
+
+**Which addresses are contacted:** only `http://` and `https://` addresses and mail servers. A redirect is not followed, certificates are checked, and of an answer only the status is kept. Users enter addresses here, and OAS WAF Control shares networks with services that trust whoever reaches them. So before each connection it looks at the address that the name stands for, and uses exactly that one:
+
+- Never contacted: the ports 2375 and 2376 of the Docker API on any host, the container itself, link-local and multicast addresses, and every network that the UI itself is in. There are the agent, the proxy of the Docker API and the learning service, and CrowdSec if you attached it. The gateway of these networks, which is the host, belongs to them.
+- The servers in the settings (ntfy, mail, sign of life) may have every other address, also a private one, such as an ntfy server elsewhere in your network.
+- A webhook, which each user enters alone, goes to public addresses. For a receiver in your own network, name its address or network in `OAS_CONTROL_NOTIFY_ALLOW`, for example `192.168.1.20/32`.
+- A server in another container of the same host is reached by the address of the host in your network and its published port.
+- To send to a container by a network that it shares with the UI, name that network in `OAS_CONTROL_NOTIFY_ALLOW`, for example `172.31.5.0/24`. Use a network that has nothing else in it. The agent, the socket proxy, the learning service and the LAPI of CrowdSec stay refused there too. The same variable is needed if the UI runs without a container, or in the network of the host: then your whole network counts as beside it.
+
+**An ntfy server of your own:** its address may be a private one, and its certificate has to be valid. If it asks for a sign-in, create an access token (`ntfy token add <user>`) and enter it in the settings; a user name with a password is not supported. There is one token for all users, so its ntfy user needs the right to write to the topic of each (`ntfy access <user> <topic> write-only`). If an access list protects the server, it has to allow the address that the messages come from:
+
+- From another machine, that is the address of this host.
+- On the same host, with nginx or ntfy directly on the host, it is the address of the UI in the network `outside`. `docker network inspect oas-waf_outside` shows its subnet.
+- On the same host, with nginx or ntfy in a container behind a published port, it is usually the gateway of that container's own network.
+
+The access log of the server shows the address. If the token or the access list stops a message, the Account page says so.
+
+**Secrets:** the token for ntfy, the password for mail, the addresses of webhooks and the one for the sign of life can be entered and replaced, but no page shows them again. They are in `OAS_CONTROL_DATA_DIR/notify-secrets.json`, readable for the UI only and not encrypted, and not in the daily copies: enter them again after a restore without that file. A token or password is dropped when its server changes. Topics and mail addresses are in the database and so in its copies.
+
+**Webhook:** a `POST` with this JSON. Fields may be added later; `version` changes when one gets another meaning.
+
+```json
+{
+  "version": 1,
+  "id": "attack:1798545540:begin",
+  "occasion": "attack",
+  "state": "begin",
+  "title": "Larger attack: app.example.com",
+  "text": "app.example.com: 31 requests from 2 addresses in 10 minutes, 30 blocked. Mostly: Vulnerability Scanning. As of 29.12. 14:03.",
+  "time": "2026-12-29T13:03:00Z",
+  "link": "https://appsec.example.com/events?view=list&site=app.example.com",
+  "sites": ["app.example.com"],
+  "kind": "Vulnerability Scanning",
+  "events": 31,
+  "blocked": 30,
+  "senders": 2
+}
+```
+
+`occasion` is `gone`, `attack`, `own`, `site`, `certificate`, `version`, `summary`, `test` or `limit` (more messages than fit into an hour), `state` is `begin`, `end` or `news`. The `id` of a message is the same if it is tried again. `kind`, `events`, `blocked` and `senders` come with `attack` and `own`, `addresses` with them if the user ticked it, and `name` with `certificate` and `version`. `"*"` in `sites` stands for host names that no site has.
+
+**A sign of life:** no program can report its own end. With an address under "Sign of life", such as a push monitor of Uptime Kuma, the UI calls it once a minute as long as it runs and requests are examined. The monitor says when the calls stop, also when the whole server is down.
 
 ### Traffic on the overview
 
@@ -592,6 +668,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | `OAS_CONTROL_PROXY_CLIENT_CA` | empty | Authorities for client certificates as `Label=/path/to/ca.pem; ...`, as nginx sees the files. |
 | `OAS_CONTROL_PROXY_TEMPLATE` | empty | Jinja2 template for the server blocks instead of the built-in one. |
 | `OAS_CONTROL_UPDATE_CHECK` | `1` | Look for a newer version of OAS WAF on GitHub twice a day; `0` turns it off. See [Updating](#updating). |
+| `OAS_CONTROL_NOTIFY_ALLOW` | empty | Comma-separated networks where messages may go although the UI is in them itself, and private ones where webhooks may go, see [Notifications](#notifications). |
 | `OAS_CONTROL_NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `OAS_CONTROL_PROXY_CONF_DIR` is set; `0` turns it off. |
 | `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |
 
@@ -684,7 +761,7 @@ What to know:
 
 ### Backups
 
-Once a day the UI copies its database and, when it keeps its own users (no `OAS_CONTROL_AUTH_FILE`), `htpasswd` into `OAS_CONTROL_DATA_DIR/backups/<time in UTC>/`, and keeps the newest `OAS_CONTROL_BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. If the volume has no room for a new copy, the oldest ones make place for it, but never the newest; if that is not enough, the Settings page says that the copy failed. Policy changes are backed up separately, before each change, in `OAS_CONTROL_DATA_DIR/policy-backups`.
+Once a day the UI copies its database and, when it keeps its own users (no `OAS_CONTROL_AUTH_FILE`), `htpasswd` into `OAS_CONTROL_DATA_DIR/backups/<time in UTC>/`, and keeps the newest `OAS_CONTROL_BACKUP_KEEP_DAYS` copies (3 by default). The database copy is consistent: the UI takes it while it keeps running. Each copy is about as large as the database. If the volume has no room for a new copy, the oldest ones make place for it, but never the newest; if that is not enough, the Settings page says that the copy failed. Policy changes are backed up separately, before each change, in `OAS_CONTROL_DATA_DIR/policy-backups`. The passwords and tokens of the [notifications](#notifications) are not in the copies; the topics and mail addresses of the users are.
 
 The copies lie on the same volume as the data, so they do not help when the volume is lost. Copy `backups/` somewhere else as well, for example with your host's backup or snapshots of the volume.
 
@@ -716,6 +793,7 @@ Then sign in and check the events, the admin list on the Settings page and the u
 - Run the UI as exactly one process (one container, one uvicorn worker, as the image does). Nginx changes, the login limit and the background jobs live in that process; a second one would run them twice.
 - The image installs only the dependency versions and hashes in `requirements.txt`, on a base image pinned by digest.
 - The learning service has no authentication of its own. Keep it on an internal network.
+- Messages go only to addresses that are not beside the UI, see [Notifications](#notifications).
 - Event data is escaped everywhere it is shown.
 
 ## Development

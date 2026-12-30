@@ -13,6 +13,7 @@
 
 {% include "_open_to_everybody.html" %}
 {% call closable(messages, 'policy-unread', policy_error and True) %}The policy could not be read, so what happens at each site and what to look at are not shown: {{ policy_error }}{% endcall %}
+{% call closable(messages, 'nobody-told', nobody_told) %}Nobody gets a message when the protection is gone. Each user chooses it on the <a href="/account#notify">account page</a>.{% endcall %}
 {% call closable(messages, 'traffic-unread', traffic_error) %}{{ traffic_error }}{% endcall %}
 
 {% if steps %}

@@ -504,6 +504,7 @@ async def dashboard(request: Request) -> Response:
             "bans_unknown": sum(1 for b in bans.values() if b is None),
             "crowdsec_error": crowdsec.last_error if None in bans.values() else "",
             "steps": steps,
+            "nobody_told": not await in_thread(state(request).notifier.somebody_hears),
             "no_site": no_site,
             "waiting": waiting,
             "refused": await in_thread(refused_by_nginx, request),

@@ -1,0 +1,16 @@
+# A way to the outside for the UI, so that it can send messages. All of its other networks are internal. No other
+# service is in this network, and it publishes no port. README.md, "Notifications", has the rest.
+#
+#   docker compose -f compose.yaml -f compose.notify.yaml up --detach --wait
+#
+# With the learning service, add -f compose.learning.yaml as well.
+services:
+  oas-waf-control:
+    networks: [outside]
+    environment:
+      # networks beside the UI where a receiver is allowed, for example the one that it shares with an ntfy container,
+      # and private networks where a webhook may go
+      OAS_CONTROL_NOTIFY_ALLOW: ${OAS_CONTROL_NOTIFY_ALLOW:-}
+
+networks:
+  outside:
