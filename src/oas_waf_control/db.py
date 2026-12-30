@@ -809,7 +809,7 @@ class Store:
             for row in learned.lines_to_take(db, now):
                 said = read_line(db.execute("SELECT raw FROM agent_log WHERE id = ?", (row,)).fetchone()["raw"])[1]
                 if isinstance(said, learned.LearnedLine) and said.said is not None:
-                    learned.take(db, said.said, to_agent_ts(now))
+                    learned.take(db, said.said, to_agent_ts(now + learned.CLOCK_TOLERANCE))
             db.execute(f"DELETE FROM agent_log WHERE {learned.IN_THE_LOG}")
 
     def _mask_credentials(self) -> bool:
@@ -1548,6 +1548,7 @@ class Store:
         Either all of it is stored or nothing, so the position never moves past lines that were not stored.
         Lines stored before are ignored by their hash."""
         cols = ["docker_ts", "line_hash", *_EVENT_COLUMNS]
+        horizon = horizon or to_agent_ts(datetime.now(UTC) + learned.CLOCK_TOLERANCE)
         with self._lock:
             self._db.execute("BEGIN")
             try:

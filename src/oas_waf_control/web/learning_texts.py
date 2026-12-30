@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from ..learned import FEW, GONE, IN_FORCE, KNOWN_WELL, LEARNING, STARTED, UNKNOWN, WAITING
+from ..learned import (
+    FEW,
+    GONE,
+    IN_FORCE,
+    KNOWN_WELL,
+    LEARNING,
+    LEAST_VISITORS,
+    STARTED,
+    UNKNOWN,
+    WAITING,
+    WELL_DAYS,
+    Site,
+)
 
 TITLE = "Learning"
 BY_SITE = "By site"
@@ -181,7 +193,15 @@ def still_wait(n: int) -> str:
 
 
 def visitors(n: int, more: bool) -> str:
+    if more and n < LEAST_VISITORS:
+        return "too many visitors to count"
     return f"{'more than ' if more else ''}{number(n)} visitor{'' if n == 1 else 's'}"
+
+
+def visitors_short(n: int, more: bool) -> str:
+    if more and n < LEAST_VISITORS:
+        return "many"
+    return f"{number(n)}{'+' if more else ''}"
 
 
 def too_few(n: int) -> str:
@@ -213,7 +233,7 @@ def of_this_week(new: int, much: bool) -> str:
     return f"{number(new)} of them this week{', so there is still much new' if much else ', which is little'}"
 
 
-def ahead(state: str, days: int, first_words: str) -> tuple[str, str]:
+def ahead(state: str, days: int, first_words: str, site: Site | None = None) -> tuple[str, str]:
     """What comes next. `days`: until two weeks are over."""
     if state == KNOWN_WELL:
         return STATES[state], "and goes on learning what is new"
@@ -223,6 +243,10 @@ def ahead(state: str, days: int, first_words: str) -> tuple[str, str]:
         return STATES[state], "It takes at least 3 in a week"
     if state == UNKNOWN:
         return STATES[state], "OAS WAF has not told anything about this site"
+    if site and site.visitors < LEAST_VISITORS and not site.visitors_full:
+        return "More visitors are needed", "It takes at least 3 in a week"
+    if site and not site.learned and days <= WELL_DAYS.days - 3:
+        return "Nothing is ordinary yet", "So far, no word has come from three visitors on three days"
     if days > 0:
         about = "About a week" if 5 <= days <= 9 else f"{days} day{'' if days == 1 else 's'}"
         return f"{about} to go", "if as many people come as now"

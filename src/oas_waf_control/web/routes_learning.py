@@ -78,7 +78,7 @@ def by_site(request: Request) -> Response:
 
 
 def _row(found: view.Sites, host: str) -> Row:
-    row = next((row for row in found.rows if host in (row.asset, row.rule)), None)
+    row = next((row for row in found.rows if host in (row.asset, *row.rules)), None)
     if row is None:
         raise HTTPException(404, t.NOT_THERE)
     return row
@@ -111,7 +111,7 @@ def _site_page(request: Request, host: str, message: str = "", status_code: int 
             "row": row,
             "since": t.learns_since(at.day(site.since), site.is_least) if site else "",
             "new": t.of_this_week(site.new, much) if site and not row.as_of else "",
-            "ahead": t.of_before(row.as_of) if row.as_of else t.ahead(row.state, days, first_words),
+            "ahead": t.of_before(row.as_of) if row.as_of else t.ahead(row.state, days, first_words, site),
             "avoided": site.avoided if site and not row.as_of else None,
             "no_place": t.no_place(missing) if missing > 0 else "",
             "fields": view.entries(known, found, at, since_first=True),
@@ -225,8 +225,8 @@ def all_words(request: Request, page: str = "") -> Response:
             begins=t.WORD_KINDS,
         )
 
-    number = int(page) if page.isascii() and page.isdigit() and len(page) < 7 else 1
-    rows, total = find(max(1, number))
+    number = max(1, int(page)) if page.isascii() and page.isdigit() and len(page) < 7 else 1
+    rows, total = find(number)
     pages = max(1, -(-total // PER_PAGE))
     if number > pages:  # a page behind the last one: show the last one
         number = pages

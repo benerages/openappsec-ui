@@ -35,11 +35,15 @@ SILENT = timedelta(days=1)  # the agent says its numbers once a minute
 class Row:
     asset: str
     name: str
-    rule: str
+    rules: tuple[str, ...]  # they differ in port or scheme only
     state: str
     site: learned.Site | None
     note: str = ""
     as_of: str = ""  # the day of the numbers, if they are of before
+
+    @property
+    def rule(self) -> str:
+        return self.rules[0]
 
     @property
     def visitors(self) -> int | None:
@@ -170,14 +174,14 @@ def sites(request: Request, at: Clock) -> Sites:
     together, so they are one site."""
     known = learned.sites(state(request).store, at.now)
     off: list[str] = []
-    places: dict[str, str] = {}  # asset -> the first rule for it
+    places: dict[str, tuple[str, ...]] = {}  # asset -> the rules for it
     has_own, error = False, ""
     try:
         rules = policy_file(request).read().rules
         does = effects(request, rules)
     except Exception as exc:  # noqa: BLE001 - what was learned can be shown without it
         error = f"The protection settings could not be read: {exc}"
-        places = dict(zip(known, known, strict=True))
+        places = {asset: (asset,) for asset in known}
     else:
         for rule in rules:
             asset = asset_of(rule.host)
@@ -186,20 +190,23 @@ def sites(request: Request, at: Clock) -> Sites:
             elif _is_off(rule.mode, does.get(rule.host)):
                 off.append(label(asset))
             else:
-                places.setdefault(asset, rule.host)
+                places[asset] = (*places.get(asset, ()), rule.host)
         others = len(places) > 1
         default = known.get(DEFAULT_HOST)
-        if others and not (default and (default.visitors or default.learned)):
+        if others and not (
+            default and (default.visitors or default.visitors_full or default.learned or default.waiting)
+        ):
             places.pop(DEFAULT_HOST, None)  # every site has settings of its own
     rows = []
     is_past, silent_since = _last_word(request, at.now)
-    for asset, host in places.items():
+    for asset, hosts in places.items():
         site = known.get(asset)
         how = learned.state_of(site, at.now, not is_past)
         as_of = at.day(max(site.at, silent_since)) if site and is_past else ""
-        rows.append(Row(asset, label(asset), host, how, site, _note(site, how, at, as_of), as_of))
+        rows.append(Row(asset, label(asset), hosts, how, site, _note(site, how, at, as_of), as_of))
     off = sorted(set(off) - {row.name for row in rows}, key=str.lower)
-    return Sites(rows, off, has_own, error, bool(known), at.day(silent_since) if silent_since else "")
+    told = any(row.site for row in rows) if rows else bool(known)
+    return Sites(rows, off, has_own, error, told, at.day(silent_since) if silent_since else "")
 
 
 def kinds_of(group: Group) -> list[str]:

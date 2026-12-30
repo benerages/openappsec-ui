@@ -17,7 +17,7 @@ from .agents import MISSING, RUNNING, STATS, STOPPED, AgentState
 from .config import Settings
 from .db import Store
 from .events import Event, PolicyLoaded, PolicyRefused, Report, Stats, read_line
-from .learned import Learned, LearnedLine
+from .learned import CLOCK_TOLERANCE, Learned, LearnedLine
 from .log_secrets import line_for_storage
 from .protection_state import STALE, is_gap, not_examined, read_numbers
 from .site_asker import asked_from, is_own_question
@@ -33,7 +33,7 @@ INSPECT_TIMEOUT = httpx.Timeout(10.0)
 # without being closed is found by TCP keepalive and by the check every HEARTBEAT_SECONDS.
 STREAM_TIMEOUT = httpx.Timeout(10.0, read=None)
 # a read position further ahead than this comes from a clock that was wrong
-CLOCK_TOLERANCE = timedelta(minutes=1)
+
 FUTURE_REPLAY = timedelta(days=1)  # how far back to read again then
 _PART_TS = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) ")
 KEEPALIVE = (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4))

@@ -96,6 +96,8 @@ def side(html):
     ],
 )
 def test_the_menu_has_learning_with_three_pages_below_it(client, full, page, current):
+    full.set_state("ingest_status", "connected")
+    full.set_state("agent_running", "running")
     html = client.get(page).text
     menu = side(html)
     links = [(href, plain(text)) for href, text in re.findall(r'<a [^>]*?href="([^"]*)"[^>]*>(.*?)</a>', menu, re.S)]
@@ -117,6 +119,41 @@ def test_the_menu_has_learning_with_three_pages_below_it(client, full, page, cur
 def test_nothing_learns_while_no_request_is_checked(client, policy):
     client.app.state.store.set_state("agent_running", "stopped")
     assert "On" not in side(client.get("/learning").text)
+
+
+def test_nobody_says_that_it_learns_while_that_is_not_known(client, policy):
+    client.app.state.store.set_state("ingest_status", "disconnected: no answer")
+    client.app.state.store.set_state("agent_running", "running")
+    assert ">On<" not in side(client.get("/learning").text)
+
+
+def test_a_site_that_is_off_is_not_the_one_that_was_told_about(client, policy, store):
+    policy.write_text(re.sub(r'(host: "shop.example.com"\n\s+mode: )\S+', r"\1inactive", policy.read_text()))
+    add_learned(store, at=ago(days=1), asset=SHOP, fields=[field("q", ["a"])])
+    html = main(client, "/learning")
+    assert "has not told anything yet" in plain(html) and 'id="last"' not in html
+
+
+def test_what_comes_next_fits_the_numbers(client, store):
+    add_learned(store, at=ago(days=1), asset=APP, since=ago(days=20), visitors=10)
+    assert "no word has come from three visitors on three days" in plain(main(client, f"/learning/site?host={APP}"))
+    add_learned(store, at=ago(days=1), asset=SHOP, since=ago(days=1), visitors=1, fields=[field("q", ["a"])])
+    said = plain(main(client, f"/learning/site?host={SHOP}"))
+    assert "days to go" not in said and "More visitors are needed" in said
+    add_learned(store, at=ago(days=1), asset=INTERN, since=ago(days=20), visitors=0, visitors_full=True, learned=0)
+    said = plain(main(client, f"/learning/site?host={INTERN}"))
+    assert "Too few" not in said and "too many visitors to count" in said
+    assert "many" in rows(main(client, "/learning"))[INTERN]
+
+
+def test_rules_for_the_same_site_lead_there_and_to_their_own_settings(client, policy, store):
+    policy.write_text(policy.read_text().replace('host: "intern.example.com"', 'host: "https://app.example.com"'))
+    html = main(client, "/learning/site?host=https://app.example.com")
+    assert "host=app.example.com#sources" in html and "host=https%3A//app.example.com#sources" in html
+
+
+def test_the_page_before_the_first_one_is_the_first_one(client, full):
+    assert "page=" not in main(client, "/learning/words?page=0")
 
 
 # --- by site
@@ -168,7 +205,7 @@ def test_sites_that_are_off_are_named_below_the_list(client, policy, store):
     html = main(client, "/learning")
     assert SHOP not in rows(html) and f"off: {SHOP}" in plain(html)
     assert "appsec.example.com" not in rows(html) and "OAS WAF Control itself" in plain(html)
-    assert "or" not in plain(html.split('id="last"')[1]).split()
+    assert 'id="last"' not in html
     assert client.get(f"/learning/site?host={SHOP}").status_code == 404
 
 
@@ -176,6 +213,8 @@ def test_the_default_is_there_once_somebody_has_visited_it(client, store):
     assert "Default for new sites" not in rows(main(client, "/learning"))
     add_learned(store, at=ago(days=5), asset="Any", visitors=0)
     assert "Default for new sites" not in rows(main(client, "/learning"))
+    add_learned(store, at=ago(days=4.5), asset="Any", visitors=0, visitors_full=True)
+    assert "Default for new sites" in rows(main(client, "/learning"))
     add_learned(store, at=ago(days=4), asset="Any", visitors=4)
     assert "Default for new sites" in main(client, "/learning")
     assert "Default for new sites" in main(client, "/learning/site?host=Any")
@@ -247,7 +286,8 @@ def test_words_are_named_by_what_they_are_about(client, store):
     assert "Text, commands and other content are ordinary in the field b : bash up slash odd union sleep" in plain(last)
     assert 'title="file_up_slash"' in last
     for text in ("databases", "up slash", "sql_union"):
-        assert "union" in main(client, f"/learning/words?q={text}").split("<tbody>")[1] or text == "up slash", text
+        assert "union" in main(client, f"/learning/words?q={text}").split("<tbody>")[1], text
+    assert "tbody" in main(client, "/learning/words?q=text+bash")
 
 
 # --- one site

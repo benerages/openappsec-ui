@@ -102,7 +102,7 @@ def test_a_broken_line_changes_nothing(store, wrong):
 def test_long_names_are_cut_and_odd_letters_can_be_stored(store):
     add_learned(store, at=NOW, fields=[field("n" * 500, ["\ud800"], place="p" * 500)])
     (found,) = groups(store)
-    assert len(found.name) == 100 and len(found.place) == 40 and found.words == ("?",)
+    assert len(found.name) == 100 and len(found.place) == 100 and found.words == ("?",)
 
 
 def test_the_log_brings_the_lines_and_does_not_keep_them(store):
@@ -241,6 +241,33 @@ def test_a_time_ahead_does_not_hide_what_comes_later(store):
     assert (site.at, site.new) == (to_agent_ts(at(days=1)), 1)
 
 
+def test_a_time_ahead_for_a_moment_does_not_make_what_is_new_old(store):
+    add_learned(store, at=at(days=20), horizon=NOW)
+    add_learned(store, at=at(days=2), horizon=NOW, fields=[field("q", ["a"])])
+    add_learned(store, at=at(days=-10), horizon=NOW, fields=[field("q", ["a"])])
+    add_learned(store, at=at(hours=1), horizon=NOW, fields=[field("q", ["a"])])
+    assert learned.sites(store, NOW)[WIKI].new == 1
+
+
+def test_an_older_line_of_a_clock_that_is_ahead_changes_nothing(store):
+    add_learned(store, at=at(days=-10), horizon=NOW, visitors=9)
+    add_learned(store, at=at(days=-9), horizon=NOW, visitors=1)
+    assert learned.sites(store, NOW)[WIKI].visitors == 9
+
+
+def test_without_a_horizon_the_clock_here_counts(store):
+    now = datetime.now(UTC)
+    for days, visitors in ((0, 9), (1, 1)):
+        line = learned_line(now - timedelta(days=days), visitors=visitors)
+        store.ingest([], [], {}, [parse_line(line).said])
+    assert learned.sites(store)[WIKI].visitors == 9
+
+
+def test_the_place_of_a_field_is_as_long_as_the_agent_writes_it(store):
+    add_learned(store, at=at(days=1), fields=[field("q", ["a"], place="p" * 100), field("q", ["b"], place="p" * 99)])
+    assert len(groups(store)) == 2
+
+
 def test_the_number_of_sites_and_words_has_an_end(store, monkeypatch):
     monkeypatch.setattr(learned, "MOST_SITES", 2)
     monkeypatch.setattr(learned, "MOST_WORDS", 3)
@@ -289,6 +316,21 @@ def test_lines_that_a_version_before_kept_in_the_log_are_used(tmp_path):
     store = Store(path)
     assert store._q("PRAGMA user_version")[0][0] == SCHEMA_VERSION >= 12
     assert words(store) == {"select"} and [x.raw for x in store.query_agent_log()[0]] == ['{"kind":"other"}']
+    store.close()
+
+
+@pytest.mark.parametrize("odd", [{"part": 1, "parts": 2}, {"part": 1, "parts": 0}, {"part": 3, "parts": 1}])
+def test_a_list_without_all_its_parts_is_not_the_first_one(tmp_path, odd):
+    path = str(tmp_path / "x.db")
+    store = Store(path)
+    times = [datetime.now(UTC) - timedelta(days=days) for days in (30, 30, 20, 10, 1)]
+    for n, (when, more) in enumerate(zip(times, (odd, odd, {}, {}, {}), strict=True)):
+        line = learned_line(at=when, fields=[field("q", ["old"] if n < 3 else ["old", "new"])], **more)
+        insert_agent_line(store, f"t{n}", f"h{n}", to_agent_ts(when), "system", "", "", line)
+    store._db.executescript("DROP TABLE learned_words; DROP TABLE learned_sites; PRAGMA user_version = 11")
+    store.close()
+    store = Store(path)
+    assert [g.words for g in learned.newest(store, None, 9)] == [("new",)]
     store.close()
 
 
@@ -346,6 +388,16 @@ def test_search_filters_and_pages(store):
     assert learned.groups(store, ["b.example.com"])[1] == 1  # the sites that there are
 
 
+def test_a_search_finds_a_field_with_all_that_it_may_hold(store):
+    add_learned(
+        store, at=at(days=1), fields=[field("b", ["cmd_bash", "file_up_slash"], ["free_text"]), field("c", ["cmd_x"])]
+    )
+    for text in ("up slash", "text bash", "slash bash b"):
+        [found] = groups(store, text=text, types=TYPES)
+        assert found.words == ("cmd_bash", "file_up_slash") and found.types == ("free_text",), text
+    assert groups(store, text="text cmd_x", types=TYPES) == []
+
+
 def test_every_word_and_type_has_a_kind_or_shows_itself():
     group = learned.Group("", WIKI, "body", "a", 1, ("_x", "cmd", "cmd_cat", "new_word"), ("odd_type", "urls"), 0, 0)
     assert kinds_of(group) == ["odd type", "links", "commands"]
@@ -378,9 +430,9 @@ def test_a_long_list_of_a_real_agent_has_words_beyond_what_it_names(store):
 # --- how well a site is known
 
 
-def known(days=20, visitors=9, count=100, new=0, since=True):
+def known(days=20, visitors=9, count=100, new=0, since=True, full=False):
     begin = to_agent_ts(at(days=days))
-    return learned.Site(WIKI, to_agent_ts(NOW), begin, not since, visitors, False, count, 0, 0, new)
+    return learned.Site(WIKI, to_agent_ts(NOW), begin, not since, visitors, full, count, 0, 0, new)
 
 
 @pytest.mark.parametrize(
@@ -393,6 +445,8 @@ def known(days=20, visitors=9, count=100, new=0, since=True):
         (known(days=3, count=0), LEARNING),
         (known(days=3, visitors=2), FEW),
         (known(days=3, visitors=3), LEARNING),
+        (known(days=3, visitors=0, full=True), LEARNING),  # there were more than had a place
+        (known(visitors=2, full=True), KNOWN_WELL),
         (known(days=99, visitors=2), FEW),
         (known(days=13.99), LEARNING),
         (known(days=14), KNOWN_WELL),

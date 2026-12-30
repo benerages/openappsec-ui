@@ -35,7 +35,7 @@
     <tbody>
     {% for row in listed.rows %}<tr data-site="{{ row.name }}"><td><a class="to" href="/learning/site?host={{ row.asset|urlencode }}">{{ row.name|visible }}</a>{% if row.note %}<span class="under">{{ row.note }}</span>{% endif %}</td>
       <td class="how">{{ way(row) }}</td>
-      <td class="num">{% if row.visitors is not none %}{{ t.number(row.visitors) }}{{ '+' if row.site.visitors_full }}{% else %}{{ t.NOTHING }}{% endif %}</td>
+      <td class="num">{% if row.visitors is not none %}{{ t.visitors_short(row.visitors, row.site.visitors_full) }}{% else %}{{ t.NOTHING }}{% endif %}</td>
       <td class="num">{{ t.number(row.site.learned) if row.site else t.NOTHING }}</td>
       <td class="num">{{ t.NOTHING if row.new is none else t.number(row.new) }}</td>
       <td class="end">{{ chevron() }}</td></tr>

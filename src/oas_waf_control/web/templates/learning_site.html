@@ -52,7 +52,7 @@
       {% else %}<form class="inline" method="post" action="/learning/begin"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="host" value="{{ row.asset }}"><button type="submit" class="link">{{ t.BEGIN_AGAIN }}</button></form>{% endif %}
       {% for said in orders.done(false) %}<span class="under">{{ said }}</span>{% endfor %}</dd>
     {% endif %}
-    <dt>{{ t.LEARN_FASTER }}</dt><dd>{{ t.FASTER_TEXT }} <a href="/sites/protection?host={{ row.rule|urlencode }}#sources">{{ t.FASTER_LINK }}</a></dd>
+    <dt>{{ t.LEARN_FASTER }}</dt><dd>{{ t.FASTER_TEXT }} {% for rule in row.rules %}<a href="/sites/protection?host={{ rule|urlencode }}#sources">{{ t.FASTER_LINK }}{% if row.rules|length > 1 %} ({{ rule }}){% endif %}</a>{{ ', ' if not loop.last }}{% endfor %}</dd>
   </dl>
 </section>
 </div>

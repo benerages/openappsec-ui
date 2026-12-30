@@ -32,12 +32,13 @@ MOST_FIELDS = 1000
 MOST_IN_A_FIELD = 100
 MOST_NUMBER = 10**9
 KEY_PATTERN = re.compile(r"[0-9a-f]{16}")  # of a field, by which it can be forgotten
-ASSET_LENGTH, PLACE_LENGTH, NAME_LENGTH, WORD_LENGTH = 2000, 40, 100, 100
+ASSET_LENGTH, PLACE_LENGTH, NAME_LENGTH, WORD_LENGTH = 2000, 100, 100, 100
 # and what is kept
 MOST_SITES = 5000
 MOST_WORDS = 20_000  # of one site
 SHORTENED = 20  # the agent names so many words and so many types of a field, the first ones by the alphabet
 
+CLOCK_TOLERANCE = timedelta(minutes=1)  # a time further ahead of the clock here is wrong
 WEEK = timedelta(days=7)
 FIRST_DAYS = timedelta(days=3)  # a word needs so many before it is ordinary
 LEAST_VISITORS = 3
@@ -263,12 +264,14 @@ def take(db: sqlite3.Connection, said: Learned, horizon: str) -> None:
     if row is not None:
         site, at, seen, whole_at, cut_after = row
         parts = {int(n) for n in seen.split()} if at == said.time else set()
-        if said.part in parts or (said.time < at <= horizon):
+        if said.part in parts or (said.time < at and (at <= horizon or said.time > horizon)):
             return
         if at > horizon and said.time <= horizon:
-            whole_at = ""
+            if whole_at > horizon:
+                whole_at = ""
             db.execute(
-                "UPDATE learned_sites SET first_at = min(first_at, ?), whole_at = '' WHERE id = ?", (said.time, site)
+                "UPDATE learned_sites SET first_at = min(first_at, ?), whole_at = ? WHERE id = ?",
+                (said.time, whole_at, site),
             )
             db.execute(
                 "UPDATE learned_words SET changed_at = ? WHERE site = ? AND changed_at > ?", (said.time, site, horizon)
@@ -447,15 +450,16 @@ def lines_to_take(db: sqlite3.Connection, now: datetime) -> list[int]:
     """Of the lines that a version before kept in the log of the agent, those that are enough, the oldest first: of
     each site the first complete list, the last one of each of the last days, and the last one before them."""
     first_day = to_agent_ts(now - WEEK)[:10]
-    lists: dict[str, dict[str, tuple[int, list[int]]]] = {}  # asset -> time -> parts, rows
+    lists: dict[str, dict[str, tuple[int, dict[int, int]]]] = {}  # asset -> time -> how many parts, part -> row
     for row in db.execute(
-        f"""SELECT id, json_extract(raw, '$.asset', '$.time', '$.parts') FROM agent_log
+        f"""SELECT id, json_extract(raw, '$.asset', '$.time', '$.parts', '$.part') FROM agent_log
             WHERE {IN_THE_LOG} AND CASE WHEN json_valid(raw) THEN
                 json_type(raw, '$.asset') = 'text' AND json_type(raw, '$.time') = 'text'
-                AND json_type(raw, '$.parts') = 'integer' END"""
+                AND json_type(raw, '$.parts') = 'integer' AND json_type(raw, '$.part') = 'integer' END"""
     ):
-        asset, at, parts = json.loads(row[1])
-        lists.setdefault(asset, {}).setdefault(at, (parts, []))[1].append(row[0])
+        asset, at, parts, part = json.loads(row[1])
+        if 1 <= part <= parts:
+            lists.setdefault(asset, {}).setdefault(at, (parts, {}))[1].setdefault(part, row[0])
     wanted: list[tuple[str, int]] = []
     for of_asset in lists.values():
         times = sorted(of_asset)
@@ -463,7 +467,7 @@ def lines_to_take(db: sqlite3.Connection, now: datetime) -> list[int]:
         chosen = {at[:10] if at >= first_day else "": at for at in whole}  # the last one of each
         # the other parts of the newest one may still come
         for at in {*whole[:1], *chosen.values(), times[-1]}:
-            wanted += [(at, row) for row in of_asset[at][1]]
+            wanted += [(at, row) for row in of_asset[at][1].values()]
     return [row for _at, row in sorted(wanted)]
 
 
@@ -559,7 +563,7 @@ def state_of(site: Site | None, now: datetime, is_current: bool = True) -> str:
         return LEARNING if site.learned else STARTED
     if not is_current:
         return LEARNING
-    if site.visitors < LEAST_VISITORS:
+    if site.visitors < LEAST_VISITORS and not site.visitors_full:
         return FEW
     is_quiet = site.new <= max(WELL_NEW, WELL_SHARE * site.learned)
     return KNOWN_WELL if age >= WELL_DAYS and site.learned and is_quiet else LEARNING
@@ -645,11 +649,13 @@ def groups(
             json.dumps([key for key, label in names.items() if word in label.lower()]) for names in (types, begins)
         ]
         where += (
-            " AND (instr(lower(s.asset || ' ' || w.name || ' ' || w.word), ?) > 0"
-            f" OR (w.kind = '{TYPE}' AND w.word IN (SELECT value FROM json_each(?)))"
-            f" OR (w.kind = '{WORD}' AND substr(w.word, 1, instr(w.word, '_') - 1) IN (SELECT value FROM json_each(?))))"
+            " AND (instr(lower(s.asset || ' ' || w.name), ?) > 0 OR (w.site, w.place, w.name, w.state, w.changed_at)"
+            " IN (SELECT o.site, o.place, o.name, o.state, o.changed_at FROM learned_words o"
+            " WHERE (instr(lower(o.word), ?) > 0"
+            f" OR (o.kind = '{TYPE}' AND o.word IN (SELECT value FROM json_each(?)))"
+            f" OR (o.kind = '{WORD}' AND substr(o.word, 1, instr(o.word, '_') - 1) IN (SELECT value FROM json_each(?))))))"
         )
-        params += [word, *called]
+        params += [word, word, *called]
     way = "DESC" if (order == "time" if falling is None else falling) else "ASC"
     ordered = f"{ORDERS[order]} {way}, w.changed_at DESC, lower(s.asset), lower(w.name), w.place, w.state"
     rows = store.longer(
