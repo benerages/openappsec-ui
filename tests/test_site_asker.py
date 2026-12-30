@@ -433,6 +433,21 @@ def test_a_check_address_that_nginx_surely_answers_by_itself_is_not_asked(hclien
     assert (asked_at(hclient, tmp_path, SHOP.format(body)) is not None) == is_asked
 
 
+@pytest.mark.parametrize(
+    ("body", "is_asked"),
+    [
+        ("location / { try_files /none @go; } location @go { return 301 https://$host/web/; }", False),
+        ("location / { try_files /none =404; }", False),
+        ("location / { try_files $uri @go; } location @go { return 404; }", True),
+        ("location / { try_files /start.html @go; } location @go { return 404; }", True),
+        ("location / { try_files /none @go; } location @go { proxy_pass http://a:1; }", True),
+        ("error_page 404 = @go; location / { try_files /none =404; } location @go { proxy_pass http://a:1; }", True),
+    ],
+)
+def test_a_start_page_with_a_return_behind_try_files_is_not_asked(hclient, tmp_path, body, is_asked):  # noqa: F811
+    assert (asked_at(hclient, tmp_path, SHOP.format(f"{body} {API}"), "") is not None) == is_asked
+
+
 def test_a_start_page_from_files_is_asked_as_before(hclient, tmp_path):  # noqa: F811
     body = SHOP.format(f"location / {{ root /srv/www; }} {API}")
     assert asked_at(hclient, tmp_path, body, "") == ("shop.example", "/")

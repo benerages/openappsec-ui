@@ -1,6 +1,7 @@
 """The sites page: rules of the policy and server blocks of nginx in one list; the menu's number."""
 
 import re
+import textwrap
 from dataclasses import replace
 from pathlib import Path
 
@@ -559,6 +560,17 @@ LISTEN = "listen 443 ssl default_server; server_name _;"
         f"server {{ {LISTEN} rewrite ^/a /b last; return 444; location /b {{ root /srv; }} }}",
         f"server {{ {LISTEN} return 503; error_page 503 @later; location @later {{ root /srv; }} }}",
         "server { listen 80; listen 443 ssl; ssl_reject_handshake on; }",
+        f"server {{ {LISTEN} location / {{ try_files $uri @no; }} location @no {{ return 444; }} }}",
+        f"server {{ {LISTEN} location / {{ try_files /none $uri @no; }} location @no {{ return 444; }} }}",
+        f"server {{ {LISTEN} location / {{ try_files /index.html @no; }} location @no {{ return 444; }} }}",
+        f"server {{ {LISTEN} location / {{ try_files /start/ @no; }} location @no {{ return 444; }} }}",
+        f"server {{ {LISTEN} location / {{ try_files /none /index.html; }} }}",
+        f"server {{ {LISTEN} location / {{ try_files /none @no; }} }}",  # nginx answers 500, or an unread file has it
+        f"server {{ {LISTEN} location / {{ try_files /none @no; }} location @no {{ root /srv; }} }}",
+        f"server {{ {LISTEN} location / {{ try_files /none @no; }} location @no {{ if ($a) {{ }} return 444; }} }}",
+        f"server {{ {LISTEN} location / {{ rewrite ^ /b; try_files /none @no; }} location @no {{ return 444; }} }}",
+        f"server {{ {LISTEN} location / {{ try_files /none =404; }} error_page 404 /a.html; }}",
+        f"server {{ {LISTEN} location /a {{ try_files /none =404; }} }}",
         "include /etc/nginx/more/*.conf;",
         "stream { server { listen 1; proxy_pass a:1; } }",
         "server { listen 80; ",
@@ -591,6 +603,16 @@ def test_a_link_may_be_a_site(sclient, tmp_path):
             location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }
             location = /healthz { default_type text/plain; return 200 "ok"; }
             location / { return 301 https://$host$request_uri; } }""",
+        # a return behind a try_files, so that the agent is asked first
+        """server { listen 80 default_server; server_name _;
+            location ^~ /.well-known/acme-challenge/ { root /var/www/acme; try_files $uri @unknown; }
+            location / { try_files /none @unknown; }
+            location @unknown { return 444; } }""",
+        "server { listen 80; location / { try_files /none @a; } location @a { return 301 https://$host$request_uri; } }",
+        "server { listen 80; location / { try_files '' /none =404; } }",
+        "server { listen 80; try_files /none @unknown; location @unknown { return 444; } }",
+        """server { listen 80 default_server; listen 443 ssl default_server; ssl_reject_handshake on;
+            location / { try_files /none @unknown; } location @unknown { return 444; } }""",
     ],
 )
 def test_a_file_that_serves_nothing_is_no_site(sclient, text):
@@ -598,3 +620,48 @@ def test_a_file_that_serves_nothing_is_no_site(sclient, text):
     (extra / "other.conf").write_text(text)
     table, _, other = sclient.get("/sites").text.partition('id="other-files"')
     assert "other.conf" in other and "other.conf" not in table
+
+
+DEPLOY = Path(__file__).parent.parent / "deploy" / "nginx"
+
+
+def servers_in(text):
+    from oas_waf_control.nginx_syntax import parse
+
+    top = parse(text)
+    inside = [s for http in top if http.values[0] == "http" for s in http.children]
+    return [text[s.start : s.end] for s in [*top, *inside] if s.values[0] == "server"]
+
+
+def readme_servers():
+    text = (DEPLOY.parent.parent / "README.md").read_text()
+    blocks = (textwrap.dedent(b) for b in re.findall(r"^( *```nginx\n.*?)^ *```$", text, re.M | re.S))
+    return [s for b in blocks if "listen 80 default_server" in b for s in servers_in(b.partition("\n")[2])]
+
+
+def test_the_examples_examine_unknown_names_and_close_the_connection(settings):
+    from oas_waf_control.nginx_syntax import parse
+    from oas_waf_control.proxy_hosts.text import may_serve
+
+    examples = [s for s in servers_in((DEPLOY / "nginx.conf").read_text()) if "listen 80 " in s]
+    assert len(examples) == 1 and len(readme_servers()) == 1
+    for text in examples + readme_servers():
+        (server,) = parse(text)
+        said = [s.values for s in server.children]
+        assert ["listen", "80", "default_server"] in said and ["listen", "[::]:80", "default_server"] in said
+        assert "return" not in [words[0] for words in said]  # that comes before the agent is asked
+        inside = {s.values[-1]: [i.values for i in s.children] for s in server.children if s.values[0] == "location"}
+        assert inside["/"] == [["try_files", "/none", "@unknown"]] and inside["@unknown"] == [["return", "444"]]
+        assert not may_serve(text, settings)
+
+
+def test_the_example_of_this_interface_has_its_own_redirect():
+    """The default server closes the connection, so each known name needs a server on port 80."""
+    text = (DEPLOY / "conf.d" / "oas-waf-control.conf").read_text()
+    lines = text.partition("# A protected application by hand")
+    by_hand = re.sub(r"(?m)^# ?", "", lines[2].partition("# server {")[1] + lines[2].partition("# server {")[2])
+    for part, name in ((lines[0], "appsec.example.com"), (by_hand, "app.example.com")):
+        plain, tls = servers_in(part)
+        assert "listen 80;" in plain and "listen 443 ssl;" in tls
+        assert f"server_name {name};" in plain and f"server_name {name};" in tls
+        assert "return 301 https://$host$request_uri;" in plain

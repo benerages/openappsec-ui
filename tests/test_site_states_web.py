@@ -187,6 +187,21 @@ def test_an_included_file_of_nginx_says_whether_a_site_is_checked(hclient, tmp_p
     assert checked("include /etc/nginx/custom/proxy_params;") == ("on", ["/etc/nginx/custom/proxy_params"])
 
 
+@pytest.mark.parametrize(
+    ("plain", "said"),
+    [
+        ("location / { return 301 https://$host; }", "off"),
+        ("location / { try_files /none @go; } location @go { return 301 https://$host; }", "off"),
+        ("location / { try_files $uri @go; } location @go { return 301 https://$host; }", "some"),
+    ],
+)
+def test_a_redirect_that_is_examined_is_no_part_of_the_site(settings, plain, said):
+    from oas_waf_control.proxy_hosts.text import manual_waf
+
+    text = f"server {{ listen 80; waf on; {plain} }} server {{ waf off; location / {{ proxy_pass http://a:1; }} }}"
+    assert manual_waf(text, settings, with_files=True) == (said, [])
+
+
 def test_only_what_surely_holds_is_said_about_a_file_that_cannot_be_read(hclient, tmp_path):
     text = VHOST.format(names="app.example.com", waf="on").replace("location /", "include other/x.conf; location /")
     (tmp_path / "extra" / "app.conf").write_text(text)

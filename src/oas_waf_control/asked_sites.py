@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import regex
 
 from .config import Settings
-from .nginx_syntax import ParseError, Statement, parse
+from .nginx_syntax import ParseError, Statement, always_returns, parse
 from .site_text import expanded
 
 PASSES = frozenset({"proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass"})
@@ -154,7 +154,8 @@ def _answers_itself(server: Sequence[Statement], path: str) -> str:
     place = _place((server,), path)
     if not _by_itself(place, path, frozenset({path})):
         return ""
-    is_start = path == "/" and place.is_location and not _has(place.around[-1], "return")
+    is_fixed = _has(place.around[-1], "return") or always_returns(place.around[-1], server)
+    is_start = path == "/" and place.is_location and not is_fixed
     return FILES if is_start else BY_NGINX
 
 

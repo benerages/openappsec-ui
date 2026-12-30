@@ -11,7 +11,7 @@ import regex
 
 from .. import before_1_0
 from ..config import Settings
-from ..nginx_syntax import TOKEN, ParseError, Statement, marks_default, parse
+from ..nginx_syntax import TOKEN, ParseError, Statement, always_returns, marks_default, parse
 from ..policy import name_matches
 from ..site_text import expanded, included_text, visible_text
 from .model import (
@@ -213,14 +213,18 @@ def manual_waf(text: str, settings: Settings, *, with_files: bool = False) -> tu
     except ParseError:
         return "", []
 
-    def walk(statements: Sequence[Statement], around: str, block: str = "") -> set[str]:
+    def walk(
+        statements: Sequence[Statement], around: str, block: str = "", server: Sequence[Statement] = ()
+    ) -> set[str]:
+        server = statements if block == "server" else server
         own = next((s.values[1].lower() for s in statements if s.values[0] == "waf" and len(s.values) == 2), "")
         said = own or around
         counts = any(s.values[0] in _PASS_DIRECTIVES for s in statements)
         if with_files and said and (block == "location" or (own and block != "server")):
-            counts = counts or not any(s.values[0] in ("return", "internal") for s in statements)
+            is_fixed = any(s.values[0] in ("return", "internal") for s in statements)
+            counts = counts or not (is_fixed or always_returns(statements, server))
         found = {said} if counts else set()
-        return found.union(*(walk(s.children, said, s.values[0]) for s in statements if s.body is not None))
+        return found.union(*(walk(s.children, said, s.values[0], server) for s in statements if s.body is not None))
 
     found, unread = walk(top, ""), _unread(top)
     if not found or "" in found:
@@ -278,16 +282,18 @@ def _server_may_serve(statements: Sequence[Statement]) -> bool:
         return True
     listens = [s.values for s in statements if s.values[0] == "listen"]
     if any(s.values == ["ssl_reject_handshake", "on"] for s in statements) and listens:
-        return not all({"ssl", "quic"} & set(listen) for listen in listens)
+        if all({"ssl", "quic"} & set(listen) for listen in listens):
+            return False
     places = [s for s in statements if s.values[0] == "location"]
 
     def is_fixed(s: Statement) -> bool:
         if _names(s.children) & {"include", "location"}:
             return False
         is_renewal = s.values[-1].startswith("/.well-known/acme-challenge") and not s.values[1].startswith("~")
-        return is_renewal or _returns(s.children)
+        return is_renewal or _returns(s.children) or always_returns(s.children, statements)
 
-    return not all(map(is_fixed, places)) or not any(s.values[1:] in _ROOTS for s in places)
+    is_whole = always_returns(statements, statements) or any(s.values[1:] in _ROOTS for s in places)
+    return not all(map(is_fixed, places)) or not is_whole
 
 
 def _names(statements: Sequence[Statement]) -> set[str]:
