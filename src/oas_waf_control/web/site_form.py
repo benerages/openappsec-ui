@@ -1,10 +1,12 @@
 """What the form of a site says beside its fields: the settings that are folded in say in their heads what is
 set, a message of the check stands at its field, and the facts above the form are those of the saved site."""
 
+from __future__ import annotations
+
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 
@@ -12,6 +14,9 @@ from ..config import Settings
 from ..nginx_syntax import ParseError, Statement, parse
 from ..proxy_hosts import ProxyHost, lifted
 from ..proxy_hosts.text import manual_waf
+
+if TYPE_CHECKING:
+    from .check_address import Check  # it takes from common.py, which needs this module
 
 # what is true whatever these lines do; for all that they can change and nobody looked into
 UNLESS = ", unless nginx lines of your own say otherwise"
@@ -43,6 +48,7 @@ AT: tuple[tuple[str, str], ...] = (
     ("Client certificate:", "client_ca"),
     ("OAS_CONTROL_PROXY_CLIENT_CA does not offer", "client_ca"),
     ("Maximum body size:", "max_body"),
+    ("Check address:", "check_path"),
     ("HSTS", "hsts"),
     ("OAS WAF:", "waf"),
     ("HTTP/3:", "http3"),
@@ -160,8 +166,8 @@ def _browser(h: ProxyHost, written: Mapping[str, str]) -> str:
     return _capital(_as_written(words, file), "As usual")
 
 
-def _app(h: ProxyHost, written: Mapping[str, str]) -> str:
-    words, file = [], []
+def _app(h: ProxyHost, written: Mapping[str, str], check_path: str = "") -> str:
+    words, file = [f"checked at {check_path}"] if check_path else [], []
     if h.max_body:
         words.append(f"requests up to {h.max_body}")
     if not h.websockets and not h.adopted:
@@ -275,8 +281,9 @@ def view(
     labels: dict[str, str] | None = None,
     sent: bool = False,
     written: Mapping[str, str] | None = None,
+    check: Check | None = None,
 ) -> SiteForm:
-    """`stored`: the site as it is saved, None for a new one. `sent`: the form came back from the server, so what
+    """`check`: the check address, which is no part of the file of nginx. `stored`: the site as it is saved, None for a new one. `sent`: the form came back from the server, so what
     it holds is not saved. `labels`: the names of the access choices by their keys. `written`: what the file of a
     site that was moved here says about the options of the form."""
     before = stored if stored is not None else NEW if sent else None  # a new site: what was entered stays in sight
@@ -289,9 +296,14 @@ def view(
         wrong = sum(len(found) for at_name, found in at.items() if at_name in names)
         changed = before is not None and _differs(h, before, names)
         said = _waf(h, settings) if key == "waf" else SAID[key](h, written or {})
+        if key == "app" and check is not None:
+            said = _app(h, written or {}, check.value)
+            wrong += len(at.get("check_path", ()))
+            changed = changed or check.unsaved or check.needs_somebody
         groups[key] = Group(key, name, said, bool(wrong or changed), wrong)
     every = [name for _key, _name, names in GROUPS for name in names]
     unsaved = _differs(h, stored, (*ALWAYS, *every)) if stored is not None else sent
+    unsaved = unsaved or (check is not None and check.unsaved)
     return SiteForm(groups, at, unsaved, facts(stored, labels or {}, settings) if stored is not None else [])
 
 
@@ -302,6 +314,7 @@ def site_form(
     accesses: Sequence[Any],
     editing: bool,
     written: Mapping[str, str] | None = None,
+    check: Check | None = None,
 ) -> SiteForm:
     """For the template: the form of `h` on the page that answers `request`."""
     stored, sent, settings = None, request.method == "POST", request.app.state.settings
@@ -311,4 +324,4 @@ def site_form(
     elif editing and files is not None:
         entry = files.entry(h.host)
         stored = lifted(entry[0], settings) if entry else None
-    return view(h, settings, errors, stored, {a.key: a.label for a in accesses}, sent, written)
+    return view(h, settings, errors, stored, {a.key: a.label for a in accesses}, sent, written, check)

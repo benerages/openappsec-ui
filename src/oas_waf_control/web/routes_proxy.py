@@ -41,7 +41,9 @@ from ..proxy_hosts import (
     validate_manual_config,
     written,
 )
+from ..site_asker import keep_check_path, wrong_path
 from ..threads import in_thread
+from .check_address import Check, check_of
 from .common import render_async, ui_host
 from .nginx_changes import TESTED, attempt, proxy_files, required_files, required_reloader
 from .programs_view import look
@@ -104,6 +106,23 @@ def host_form(
         waf=waf,
         agent_down=agent_down,
     )
+
+
+async def check_field(request: Request) -> str | None:
+    """The check address in a form, "" to take it away, None if the form has no such field."""
+    value = (await request.form()).get("check_path")
+    return value.strip() if isinstance(value, str) else None
+
+
+def _check_of(request: Request, names: list[str], value: str | None = None) -> Check | None:
+    return check_of(state(request), names, value)
+
+
+def _keep_check(request: Request, names: list[str], path: str) -> None:
+    """The next question about this site goes to that path. nginx has nothing to do with it."""
+    app = state(request)
+    keep_check_path(app.store, names, path)
+    app.site_asker.look_again()
 
 
 def _keeps_client(h: ProxyHost, settings: Settings, client: IPAddress, confirmed: bool):
@@ -172,10 +191,15 @@ async def _form(
     tested: str = "",
     risk: str = "",
     preview_text: str = "",
+    check_path: str | None = None,
 ) -> Response:
     """version: the file the edit is based on. picked: the user chose the certificate, do not suggest one.
     preview_text: the preview for a browser without scripts, it stands below the form."""
     ctx = await in_thread(_context, request)
+    if editing:
+        check = await in_thread(_check_of, request, [h.host], check_path)
+    else:
+        check = Check(check_path or "")
     if h.adopted:
         ctx.update(
             supports_custom_location=True,
@@ -202,6 +226,7 @@ async def _form(
             "risk": risk,
             "preview_text": preview_text,
             "is_ui_host": editing and h.host == ui_host(request),
+            "check": check,
         },
         status_code=status_code,
     )
@@ -246,10 +271,22 @@ async def edit_form(request: Request, host: str = "") -> Response:
 
 
 async def _save(
-    request: Request, h: ProxyHost, editing: bool, picked: bool, test: bool, version: str = "", confirmed: bool = False
+    request: Request,
+    h: ProxyHost,
+    editing: bool,
+    picked: bool,
+    test: bool,
+    version: str = "",
+    confirmed: bool = False,
+    check_path: str | None = None,
 ) -> Response:
+    """`check_path`: the check address, None if the form had none. It is kept here and is no part of nginx's file."""
     files, settings = required_files(request), state(request).settings
-    again: dict[str, Any] = {"version": version, "picked": picked}  # what an error page hands back to the form
+    again: dict[str, Any] = {
+        "version": version,
+        "picked": picked,
+        "check_path": check_path,
+    }  # what an error page hands back to the form
     existing = await in_thread(files.get, h.host)
     if editing:
         if existing is None:
@@ -264,8 +301,21 @@ async def _save(
                 await in_thread(files.check_free, h.host)
             except ValueError as exc:
                 errors.append(f"{exc}.")
+    if check_path and (reason := wrong_path(check_path)):
+        errors.append(reason)
     if errors:
         return await _form(request, h, editing, errors, status_code=400, **again)
+
+    if (
+        existing is not None
+        and check_path is not None
+        and not test
+        and h == await in_thread(lifted, existing, settings)
+    ):
+        kept = await in_thread(_check_of, request, [h.host], check_path)
+        if kept is not None and kept.unsaved:  # nothing else has changed
+            await in_thread(_keep_check, request, [h.host], check_path)
+            return await _finished(request, "check-address", h.host, "")
 
     def text() -> str:
         if reason := open_to_all(h, settings):  # the list may have changed since it was checked above
@@ -304,6 +354,10 @@ async def _save(
         )
     if test:
         return await _form(request, h, editing, tested=TESTED, nginx_output=result.warnings, **again)
+    if check_path is not None:
+        kept = await in_thread(_check_of, request, [h.host], check_path)
+        if kept is not None and kept.unsaved:
+            await in_thread(_keep_check, request, [h.host], check_path)
     return await _finished(request, "saved" if editing else "added", h.host, result.warnings)
 
 
@@ -314,11 +368,18 @@ async def create(
     cert_picked: str = Form(""),
     test: str = Form(""),
     confirmed: str = Form(""),
+    check_path: str | None = Depends(check_field),
     csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
     return await _save(
-        request, h, editing=False, picked=cert_picked == "1", test=test == "1", confirmed=confirmed == "1"
+        request,
+        h,
+        editing=False,
+        picked=cert_picked == "1",
+        test=test == "1",
+        confirmed=confirmed == "1",
+        check_path=check_path,
     )
 
 
@@ -330,6 +391,7 @@ async def edit(
     version: str = Form(""),
     test: str = Form(""),
     confirmed: str = Form(""),
+    check_path: str | None = Depends(check_field),
     csrf: str | None = Form(None),
 ) -> Response:
     verify_csrf(request, csrf)
@@ -337,6 +399,7 @@ async def edit(
         request,
         h,
         editing=True,
+        check_path=check_path,
         picked=cert_picked == "1",
         test=test == "1",
         version=version,
@@ -378,6 +441,7 @@ async def preview(
     h: ProxyHost = Depends(host_form),
     cert_picked: str = Form(""),
     version: str = Form(""),
+    check_path: str | None = Depends(check_field),
     csrf: str | None = Form(None),
 ) -> Response:
     """The text alone for the form that asks with a script. Without scripts the button sends the form, and the
@@ -396,7 +460,16 @@ async def preview(
             errors = [str(exc)]
     if "HX-Request" in request.headers:
         return await render_async(request, "_proxy_preview.html", {"errors": errors, "text": text})
-    return await _form(request, h, bool(version), errors, version=version, picked=cert_picked == "1", preview_text=text)
+    return await _form(
+        request,
+        h,
+        bool(version),
+        errors,
+        version=version,
+        picked=cert_picked == "1",
+        preview_text=text,
+        check_path=check_path,
+    )
 
 
 async def _file(request: Request, name: str) -> tuple[ManualConfig, str]:
@@ -417,8 +490,13 @@ async def _manual_form(
     nginx_output: str = "",
     status_code: int = 200,
     tested: str = "",
+    check: Check | None = None,
+    check_error: str = "",
 ) -> Response:
+    """`check`: a check address that was refused, with its reason."""
     host = ui_host(request)
+    if check is None and not manual_covers_ui(item, host):
+        check = await in_thread(_check_of, request, item.server_names)
     safe_content = (
         content if item.editable_encoding else content.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
     )
@@ -435,6 +513,8 @@ async def _manual_form(
             "errors": errors or [],
             "nginx_output": nginx_output,
             "tested": tested,
+            "check": check,
+            "check_error": check_error,
         },
         status_code=status_code,
     )
@@ -495,6 +575,26 @@ async def manual_edit(
     if test == "1":
         return await _manual_form(request, item, content, version=version, tested=TESTED, nginx_output=result.warnings)
     return await _finished(request, "saved", name, result.warnings)
+
+
+@router.post("/nginx/files/check")
+async def manual_check_address(
+    request: Request,
+    name: str = Form(""),
+    check_path: str | None = Depends(check_field),
+    csrf: str | None = Form(None),
+) -> Response:
+    """The check address of a site from a file. The file stays as it is."""
+    verify_csrf(request, csrf)
+    item, text = await _file(request, name)
+    path = check_path or ""
+    check = await in_thread(_check_of, request, item.server_names, path)
+    if check is None or manual_covers_ui(item, ui_host(request)):
+        raise HTTPException(400, "This site is never asked, so it has no check address.")
+    if reason := wrong_path(path):
+        return await _manual_form(request, item, text, check=check, check_error=reason, status_code=400)
+    await in_thread(_keep_check, request, item.server_names, path)
+    return await _finished(request, "check-address", name, "")
 
 
 @router.post("/nginx/files/delete")

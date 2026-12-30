@@ -54,6 +54,7 @@ STATS_SECONDS = 5.0  # the page waits this long for the learning service, all ru
 
 
 DONE = {
+    "check-address": "Check address saved. nginx was not loaded again: it has nothing to do with it.",
     "added": "Added; nginx tested and loaded the configuration.",
     "saved": "Saved; nginx tested and loaded the configuration.",
     "moved": "Moved to the form; nginx tested and loaded the configuration.",

@@ -12,6 +12,7 @@ from oas_waf_control.notify.prefs import STATE as NOTIFY
 from oas_waf_control.notify.prefs import Common, Rule, common_of
 from oas_waf_control.policy import PolicyFile
 from oas_waf_control.proxy_hosts import file_version
+from oas_waf_control.site_asker import Question, check_paths, keep_check_path
 from oas_waf_control.site_health import PREFIX, Answers, stored
 from oas_waf_control.timefmt import to_agent_ts
 from oas_waf_control.traffic import AccessLogFollower
@@ -291,10 +292,20 @@ def test_the_old_lines_of_its_log_do_not_bring_its_state_back(site, dirs):
 
 def test_a_removed_site_is_not_asked_any_more(site, dirs):
     asker = site.app.state.site_asker
-    asker._sites = lambda: {n: n for n in (APP, SHOP) if n in "".join(f.read_text() for f in dirs.rglob("*.conf"))}
+    asker._sites = lambda: {
+        n: Question(n) for n in (APP, SHOP) if n in "".join(f.read_text() for f in dirs.rglob("*.conf"))
+    }
     assert APP in {**asker._due(), **asker._known}
     assert remove_file(site, dirs).status_code == 303
     assert APP not in asker._due()
+
+
+def test_its_check_address_goes_too(site, dirs):
+    store = site.app.state.store
+    keep_check_path(store, [APP], "/health")
+    keep_check_path(store, [SHOP], "/ready")
+    assert remove_file(site, dirs).status_code == 303
+    assert check_paths(store) == {SHOP: "/ready"}
 
 
 def test_a_site_that_is_added_again_is_a_site_again(site, dirs, policy):

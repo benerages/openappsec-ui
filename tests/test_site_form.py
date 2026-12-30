@@ -150,6 +150,7 @@ COMMON = {
     "select frame": ["", "DENY", "SAMEORIGIN"],
     "select hsts": ["", "on", "preload"],
     "select waf": ["off", "on"],
+    "text check_path": [""],
     "text host": [""],
     "text max_body": [""],
     "text upstream": [""],

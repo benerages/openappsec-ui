@@ -194,6 +194,8 @@ OUTAGES_HELP = (
     "asks your own nginx, never another address, and these questions count neither as visits nor as events.",
     "An access list that refuses the address of the questions leaves the state of its site unknown. Without the "
     "questions, the state is not known if nobody has visited a site for an hour.",
+    "It asks for the start page. Where nginx itself answers that, enter a check address in the form of the site, such as "
+    "/health.",
     Markup("<code>OAS_CONTROL_NGINX_ADDRESS</code> says where nginx is if it is not found."),
 )
 

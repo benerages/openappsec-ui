@@ -5,6 +5,9 @@ name has elsewhere, and never on to where an answer points. nginx is either the 
 the one that brings the requests to this interface: it is known by the address they come from, which is the gateway of
 the network if nginx runs in the network of the host.
 
+It asks for "/", or for the check address of the site if somebody entered one: where nginx itself answers "/", for
+example with a redirect, another path on the same site reaches its service.
+
 The questions are no visits. A mark in the user agent that nobody else knows keeps them out of the counts, and the
 address they come from out of the events. They teach the agent nothing: it learns only from senders with real answers
 of at least three addresses of a site, and these ask for one, without any parameter."""
@@ -15,9 +18,10 @@ import asyncio
 import ipaddress
 import logging
 import math
+import re
 import secrets
 import ssl
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -50,12 +54,67 @@ REFUSALS = (b"<center>nginx", b"<center>openresty", b"<dl><dt>Reference number</
 # keys of the table "state"
 _SWITCH, _MARK, _PEER, _FROM, _REACHED = "ask_sites", "ask_mark", "nginx_peer", "asked_from", "ask_reached"
 KEPT = 4  # own addresses
+START_PAGE = "/"
+_CHECK = "check_path:"  # and the name of a site, in lower case
+_PATHS = "asked_paths"  # the check addresses entered last: the log of the agent can still hold events about them
+KEPT_PATHS = 200
+PATH_MAX = 200  # characters
+# one path in the form in which nginx and the agent have it too: nothing to decode, no parameter and no way back
+_PATH = re.compile(r"(?!/?.*//)(?!.*/\.\.?(?:/|\Z))/[A-Za-z0-9._~!$&'()*+,;=:@/-]*")
 
 # with these nginx refuses by itself, and a service can too: the page tells which of both it was
 REFUSED = frozenset({400, 403, 408, 413, 414, 421, 429, 431})
 
 REFUSED_NAME = 1  # instead of a status: nginx does not know the name of the site
 CLOSED = 444  # nginx closed the connection without an answer
+
+
+def wrong_path(text: str) -> str:
+    """Why this is no check address, "" if it is one. None at all stands for the start page."""
+    if not text or (len(text) <= PATH_MAX and _PATH.fullmatch(text)):
+        return ""
+    return (
+        "Check address: only a path on this site, such as /health. It begins with one “/” and has no host name, no “?”, "
+        "“#”, “%” or blank."
+    )
+
+
+def check_paths(store: Store) -> dict[str, str]:
+    """Name of a site in lower case -> its check address, only for sites with one."""
+    return {key.removeprefix(_CHECK): path for key, path in store.states(_CHECK).items() if path}
+
+
+def path_of(paths: Mapping[str, str], names: Collection[str]) -> str:
+    """The check address of the site with these names, "" for none."""
+    return next((paths[name.lower()] for name in names if name.lower() in paths), "")
+
+
+def keep_check_path(store: Store, names: Sequence[str], path: str) -> None:
+    """`names`: all of one site. The next question goes there soon, and what the last one got says nothing any more."""
+    own = [name.lower() for name in names]
+    with store.answers_lock:
+        for name in own:
+            if store.get_state(_CHECK + name):
+                store.set_state(_CHECK + name, "")
+        if path and path != START_PAGE:
+            store.set_state(_CHECK + own[0], path)
+            kept = [p for p in (store.get_state(_PATHS) or "").split() if p != path]
+            store.set_state(_PATHS, " ".join([path, *kept][:KEPT_PATHS]))
+        for key, answers in stored(store).items():
+            if key.lower() in own:
+                answers.asked = answers.refused = 0
+                store.set_state(PREFIX + key, answers.dump())
+
+
+def forget_check_paths(store: Store, names: Collection[str]) -> None:
+    """`names`: in lower case."""
+    for name in check_paths(store).keys() & set(names):
+        store.set_state(_CHECK + name, "")
+
+
+def asked_paths(store: Store) -> frozenset[str]:
+    """Every path that Control asks for, or did a while ago."""
+    return frozenset({START_PAGE, *(store.get_state(_PATHS) or "").split(), *check_paths(store).values()})
 
 
 def known_mark(store: Store) -> str:
@@ -90,9 +149,9 @@ def asked_from(store: Store) -> frozenset[str]:
     return frozenset((store.get_state(_FROM) or "").split())
 
 
-def is_own_question(e: Event, own: frozenset[str]) -> bool:
-    """Whether an event is about a question of Control: nothing else in its container asks nginx for "/"."""
-    if e.source_ip not in own or (e.method, e.path, e.query) != ("GET", "/", ""):
+def is_own_question(e: Event, own: frozenset[str], paths: Collection[str]) -> bool:
+    """Whether an event is about a question of Control: nothing else in its container asks nginx for these `paths`."""
+    if e.source_ip not in own or (e.method, e.query) != ("GET", "") or e.path not in paths:
         return False
     return AGENT in e.raw or "httpRequestHeaders" not in e.raw
 
@@ -130,6 +189,14 @@ def note_peer(settings: Settings, store: Store, peer: str) -> None:
 
 
 @dataclass(frozen=True)
+class Question:
+    """What nginx is asked for a site."""
+
+    name: str
+    path: str = START_PAGE
+
+
+@dataclass(frozen=True)
 class Said:
     status: int
     by_nginx: bool = False
@@ -144,13 +211,13 @@ def _is_ssl(exc: BaseException | None) -> bool:
 
 
 class SiteAsker:
-    """`sites`: what its answers are kept under -> the name of the site. It is called in a thread."""
+    """`sites`: what its answers are kept under -> the question about the site. It is called in a thread."""
 
     def __init__(
         self,
         settings: Settings,
         store: Store,
-        sites: Callable[[], Mapping[str, str]],
+        sites: Callable[[], Mapping[str, Question]],
         *,
         now: Callable[[], datetime] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
@@ -160,33 +227,34 @@ class SiteAsker:
         self.trouble = ""  # why it cannot ask, for the settings page
         self._sites, self._transport, self._pause = sites, transport, pause
         self._now = now or (lambda: datetime.now(UTC))
-        self._known: Mapping[str, str] = {}
+        self._known: Mapping[str, Question] = {}
         self._known_at = float("-inf")
 
     def look_again(self) -> None:
         """The list of sites is read again before the next question."""
         self._known_at = float("-inf")
 
-    def _due(self) -> dict[str, str]:
+    def _due(self) -> dict[str, Question]:
         """Those that nobody has asked for the longest time, so many that every site has its turn in five minutes."""
         now = self._now().timestamp()
         if now - self._known_at >= SITES_EVERY:
             self._known, self._known_at = self._sites(), now
         answers = stored(self.store)
         waiting = []
-        for key, name in self._known.items():
+        for key, question in self._known.items():
             a = answers.get(key) or Answers()
             if now - a.visited >= QUIET and now - a.asked >= AGAIN:
-                waiting.append((a.asked, key, name))
+                waiting.append((a.asked, key, question))
         share = math.ceil(len(self._known) * TICK / AGAIN)
-        return {key: name for _asked, key, name in sorted(waiting)[:share]}
+        return {key: question for _asked, key, question in sorted(waiting, key=lambda w: w[:2])[:share]}
 
-    async def _ask(self, client: httpx.AsyncClient, url: str, name: str, agent: str) -> Said:
+    async def _ask(self, client: httpx.AsyncClient, url: str, question: Question, agent: str) -> Said:
+        name = question.name
         headers = {"Host": name, "User-Agent": agent, "Accept": "text/html,*/*;q=0.8", "Connection": "close"}
         try:
             async with (
                 asyncio.timeout(ANSWER + CONNECT),
-                client.stream("GET", url + "/", headers=headers, extensions={"sni_hostname": name}) as r,
+                client.stream("GET", url + question.path, headers=headers, extensions={"sni_hostname": name}) as r,
             ):
                 await self._note_own_address(r)
                 if r.status_code not in REFUSED:
@@ -244,19 +312,19 @@ class SiteAsker:
             timeout=httpx.Timeout(ANSWER, connect=CONNECT),
             transport=self._transport,
         ) as client:
-            names = list(due.items())
-            found = await asyncio.gather(*(self._ask(client, way.url, name, agent) for _key, name in names))
+            questions = list(due.items())
+            found = await asyncio.gather(*(self._ask(client, way.url, q, agent) for _key, q in questions))
             if all(said.status == NGINX_GONE for said in found):
                 if not way.chosen or await in_thread(self.store.get_state, _REACHED) != way.url:
                     self.trouble = f"nginx cannot be reached at {way.url}."
                     return False
                 await self._pause(RESTART)
-                found = await asyncio.gather(*(self._ask(client, way.url, name, agent) for _key, name in names))
+                found = await asyncio.gather(*(self._ask(client, way.url, q, agent) for _key, q in questions))
         is_gone = all(said.status == NGINX_GONE for said in found)
         if not is_gone and await in_thread(self.store.get_state, _REACHED) != way.url:
             await in_thread(self.store.set_state, _REACHED, way.url)
         self.trouble = f"nginx cannot be reached at {way.url}." if is_gone else ""
-        for (key, _name), said in zip(names, found, strict=True):
+        for (key, _question), said in zip(questions, found, strict=True):
             await in_thread(self._note, key, said)
         return True
 

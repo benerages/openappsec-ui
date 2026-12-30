@@ -13,7 +13,7 @@ from ..policy import DEFAULT_HOST, HostRule, rule_for_host
 from ..protection import Effective
 from ..protection_state import NOT_EXAMINED, Inspection, answered_with_503, inspection, site_state
 from ..proxy_hosts import HOST_RE, nginx_name_matches
-from ..site_asker import door
+from ..site_asker import START_PAGE, Question, check_paths, door, is_on, path_of
 from ..site_health import Answers, Health, health, stored
 from ..traffic import NO_LOGS, READING, site_of
 from .common import nginx_texts
@@ -49,6 +49,7 @@ class SiteStates:
     reading: bool  # whether the logs can be read
     closed: frozenset[str]  # sites that answer with 503 now, because the agent is away
     now: datetime
+    asking: bool = False  # whether Control asks sites without visitors
 
     def of(self, row: Site, logs: Iterable[str]) -> Health:
         """`logs`: the names whose access log belongs to the row. One server block writes one, so the newest counts."""
@@ -61,6 +62,7 @@ class SiteStates:
             closed=not self.closed.isdisjoint(row.names),
             log=not self.logs.isdisjoint(logs),
             reading=self.reading,
+            can_ask=self.asking and not row.own and any(HOST_RE.fullmatch(n.lower()) for n in row.names),
         )
 
     def fill(self, rows: list[Site]) -> None:
@@ -88,7 +90,8 @@ def site_states(app: AppState, whole: Inspection | None = None) -> SiteStates:
         except OSError:
             reading = False
     closed = answered_with_503(nginx_texts(app)) if whole.state == NOT_EXAMINED else []
-    return SiteStates(whole, stored(app.store), frozenset(logs), reading, frozenset(closed), datetime.now(UTC))
+    asking = app.proxy_files is not None and is_on(app.store) and door(app.settings, app.store) is not None
+    return SiteStates(whole, stored(app.store), frozenset(logs), reading, frozenset(closed), datetime.now(UTC), asking)
 
 
 @dataclass
@@ -164,8 +167,8 @@ def tiles(
     return sorted(by_name.values(), key=lambda t: (t.health.rank, t.name.lower()))
 
 
-def askable(app: AppState) -> dict[str, str]:
-    """The sites that site_asker.py can ask: what their answers are kept under -> a name of theirs. Only names that
+def askable(app: AppState) -> dict[str, Question]:
+    """The sites that site_asker.py can ask: what their answers are kept under -> what it asks for. Only names that
     nginx has a server block for at the address that is asked: for any other one its default server would answer."""
     files = app.proxy_files
     if files is None:
@@ -173,7 +176,9 @@ def askable(app: AppState) -> dict[str, str]:
     rows = nginx_sites(files)
     own = own_names(app)
     way = door(app.settings, app.store)
-    left_out = tell_nothing(nginx_texts(app), way.url, app.settings) if way is not None else set()
+    kept = check_paths(app.store)
+    paths = {name.lower(): path for row in rows if (path := path_of(kept, row.names)) for name in row.names}
+    left_out = tell_nothing(nginx_texts(app), way.url, app.settings, paths) if way is not None else set()
     newest: dict[int, tuple[int, str]] = {}
     for key, answers in stored(app.store).items():
         row = find(rows, key)
@@ -183,5 +188,7 @@ def askable(app: AppState) -> dict[str, str]:
     for row in rows:
         names = [n for n in row.names if HOST_RE.fullmatch(n.lower()) and n.lower() not in left_out]
         if names and own.isdisjoint(n.lower() for n in row.names):
-            found[newest.get(_block(row), (0, ""))[1] or names[0]] = names[0]
+            found[newest.get(_block(row), (0, ""))[1] or names[0]] = Question(
+                names[0], paths.get(names[0].lower(), START_PAGE)
+            )
     return found

@@ -92,6 +92,7 @@ ACTIONS: Mapping[str, Action] = {
     "/nginx/edit": Action("Site changed", ("host",)),
     "/nginx/delete": Action("Site removed", ("host",)),
     "/nginx/files/edit": Action("nginx file changed", ("name",)),
+    "/nginx/files/check": Action("Check address of a site changed", ("name",)),
     "/nginx/files/delete": Action("nginx file removed", ("name",)),
     "/nginx/files/move": Action("nginx file moved to the form", ("name",)),
     "/nginx/update": Action("nginx files brought up to date", ("what",)),

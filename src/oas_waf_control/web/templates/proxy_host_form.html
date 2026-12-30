@@ -7,7 +7,7 @@
    below it its own word. An explanation that needs a choice shows with that choice only, see style.css and app.js;
    without them all of them show. #}
 {% set written = written or {} %}
-{% set f = site_form(request, h, errors, accesses, editing, written) %}
+{% set f = site_form(request, h, errors, accesses, editing, written, check) %}
 {% macro help(about) %}<details class="help"><summary aria-label="Help: {{ about }}">?</summary><div>{{ caller() }}</div></details>{% endmacro %}
 {# for the field `name`: whether it is wrong, and where its message and its explanation `hint` stand. `maybe`: the
    explanations that hold for some choices only, `now` those of them that hold for the present one. A description is
@@ -188,6 +188,10 @@
         {% if written.noindex and not h.noindex %}<p class="sf-hint">The site already sends X-Robots-Tag: {{ written.noindex }}</p>{% endif %}{% endcall %}
     {% endcall %}
     {% call group('app') %}
+      {% if check %}{% call field('check_path', 'Check address (optional)') %}
+        <input id="i-check_path" name="check_path" value="{{ check.value }}" class="mono" maxlength="200" placeholder="/health" autocomplete="off" autocapitalize="off" spellcheck="false"{{ told('check_path', 'h-check_path') }}>
+        {% with hint = 'h-check_path' %}{% include "_check_address.html" %}{% endwith %}
+      {% endcall %}{% endif %}
       {% call field('max_body', 'Maximum request body (optional)') %}
         <input id="i-max_body" name="max_body" value="{{ h.max_body }}" class="mono" size="8" placeholder="20m"{{ told('max_body') }}>
       {% endcall %}

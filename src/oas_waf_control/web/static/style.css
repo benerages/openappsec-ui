@@ -753,6 +753,7 @@ table.rows { width: auto; margin-bottom: 0.6rem; } table.rows th { padding: 0 0.
 .sf + .sf, .who + .sf { border-top: 1px solid var(--line); }
 label.sf-n { display: block; padding-top: 0.45rem; color: var(--ink); font-size: inherit; font-weight: 600; }
 .sf-c { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; min-width: 0; } .sf-c > :is(input, select, textarea) { width: 100%; font-size: 0.94rem; } .sf-c > input[size] { width: auto; justify-self: start; }
+.check-address { margin-top: 1.4rem; } .check-address input { max-width: 28rem; } .sf-c > .sf-hint > p { max-width: 74ch; margin: 0 0 0.3rem; }
 .sf-c > label.check { margin: 0.25rem 0 0; font-size: inherit; }
 .sf-c > .help { position: absolute; top: 1.15rem; right: 1rem; }
 .sf-hint, .sf-error { max-width: none; margin: 0; font-size: var(--small); color: var(--muted); } .sf-hint.warn { color: var(--warn-text); font-weight: 600; }

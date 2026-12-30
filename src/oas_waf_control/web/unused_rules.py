@@ -12,6 +12,7 @@ from ..db import Store
 from ..notify.prefs import CHANGES, STATE, common_of
 from ..policy import DEFAULT_HOST, HostRule, RulePlace, name_matches
 from ..proxy_hosts import covers_host_config
+from ..site_asker import forget_check_paths
 from ..site_health import FORGOTTEN, PREFIX, Answers
 from .common import policy_of
 from .overview_hidden import show_again
@@ -109,6 +110,7 @@ def forget(app: AppState, names: Collection[str]) -> None:
         return
     store = app.store
     now = str(int(time.time()))
+    forget_check_paths(store, names)
     with store.answers_lock:
         kept = [key for key in store.states(PREFIX) if key.removeprefix(PREFIX).lower() in names]
         store.forget_sites(

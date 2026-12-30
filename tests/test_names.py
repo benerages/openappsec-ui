@@ -87,6 +87,7 @@ MODULES = (
     "site_health",
     "notify/texts",
     "web/begin_again",
+    "web/check_address",
     "web/common",
     "web/exception_views",
     "web/first_steps",
