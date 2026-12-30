@@ -10,5 +10,16 @@
   <label>How long <select name="lasts">{% for value, text, on in f.lasts %}<option value="{{ value }}"{% if on %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
   <label class="until">Until <input type="datetime-local" name="until" value="{{ f.until }}"> <span class="muted small-text">Time zone {{ f.tz }}</span></label>
 </div>{% endif %}{% endmacro %}
+{# beside the button for an exception that stays. Each button sends its end; the first button of the form sends none, and
+   with a day entered that is refused, so Enter in the field for the day makes no exception that stays #}
+{% macro temporary(f) %}{% if f.lasts %}<details class="temporary">
+  <summary class="button quiet">Temporary exception</summary>
+  <div>
+    <p id="ends-after">It ends by itself after</p>
+    <div class="ends" role="group" aria-labelledby="ends-after">{% for value, text in f.hours %}<button type="submit" name="lasts" value="{{ value }}" class="quiet">{{ text }}</button>{% endfor %}</div>
+    <label for="ends-at">or at a day and time <span class="small-text">({{ f.tz }})</span></label>
+    <div class="ends"><input type="datetime-local" name="until" id="ends-at" value="{{ f.until }}"><button type="submit" name="lasts" value="until" class="quiet">Create</button></div>
+  </div>
+</details>{% endif %}{% endmacro %}
 {% macro why_not(f) %}{% if f.why_not %}<p class="muted small-text">{{ f.why_not }}</p>{% endif %}{% endmacro %}
 {% macro time_help() %}<p class="muted small-text">An exception with an end has to name a site or an address. At the end it stops by itself.</p>{% endmacro %}

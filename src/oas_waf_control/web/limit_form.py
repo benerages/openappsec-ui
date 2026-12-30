@@ -81,6 +81,7 @@ class LimitFields:
     methods: list[tuple[str, str, bool]] = field(default_factory=list)
     more_methods: list[tuple[str, str, bool]] = field(default_factory=list)  # they stand apart, as few need them
     lasts: list[tuple[str, str, bool]] = field(default_factory=list)
+    hours: list[tuple[str, str]] = field(default_factory=list)  # for the buttons of a temporary exception
     until: str = ""
     tz: str = ""
     why_not: str = ""
@@ -115,8 +116,11 @@ def limit_fields(
         choices = {FOREVER: "Without an end", **HOURS, UNTIL: "Until a day and time"}
         if has.get(END):
             choices = {KEEP: f"As it is, until {shown_time(has[END][0], tz)}", **choices}
-        chosen = lasts.lasts if lasts.lasts in choices else next(iter(choices))
-        found.update(lasts=[(v, w, v == chosen) for v, w in choices.items()], until=lasts.until)
+        wanted = lasts.lasts or (UNTIL if lasts.until else "")  # a day alone is an end that was meant
+        chosen = wanted if wanted in choices else next(iter(choices))
+        found.update(
+            lasts=[(v, w, v == chosen) for v, w in choices.items()], until=lasts.until, hours=list(HOURS.items())
+        )
     if not offered >= set(LIMIT_KEYS):
         found["why_not"] = NOT_SAID if reads is None else TOO_OLD if not reads else ""
     return LimitFields(**found)

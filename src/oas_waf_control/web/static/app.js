@@ -427,6 +427,26 @@ document.addEventListener("input", function (event) {
   }
 });
 
+// The choices of a temporary exception: scroll them into view, and close them with Escape or a click elsewhere.
+document.addEventListener("toggle", function (event) {
+  if (event.target.matches && event.target.matches("details.temporary[open]")) {
+    event.target.querySelector("div").scrollIntoView({ block: "nearest" });
+  }
+}, true);
+document.addEventListener("click", function (event) {
+  var open = document.querySelector("details.temporary[open]");
+  if (open && !open.contains(event.target)) {
+    open.open = false;
+  }
+});
+document.addEventListener("keydown", function (event) {
+  var open = event.key === "Escape" && document.querySelector("details.temporary[open]");
+  if (open) {
+    open.open = false;
+    open.querySelector("summary").focus();
+  }
+});
+
 // New exception: apply a suggested pattern into the matching condition field.
 document.addEventListener("click", function (event) {
   var button = event.target.closest && event.target.closest("button[data-apply-field]");

@@ -88,7 +88,8 @@ def test_the_usual_exception_gets_the_place_by_itself(knowing):
         html = knowing.get(page).text
         assert "Whatever is sent as comment in the fields of the body to /notes/save" in words(html)
         sent = fields_of(html)
-        assert sent["cond_paramLocation"] == ["body"] and "cond_method" not in sent and sent["lasts"] == ["no"]
+        assert sent["cond_paramLocation"] == ["body"] and "cond_method" not in sent
+        assert sent.get("lasts", ["no"]) == ["no"]
         assert csrf_post(knowing, "/exceptions", sent).status_code == 303
     first, second = exceptions(knowing)
     assert first.conditions == second.conditions and first.action == second.action == "skip"
@@ -135,6 +136,32 @@ def test_numbers_from_before_a_new_start_say_nothing(client, policy):
     tell(client, minutes_ago=5)
     client.app.state.store.set_state("agent_started_at", to_agent_ts(datetime.now(UTC)))
     assert 'name="lasts"' not in client.get("/exceptions/plain").text
+
+
+def test_a_temporary_exception_has_its_own_button_beside_the_lasting_one(knowing):
+    event = one(knowing)
+    page = knowing.get(f"/events/{event}").text
+    actions = page[page.index("Create exception</button>") :].split("</form>")[0]
+    assert "Temporary exception" in actions.split("More options")[0] and "How long" not in page
+    buttons = re.findall(r'<button type="submit" name="lasts" value="(\w+)"', actions)
+    assert buttons == ["1", "4", "24", "until"] and "lasts" not in fields_of(page)
+    sent = fields_of(page)
+    assert csrf_post(knowing, "/exceptions", {**sent, "lasts": "4"}).status_code == 303
+    sent |= {"sha256": sha(knowing), "lasts": "until", "until": "2099-07-01T08:00"}
+    assert csrf_post(knowing, "/exceptions", sent).status_code == 303
+    hours, until = (e.conditions["expires"][0] for e in exceptions(knowing))
+    assert timedelta(hours=3, minutes=59) < datetime.fromisoformat(hours) - datetime.now(UTC) <= timedelta(hours=4)
+    assert until == "2099-07-01T08:00:00+02:00"
+
+
+def test_a_day_without_its_button_makes_no_lasting_exception(knowing):
+    """Enter in the field for the day presses the first button of the form."""
+    event = one(knowing)
+    sent = {**fields_of(knowing.get(f"/events/{event}").text), "until": "2099-07-01T08:00"}
+    r = csrf_post(knowing, "/exceptions", sent)
+    assert r.status_code == 400 and "Choose how long" in words(r.text) and exceptions(knowing) == []
+    again = fields_of(r.text)
+    assert again["lasts"] == ["until"] and again["until"] == ["2099-07-01T08:00"]
 
 
 def test_a_method_and_an_end_from_an_event(knowing):
