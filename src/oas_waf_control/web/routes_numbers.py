@@ -41,7 +41,7 @@ DEFAULT_RANGE = "24h"
 # what happened to a flagged request; the order in which the bars are stacked
 VERDICTS = (
     ("by_exception", "let through by an exception", "exception"),
-    ("detected", "reported only", "detected"),
+    ("detected", "found, not blocked", "detected"),
     ("blocked", "blocked", "blocked"),
 )
 STATS_SECONDS = 2.0  # the start page does not wait longer for the learning service
@@ -186,17 +186,17 @@ def what_happened(totals: dict[str, int], requests: int | None, sites: int, peri
         start = f"In the last {period}, {compact(requests)} {plural(requests, 'request', 'requests')} reached {sites} {plural(sites, 'site', 'sites')}."
         noun = ""
     elif not (blocked or reported):
-        return f"Nothing was blocked or reported in the last {period}."
+        return f"Nothing suspicious was found in the last {period}."
     else:
         start, noun = f"In the last {period},", " request" if (blocked or reported) == 1 else " requests"
     was = "was" if (blocked or reported) == 1 else "were"
     if blocked and reported:
-        return f"{start} {compact(blocked)}{noun} {was} blocked and {compact(reported)} only reported."
+        return f"{start} {compact(blocked)}{noun} {was} blocked and {compact(reported)} found, not blocked."
     if blocked:
         return f"{start} {compact(blocked)}{noun} {was} blocked."
     if reported:
-        return f"{start} {compact(reported)}{noun} {was} only reported."
-    return f"{start} Nothing was blocked or reported."
+        return f"{start} {compact(reported)}{noun} {was} found, not blocked."
+    return f"{start} Nothing suspicious was found."
 
 
 def _only_reports(effects: Iterable[Effective]) -> bool:
@@ -361,7 +361,7 @@ async def numbers_page(request: Request) -> Response:
         said = compared(requests, requests_before, period)
         line = sparkline([v[0] for v in request_values]) if requests else ""
         numbers.append(Number("requests", "Requests", compact(requests), said, line, "#requests"))
-    for key, label, action in (("blocked", "Blocked", "blocked"), ("detected", "Reported only", "detected")):
+    for key, label, action in (("blocked", "Blocked", "blocked"), ("detected", "Found, not blocked", "detected")):
         count, i = ev.totals[key], kinds.index(key)
         said = compared(count, earlier[key] if earlier is not None else None, period)
         line = sparkline([v[i] for v in flagged_values]) if count else ""

@@ -3,7 +3,8 @@
 {% block title %}Event{% endblock %}
 {% block content %}
 <a class="back" href="{{ back }}">{{ icon('back') }}Events</a>
-<h1>{{ 'Check' if event.is_check else event.incident_type or ('Request that an exception matched' if event.settled else 'Event') }}{% if event.site %} on {{ event.site }}{% endif %}</h1>
+<h1>{{ 'Self-test' if event.is_check else event.incident_type|attack_names or ('Request that an exception matched' if event.settled else 'Event') }}{% if event.site %} on {{ event.site }}{% endif %}</h1>
+{% if event.incident_type|attack_names != event.incident_type %}<p class="tech">{{ event.incident_type }}</p>{% endif %}
 <p class="muted">{% if pane.n > 1 %}The newest of {{ pane.n }} events in this group{% else %}Event{% endif %}{% if event.event_time %}, {{ event.event_time|agenttime }}{% endif %}</p>
 {% include "_after_saving.html" %}
 <div class="detail">
@@ -16,7 +17,7 @@
     <dl class="fields">
       {% for label, value in fields %}
       <dt>{{ label }}</dt>
-      <dd>{% if value %}{% if label == 'Time' %}{{ value|agenttime }}{% else %}<code>{{ value|visible('\n\r\t') }}</code>{% if label == 'Source address' %}{{ country_name(value) }}{% endif %}{% endif %}{% else %}<span class="muted">–</span>{% endif %}</dd>
+      <dd>{% if value %}{% if label == 'Time' %}{{ value|agenttime }}{% else %}<code>{{ value|visible('\n\r\t') }}</code>{% if label == 'Address' %}{{ country_name(value) }}{% endif %}{% endif %}{% else %}<span class="muted">–</span>{% endif %}</dd>
       {% endfor %}
     </dl>
     <details class="more"><summary>Raw event</summary><pre class="raw">{{ raw }}</pre></details>

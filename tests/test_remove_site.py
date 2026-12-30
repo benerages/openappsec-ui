@@ -166,7 +166,7 @@ def test_the_question_says_what_goes_and_changes_nothing(site, dirs, policy):
     said = words(r.text)
     assert "Its settings and 2 exceptions go too" in said
     fold = re.search(r"<details.*?</details>", r.text[r.text.index("exceptions go too") :], re.S)[0]
-    assert "skip /one" in words(fold) and "allow /two" in words(fold)
+    assert "allow only the finding on /one" in words(fold) and "allow whole request on /two" in words(fold)
     assert "/both" not in fold and "/all" not in fold
     assert policy.read_text() == POLICY and (dirs / "extra" / "app.conf").exists()
     assert site.app.state.reloader.calls == 0
@@ -180,7 +180,7 @@ def test_a_removed_file_takes_the_settings_of_its_host_along(site, dirs, policy)
     text = policy.read_text()
     assert "app-only" not in text and "app-log" not in text and "- name: log" in text
     assert [b.read_text() for b in dirs.rglob("local_policy.yaml.*")] == [POLICY]
-    assert "its settings" in words(site.get(r.headers["location"]).text)
+    assert "its protection settings" in words(site.get(r.headers["location"]).text)
 
 
 def test_a_site_of_the_form_takes_its_settings_along(site, dirs, policy):
@@ -209,6 +209,16 @@ def test_a_pattern_goes_only_with_the_last_site_that_it_fits(site, dirs, policy)
     assert SHOP not in rules(policy) and "*.example.org" in rules(policy)
     assert remove_file(site, dirs, "all.conf").status_code == 303
     assert "*.example.org" not in rules(policy)
+
+
+@pytest.mark.parametrize("name", ["*.example.com", r"~^app\.example\.com$"])
+def test_a_host_that_a_pattern_of_nginx_still_serves_keeps_its_settings(site, dirs, policy, name):
+    (dirs / "extra" / "all.conf").write_text(SERVER.format(name))
+    assert "go too" not in words(ask_file(site, dirs).text)
+    assert remove_file(site, dirs).status_code == 303
+    assert policy.read_text() == POLICY
+    r = csrf_post(site, "/rules/unused/remove", {"host": [APP]})
+    assert r.status_code == 400 and policy.read_text() == POLICY
 
 
 def test_nginx_refuses_so_the_settings_stay(site, dirs, policy):
@@ -293,7 +303,7 @@ def test_a_site_that_is_added_again_is_a_site_again(site, dirs, policy):
     (dirs / "extra" / "app.conf").write_text(SERVER.format(APP))
     assert f'data-site="{APP}"' in site.get("/dashboard").text
     row = re.search(r'data-manual="app.conf".*?</tr>', site.get("/sites").text, re.S)[0]
-    assert "not reachable" not in words(row) and "Own settings" in row
+    assert "App offline" not in words(row) and "Own settings" in row
 
 
 # settings without a site
@@ -311,7 +321,7 @@ def test_settings_without_a_site_are_below_the_sites(site):
 
 def test_settings_without_a_site_have_no_state_and_are_no_problem(site):
     answered(site, GONE, (900, 502), (5, 502))
-    assert "not reachable" not in words(site.get("/sites").text)
+    assert "App offline" not in words(site.get("/sites").text)
     html = site.get("/dashboard").text
     assert f'data-site="{GONE}"' not in html and GONE not in html and f'data-site="{APP}"' in html
 
@@ -327,7 +337,7 @@ def test_settings_without_a_site_are_removed_after_a_question(site, policy):
     answered(site, GONE, (900, 502), (5, 502))
     fold = unused(site.get("/sites").text)
     r = csrf_post(site, "/rules/unused/remove", fields(fold, "/rules/unused/remove"))
-    assert r.status_code == 200 and "skip /three" in words(r.text) and policy.read_text() == POLICY
+    assert r.status_code == 200 and "allow only the finding on /three" in words(r.text) and policy.read_text() == POLICY
     r = csrf_post(site, "/rules/unused/remove", fields(r.text, "/rules/unused/remove"))
     assert r.status_code == 303 and GONE not in rules(policy) and "gone-1" not in exceptions(policy)
     assert GONE not in stored(site.app.state.store) and "old.example.net" in rules(policy)

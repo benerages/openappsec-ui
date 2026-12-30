@@ -71,7 +71,7 @@ def test_a_newer_release_is_announced(ui):
     html = ui.page()
     assert f'href="{RELEASES}v0.21.0"' in html and "0.21.0 is available" in html
     assert "evil.example.com" not in html  # the address is not taken from the answer
-    assert "0.21.0 is available" in ui.page("/settings/version") and "Last checked" in ui.page("/settings/version")
+    assert "0.21.0 is available" in ui.page("/settings/version") and "Last looked" in ui.page("/settings/version")
     assert not ui.check.due(ui.store)
     assert str(ui.requests[0].url) == ASKED
     assert ui.requests[0].headers["user-agent"] == "oas-waf-control"  # nothing about this installation

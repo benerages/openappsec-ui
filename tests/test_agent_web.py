@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -42,7 +43,7 @@ def test_agent_page_status_and_rows(client):
 def test_agent_page_empty(client):
     html = client.get("/agent").text
     assert rows(html) == 0
-    assert "No lines from the agent yet" in html
+    assert "No lines from OAS WAF yet" in html
 
 
 def test_agent_kind_filter(client):
@@ -84,7 +85,7 @@ def test_agent_line_says_which_request_and_what_happened(client):
     line(client, 1, 5, kind="security", name="Web Request", raw=json.dumps({"eventData": data}))
     line(client, 2, 4, kind="security", name="Web Request", raw=json.dumps({"eventData": ["odd"]}))
     html = client.get("/agent").text
-    assert "Web Request: <code>/search</code>" in html and "app.example.com, SQL Injection" in html
+    assert "Web Request: <code>/search</code>" in html and "app.example.com, Database attack" in html
     assert html.count('<span class="v blocked">blocked</span>') == 1 and rows(html) == 2
 
 
@@ -96,7 +97,7 @@ def test_agent_page_lists_the_gaps(client):
     store.add_gap("2020-01-01T00:00:00.000", "2020-01-01T01:00:00.000")  # older than the agent log is kept
     line(client, 1, 5)
     html = client.get("/agent").text
-    assert html.count("Gap in reading the agent's log") == 1
+    assert html.count("<div>Gap in reading the log of OAS WAF ") == 1
     assert "the periods the UI could not read are listed above" in html
     assert "Every line the agent writes is kept" not in html
 
@@ -181,10 +182,10 @@ def test_agent_page_live_metrics_and_healthy_verdict(client, policy):
     line(client, 1, 2)
 
     html = client.get("/agent").text
-    assert "Agent is running normally" in html
+    assert "OAS WAF is running normally" in html
     assert "oas-agent:1.0.0" in html and "0123456789ab" in html
     assert "20.0%" in html and "312 MiB" in html and "37 processes and threads" in html
-    assert "Stack services" in html and "oas-learnd" in html
+    assert "Other containers" in html and "oas-learnd" in html
     assert "No errors or warnings in the last 24 hours" in html
 
     # Refresh link preserves kind and page and sets refresh=1
@@ -269,9 +270,9 @@ def test_a_change_counts_from_when_the_file_was_written(client, policy):
 def test_the_pages_show_what_the_agent_says(client, policy):
     store, now = client.app.state.store, datetime.now(UTC)
     store.set_state("policy_written_at", to_agent_ts(now))
-    assert "Waiting for the agent" in client.get("/_status").text
+    assert "Waiting for OAS WAF" in client.get("/_status").text
     store.set_state("policy_written_at", to_agent_ts(now - timedelta(minutes=3)))
-    assert "The agent has not confirmed the policy" in client.get("/_status").text
+    assert "OAS WAF has not confirmed the protection settings" in client.get("/_status").text
 
     lines = [
         {"kind": "stats", "seen": 7},
@@ -291,10 +292,10 @@ def test_the_pages_show_what_the_agent_says(client, policy):
     follower = LogFollower(client.app.state.settings, store)
     follower._handle_lines([f"{now:%Y-%m-%dT%H:%M:%S.%fZ} {json.dumps(line)}" for line in lines])
     header = client.get("/_status").text
-    assert "The policy was refused" in header and 'href="/agent#policy-problems"' in header
+    assert "New protection settings refused" in header and 'href="/agent#policy-problems"' in header
     page = client.get("/agent").text
     assert "policies.default" in page and "&lt;b&gt;unknown&lt;/b&gt; mode" in page
-    assert page.count("stays in force") == 3  # the bar, the verdict and the list of problems, once each
+    assert len(re.findall("stays? in force", page)) == 3  # the bar, the verdict and the list of problems, once each
     assert "not used" in page and "4 more" in page and "&#34;seen&#34;: 7" in page
 
 

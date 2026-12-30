@@ -9,7 +9,10 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ..attack_names import attack_names
+
 NAMED = 5  # sites or addresses that a message names
+SITE_OFFLINE = "nginx"  # nginx itself does not answer for a site, not only the app behind it
 OTHER = "*"  # instead of names that were asked for and that no site has
 
 
@@ -29,7 +32,7 @@ class Message:
     senders: int = 0
     addresses: tuple[tuple[str, int], ...] = ()  # the busiest first, with their events
     internal: bool = False  # the busiest one is in a private network
-    why: str = ""  # a key of GONE or OWN
+    why: str = ""  # a key of GONE or OWN, or SITE_OFFLINE
     name: str = ""  # of a certificate or a version
     since: float = 0
     until: float = 0
@@ -38,37 +41,37 @@ class Message:
 
 # occasion or alarm -> what it says, in English and German
 GONE = {
-    "stopped": ("OAS WAF is stopped. No request is examined.", "OAS WAF ist gestoppt. Keine Anfrage wird geprüft."),
+    "stopped": ("OAS WAF is stopped. No request is checked.", "OAS WAF ist gestoppt. Keine Anfrage wird geprüft."),
     "missing": (
-        "The container of OAS WAF is not there. No request is examined.",
+        "The container of OAS WAF is not there. No request is checked.",
         "Der Container von OAS WAF ist nicht da. Keine Anfrage wird geprüft.",
     ),
     "unhealthy": (
-        "OAS WAF runs but does not answer. No request is examined.",
+        "OAS WAF runs but does not answer. No request is checked.",
         "OAS WAF läuft, antwortet aber nicht. Keine Anfrage wird geprüft.",
     ),
     "no-policy": (
-        "OAS WAF runs without a policy. No request is examined.",
-        "OAS WAF läuft ohne Regelwerk. Keine Anfrage wird geprüft.",
+        "OAS WAF runs without protection settings. No request is checked.",
+        "OAS WAF läuft ohne Schutzeinstellungen. Keine Anfrage wird geprüft.",
     ),
     "no-connection": (
-        "nginx has no connection to OAS WAF. No request is examined.",
+        "nginx has no connection to OAS WAF. No request is checked.",
         "nginx hat keine Verbindung zu OAS WAF. Keine Anfrage wird geprüft.",
     ),
     "log": (
-        "The log of OAS WAF cannot be read. It is not known whether requests are examined.",
+        "The log of OAS WAF cannot be read. It is not known whether requests are checked.",
         "Das Log von OAS WAF ist nicht lesbar. Es ist nicht bekannt, ob Anfragen geprüft werden.",
     ),
     "old-numbers": (
-        "OAS WAF no longer says how it is. It is not known whether requests are examined.",
-        "OAS WAF meldet sich nicht mehr. Es ist nicht bekannt, ob Anfragen geprüft werden.",
+        "No new numbers come from OAS WAF. It is not known whether requests are checked.",
+        "Von OAS WAF kommen keine neuen Zahlen. Es ist nicht bekannt, ob Anfragen geprüft werden.",
     ),
     "refused": (
-        "OAS WAF refused the new policy. The one before stays in force.",
-        "OAS WAF hat das neue Regelwerk abgelehnt. Das vorherige gilt weiter.",
+        "OAS WAF refused the new protection settings. The ones before stay in force.",
+        "OAS WAF hat die neuen Schutzeinstellungen abgelehnt. Die vorherigen gelten weiter.",
     ),
 }
-_GONE_ELSE = ("It is not known whether requests are examined.", "Es ist nicht bekannt, ob Anfragen geprüft werden.")
+_GONE_ELSE = ("It is not known whether requests are checked.", "Es ist nicht bekannt, ob Anfragen geprüft werden.")
 OWN = {
     "trusted": ("It is a trusted address.", "Es ist eine vertraute Adresse."),
     "signed-in": (
@@ -81,8 +84,8 @@ OWN = {
     ),
 }
 _EXAMINED = {
-    "examined": ("Requests are examined.", "Anfragen werden geprüft."),
-    "not examined": ("Requests are NOT examined.", "Anfragen werden NICHT geprüft."),
+    "examined": ("Requests are checked.", "Anfragen werden geprüft."),
+    "not examined": ("Requests are NOT checked.", "Anfragen werden NICHT geprüft."),
     "unknown": _GONE_ELSE,
 }
 
@@ -120,6 +123,9 @@ class _Words:
             return self.say(_count(minutes, "minute", "minutes"), _count(minutes, "Minute", "Minuten"))
         return self.say(f"{round(minutes / 60)} hours", f"{round(minutes / 60)} Stunden")
 
+    def kind(self) -> str:
+        return attack_names(self.m.kind, self.de)
+
     def who(self) -> str:
         if not self.addresses or not self.m.addresses:
             return ""
@@ -128,34 +134,34 @@ class _Words:
 
     def gone_begin(self) -> tuple[str, str]:
         text = GONE.get(self.m.why, _GONE_ELSE)[self.de]
-        title = self.say("Protection is gone", "Der Schutz ist weg")
+        title = self.say("Protection down", "Schutz ausgefallen")
         if self.m.why == "refused":
-            title = self.say("The new policy was refused", "Das neue Regelwerk wurde abgelehnt")
+            title = self.say("New protection settings refused", "Neue Schutzeinstellungen abgelehnt")
         return title, f"{text} " + self.say(f"Since {self.time(self.m.since)}.", f"Seit {self.time(self.m.since)}.")
 
     def gone_end(self) -> tuple[str, str]:
         long = self.long(self.m.at - self.m.since)
         if self.m.why == "refused":
             return (
-                self.say("The policy is in force again", "Das Regelwerk gilt wieder"),
+                self.say("The protection settings are in force again", "Die Schutzeinstellungen gelten wieder"),
                 self.say(
-                    f"OAS WAF has taken the policy. That took {long}.",
-                    f"OAS WAF hat das Regelwerk übernommen. Das dauerte {long}.",
+                    f"OAS WAF has loaded the protection settings. That took {long}.",
+                    f"OAS WAF hat die Schutzeinstellungen geladen. Das dauerte {long}.",
                 ),
             )
         return (
             self.say("Protection is back", "Der Schutz ist wieder da"),
             self.say(
-                f"Requests are examined again. It took {long}.", f"Anfragen werden wieder geprüft. Es dauerte {long}."
+                f"Requests are checked again. It took {long}.", f"Anfragen werden wieder geprüft. Es dauerte {long}."
             ),
         )
 
     def attack_begin(self) -> tuple[str, str]:
-        return self.say("Larger attack", "Grösserer Angriff") + f": {self._first()}", self._ten_minutes()
+        return self.say("Attack wave", "Angriffswelle") + f": {self._first()}", self._ten_minutes()
 
     def attack_news(self) -> tuple[str, str]:
         since = self.say(f"Since {self.time(self.m.since)}.", f"Seit {self.time(self.m.since)}.")
-        title = self.say("The attack goes on", "Der Angriff dauert an")
+        title = self.say("The attack wave goes on", "Die Angriffswelle dauert an")
         return f"{title}: {self._first()}", f"{since} {self._ten_minutes()}"
 
     def _ten_minutes(self) -> str:
@@ -166,15 +172,15 @@ class _Words:
             f"{sites}: {self.events(m.count)} von {self.senders(m.senders)} in 10 Minuten, {m.blocked} blockiert.",
         )
         if m.kind:
-            text += self.say(f" Mostly: {m.kind}.", f" Meistens: {m.kind}.")
+            text += self.say(f" Mostly: {self.kind()}.", f" Meistens: {self.kind()}.")
         text += " " + self.say(f"As of {self.time(m.at)}.", f"Stand {self.time(m.at)}.")
         if who := self.who():
             text += f" {who}"
         if m.internal:
             text += self.say(
-                " Most came from your own network. If that is one of your programs, make an exception from an event.",
+                " Most came from your own network. If that is one of your programs, create an exception from an event.",
                 " Das meiste kam aus dem eigenen Netz. Ist es ein eigenes Programm, lässt sich aus einem Ereignis eine "
-                "Ausnahme machen.",
+                "Ausnahme erstellen.",
             )
         return text
 
@@ -192,7 +198,7 @@ class _Words:
             f"Vorbei: {m.blocked} von {self.events(m.count)} blockiert, {self.senders(m.senders)}. "
             f"{self.places(m.sites)}, {self.time(m.since)} bis {self.time(m.until)}.",
         )
-        return self.say("The attack is over", "Der Angriff ist vorbei") + f": {self._first()}", text
+        return self.say("The attack wave is over", "Die Angriffswelle ist vorbei") + f": {self._first()}", text
 
     def own_news(self) -> tuple[str, str]:
         m = self.m
@@ -201,40 +207,48 @@ class _Words:
             f"{site}: {self.events(m.count)} from {self.senders(m.senders)} blocked, the last one {self.time(m.at)}",
             f"{site}: {self.events(m.count)} von {self.senders(m.senders)} blockiert, zuletzt {self.time(m.at)}",
         )
-        text += f" ({m.kind}). " if m.kind else ". "
+        text += f" ({self.kind()}). " if m.kind else ". "
         text += OWN[m.why][self.de]
         if who := self.who():
             text += f" {who}"
         return self.say(
-            f"Probably somebody of your own is blocked: {site}",
-            f"Wahrscheinlich ist jemand von den eigenen Leuten gesperrt: {site}",
+            f"Known visitor blocked: {site}",
+            f"Bekannter Besucher blockiert: {site}",
         ), text
 
     def site_begin(self) -> tuple[str, str]:
         site, since = self.places(self.m.sites), self.time(self.m.since)
-        return self.say(f"{site} does not answer", f"{site} antwortet nicht"), self.say(
-            f"nginx has got no usable answer from the service since {since}.",
-            f"nginx bekommt seit {since} keine brauchbare Antwort vom Dienst.",
+        if self.m.why == SITE_OFFLINE:
+            return self.say(f"Site offline: {site}", f"Website offline: {site}"), self.say(
+                f"nginx does not answer for it since {since}. Visitors do not reach it.",
+                f"nginx antwortet dafür nicht seit {since}. Besucher erreichen sie nicht.",
+            )
+        return self.say(f"App offline: {site}", f"App offline: {site}"), self.say(
+            f"nginx has got no usable answer from the app since {since}.",
+            f"nginx bekommt seit {since} keine brauchbare Antwort von der App.",
         )
 
     def site_end(self) -> tuple[str, str]:
         site, long = self.places(self.m.sites), self.long(self.m.at - self.m.since)
-        return self.say(f"{site} answers again", f"{site} antwortet wieder"), self.say(
-            f"The service answers again after {long}.", f"Der Dienst antwortet nach {long} wieder."
+        return self.say(f"Online again: {site}", f"Wieder online: {site}"), self.say(
+            f"Visitors get answers again after {long}.", f"Besucher bekommen nach {long} wieder Antworten."
         )
 
     def certificate_news(self) -> tuple[str, str]:
         m = self.m
         if m.until <= m.at:
-            text = self.say(f"It ended {self.time(m.until)}.", f"Es ist seit {self.time(m.until)} abgelaufen.")
+            text = self.say(f"It expired {self.time(m.until)}.", f"Es ist seit {self.time(m.until)} abgelaufen.")
         else:
             text = self.say(
-                f"It ends {self.time(m.until)} and was not renewed yet.",
+                f"It expires {self.time(m.until)} and was not renewed yet.",
                 f"Es läuft am {self.time(m.until)} ab und wurde noch nicht erneuert.",
             )
         if m.sites:
             text += self.say(" It is for ", " Es gilt für ") + self.places(m.sites) + "."
-        return self.say(f"Certificate {m.name} was not renewed", f"Zertifikat {m.name} wurde nicht erneuert"), text
+        title = self.say("Certificate expires soon", "Zertifikat läuft bald ab")
+        if m.until <= m.at:
+            title = self.say("Certificate expired", "Zertifikat abgelaufen")
+        return f"{title}: {m.name}", text
 
     def version_news(self) -> tuple[str, str]:
         return self.say(f"OAS WAF {self.m.name} is available", f"OAS WAF {self.m.name} ist da"), self.say(
@@ -248,34 +262,34 @@ class _Words:
         if f.get("requests") is not None:
             lines.append(self.say(f"Requests: {f['requests']}", f"Anfragen: {f['requests']}"))
         lines.append(self.say(f"Blocked: {f['blocked']}", f"Blockiert: {f['blocked']}"))
-        lines.append(self.say(f"Reported only: {f['reported']}", f"Nur gemeldet: {f['reported']}"))
+        lines.append(self.say(f"Found, not blocked: {f['reported']}", f"Erkannt, nicht blockiert: {f['reported']}"))
         if m.sites:
             lines.append(self.say("Most at: ", "Am meisten bei: ") + self.places(m.sites))
         if f.get("down"):
-            lines.append(self.say("Not answering: ", "Antwortet nicht: ") + self.listed(f["down"]))
+            lines.append(self.say("Offline: ", "Offline: ") + self.listed(f["down"]))
         since, until = self.time(m.since), self.time(m.at)
         lines.append(self.say(f"From {since} to {until}.", f"Von {since} bis {until}."))
         return self.say("Summary of OAS WAF", "Zusammenfassung von OAS WAF"), "\n".join(lines)
 
     def test_news(self) -> tuple[str, str]:
-        return self.say("Test message of OAS WAF", "Testmeldung von OAS WAF"), self.say(
-            f"Messages arrive here. Sent {self.time(self.m.at)}.",
-            f"Meldungen kommen hier an. Gesendet {self.time(self.m.at)}.",
+        return self.say("Test notification of OAS WAF", "Testbenachrichtigung von OAS WAF"), self.say(
+            f"Notifications arrive here. Sent {self.time(self.m.at)}.",
+            f"Benachrichtigungen kommen hier an. Gesendet {self.time(self.m.at)}.",
         )
 
     def limit_news(self) -> tuple[str, str]:
         until = self.time(self.m.until)
         if self.m.why == "gone":
-            return self.say("Many messages about the protection", "Viele Meldungen zum Schutz"), self.say(
-                f"The protection was gone and back many times within an hour. Until {until} you hear no more about the "
+            return self.say("Many notifications about the protection", "Viele Benachrichtigungen zum Schutz"), self.say(
+                f"The protection was down and back many times within an hour. Until {until} you hear no more about the "
                 "protection. OAS WAF Control shows how it is.",
-                f"In einer Stunde war der Schutz viele Male weg und wieder da. Bis {until} kommt zum Schutz keine "
-                "Meldung mehr. OAS WAF Control zeigt den Stand.",
+                f"In einer Stunde fiel der Schutz viele Male aus und kam wieder. Bis {until} kommt zum Schutz keine "
+                "Benachrichtigung mehr. OAS WAF Control zeigt den Stand.",
             )
-        return self.say("More messages than usual", "Mehr Meldungen als üblich"), self.say(
-            f"Many messages came within an hour. Until {until} you only hear if the protection is gone. "
+        return self.say("More notifications than usual", "Mehr Benachrichtigungen als üblich"), self.say(
+            f"Many notifications came within an hour. Until {until} you only hear if the protection is down. "
             "OAS WAF Control shows the rest.",
-            f"In einer Stunde kamen viele Meldungen. Bis {until} kommt nur noch eine, wenn der Schutz weg ist. "
+            f"In einer Stunde kamen viele Benachrichtigungen. Bis {until} kommt nur noch eine, wenn der Schutz ausfällt. "
             "Das Übrige zeigt OAS WAF Control.",
         )
 

@@ -57,8 +57,8 @@ DONE = {
     "saved": "Saved; nginx tested and loaded the configuration.",
     "moved": "Moved to the form; nginx tested and loaded the configuration.",
     "removed": "Removed; nginx loaded the configuration without it.",
-    "removed-all": "Removed, with its settings in the policy; nginx loaded the configuration without it.",
-    "settings-removed": f"The settings were removed from the policy. {LOAD_HINT}",
+    "removed-all": "Removed, with its protection settings; nginx loaded the configuration without it.",
+    "settings-removed": f"The protection settings were removed. {LOAD_HINT}",
     "reloaded": "nginx tested and reloaded the configuration.",
     "updated": "The files were brought up to date; nginx tested and loaded the configuration.",
 }
@@ -76,11 +76,11 @@ def now_so(mode: str, hosts: str) -> str:
     )
     many = many or hosts == DEFAULT_HOST
     said = {
-        "Prevent": f"block{'' if many else 's'} attacks",
-        "Detect": f"only report{'' if many else 's'} attacks",
-        "Inactive": f"{'are' if many else 'is'} not examined",
+        "prevent": f"block{'' if many else 's'} attacks",
+        "detect": f"{'are' if many else 'is'} set to “{MODES['detect']}”",
+        "inactive": f"{'are' if many else 'is'} not checked",
         "default": "has the settings of all other sites",
-    }.get(MODES.get(mode, mode))
+    }.get(mode.removesuffix("-learn"))
     return f"{what or 'All sites'} {said}. {LOAD_HINT}" if said else ""
 
 
@@ -166,7 +166,7 @@ def access_of(row: Site, labels: Mapping[str, str]) -> tuple[str, ...]:
     return (getattr(row.entry, "access", ""),) if row.kind and getattr(row.entry, "access", "") else ()
 
 
-MODE_WORDS = {"prevent": "blocked", "detect": "reported only", "inactive": "off"}
+MODE_WORDS = {"prevent": "blocked", "detect": "found, not blocked", "inactive": "off"}
 MODE_RANK = {"prevent": 3, "detect": 2, "inactive": 1}
 
 
@@ -198,8 +198,8 @@ def facets_of(rows: list[Site], labels: Mapping[str, str]) -> tuple[Facet[Site],
         Facet("state", "State", STATES, states),
         Facet("open", "Events", {"1": "with open ones"}, lambda s: ("1",) if s.open_groups else ()),
         Facet("attacks", "Attacks", MODE_WORDS, mode("attacks")),
-        Facet("known", "Known bad paths", MODE_WORDS, mode("known")),
-        Facet("limits", "Limits", MODE_WORDS, mode("limits")),
+        Facet("known", "Private files", MODE_WORDS, mode("known")),
+        Facet("limits", "Request limit", MODE_WORDS, mode("limits")),
         Facet("countries", "Countries", MODE_WORDS, mode("countries")),
         Facet("access", "Access", {word: word for word in reached}, lambda s: access_of(s, labels)),
         Facet(
@@ -271,7 +271,7 @@ async def sites_page(request: Request, status_code: int = 200, *, message: str =
         snapshot = await in_thread(policy_file(request).read)
         rules, sha256 = snapshot.rules, snapshot.sha256
     except Exception as exc:  # noqa: BLE001 - show the reason instead of a 500
-        policy_error = f"Policy file could not be read: {exc}"
+        policy_error = f"The protection settings could not be read: {exc}"
     unused = {rule.host: rule for rule in await in_thread(without_site, rules, nginx)}
     everything = rows_of(nginx, rules)
     rows = [row for row in everything if row.kind or row.rule not in unused]  # the others are no sites

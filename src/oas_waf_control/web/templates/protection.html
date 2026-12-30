@@ -1,16 +1,16 @@
 {% extends "base.html" %}
 {% from "_macros.html" import does, named %}
 {% macro flags_of(codes) %}{% if codes %}<p class="picked">{% for code in codes %}{{ named(place(code)) }} {% endfor %}</p>{% endif %}{% endmacro %}
-{% set said = {'prevent': 'blocked', 'detect': 'reported only', 'inactive': 'off'} %}
+{% set said = {'prevent': 'Block', 'detect': 'Watch only', 'inactive': 'Off'} %}
 {% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="host" value="{{ host }}"><input type="hidden" name="sha256" value="{{ sha256 }}">{% endmacro %}
 {# `mode`: what the empty choice comes to #}
 {% macro choice(name, label, choices, current, mode='') %}<label>{{ label }}
-  <select name="{{ name }}">{% for value, text in choices.items() %}<option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ 'As the mode says (' ~ said.get(mode, mode) ~ ')' if not value and mode else text }}</option>{% endfor %}{% if current not in choices %}<option value="{{ current }}" selected>{{ current }}</option>{% endif %}</select>
+  <select name="{{ name }}">{% for value, text in choices.items() %}<option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ 'As the site (' ~ said.get(mode, mode) ~ ')' if not value and mode else text }}</option>{% endfor %}{% if current not in choices %}<option value="{{ current }}" selected>{{ current }}</option>{% endif %}</select>
 </label>{% endmacro %}
-{% block title %}Protection of {{ label or host }}{% endblock %}
+{% block title %}Protection settings of {{ label or host }}{% endblock %}
 {% block content %}
 <a class="back" href="/sites">{{ icon('back') }}Sites</a>
-<h1>{{ label or host }}</h1>
+<h1>Protection settings of {{ label or host }}</h1>
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {# beside its form: the page opens there #}
 {% macro saved(section) %}{% if done and done_at == section %}<div class="note ok" role="status">{{ done }} {{ load_hint }}</div>{% endif %}{% endmacro %}
@@ -19,23 +19,23 @@
 <section class="panel" aria-label="What happens now">
   <p class="muted">{% if is_default %}The default: for every site without settings of its own{% if with_it %}, and what is on this page also for {{ with_it|join(', ') }}{% endif %}.{% else %}What happens to a request at this site.{% endif %}</p>
   {{ does(effect) }}
-  <p class="mode-now">The mode is <strong>{{ mode or 'not set' }}</strong>. <a href="/sites">Change it in the list of sites</a></p>
+  <p class="mode-now">{{ 'They are' if is_default else 'The site is' }} set to <strong>{{ mode or 'nothing' }}</strong>. <a href="/sites">Change it in the list of sites</a></p>
   {% if not is_default %}<form class="inline" method="post" action="/rules/remove">{{ hidden() }}<button type="submit" class="link">Use the default for this site</button></form>{% endif %}
 </section>
-{% if p.web_mode %}<div class="note warn">The policy file sets the mode of the engine for this site by itself (<code>override-mode</code>), so the mode in the list of sites does not count for it.</div>{% endif %}
+{% if p.web_mode %}<div class="note warn">The file with the protection settings says by itself what happens to an attack at this site (<code>override-mode</code>), so the choice in the list of sites does not count for it.</div>{% endif %}
 
 <section id="rules">
-<h2>Attacks and known bad paths</h2>
+<h2>Attacks and private files</h2>
 {{ saved('rules') }}
 <form method="post" action="/sites/protection/rules">
   {{ hidden() }}
   <div class="form-stack beside">
-  {{ choice('base', 'Known bad paths (base rules)', rule_modes, p.base, attacks) }}
-  <p class="muted">What no site offers its visitors, such as <code>/.env</code>, <code>/.git/config</code> and dumps of databases. Nothing has to be learned for this. With “Block” it is blocked also while the mode is Detect.</p>
-  {{ choice('confidence', 'Block an attack from this confidence on', confidences, p.confidence) }}
-  <p class="muted">While the mode is Prevent. What is less sure is only reported.</p>
+  {{ choice('base', 'Protect private files', rule_modes, p.base, attacks) }}
+  <p class="muted">Requests for files that no site offers its visitors, such as <code>/.env</code>, <code>/.git/config</code> and dumps of databases. Nothing has to be learned for this. With “Block” they are blocked also while the site is set to “Watch only”. In the file these are the <code>base</code> rules.</p>
+  {{ choice('confidence', 'Block an attack when', confidences, p.confidence) }}
+  <p class="muted">While the site is set to “Block attacks”. What is less sure is recorded and not blocked.</p>
   </div>
-  {% if p.other_rules %}<p>The policy file says more about single rules and groups, and that goes first: {% for rule, value in p.other_rules.items() %}<code>{{ rule }}</code> {{ rule_modes.get(value, value)|lower }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+  {% if p.other_rules %}<p>The file says more about single rules and groups, and that goes first: {% for rule, value in p.other_rules.items() %}<code>{{ rule }}</code> {{ rule_modes.get(value, value)|lower }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
   <div class="actions"><button type="submit">Save</button></div>
 </form>
 </section>
@@ -47,17 +47,17 @@
 <form method="post" action="/sites/protection/texts">
   {{ hidden() }}
   <div class="form-stack beside">
-  {{ choice('up_to', 'Examine texts up to', text_lengths, p.texts_kb) }}
-  <p class="muted">A long article, a form or JSON. {% if p.long_texts != 'block' %}Pictures, videos and other files are not meant: of these, only the start is examined.{% endif %} Longer texts take more time, so choose only what the site needs. {% for size, memory in more_memory.items() %}{{ '' if loop.first else ' and ' }}{{ size }}{% endfor %} need a version of OAS WAF after 1.0.0-rc.1 and more memory for its container: {% for size, memory in more_memory.items() %}{{ '' if loop.first else ' and ' }}{{ memory }} MiB{% endfor %}. Set <code>mem_limit</code> and <code>memswap_limit</code> in its Compose file to the same number. With less, texts over 5 MiB can be blocked because the memory is missing, whatever you choose below.</p>
+  {{ choice('up_to', 'Check texts up to', text_lengths, p.texts_kb) }}
+  <p class="muted">A long article, a form or JSON. {% if p.long_texts != 'block' %}Pictures, videos and other files are not meant: of these, only the start is checked.{% endif %} Longer texts take more time, so choose only what the site needs. {% for size, memory in more_memory.items() %}{{ '' if loop.first else ' and ' }}{{ size }}{% endfor %} need a version of OAS WAF after 1.0.0-rc.1 and more memory for its container: {% for size, memory in more_memory.items() %}{{ '' if loop.first else ' and ' }}{{ memory }} MiB{% endfor %}. Set <code>mem_limit</code> and <code>memswap_limit</code> in its Compose file to the same number. With less, texts over 5 MiB can be blocked because the memory is missing, whatever you choose below.</p>
   {{ choice('longer', 'If a text is longer', long_texts, p.long_texts) }}
-  <p class="muted">While the mode is Prevent. In Detect a longer text is only reported.{% if 'rules' in p.inherited %} This comes from the default.{% endif %}</p>
+  <p class="muted">While the site is set to “Block attacks”. With “Watch only” a longer text is recorded and not blocked.{% if 'rules' in p.inherited %} This comes from the default.{% endif %}</p>
   </div>
   <div class="actions"><button type="submit">Save</button></div>
 </form>
 </section>
 
 <section id="limits">
-<h2>Limits for requests</h2>
+<h2>Request limit</h2>
 {{ saved('limits') }}
 <p class="muted">How many requests one address may send. More get the answer 429. The path can have <code>*</code> for any text; <code>/*</code> is every page. Of several, the longest path counts. For failed logins, answers with 401 and 403 count: name only the path of a login there.{% if 'access' in p.inherited %} These come from the default.{% endif %}</p>
 <form method="post" action="/sites/protection/limits">
@@ -87,7 +87,7 @@
 <section id="countries">
 <h2>Countries</h2>
 {{ saved('countries') }}
-<p class="muted">Codes of two letters, such as <code>CH DE AT</code>; with JavaScript you can search by name. The agent needs a database of countries for this (<code>GEOIP_DB</code> of the agent). Without one, and for private addresses, requests pass.{% if 'access' in p.inherited %} This comes from the default.{% endif %}</p>
+<p class="muted">Codes of two letters, such as <code>CH DE AT</code>; with JavaScript you can search by name. OAS WAF needs a database of countries for this (<code>GEOIP_DB</code> of its container <code>oas-agent</code>). Without one, and for private addresses, requests pass.{% if 'access' in p.inherited %} This comes from the default.{% endif %}</p>
 <form method="post" action="/sites/protection/countries">
   {{ hidden() }}
   <div class="form-stack">
@@ -102,9 +102,9 @@
 </section>
 
 <section id="sources">
-<h2>Addresses that teach the agent</h2>
+<h2>Learn from these addresses</h2>
 {{ saved('sources') }}
-<p class="muted">The agent learns from ordinary visitors by itself. What these addresses send counts as ordinary at once, also if it was blocked, as soon as so many of them have sent it. Attacks from there are still found: to let an address through, trust it on the <a href="/exceptions">Exceptions</a> page.{% if 'sources' in p.inherited %} These come from the default. Without an address here, none counts for this site.{% endif %}</p>
+<p class="muted">OAS WAF learns from ordinary visitors by itself. What these addresses send counts as ordinary at once, also if it was blocked, as soon as so many of them have sent it. Attacks from there are still found: to let an address through, trust it on the <a href="/exceptions">Exceptions</a> page.{% if 'sources' in p.inherited %} These come from the default. Without an address here, none counts for this site.{% endif %}</p>
 <form method="post" action="/sites/protection/sources">
   {{ hidden() }}
   <div class="form-stack">

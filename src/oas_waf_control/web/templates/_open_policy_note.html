@@ -1,7 +1,7 @@
 {% from "_message.html" import cross %}
 {%- set m = messages.standing('policy-waiting', policy.written_at if policy.state in ('waiting', 'unconfirmed', 'refused')) %}
 {%- if m and not m.closed -%}
-<div id="open-policy-note" class="note warn closes" hx-get="/_status/open-note" hx-trigger="every {{ '3s' if policy.state == 'waiting' else '10s' }}" hx-swap="outerHTML">{{ cross(messages, m) }}{% if policy.several %}Not every agent{% else %}The agent{% endif %} has {% if not policy.several %}not {% endif %}loaded the newest policy yet. The filter judges by the policy file, so a group hidden by a new exception may still be blocked until {{ 'every' if policy.several else 'the' }} agent loads it.</div>
+<div id="open-policy-note" class="note warn closes" hx-get="/_status/open-note" hx-trigger="every {{ '3s' if policy.state == 'waiting' else '10s' }}" hx-swap="outerHTML">{{ cross(messages, m) }}{% if policy.several %}Not every OAS WAF has{% else %}OAS WAF has not{% endif %} loaded the newest protection settings yet. This list goes by them already, so what a new exception takes out of it may still be blocked until then.</div>
 {%- else -%}
 <span id="open-policy-note"></span>
 {%- endif -%}

@@ -25,7 +25,7 @@
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% if policy_error %}<div class="note error" role="alert">{{ policy_error }}</div>{% endif %}
 {% if left_over %}<div class="note error" role="alert">
-  <p><code>{{ left_over.name }}</code> was removed, nginx does not serve it any more. Its settings are still in the policy. {{ left_over.why }}</p>
+  <p><code>{{ left_over.name }}</code> was removed, nginx does not serve it any more. Its protection settings are still there. {{ left_over.why }}</p>
   <form class="inline" method="post" action="/rules/unused/remove">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="confirmed" value="1">
     {% for host in left_over.hosts %}<input type="hidden" name="host" value="{{ host }}">{% endfor %}
@@ -48,7 +48,7 @@
   {% for f, why in old_refused %}<p><code>{{ f }}</code> is from an earlier version too, and cannot be changed here: {{ why }}.</p>{% endfor %}
 {% endcall %}
 {% call closable(messages, 'nginx-silent-files', silent_files if not old_files) %}
-  <p>{% for f in silent_files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %} {{ 'does' if silent_files|length == 1 else 'do' }} not say whether the agent examines the requests (<code>waf on;</code>). What <code>nginx.conf</code> says counts there, and without a word the agent does not get them.</p>
+  <p>{% for f in silent_files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %} {{ 'does' if silent_files|length == 1 else 'do' }} not say whether OAS WAF checks the requests (<code>waf on;</code>). What <code>nginx.conf</code> says counts there, and without a word OAS WAF does not get them.</p>
   <form class="inline" method="post" action="/nginx/update" data-confirm="Write “waf on;” into {{ silent_files|join(', ') }}?">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="silent">
     <button type="submit">Write waf on; there</button>
@@ -63,11 +63,11 @@
 {% endfor %}
 
 {% include "_open_to_everybody.html" %}
-{% call closable(messages, 'own-shared', own_shared) %}Another program has paths of this host too (<code>{{ ui_name }}</code>). The agent leaves out only the paths of this interface, such as <code>/events</code> and <code>/settings</code>, and examines the others. A path of the other program that begins like one of these is not examined either. Better give this interface a host name of its own.{% endcall %}
-{% call closable(messages, 'own-site-failed', own_site_error) %}OAS WAF Control could not write the rule that keeps the agent away from this interface: {{ own_site_error }}. It tries again every minute.{% endcall %}
+{% call closable(messages, 'own-shared', own_shared) %}Another program has paths of this host too (<code>{{ ui_name }}</code>). OAS WAF leaves out only the paths of this interface, such as <code>/events</code> and <code>/settings</code>, and checks the others. A path of the other program that begins like one of these is not checked either. Better give this interface a host name of its own.{% endcall %}
+{% call closable(messages, 'own-site-failed', own_site_error) %}OAS WAF Control could not write the protection settings that leave out this interface: {{ own_site_error }}. It tries again every minute.{% endcall %}
 {% call closable(messages, 'own-blocked', own_blocked) %}
-  <p>The agent may block this interface (<code>{{ ui_name }}</code>), because of the {% if own_blocked == [default] %}default{% else %}rule for {{ own_blocked|join(', ') }}{% endif %}. Its own forms hold patterns that look like attacks, such as an exception that you save.</p>
-  <form class="inline" method="post" action="/rules/own"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Never examine this interface</button></form>
+  <p>OAS WAF may block this interface (<code>{{ ui_name }}</code>), because of the {% if own_blocked == [default] %}default{% else %}protection settings of {{ own_blocked|join(', ') }}{% endif %}. Its own forms hold patterns that look like attacks, such as an exception that you save.</p>
+  <form class="inline" method="post" action="/rules/own"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Never check this interface</button></form>
 {% endcall %}
 {% if listed.total > 1 %}{{ list_bar(listed, 'Name, upstream or certificate', '#site-table') }}{% endif %}
 {{ list_chips(listed) }}
@@ -81,7 +81,7 @@
 </form>
 <form method="post" action="/rules/modes">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="all" value="1"><input type="hidden" name="mode" value="detect-learn">
-  <button type="submit" class="quiet" title="If something ordinary is blocked and there is no time to look">Switch all to Detect</button>
+  <button type="submit" class="quiet" title="If something ordinary is blocked and there is no time to look">Watch only everywhere</button>
   {% if listed.chips %}<span class="muted small-text">All {{ listed.total }}, also those that are not listed now</span>{% endif %}
 </form>
 </div>
@@ -94,7 +94,7 @@
   {% for s in rows %}
   {% set r = s.entry %}
   {% set label = 'All other sites' if s.rule == default and not s.kind else s.name %}
-  {% set scope = label if s.rule == default or (s.rule in s.names and '*' not in s.rule) or not s.kind else 'every site of the rule ' ~ s.rule %}
+  {% set scope = label if s.rule == default or (s.rule in s.names and '*' not in s.rule) or not s.kind else 'every site of the settings ' ~ s.rule %}
   <tr class="host"{% if s.kind != 'file' %} data-host="{{ s.name }}"{% else %} data-manual="{{ r.filename }}"{% endif %}>
     <td class="wide" id="site-{{ s.name }}">
       {% set chosen = s.rule if s.own_rule or (s.rule == default and not s.kind) else s.name %}
@@ -109,7 +109,7 @@
       {% if s.kind %}<div class="under"><code>{{ r.upstream }}</code></div>
       {% elif s.rule == default %}<div class="under">the default, for every site without its own settings</div>
       {% elif s.own %}<div class="under">OAS WAF Control itself</div>
-      {% elif enabled %}<div class="under">only in the policy; {{ 'for a part of a site or a pattern' if has_blocks else 'nginx has no site of this name here' }}</div>{% endif %}
+      {% elif enabled %}<div class="under">only in the protection settings; {{ 'for a part of a site or a pattern' if has_blocks else 'nginx has no site of this name here' }}</div>{% endif %}
       {% endif %}
     </td>
     <td data-l="State">
@@ -118,25 +118,25 @@
       {% else %}<span class="muted" title="No site of this name is known here">–</span>{% endif %}
     </td>
     <td data-l="Protection">
-      {% if s.own %}<span class="v off">never examined</span>
-      <div class="under">So you never lock yourself out. The sign-in and the <a href="/settings">list of admin addresses</a> protect this interface.</div>
+      {% if s.own %}<span class="v off">never checked</span>
+      <div class="under">So you never lock yourself out. The sign-in and the <a href="/settings/devices">admin devices</a> protect this interface.</div>
       {% elif s.own_rule or (s.rule == default and not s.kind) %}
       <form method="post" action="/rules/mode" class="mode-form" data-label="{{ scope }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ s.rule }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
-        <select name="mode" aria-label="Mode for {{ scope }}" data-current="{{ s.mode }}">
+        <select name="mode" aria-label="Protection of {{ scope }}" data-current="{{ s.mode }}">
           {% for value, text in mode_choices(s.mode).items() %}<option value="{{ value }}"{% if value == s.mode %} selected{% endif %}>{{ text }}</option>{% endfor %}
         </select>
         <noscript><button type="submit" class="quiet">Apply</button></noscript>
       </form>
-      {% if s.kind and s.rule not in s.names %}<div class="under">rule {{ s.rule }}</div>{% endif %}
+      {% if s.kind and s.rule not in s.names %}<div class="under">settings of {{ s.rule }}</div>{% endif %}
       {% if s.does %}{{ does(s.does, listed) }}{% endif %}
-      <div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">Rules, limits, countries</a></div>
+      <div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">Protection settings</a></div>
       {% if s.exceptions %}<div class="under"><a href="/exceptions?host={{ s.rule|urlencode }}">{{ s.exceptions }} exception{{ '' if s.exceptions == 1 else 's' }}</a></div>{% endif %}
-      {% elif s.rule %}{% if s.does %}{{ does(s.does, listed) }}{% endif %}<div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">same as the default</a>{% if s.name != '_' and '~' not in s.name %} <form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ s.name }}"><button type="submit" class="link" title="So that it can have a mode, limits and exceptions of its own">Own settings</button></form>{% endif %}</div>
+      {% elif s.rule %}{% if s.does %}{{ does(s.does, listed) }}{% endif %}<div class="under"><a href="/sites/protection?host={{ s.rule|urlencode }}">same as the default</a>{% if s.name != '_' and '~' not in s.name %} <form class="inline" method="post" action="/rules/new"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ s.name }}"><button type="submit" class="link" title="So that it can have a protection, limits and exceptions of its own">Own settings</button></form>{% endif %}</div>
       {% else %}<span class="muted">–</span>{% endif %}
-      {% if s.examined and s.examined.why and not s.own %}<div class="under{{ '' if s.examined.state == 'examined' else ' warn-text' }}">{{ {'examined': 'Examined, ', 'not examined': 'Not examined: '}.get(s.examined.state, 'Not known whether examined: ') }}{{ s.examined.why }}</div>{% endif %}
+      {% if s.examined and s.examined.why and not s.own %}<div class="under{{ '' if s.examined.state == 'examined' else ' warn-text' }}">{{ {'examined': 'Checked, ', 'not examined': 'Not checked: '}.get(s.examined.state, 'Not known whether checked: ') }}{{ s.examined.why }}</div>{% endif %}
     </td>
     {% if has_learning %}<td data-l="Learning">{% if s.learning_error %}<span title="Learning service unreachable">–</span>{% elif not s.rule %}<span class="muted">–</span>{% else %}{{ learn(s.learning) }}
       {% if s.learning and s.learning.advice %}<div class="under"{% if s.learning.advice_tip %} title="{{ s.learning.advice_tip }}"{% endif %}><a href="/tuning?host={{ s.rule|urlencode }}">{{ s.learning.advice }}</a></div>{% endif %}{% endif %}</td>{% endif %}
@@ -154,7 +154,7 @@
     {% endif %}
     <td data-l="Events">
       {% set n = s.open_groups %}
-      {% if n %}{% set links = s.links(open='1') %}<a href="{{ links[0] }}"><strong>{{ n }} open</strong></a>{{ more(links) }}{% elif open_unknown %}<span class="muted" title="Not every group could be checked against the exceptions">–</span>{% else %}<span class="muted">none open</span>{% endif %}
+      {% if n %}{% set links = s.links(open='1') %}<a href="{{ links[0] }}"><strong>{{ n }} open</strong></a>{{ more(links) }}{% elif open_unknown %}<span class="muted" title="Not every group could be compared with the exceptions">–</span>{% else %}<span class="muted">none open</span>{% endif %}
       <div class="under">{% if s.events %}{% set links = s.links(view='list', **last_day) %}<a href="{{ links[0] }}" title="Single events of yesterday and today">{{ s.events }} in 24 h{% if s.blocked %} ({{ s.blocked }} blocked){% endif %}</a>{{ more(links) }}{% elif not events_error %}0 in 24 h{% endif %}</div>
     </td>
     {% if enabled %}
@@ -202,14 +202,14 @@
 <details class="more" id="unused">
   <summary>Settings without a site ({{ unused|length }})</summary>
   <div class="advanced-body">
-  <p>Only in the policy; nginx has no site of this name here. Keep them if another nginx serves the site, or if its file cannot be read here.</p>
+  <p>Only in the protection settings; nginx has no site of this name here. Keep them if another nginx serves the site, or if its file cannot be read here.</p>
   <table class="tb">
-    <thead><tr><th>Name</th><th>Mode</th><th>Exceptions</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Protection</th><th>Exceptions</th><th></th></tr></thead>
     <tbody>
     {% for u in unused %}
     <tr>
       <td class="wide"><a href="/sites/protection?host={{ u.host|urlencode }}">{{ u.host }}</a></td>
-      <td data-l="Mode">{{ modes.get(u.mode, u.mode) or '–' }}</td>
+      <td data-l="Protection">{{ modes.get(u.mode, u.mode) or '–' }}</td>
       <td data-l="Exceptions">{% if u.exceptions %}<a href="/exceptions?host={{ u.host|urlencode }}">{{ u.exceptions|length }}</a>{% else %}<span class="muted">none</span>{% endif %}</td>
       <td><form class="inline" method="post" action="/rules/unused/remove">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha256" value="{{ sha256 }}"><input type="hidden" name="host" value="{{ u.host }}">
@@ -234,9 +234,9 @@
 <details class="more">
   <summary>{{ 'About this list' if enabled else 'Add and edit nginx sites here' }}</summary>
   <div class="advanced-body">
-  <p>Prevent blocks, Detect only writes events, and the agent learns in both. Changes are written to the policy file. {{ load_hint }}</p>
+  <p>“Block attacks” stops them, and “Watch only” just writes events. OAS WAF learns in both. In the file with the protection settings they are <code>mode: prevent-learn</code> and <code>mode: detect-learn</code>. {{ load_hint }}</p>
   {% if enabled %}
-  <p>New sites log to <code>&lt;host&gt;.access.log</code>, so the overview counts their requests. Requests to them are inspected by the default until the policy file has a rule for them.</p>
+  <p>New sites log to <code>&lt;host&gt;.access.log</code>, so the overview counts their requests. Requests to them are checked with the default until they have protection settings of their own.</p>
   {% if not extra_dir %}<p>To also view and edit existing hand-written nginx files (for example in <code>conf.d</code>), mount that directory and set <code>OAS_CONTROL_PROXY_EXTRA_CONF_DIR</code>.</p>{% endif %}
   {% else %}
   <p>The UI can also add and edit nginx sites (host name, upstream, certificate, access) without writing the

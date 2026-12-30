@@ -29,7 +29,7 @@ def judged(*items, examined=YES, **kw):
 @pytest.mark.parametrize("status", [200, 204, 206, 302, 304, 401, 404, 405, 500, 501])
 def test_any_answer_of_the_service_counts_also_an_error_of_its_own_and_a_sign_in(status):
     h = judged((20, status))
-    assert (h.level, h.label) == ("ok", "Running")
+    assert (h.level, h.label) == ("ok", "Online")
     assert [m.state for m in h.marks] == ["ok", "ok", "ok"]
 
 
@@ -43,7 +43,7 @@ def test_without_a_visitor_nothing_is_claimed():
 @pytest.mark.parametrize("status", [502, 503, 504])
 def test_the_service_is_not_reachable(status):
     h = judged((600, 200), (90, status), (45, status), (5, status))
-    assert (h.level, h.label) == ("bad", "Service not reachable")
+    assert (h.level, h.label) == ("bad", "App offline")
     assert h.since == NOW - timedelta(seconds=90)
     assert str(status) in h.why and h.todo
     assert [m.state for m in h.marks] == ["ok", "bad", "ok"]
@@ -82,7 +82,7 @@ def test_one_failure_among_many_answers_is_none():
 
 def test_nearly_every_request_fails_although_one_got_an_answer():
     h = judged(*[(200 - 2 * n, 502) for n in range(40)], (20, 404), (15, 502), (14, 502), (13, 502))
-    assert (h.level, h.label) == ("bad", "Service not reachable")
+    assert (h.level, h.label) == ("bad", "App offline")
 
 
 @pytest.mark.parametrize("status", [301, 308, 400, 403, 408, 413, 429, 444, 499])
@@ -102,27 +102,27 @@ def test_an_old_answer_is_not_an_answer_of_now():
 
 def test_a_running_site_that_is_not_examined_is_yellow():
     h = judged((20, 200), examined=SiteState(NOT_EXAMINED, "switched off in nginx (waf off;)"))
-    assert (h.level, h.label) == ("warn", "Not examined")
+    assert (h.level, h.label) == ("warn", "Not checked")
     assert "waf off" in h.why
     assert [m.state for m in h.marks] == ["ok", "ok", "bad"]
 
 
 def test_control_itself_is_never_examined_and_still_green():
     h = judged((20, 200), examined=SiteState(NOT_EXAMINED, "itself"), own=True)
-    assert (h.level, h.label) == ("ok", "Running")
+    assert (h.level, h.label) == ("ok", "Online")
     assert h.marks[2].state == "off"
 
 
 def test_an_outage_comes_before_not_examined():
     h = judged((90, 502), (5, 502), examined=SiteState(NOT_EXAMINED, "x"))
-    assert h.label == "Service not reachable"
+    assert h.label == "App offline"
 
 
 @pytest.mark.parametrize("examined", [SiteState(UNKNOWN, "no new numbers"), None])
 def test_a_running_site_is_not_green_while_nobody_knows_whether_it_is_examined(examined):
     h = judged((20, 200), examined=examined)
-    assert (h.key, h.level, h.label) == ("unknown", "unknown", "Running, but not known whether examined")
-    assert "not known whether requests are examined" in h.why
+    assert (h.key, h.level, h.label) == ("unknown", "unknown", "Online, but not known whether checked")
+    assert "not known whether requests are checked" in h.why
     assert [m.state for m in h.marks] == ["ok", "ok", "unknown"]
 
 
@@ -137,7 +137,7 @@ def test_error_pages_because_the_agent_is_away_are_not_blamed_on_the_service():
     h = judged((90, 503), (5, 503), examined=away, closed=True)
     assert (h.level, h.label) == ("bad", "Visitors get an error page")
     assert "OAS WAF" in h.why and h.marks[1].state == "unknown"
-    assert judged((90, 502), (5, 502), examined=away, closed=True).label == "Service not reachable"
+    assert judged((90, 502), (5, 502), examined=away, closed=True).label == "App offline"
 
 
 def test_without_a_log_it_says_how_to_get_one():
@@ -198,12 +198,12 @@ def test_the_follower_notes_the_answers_of_each_site(follower, logs):
     (logs / "b.example.com.access.log").write_text(line())
     follower.poll_once()
     found = stored(follower.store)
-    assert health(found["a.example.com"], YES, NOW).label == "Service not reachable"
-    assert health(found["b.example.com"], YES, NOW).label == "Running"
+    assert health(found["a.example.com"], YES, NOW).label == "App offline"
+    assert health(found["b.example.com"], YES, NOW).label == "Online"
     with (logs / "a.example.com.access.log").open("a") as fh:
         fh.write(line(1, 200))
     follower.poll_once()
-    assert health(stored(follower.store)["a.example.com"], YES, NOW).label == "Running"
+    assert health(stored(follower.store)["a.example.com"], YES, NOW).label == "Online"
 
 
 def test_after_an_update_the_end_of_the_log_says_how_it_is(follower, logs):
@@ -213,7 +213,7 @@ def test_after_an_update_the_end_of_the_log_says_how_it_is(follower, logs):
     follower.store.set_state(PREFIX + "a.example.com", "")
     before = follower.store.traffic_summary(NOW - timedelta(days=1))
     follower.poll_once()
-    assert health(stored(follower.store)["a.example.com"], YES, NOW).label == "Running"
+    assert health(stored(follower.store)["a.example.com"], YES, NOW).label == "Online"
     assert follower.store.traffic_summary(NOW - timedelta(days=1)) == before
 
 
@@ -224,7 +224,7 @@ def test_an_outage_that_is_over_leaves_no_warning():
         a.add(NOW - timedelta(seconds=70 - second), 502)
     a.add(NOW - timedelta(seconds=5), 200)
     found = health(a, SiteState(EXAMINED), NOW)
-    assert found.label == "Running" and found.since == NOW - timedelta(seconds=5)
+    assert found.label == "Online" and found.since == NOW - timedelta(seconds=5)
 
 
 def test_a_closed_site_is_named_with_the_first_refusal():

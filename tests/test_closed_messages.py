@@ -106,7 +106,7 @@ def test_the_cross_closes_a_bar_on_every_page(hclient):  # noqa: F811
     countries(hclient)
     html = hclient.get("/events?view=list").text
     assert "Countries may not be in force" in html
-    assert 'aria-label="Close: Countries may not be in force"' in html
+    assert 'aria-label="Hide: Countries may not be in force"' in html
     came = {"Referer": BASE_URL + "/events?view=list"}
     r = csrf_post(hclient, "/settings/messages/close", close_form(html, WARN), headers=came)
     assert r.status_code == 303 and r.headers["location"] == "/events?view=list"
@@ -122,12 +122,12 @@ def test_the_cross_closes_a_bar_on_every_page(hclient):  # noqa: F811
 def test_a_red_bar_stays_as_a_line(hclient):  # noqa: F811
     hclient.app.state.store.set_state("agent_running", "stopped")
     html = hclient.get("/dashboard").text
-    assert 'aria-label="Close: OAS WAF is stopped"' not in html
+    assert 'aria-label="Hide: OAS WAF is stopped"' not in html
     csrf_post(hclient, "/settings/messages/close", close_form(html, "alarm-stopped"))
     html = hclient.get("/dashboard").text
     line = re.search(r'<div class="alarm bad small".*?</form>', html, re.S)[0]
-    assert "OAS WAF is stopped" in line and "Show" in text(line) and "No request is examined" not in line
-    assert "Requests are not examined" in html  # the menu says it as before
+    assert "OAS WAF is stopped" in line and "Show" in text(line) and "No request is checked" not in line
+    assert "Requests are not checked" in html  # the menu says it as before
 
 
 def test_an_open_page_gets_the_bar_in_its_place(hclient):  # noqa: F811

@@ -10,29 +10,35 @@ from .protection import Protection, ProtectionFile
 from .trusted import is_trusted
 from .web.display import readable
 
-_VERBS = {"skip": "skip", "accept": "allow", "suppressLog": "do not log", "drop": "always block"}
+_VERBS = {
+    "skip": "allow only the finding",
+    "accept": "allow whole request",
+    "suppressLog": "do not record",
+    "drop": "always block",
+}
 _SECTIONS = {
-    "known bad paths and confidence of": ("base", "confidence", "other_rules"),
-    "limits of": ("limits", "limits_mode"),
+    "private files and certainty of": ("base", "confidence", "other_rules"),
+    "request limit of": ("limits", "limits_mode"),
     "countries of": ("countries_mode", "allow", "deny"),
-    "addresses that teach the agent at": ("sources", "min_sources"),
+    "addresses to learn from at": ("sources", "min_sources"),
 }
 
 
 def exception_title(exc: PolicyException) -> str:
-    """An exception in a few words, such as "skip parameter body on /notes/save"."""
+    """An exception in a few words, such as "allow only the finding in parameter body on /notes/save"."""
 
     def values(key: str) -> str:
         return " or ".join(map(visible, map(readable, exc.conditions.get(key, ()))))
 
     words = [_VERBS.get(exc.action, exc.action)]
     if exc.action == "skip" and "protectionName" in exc.conditions:
-        words.append(f"rule {values('protectionName')}")
+        words.append(f"of rule {values('protectionName')}")
     if "paramName" in exc.conditions:
         names = exc.conditions["paramName"]
-        words.append(NAMELESS if all(is_body(name, exc) for name in names) else f"parameter {values('paramName')}")
+        place = NAMELESS if all(is_body(name, exc) for name in names) else f"parameter {values('paramName')}"
+        words.append(f"{'in' if exc.action == 'skip' else 'with'} {place}")
     if "url" in exc.conditions:
-        words.append(values("url") if len(words) == 1 else f"on {values('url')}")
+        words.append(f"on {values('url')}")
     if "sourceIp" in exc.conditions:
         words.append(f"from {values('sourceIp')}")
     if len(words) == 1:
@@ -71,14 +77,14 @@ def _rules(old: PolicySnapshot, new: PolicySnapshot) -> list[str]:
     before, after = {r.host: r for r in old.rules}, {r.host: r for r in new.rules}
     said = []
     if any(r.own and h not in before for h, r in after.items()):
-        said.append("this interface is never examined")
+        said.append("this interface is never checked")
     for host, rule in after.items():
         if rule.own:
             continue
         if host not in before:
             said.append(f"{_place(host)} got settings of its own")
         elif before[host].mode != rule.mode:
-            said.append(f"{_place(host)} set to {MODES.get(rule.mode, rule.mode or 'no mode')}")
+            said.append(f"{_place(host)} set to “{MODES.get(rule.mode, rule.mode or 'nothing')}”")
     said += [f"settings of {host} removed" for host, rule in before.items() if host not in after and not rule.own]
     return said
 
@@ -96,7 +102,7 @@ def _protection(old: dict[str, Protection], new: dict[str, Protection]) -> list[
 
 
 def _inherits(p: Protection, section: str) -> bool:
-    key = "rules" if section.startswith("known") else "sources" if section.startswith("addresses") else "access"
+    key = "rules" if section.startswith("private") else "sources" if section.startswith("addresses") else "access"
     return key in p.inherited
 
 

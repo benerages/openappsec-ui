@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
+from ..attack_names import attack_name, attack_types, with_technical
 from ..closed_messages import Standing
 from ..db import EventGroup, OverviewEvents, Unexamined, slot_of
 from ..geoip import GeoIP
@@ -18,7 +19,6 @@ from ..protection_state import EXAMINED, NOT_EXAMINED, Inspection
 from ..site_health import Health, hour_state
 from ..site_problems import Problem, answers, problem_of, problems
 from . import overview_texts as t
-from .display import attack_types
 from .site_states import Tile as SiteTile
 
 HALF = timedelta(minutes=30)
@@ -428,7 +428,7 @@ def past_line(gaps: Sequence[Unexamined], now: datetime, tz: str, closing: Stand
 
 
 def group_line(g: EventGroup) -> Todo:
-    kind = next(iter(attack_types(g.incident_type)), "")
+    kind = attack_name(next(iter(attack_types(g.incident_type)), ""))
     href = f"/events/{g.latest_id}?" + urlencode({"n": g.count, "back": "/events?open=1"})
     return Todo("look", g.site, t.group(g.count, g.last_action == "Prevent", kind), href)
 
@@ -437,7 +437,7 @@ def group_line(g: EventGroup) -> Todo:
 
 
 def _rows(counts: Mapping[tuple[str, str], int], total: int, href: str = "", codes: bool = False) -> list[Row]:
-    """The most first, and what has no bar of its own in one for the rest."""
+    """Of countries (`codes`) or attack types, by their technical word. The most first, and what has no bar of its own in one for the rest."""
     ranked = sorted((item for item in counts.items() if item[0][0]), key=lambda item: (-item[1], item[0]))
     rows = [(label, code, n, False) for (label, code), n in ranked[:ROWS]]
     rest = total - sum(n for *_names, n, _other in rows) if codes else sum(n for _key, n in ranked[ROWS:])
@@ -446,10 +446,10 @@ def _rows(counts: Mapping[tuple[str, str], int], total: int, href: str = "", cod
     top, every = max((n for *_names, n, _other in rows), default=1), sum(n for *_names, n, _other in rows) or 1
     return [
         Row(
-            label,
+            label if codes else attack_name(label),
             n,
             round(100 * n / top, 1),
-            f"{label}\n{n:,} · {100 * n / every:.0f} %",
+            f"{label if codes else with_technical(label)}\n{n:,} · {100 * n / every:.0f} %",
             f"{href}&{urlencode({'type': label})}" if href and not other else "",
             code if codes else None,
             other,

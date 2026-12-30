@@ -82,7 +82,7 @@ def test_exceptions_say_how_often_they_were_used(exceptions):
 def test_an_exception_that_stops_the_logging_is_never_called_unused(exceptions, policy):
     policy.write_text(POLICY.replace("action: drop", "action: suppressLog"))
     assert "scanner" not in names(exceptions.get("/exceptions?used=no").text)
-    assert "Its use is not logged" in text(exceptions.get("/exceptions?used=&q=scanner").text)
+    assert "Its use is not recorded" in text(exceptions.get("/exceptions?used=&q=scanner").text)
 
 
 def test_a_filtered_part_is_not_called_all(exceptions):

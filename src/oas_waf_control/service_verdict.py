@@ -41,19 +41,19 @@ def verdict(report: dict[str, Any] | None, source: Source) -> Verdict:
     needed = min(MIN_ROUTES, report["nameable"])
     if not fields:
         return Verdict(
-            "No benefit", "none", "The service has no free-text field in its forms or API, so there is little to learn."
+            "No benefit", "none", "The app has no free-text field in its forms or API, so there is little to learn."
         )
     if named < needed:
         return Verdict(
             "Not enough traffic yet",
             "wait",
-            f"{named} of the {needed} different routes needed. Use the service, then compare again.",
+            f"{named} of the {needed} different routes needed. Use the app, then compare again.",
         )
     if not used:
         return Verdict(
             "Not enough traffic yet",
             "wait",
-            "Nothing was sent to a free-text field yet. Save something in the service, then compare again.",
+            "Nothing was sent to a free-text field yet. Save something in the app, then compare again.",
         )
     return Verdict(
         "Recommended",
@@ -68,12 +68,12 @@ def _wrong(report: dict[str, Any], source: Source) -> str:
     if mismatch := differs(report["sources"], source):
         return mismatch
     if not report["nameable"]:
-        return "None of its routes has a fixed part, so it would fit any service."
+        return "None of its routes has a fixed part, so it would fit any app."
     judged = report["paths"] - report["broad"]  # a route that fits everything says nothing
     known = report["known"] - report["broad"]
     if judged >= MIN_PATHS and known * 100 < MIN_COVERAGE * judged:
-        return f"It knows only {known} of {judged} paths in use. Is it the right service and version?"
+        return f"It knows only {known} of {judged} paths in use. Is it the right app and version?"
     contradicted = report["contradicted"]
     if contradicted >= MIN_CONTRADICTED and contradicted * 10 > report["routes_seen"]:
-        return f"The service answers methods on {contradicted} routes that do not accept them according to the profile."
+        return f"The app answers methods on {contradicted} routes that do not accept them according to the profile."
     return ""

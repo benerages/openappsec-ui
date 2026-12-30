@@ -223,7 +223,7 @@ def test_the_pages_say_why_nothing_can_be_sent(client, monkeypatch):
 
 
 def test_the_overview_says_that_nobody_hears_until_somebody_does_or_closes_it(client, notifier):
-    said = "Nobody gets a message when the protection is gone"
+    said = "Nobody is notified when the protection is down"
     assert said in text(client.get("/dashboard"))
     csrf_post(client, "/settings/notifications", SENDING)
     csrf_post(client, "/account/notify", FORM)

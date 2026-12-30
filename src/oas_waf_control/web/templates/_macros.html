@@ -4,12 +4,12 @@
 {% macro learn(l) %}{% if l and l.name %}<span class="learn"{% if l.tip %} title="{{ l.tip }}"{% endif %}>{% if l.level %}<span class="ladder" role="img" aria-label="Level {{ l.level }} of 5:">{% for i in range(1, 6) %}<i{% if i <= l.level %} class="on"{% endif %}></i>{% endfor %}</span>{% endif %}<span>{{ l.name }}</span></span>{% else %}<span class="muted">No data yet</span>{% endif %}{% endmacro %}
 
 {# what happens to a request at a site: "prevent", "detect", "inactive" #}
-{% macro effect(mode, href='') %}{% if href %}<a class="only" href="{{ href }}" title="Only sites like this">{% endif %}<span class="v {{ {'prevent': 'blocked', 'detect': 'detected'}.get(mode, 'off') }}">{{ {'prevent': 'blocked', 'detect': 'reported only'}.get(mode, 'not looked for') }}</span>{% if href %}</a>{% endif %}{% endmacro %}
+{% macro effect(mode, href='') %}{% set long = 'Found, not blocked' if mode == 'detect' else '' %}{% if href %}<a class="only" href="{{ href }}" title="{{ long ~ '. ' if long }}Only sites like this">{% endif %}<span class="v {{ {'prevent': 'blocked', 'detect': 'detected'}.get(mode, 'off') }}"{% if long and not href %} title="{{ long }}"{% endif %}>{{ {'prevent': 'blocked', 'detect': 'not blocked'}.get(mode, 'off') }}</span>{% if href %}</a>{% endif %}{% endmacro %}
 {# `l`: the list whose filters these words set, see listing.py #}
-{% macro does(d, l=none) %}<div class="does"><span>Attacks</span>{{ effect(d.attacks, l.only('attacks', d.attacks) if l else '') }}<span title="Files that no site offers, such as /.env, /.git and dumps of databases">Known bad paths</span>{{ effect(d.known, l.only('known', d.known) if l else '') }}
-{%- if d.limits %}<span>{{ d.limit_count }} limit{{ '' if d.limit_count == 1 else 's' }}</span>{{ effect(d.limits, l.only('limits', d.limits) if l else '') }}{% endif %}
+{% macro does(d, l=none) %}<div class="does"><span>Attacks</span>{{ effect(d.attacks, l.only('attacks', d.attacks) if l else '') }}<span title="Files that no site offers, such as /.env, /.git and dumps of databases">Private files</span>{{ effect(d.known, l.only('known', d.known) if l else '') }}
+{%- if d.limits %}<span>{{ 'Request limit' if d.limit_count == 1 else d.limit_count ~ ' request limits' }}</span>{{ effect(d.limits, l.only('limits', d.limits) if l else '') }}{% endif %}
 {%- if d.countries %}<span>Countries</span>{{ effect(d.countries, l.only('countries', d.countries) if l else '') }}{% endif %}</div>
-{%- if d.single_rules and d.attacks != 'inactive' %}<div class="under">{{ d.single_rules }} rule{{ ' is' if d.single_rules == 1 else 's are' }} set apart in the policy file</div>{% endif %}{% endmacro %}
+{%- if d.single_rules and d.attacks != 'inactive' %}<div class="under">{{ d.single_rules }} rule{{ ' is' if d.single_rules == 1 else 's are' }} set apart in the file</div>{% endif %}{% endmacro %}
 
 {% macro chart(c, name, classes) %}
 <svg class="chart" viewBox="0 0 {{ c.width }} {{ c.height }}" role="group" aria-label="{{ name }}">
@@ -34,18 +34,21 @@
 {% macro group_meta(g, types, link=none) %}
 <span class="meta">
   {% if g.matched_parameter %}<span>parameter <code class="param">{{ g.matched_parameter|visible }}</code></span>{% elif not g.settled %}<span>no parameter</span>{% endif %}
-  {% for t in types[:2] %}{% if link %}<a class="tag" href="{{ link('type', t) }}" title="Only this attack type">{{ t }}</a>{% else %}<span class="tag">{{ t }}</span>{% endif %}{% endfor %}
-  {% if types|length > 2 %}<span class="tag more" title="{{ types[2:]|join(', ') }}">+{{ types|length - 2 }} more</span>{% endif %}
+  {% for t in types[:2] %}{% if link %}<a class="tag" href="{{ link('type', t) }}" title="Only this attack type">{{ attack_type(t) }}</a>{% else %}<span class="tag">{{ attack_type(t) }}</span>{% endif %}{% endfor %}
+  {% if types|length > 2 %}<span class="tag more" title="{{ types[2:]|join(', ')|attack_names }}">+{{ types|length - 2 }} more</span>{% endif %}
   {% if not types and not g.settled %}<span class="tag more">attack type unknown</span>{% endif %}
 </span>
 {% endmacro %}
+
+{# an attack type: the plain name, and the technical word small beside it, see attack_names.py #}
+{% macro attack_type(t) %}{{ t|attack_names }}{% if t|attack_names != t %} <small class="tech">{{ t }}</small>{% endif %}{% endmacro %}
 
 {# for whom an exception counts: addresses, and countries by their codes #}
 {% macro who_said(words) %}{% for w in words %}{% if w is string %}{{ w }}{% elif place(w.text).flag %}{{ named(place(w.text)) }}{% else %}<code>{{ w.text }}</code>{% endif %}{% endfor %}{% endmacro %}
 {# a country, see countries.py: the flag, and the flag with the name; without a flag a neutral sign #}
 {% macro flag(c) %}{% if c.flag %}<img class="flag" src="{{ asset(c.flag) }}" alt="" width="20" height="15" loading="lazy" decoding="async">{% else %}<span class="flag none" aria-hidden="true">?</span>{% endif %}{% endmacro %}
 {% macro named(c) %}<span class="cc" tabindex="0" title="{{ c.tip }}">{{ flag(c) }}<span>{{ c.name }}</span></span>{% endmacro %}
-{# the country of a source address (OAS_CONTROL_GEOIP_DB); nothing without one. The first is for narrow places #}
+{# the country of an address (OAS_CONTROL_GEOIP_DB); nothing without one. The first is for narrow places #}
 {% macro country_code(ip) -%}
 {% set c = country(ip) %}{% if c and c.flag %} <span class="cc" role="img" tabindex="0" title="{{ c.tip }}" aria-label="{{ c.tip }}">{{ flag(c) }}</span>{% elif c %} {{ named(c) }}{% endif %}
 {%- endmacro %}
@@ -53,13 +56,13 @@
 {% set c = country(ip) %}{% if c %} {{ named(c) }}{% endif %}
 {%- endmacro %}
 
-{# whether a site runs, see site_health.py: a shape and a word, then nginx, the service and the examination by themselves #}
+{# whether a site runs, see site_health.py: a shape and a word, then nginx, the app and the check by themselves #}
 {% macro dot(level) %}<span class="dot{{ {'ok': ' ok', 'warn': ' warn', 'bad': ' bad', 'off': ' off'}.get(level, '') }}" aria-hidden="true"></span>{% endmacro %}
 {% macro state_word(h, href='') %}<span class="runs">{{ dot(h.level) }}<strong>{% if href %}<a class="only" href="{{ href }}" title="Only sites like this">{{ h.label }}</a>{% else %}{{ h.label }}{% endif %}</strong></span>{% if h.since %} <div class="under">since {{ (h.since|localtime)[:16] }}</div>{% endif %}{% endmacro %}
 {% macro state_marks(h) %}<ul class="marks">{% for m in h.marks %}<li title="{{ m.text }}">{{ dot(m.state) }}{{ m.name }}<span class="sr-only">: {{ m.text }}</span></li>{% endfor %}</ul>{% endmacro %}
 
 {# bars that lie: a label, the bar and its number, which is there without the color #}
 {% macro lying(bars, more, others, countries=false) %}<div class="hbars kinds">
-{% for b in bars %}<span>{% if countries %}{% set c = place(b.code, b.label) %}<span class="cc" title="{{ c.tip }}"{% if b.code %} tabindex="0"{% endif %}>{{ flag(c) }}<span>{{ b.label }}</span></span>{% elif b.href %}<a href="{{ b.href }}">{{ b.label }}</a>{% else %}{{ b.label }}{% endif %}</span>
+{% for b in bars %}<span>{% if countries %}{% set c = place(b.code, b.label) %}<span class="cc" title="{{ c.tip }}"{% if b.code %} tabindex="0"{% endif %}>{{ flag(c) }}<span>{{ b.label }}</span></span>{% elif b.href %}<a href="{{ b.href }}"{% if b.title %} title="{{ b.title }}"{% endif %}>{{ b.label }}</a>{% else %}{{ b.label }}{% endif %}</span>
 <svg class="track" aria-hidden="true" focusable="false"><rect class="fill" width="{{ [b.pct, 0.5]|max }}%" height="100%"></rect></svg><span class="n">{{ b.count }}</span>
 {% endfor %}</div>{% if more %}<p class="muted small-text">{{ more }} more {{ others }}.</p>{% endif %}{% endmacro %}

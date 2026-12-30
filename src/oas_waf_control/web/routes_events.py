@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
 from .. import open_groups
+from ..attack_names import attack_names, with_technical
 from ..db import REFERENCE_LEAST, EventFilter, EventGroup, Hide, Store, StoredEvent
 from ..events import exception_id
 from ..open_groups import (
@@ -46,19 +47,19 @@ SCAN_SOURCES = 20  # addresses in the row that puts the scanners together
 SCANS_SHOWN = 100  # and paths
 DEFAULT_DAYS = 7
 ANY_SITE = "*"  # in the filter form; an empty name is that of events without one
-SEGMENTS = (("open", "Open", "1"), ("covered", "Covered", "0"), ("hidden", "Hidden", "h"), ("all", "All", ""))
+SEGMENTS = (("open", "Open", "1"), ("covered", "With exception", "0"), ("hidden", "Hidden", "h"), ("all", "All", ""))
 SEGMENT_OF = {value: key for key, _label, value in SEGMENTS if value}
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 ACTIONS = {"blocked": "Prevent", "detected": "Detect"}
 
-FOUND_BY = {"model": "the model", "rule": "a rule", "limit": "a limit", "country": "a country", "check": "a check"}
+FOUND_BY = {"model": "the model", "rule": "a rule", "limit": "a limit", "country": "a country", "check": "a self-test"}
 # the titles of the single events that sort; what the rows are is known to the database only
 COLUMNS: tuple[Column, ...] = tuple(
     Column(key, label, lambda _row: "", falling=key in ("time", "severity"))
     for key, label in (
         ("time", "Time"),
         ("site", "Site"),
-        ("source", "Source"),
+        ("source", "Address"),
         ("type", "Attack type"),
         ("severity", "Severity"),
         ("result", "Result"),
@@ -67,7 +68,7 @@ COLUMNS: tuple[Column, ...] = tuple(
 # what a chip calls a filter
 FILTER_LABELS = {
     "host": "Settings",
-    "ip": "Source",
+    "ip": "Address",
     "type": "Attack type",
     "severity": "Severity",
     "action": "Result",
@@ -75,7 +76,7 @@ FILTER_LABELS = {
     "site": "Site",
     "path": "Path",
     "param": "Parameter",
-    "itype": "Attack type is",
+    "itype": "Attack type",
     "asset": "Settings of",
 }
 
@@ -86,7 +87,7 @@ DETAIL_FIELDS = [
     ("method", "Method"),
     ("path", "Path"),
     ("query", "Query"),
-    ("source_ip", "Source address"),
+    ("source_ip", "Address"),
     ("incident_type", "Attack type"),
     ("details", "Details"),
     ("severity", "Severity"),
@@ -126,14 +127,16 @@ def verdict(e: StoredEvent | EventGroup) -> Verdict:
         return Verdict("blocked", by, by)
     if override == "Accept":
         short = "let through by an exception"
-        return Verdict("exception", short, f"{short}, not examined")
+        return Verdict("exception", short, f"{short}, not checked")
     if override == "Ignore" and not e.incident_type:
         return Verdict(
             "exception", "let through by an exception", "not blocked: an exception leaves out what was found"
         )
     if harmless:
-        return Verdict("detected", "reported", "nothing found, not blocked")
-    return Verdict("detected", "reported", "reported, not blocked")
+        return Verdict("detected", "not blocked", "nothing found, not blocked")
+    if isinstance(e, EventGroup) and not (e.incident_type or e.matched_parameter):
+        return Verdict("detected", "not blocked", "not blocked")
+    return Verdict("detected", "found, not blocked", "found, not blocked")
 
 
 @router.get("/events")
@@ -356,12 +359,16 @@ async def events_page(request: Request, page: int = 1) -> Response:
         for sort, words in ((column.key, "rising"), ("-" + column.key, "falling"))
     ]
     searched = bool(reference or any(k in FILTER_LABELS for k, _v in [*base, *narrowed]))
-    names = {"action": {"blocked": "Blocked", "detected": "Reported only"}, "found": FOUND_BY}
+    names: dict[str, dict[str, str]] = {
+        "action": {"blocked": "Blocked", "detected": "Found, not blocked"},
+        "found": FOUND_BY,
+    }
     chips = []
     for key, value in [*base, *narrowed]:
         if key in FILTER_LABELS:
             shown = ", ".join(v or "(none)" for v in value) if isinstance(value, list) else value
-            shown = names.get(key, {}).get(shown, shown) if isinstance(value, str) else shown
+            if isinstance(value, str):
+                shown = attack_names(value) if key in ("type", "itype") else names.get(key, {}).get(shown, shown)
             chips.append(Chip(FILTER_LABELS[key], shown, url(without(key))))
 
     def site_events_url(name: str) -> str:
@@ -476,7 +483,11 @@ async def events_page(request: Request, page: int = 1) -> Response:
             "source_url": source_url,
             "pane": pane,
             "event_hide": list_hides.for_event if list_hides else None,
-            "filtered": [filters[k] for k in ("host", "ip", "type", "severity", "action", "found") if filters[k]],
+            "filtered": [
+                attack_names(filters[k]) if k == "type" else names.get(k, {}).get(filters[k], filters[k])
+                for k in ("host", "ip", "type", "severity", "action", "found")
+                if filters[k]
+            ],
             "chips": chips,
             "titles": titles,
             "orders": orders,
@@ -562,7 +573,11 @@ def event_detail(
     """`saved`: the exception that was just made from this event; `deleted`: "1" if it was just taken back."""
     event = stored_event(request, event_id)
     raw = pretty_json(event.raw)
-    fields = [(label, value) for key, label in DETAIL_FIELDS if (value := getattr(event, key))]
+    fields = [
+        (label, with_technical(value) if key == "incident_type" else value)
+        for key, label in DETAIL_FIELDS
+        if (value := getattr(event, key))
+    ]
     fields = [
         (label, "the default" if (label, value) == ("Settings of", DEFAULT_HOST) else value) for label, value in fields
     ]

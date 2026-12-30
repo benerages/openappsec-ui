@@ -608,7 +608,7 @@ def test_admin_allow_override_never_reaches_the_lists_that_follow_the_admin_list
     c.app.state.settings = replace(c.app.state.settings, admin_allow_override=("0.0.0.0/0",))
     asyncio.run(sync_followers(c.app))  # as the loop does
     assert path.read_text() == before and "0.0.0.0/0" not in before
-    assert "keep following the stored list" in c.get("/nginx/access").text
+    assert "go on with the stored list" in c.get("/nginx/access").text
     assert "keep following the" in c.get("/settings/devices").text
 
 

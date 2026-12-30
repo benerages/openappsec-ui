@@ -9,8 +9,8 @@ from conftest import csrf_post
 from support import add, ev
 
 SAID = (
-    "Whatever is sent as comment to /notes/save on app.example.com is not examined any more, attacks included. "
-    "Rules, countries and limits still count."
+    "Whatever is sent as comment to /notes/save on app.example.com is not checked any more, attacks included. "
+    "Rules, countries and the request limit still count."
 )
 NOTE = dict(path="/notes/save", matched_parameter="comment", matched_location="body", method="POST", severity="High")
 
@@ -46,14 +46,14 @@ def test_the_words_are_the_same_everywhere(client, policy):
         html = client.get(page).text
         said = words(html)
         assert SAID in said and "This counts for everybody." in said
-        assert html.index("not examined any more") < re.search("(Create|Save) exception</button>", html).start()
+        assert html.index("not checked any more") < re.search("(Create|Save) exception</button>", html).start()
         assert "Exact conditions" in said and "^/notes/save$" in said
         assert keys(html) == []
     saved = save(client, event)
     assert saved.status_code == 303
     after = words(client.get(saved.headers["location"]).text)
-    assert after.index("Saved:") < after.index(SAID) < after.index("Covered by")
-    assert SAID in after[after.index("Covered by") :]
+    assert after.index("Saved:") < after.index(SAID) < after.index("With an exception")
+    assert SAID in after[after.index("With an exception") :]
     listed = words(client.get("/exceptions").text)
     assert SAID in listed and "This counts for everybody." in listed
     name = re.search(r"ui-[\w-]+", policy.read_text())[0]
@@ -99,7 +99,7 @@ def test_exactly_this_text_is_filled_in_for_such_a_name(client, policy):
     form = client.get(f"/exceptions/new?event={event}").text
     checked = re.findall(r'name="fields" value="(\w+)"[^>]* checked', form)
     assert checked == ["hostName", "url", "paramValue"] and 'value="skip" checked' in form
-    assert "The text 1 or 1 is not examined any more, wherever it is sent" in words(form)
+    assert "The text 1 or 1 is not checked any more, wherever it is sent" in words(form)
 
 
 def test_the_rule_is_offered_without_such_a_name(client, policy):
@@ -222,15 +222,17 @@ def test_a_body_without_names_does_not_need_the_whole_request(client, policy):
     event = one(client, matched_parameter="", matched_sample="a\nb union select")
     pane = client.get(f"/events/{event}/pane").text
     said = (
-        "Whatever is sent in a body without parameter names to /notes/save on app.example.com is not examined any more"
+        "Whatever is sent in a body without parameter names to /notes/save on app.example.com is not checked any more"
     )
     assert said in words(pane) and keys(pane) == []
     assert save(client, event).status_code == 303
     assert "paramName:\n      - ^/notes/save$" in policy.read_text() and "action: skip" in policy.read_text()
     after = words(client.get(f"/events/{event}").text)
-    assert "Covered by" in after and said in after
-    assert "skip a body without names on /notes/save: Whatever" in after
-    assert "Skip a body without names on /notes/save app.example.com" in words(client.get("/exceptions").text)
+    assert "With an exception" in after and said in after
+    assert "allow only the finding in a body without names on /notes/save: Whatever" in after
+    assert "Allow only the finding in a body without names on /notes/save app.example.com" in words(
+        client.get("/exceptions").text
+    )
 
 
 @pytest.mark.parametrize(
@@ -246,7 +248,7 @@ def test_a_body_without_names_does_not_need_the_whole_request(client, policy):
 def test_paths_are_only_put_together_if_the_rest_fits_them(client, policy, event, paths, suggested):
     newest = add(client, *(ev(**{**NOTE, **event, "path": path, "ref_id": path}) for path in paths))[0]
     assert ("Similar events found" in client.get(f"/exceptions/new?event={newest}").text) is suggested
-    assert ("Cover them together" in client.get(f"/events/{newest}/pane").text) is suggested
+    assert ("Create one for all of them" in client.get(f"/events/{newest}/pane").text) is suggested
 
 
 def test_a_path_with_two_patterns_keeps_both_in_the_short_form(client, policy):
@@ -265,12 +267,12 @@ def test_a_path_with_signs_that_cannot_be_seen(client, policy):
     assert '<code class="plain">/notes‹U+202E›/a</code>' in pane
     assert save(client, event, ("hostName", "url", "paramValue")).status_code == 303
     after = client.get(f"/events/{event}").text
-    assert "‹U+202E›" in after[after.index("Covered by") : after.index("any more")]
+    assert "‹U+202E›" in after[after.index("With an exception") : after.index("any more")]
 
 
 def test_the_full_form_says_that_no_exception_works_for_a_path_with_dots(client, policy):
     event = one(client, path="/a/../b")
-    assert "the agent never applies an exception with a path to it" in words(
+    assert "OAS WAF never applies an exception with a path to it" in words(
         client.get(f"/exceptions/new?event={event}").text
     )
     assert "never applies" not in client.get(f"/exceptions/new?event={one(client)}").text

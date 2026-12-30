@@ -8,8 +8,9 @@ import pytest
 from oas_waf_control.agents import STATS
 from oas_waf_control.db import Store
 from oas_waf_control.notify.prefs import STATE, Common, Rule
+from oas_waf_control.notify.texts import SITE_OFFLINE
 from oas_waf_control.notify.watch import Watcher
-from oas_waf_control.site_health import PREFIX, Answers
+from oas_waf_control.site_health import NGINX_GONE, PREFIX, Answers
 from oas_waf_control.timefmt import to_agent_ts
 from support import check, ev, insert_event
 
@@ -349,9 +350,18 @@ def test_a_site_that_does_not_answer_for_five_minutes_and_then_does(world):
     world.agent()
     answers(world, (0, 502))
     (m,) = world.look()
-    assert (m.occasion, m.state, m.sites) == ("site", "begin", (SITE,)) and not world.look()
+    assert (m.occasion, m.state, m.sites, m.why) == ("site", "begin", (SITE,), "") and not world.look()
     answers(world, (0, 200))
     assert said(world.look()) == [("site", "end")] and not world.look()
+
+
+def test_a_site_for_which_nginx_does_not_answer_is_told_as_such(world):
+    a = Answers()
+    for ago, status in ((20, 200), (7, NGINX_GONE), (0, NGINX_GONE)):
+        a.note_asked(world.now - timedelta(minutes=ago), status)
+    world.store.set_state(PREFIX + SITE, a.dump())
+    (m,) = world.look()
+    assert (m.occasion, m.state, m.why) == ("site", "begin", SITE_OFFLINE)
 
 
 def test_an_error_of_yesterday_is_no_message(world):

@@ -51,7 +51,7 @@ def without_site(rules: Iterable[HostRule], sites: Sequence[Site]) -> list[HostR
 
 
 def going_with(rules: Iterable[HostRule], gone: Collection[str], rest: Sequence[Site]) -> list[HostRule]:
-    """The rules that a site takes along. `gone`: its names that no other server block has; `rest`: the other blocks.
+    """The rules that a site takes along. `gone`: its names that no other server block serves; `rest`: the other blocks.
     A rule for a pattern stays while it fits one of them."""
     found = []
     for rule in rules:
@@ -64,7 +64,9 @@ def going_with(rules: Iterable[HostRule], gone: Collection[str], rest: Sequence[
 
 
 def names_gone(site: Site, rest: Sequence[Site]) -> set[str]:
-    return _names([site]) - _names(rest)
+    """Its names that no other block serves, by a pattern neither: the rule of such a name still decides there."""
+    names = _names([site]) - _names(rest)
+    return {name for name in names if is_pattern(name) or not fits(name, rest)}
 
 
 def no_sites(

@@ -27,23 +27,25 @@ def said(file, change):
 
 
 def test_modes_and_rules(file):
-    assert said(file, lambda sha: file.set_mode(APP, "prevent", sha)) == [f"{APP} set to Prevent"]
-    assert said(file, lambda sha: file.set_mode("Any", "inactive", sha)) == ["the default set to Inactive"]
+    assert said(file, lambda sha: file.set_mode(APP, "prevent", sha)) == [f"{APP} set to “Block attacks”"]
+    assert said(file, lambda sha: file.set_mode("Any", "inactive", sha)) == ["the default set to “Off”"]
     new = "new.example.com"
     assert said(file, lambda sha: ProtectionFile(file).add_rule(new, sha)) == [f"{new} got settings of its own"]
-    assert said(file, lambda sha: ensure(file, ["appsec.example.com"])) == ["this interface is never examined"]
+    assert said(file, lambda sha: ensure(file, ["appsec.example.com"])) == ["this interface is never checked"]
 
 
 def test_exceptions(file):
     skip = PolicyException(
         "x", "skip", "", {"hostName": [r"^app\.example\.com$"], "url": ["^/a$"], "paramName": ["^b$"]}
     )
-    assert said(file, lambda sha: file.add_exception(APP, skip, sha)) == ["exception added: skip parameter b on /a"]
+    assert said(file, lambda sha: file.add_exception(APP, skip, sha)) == [
+        "exception added: allow only the finding in parameter b on /a"
+    ]
     change = {"url": ["^/a$"]}
     assert said(file, lambda sha: file.update_exception("x", "accept", "", change, sha)) == [
-        "exception changed: allow /a"
+        "exception changed: allow whole request on /a"
     ]
-    assert said(file, lambda sha: file.remove_exception("x", sha)) == ["exception removed: allow /a"]
+    assert said(file, lambda sha: file.remove_exception("x", sha)) == ["exception removed: allow whole request on /a"]
     trusted = PolicyException("t", "accept", "", {"sourceIp": ["192.0.2.7"]})
     assert said(file, lambda sha: file.add_exception("Any", trusted, sha)) == ["192.0.2.7 trusted"]
     assert said(file, lambda sha: file.remove_exception("t", sha)) == ["192.0.2.7 not trusted any more"]
@@ -55,11 +57,11 @@ def test_what_a_site_says_besides_its_mode(file):
     def change(sections, **values):
         return lambda sha: protection.change(replace(protection.read()[APP], **values), sections, sha)
 
-    assert said(file, change(["rules"], base="prevent")) == [f"known bad paths and confidence of {APP}"]
-    assert said(file, change(["limits"], limits=[Limit("/a", 5)])) == [f"limits of {APP}"]
+    assert said(file, change(["rules"], base="prevent")) == [f"private files and certainty of {APP}"]
+    assert said(file, change(["limits"], limits=[Limit("/a", 5)])) == [f"request limit of {APP}"]
     assert said(file, change(["countries"], deny=["AQ"])) == [f"countries of {APP}"]
     assert said(file, change(["sources"], sources=["192.0.2.1"], min_sources=1)) == [
-        f"addresses that teach the agent at {APP}"
+        f"addresses to learn from at {APP}"
     ]
 
 
@@ -75,7 +77,7 @@ def test_the_backups_say_what_came_after_them(client, policy, file):
     file.set_mode("Any", "prevent", file.sha256())
     html = unescape(client.get("/settings/backups").text)
     rows = re.findall(r"<tr data-backup=.*?</tr>", html, re.S)
-    assert "the default set to Prevent" in rows[0] and f"{APP} set to Prevent" in rows[1]
+    assert "the default set to “Block attacks”" in rows[0] and f"{APP} set to “Block attacks”" in rows[1]
     oldest = file.backups()[-1]
     diff = unescape(client.get(f"/settings/backups?show={oldest}").text)
     assert "-    mode: prevent" in diff and "+    mode: detect-learn" in diff

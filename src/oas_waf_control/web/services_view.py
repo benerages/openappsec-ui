@@ -20,7 +20,7 @@ MAX_EVENT_GROUPS = 5000
 def stored_service(request: Request, site: str) -> ServiceProfile:
     stored = state(request).store.service_profile(site)
     if stored is None:
-        raise HTTPException(status_code=404, detail="No service is entered for this site")
+        raise HTTPException(status_code=404, detail="No app is entered for this site")
     return stored
 
 

@@ -1,6 +1,6 @@
-{# The scanners, put together and closed: requests for files that no site offers. They need no decision. #}
+{# The search for weaknesses, put together and closed: requests for files that no site offers. They need no decision. #}
 <details class="scans">
-  <summary><strong>Scanners</strong> <span class="muted">{{ scan_paths }} file{{ '' if scan_paths == 1 else 's' }} that no site offers, {{ scan_events }} request{{ '' if scan_events == 1 else 's' }} from {% if more_scan_sources %}more than {% endif %}{{ scan_sources|length }} address{{ '' if scan_sources|length == 1 else 'es' }}. They need nothing from you.</span></summary>
+  <summary><strong title="Scanners, also called Vulnerability Scanning">Search for weaknesses</strong> <span class="muted">{{ scan_paths }} file{{ '' if scan_paths == 1 else 's' }} that no site offers, {{ scan_events }} request{{ '' if scan_events == 1 else 's' }} from {% if more_scan_sources %}more than {% endif %}{{ scan_sources|length }} address{{ '' if scan_sources|length == 1 else 'es' }}. They need nothing from you.</span></summary>
   <div class="scroll"><table class="tb">
     <thead><tr><th>Address</th><th class="num">Requests</th><th>Asked for</th><th>Result</th><th></th></tr></thead>
     <tbody>
@@ -9,13 +9,13 @@
       <td data-l="Address"><a href="{{ source_url(s.source_ip) }}"><code class="addr">{{ s.source_ip }}</code></a>{{ country_code(s.source_ip) }}</td>
       <td class="num" data-l="Requests">{{ s.requests }}</td>
       <td data-l="Asked for">{{ s.paths }} file{{ '' if s.paths == 1 else 's' }} on {{ s.sites }} site{{ '' if s.sites == 1 else 's' }}</td>
-      <td data-l="Result">{% if s.blocked == s.requests %}<span class="v blocked">all blocked</span>{% elif s.blocked %}<span class="v blocked">{{ s.blocked }} blocked</span>{% else %}<span class="v detected">reported only</span>{% endif %}</td>
+      <td data-l="Result">{% if s.blocked == s.requests %}<span class="v blocked">all blocked</span>{% elif s.blocked %}<span class="v blocked">{{ s.blocked }} blocked</span>{% else %}<span class="v detected" title="Found, not blocked">not blocked</span>{% endif %}</td>
       <td><form class="inline" method="post" action="/events/hides/source"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="source_ip" value="{{ s.source_ip }}"><input type="hidden" name="reason" value="noise"><button type="submit" class="link">Hide</button></form></td>
     </tr>
     {% endfor %}
     </tbody>
   </table></div>
-  <p class="muted small-text">What they asked for. If one of these files belongs to a site of yours, open it and make an exception.</p>
+  <p class="muted small-text">What they asked for. If one of these files belongs to a site of yours, open it and create an exception.</p>
   {% for g in scans[:scans_shown] %}
   {% set query = '?n=' ~ g.count ~ '&back=' ~ back_q %}
   <div class="grp short">

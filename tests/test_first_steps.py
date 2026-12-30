@@ -24,7 +24,7 @@ def test_a_new_installation_says_what_to_do(make_client, policy, tmp_path):
     client = make_client(proxy_conf_dir=str(tmp_path / "sites"))
     assert steps(client) == {"password": True, "site": False, "trust": False, "block": False}
     html = client.get("/dashboard").text
-    assert "No site yet" in words(html) or "Nothing is examined" in words(html)
+    assert "No site yet" in words(html) or "Nothing is checked" in words(html)
     assert f"trust={ADMIN_IP}" in html and 'href="/nginx/new"' in html
     assert "access.log" not in words(html)
 
@@ -78,4 +78,4 @@ def test_the_link_opens_the_form_with_the_address(client, policy):
     html = client.get(f"/exceptions?trust={ADMIN_IP}").text
     form = html.split('action="/exceptions/trusted"')[1].split("</form>")[0]
     assert f">{ADMIN_IP}</textarea>" in form
-    assert re.search(r'<details class="more" open>\s*<summary>Trust addresses', html)
+    assert re.search(r'<details class="more" open>\s*<summary>Add address', html)

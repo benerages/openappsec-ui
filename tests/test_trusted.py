@@ -121,7 +121,7 @@ def test_trust_for_all_sites(client, policy, tmp_path):
     assert (exc.action, exc.conditions, exc.hosts) == ("accept", {"sourceIp": ["192.0.2.7"]}, ["Any"])
     assert exc.comment == "Admin at home"
     html = client.get(response.headers["location"]).text
-    assert "is let through now, without being examined" in html
+    assert "is let through now, without being checked" in html
     section = html.split('<section id="trusted">')[1].split("</section>")[0]
     assert "192.0.2.7" in section and "every site" in section and "Admin at home" in section
     assert exc.name not in html.split("</section>")[1]  # not listed twice
@@ -217,7 +217,7 @@ def test_remove(client, policy, tmp_path):
 
 def test_unreadable_policy_offers_no_form(client, policy):
     policy.write_text("policies: [")
-    assert "Trust addresses" not in client.get("/exceptions").text
+    assert "Add address" not in client.get("/exceptions").text
 
 
 def test_one_already_trusted_saves_none(client, policy):

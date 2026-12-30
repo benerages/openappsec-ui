@@ -122,7 +122,7 @@ ATTACK_HELP = (
     "An attack wave is when a site gets, within 10 minutes, so many events and at least so many times the usual "
     "number, or events from so many senders. For fewer notifications, 50 events are a good value.",
 )
-ALL_SITES, OWN_VALUES = "All sites", "Own values"
+ALL_SITES, OWN_VALUES = "All sites", "Own settings"
 EVENTS, FACTOR, SENDERS = "Events", "Times the usual", "Or senders"
 FOR_ONE_SITE = "For one site"
 SEND_TO, ABOUT_WHAT, WHICH_SITES = "Send to", "Notify me about", "Sites"
@@ -138,10 +138,16 @@ MINE_HELP = (
     "The topic and the mail address are in the database and so in its daily copies. The address of the webhook is not.",
 )
 ABOUT = {
-    "gone": ("Protection down", "OAS WAF does not answer, requests are not checked, or new settings were refused"),
+    "gone": (
+        "Protection down",
+        "OAS WAF does not answer, requests are not checked, or new protection settings were refused",
+    ),
     "attack": (ATTACK, "when it begins, when it grows a lot or goes on for a day, and when it is over"),
     "own": ("Known visitor blocked", "a trusted address, a signed-in user, or a regular visitor"),
-    "site": ("App of a site offline", "for five minutes, and when it answers again"),
+    "site": (
+        "App of a site offline",
+        "its app, or nginx for the whole site, does not answer for five minutes; and when it answers again",
+    ),
     "certificate": ("Certificate expires soon", "it was not renewed although its time is nearly over"),
     "version": ("New version of OAS WAF", ""),
     "summary": (SUMMARY, "as often as you choose below"),
@@ -180,7 +186,7 @@ BAD_TOKEN = "The token has characters that cannot be in one."
 CHOOSE_ENCRYPTION = "Choose how the connection to the mail server is encrypted."
 NEEDS_SENDER = "Mail needs the address that it comes from."
 NEEDS_ENCRYPTION = "A password is not sent without encryption. Choose STARTTLS or TLS, or remove the password."
-TOO_MANY_RULES = "There are too many sites with values of their own."
+TOO_MANY_RULES = "There are too many sites with settings of their own."
 
 # --- find outages
 ASK = "Ask sites without visitors"
@@ -243,7 +249,7 @@ SSO = "You are signed in through the provider. Sign in with a password of this U
 # --- version
 IS_AVAILABLE = "is available"
 SEE, SITES_PAGE = "see", "Sites"
-RUNNING, NEWEST, LOOKED = "OAS WAF", "Newest version", "Last checked"
+RUNNING, NEWEST, LOOKED = "OAS WAF", "Newest version", "Last looked"
 IS_NEWEST = "This is the newest version."
 VERSION_HELP = (
     "OAS WAF Control asks GitHub twice a day for the releases and sends nothing about this server. The README describes "
@@ -277,7 +283,7 @@ LEARNING_HELP = (
 
 # --- hidden notices
 HIDDEN_HELP = (
-    "You closed these notices. Each comes back at the time beside it, or earlier if it has a new reason. They are "
+    "You have hidden these notices. Each comes back at the time beside it, or earlier if it has a new reason. They are "
     "hidden for you only.",
 )
 SHOW_AGAIN = "Show again"

@@ -31,21 +31,21 @@ from .policy import (
 from .policy_form import V2, Form
 
 SITE = ""  # as the mode of the site, or as the agent does without an entry
-RULE_MODES = {SITE: "As the site", "prevent": "Block", "detect": "Only write events", "inactive": "Off"}
+RULE_MODES = {SITE: "As the site", "prevent": "Block", "detect": "Watch only", "inactive": "Off"}
 CONFIDENCES = {
-    "critical": "Critical: only what is clearly an attack",
-    "high": "High: also what very probably is one",
-    "medium": "Medium: also what only looks like one",
+    "critical": "Certain: only what is clearly an attack",
+    "high": "Likely: also what very probably is one",
+    "medium": "Possible: also what only looks like one",
 }
 CONFIDENCE = "critical"  # without an entry
-BLOCK_MODES = {SITE: "As the site", "prevent": "Block", "detect": "Only write events", "inactive": "Off"}
+BLOCK_MODES = {SITE: "As the site", "prevent": "Block", "detect": "Watch only", "inactive": "Off"}
 # how much of a text is examined, in KiB, and what happens to a longer one
 TEXTS_KB, TEXTS_LEAST, TEXTS_MOST = 2048, 64, 16384  # without an entry, and what the agent takes
 TEXTS_CHOICES = (2048, 4096, 8192, 16384)
 # the memory in MiB that the container of the agent needs for the long ones: 896 and 24 times the length
 TEXTS_MEMORY = {8192: 1088, 16384: 1280}
 LONG_TEXTS = "files"  # without an entry
-LONG_TEXT_CHOICES = {LONG_TEXTS: "Block it", "check-start": "Examine only the start and let it pass"}
+LONG_TEXT_CHOICES = {LONG_TEXTS: "Block it", "check-start": "Check only the start and let it pass"}
 LONG_FILES_TOO = {"block": "Block it, also pictures, videos and other files"}  # offered only where the file says so
 UNITS = ("minute", "second")
 COUNTS = {"requests": "requests", "failed-auth": "failed logins"}
@@ -556,12 +556,12 @@ def checked(new: Protection, known: Sequence[str] = ()) -> Protection:
     if new.base not in RULE_MODES or new.limits_mode not in BLOCK_MODES or new.countries_mode not in BLOCK_MODES:
         raise ValueError("unknown mode")
     if new.confidence not in CONFIDENCES:
-        raise ValueError(f"unknown confidence: {new.confidence}")
+        raise ValueError(f"unknown choice for “Block an attack when”: {new.confidence}")
     if new.long_texts not in LONG_TEXT_CHOICES | LONG_FILES_TOO:
         raise ValueError(f"unknown choice for a longer text: {new.long_texts}")
     texts_kb = _whole(new.texts_kb, TEXTS_LEAST)
     if texts_kb > TEXTS_MOST:
-        raise ValueError(f"at most {size(TEXTS_MOST)} of a text are examined")
+        raise ValueError(f"at most {size(TEXTS_MOST)} of a text are checked")
     if len(new.limits) > MAX_LIMITS:
         raise ValueError(f"at most {MAX_LIMITS} limits")
     limits, seen = [], set()
@@ -579,10 +579,10 @@ def checked(new: Protection, known: Sequence[str] = ()) -> Protection:
         seen.add(key)
         limits.append(replace(limit, uri=uri, limit=_whole(limit.limit), comment=" ".join(limit.comment.split())))
     if not str(new.min_sources).strip().isdigit():
-        raise ValueError("enter how many different sources are needed")
+        raise ValueError("enter how many different addresses are needed")
     sources, least = _sources(new.sources, known), _whole(new.min_sources)
     if least > len(sources) > 0 and not any("/" in source for source in sources):
-        raise ValueError(f"{len(sources)} can never be {least} different sources; lower the number or add addresses")
+        raise ValueError(f"{len(sources)} can never be {least} different ones; lower the number or add addresses")
     return replace(
         new,
         texts_kb=texts_kb,
@@ -618,5 +618,5 @@ def _sources(values: Sequence[str], known: Sequence[str]) -> list[str]:
             raise ValueError(f"not an IP address or network: {value}") from None
         found.append(str(network.network_address if network.prefixlen == network.max_prefixlen else network))
     if len(found) > MAX_SOURCES:
-        raise ValueError(f"at most {MAX_SOURCES} sources")
+        raise ValueError(f"at most {MAX_SOURCES} addresses")
     return list(dict.fromkeys(found))

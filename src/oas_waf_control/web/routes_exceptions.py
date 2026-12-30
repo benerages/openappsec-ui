@@ -96,12 +96,7 @@ def sentence(exc: PolicyException) -> dict:
     cond = exc.conditions
     skips_parameter = exc.action == "skip" and any(key in PARAM_KEYS for key in cond)
     skips_rule = exc.action == "skip" and "protectionName" in cond
-    verb = {
-        "skip": "Skip" if skips_parameter or skips_rule else "Skip inspection",
-        "accept": "Allow",
-        "suppressLog": "Stop logging only",
-        "drop": "Drop",
-    }.get(exc.action, exc.action)
+    verb = ACTION_LABELS.get(exc.action, exc.action)
     known = {key for key, _label, _getter in FIELDS}
     sites = _quoted(cond.get("hostName", []))
     limited = DEFAULT_HOST not in exc.hosts and [s["text"] for s in sites] != exc.hosts
@@ -124,7 +119,9 @@ def sentence(exc: PolicyException) -> dict:
     }
 
 
-EDIT_CONFLICT = "The policy was changed in the meantime. This is the exception as it is now; make your changes again."
+EDIT_CONFLICT = (
+    "The protection settings were changed in the meantime. This is the exception as it is now; make your changes again."
+)
 
 
 EVERY_HOST = (
@@ -137,7 +134,7 @@ NO_EVENT_MATCH = (
     "are matched against the whole value (for example ^/path/.*$)."
 )
 RAW_VALUE = (
-    "The event shows the value in lower case and decoded. Except for Skip inspection, the agent also compares the "
+    "The event shows the value in lower case and decoded. Except for “Allow only the finding”, OAS WAF also compares the "
     "value as it was sent, which the UI cannot check."
 )
 
@@ -190,7 +187,7 @@ def _build(
     comment = comment.strip() or f"From event {when} ({event.incident_type or 'unknown type'})"
     snapshot = _read(request)
     if expected_sha256 is not None and snapshot.sha256 != expected_sha256:
-        raise PolicyConflict("the policy changed since the form was loaded")
+        raise PolicyConflict("the protection settings changed since the form was loaded")
     overrides = (
         {key: _split_form_lines(val) for key, val in texts.items() if val is not None} if texts is not None else None
     )
@@ -568,7 +565,7 @@ def apply_default(request: Request, sha256: str = Form(""), csrf: str | None = F
     try:
         snapshot = _read(request)
         if snapshot.sha256 != sha256:
-            raise PolicyConflict("the policy changed since the page was loaded")
+            raise PolicyConflict("the protection settings changed since the page was loaded")
         left_out = rules_left_out(snapshot.exceptions)
         rules = [rule.host for rule in snapshot.rules]
         for exc in snapshot.exceptions:
@@ -599,7 +596,7 @@ def trust(
     try:
         snapshot = _read(request)
         if snapshot.sha256 != sha256:
-            raise PolicyConflict("the policy changed since the form was loaded")
+            raise PolicyConflict("the protection settings changed since the form was loaded")
         rules = [rule.host for rule in snapshot.rules if not rule.own]
         if site != ALL_SITES and site not in site_choices(request, rules):
             raise ValueError(f"unknown site: {site}")
@@ -726,7 +723,7 @@ def _check_edit(
     if multiline:
         raise ValueError(
             f"a value of {', '.join(multiline)} spans several lines, which the UI cannot edit; "
-            "change it in the policy file"
+            "change it in the file with the protection settings"
         )
     # one that has only conditions the UI does not edit is still an exception without the others
     cleaned = {**(validate_conditions(conditions) if any(map(any, conditions.values())) or not extra else {}), **extra}
@@ -821,7 +818,7 @@ def edit_save(
     try:
         if current_sha != sha256:
             # the checks below read this version; the write must not apply them to another one
-            raise PolicyConflict("the policy changed since the form was loaded")
+            raise PolicyConflict("the protection settings changed since the form was loaded")
         conditions = _check_edit(request, exc, action, _entered(texts))
         kept["meaning"] = _change(exc, replace(exc, action=action, conditions=conditions))
         if open_doubts(kept["meaning"].doubts, sure):

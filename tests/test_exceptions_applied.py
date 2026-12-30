@@ -91,7 +91,7 @@ def test_what_an_exception_decided():
     ("kw", "said"),
     [
         ({}, "an exception leaves out what was found"),
-        ({"override": "Accept"}, "let through by an exception, not examined"),
+        ({"override": "Accept"}, "let through by an exception, not checked"),
         ({"override": "Drop", "action": "Prevent", "severity": "Medium"}, "blocked by an exception"),
     ],
 )

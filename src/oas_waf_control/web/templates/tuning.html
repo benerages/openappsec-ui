@@ -1,28 +1,28 @@
 {% extends "base.html" %}
 {% from "_message.html" import closable %}
 {% from "_macros.html" import learn %}
-{% block title %}Learning{% endblock %}
+{% block title %}Learning questions{% endblock %}
 {% block content %}
 <div class="head"><h1>Sites</h1></div>
 {% with tab = 'learning' %}{% include "_sites_tabs.html" %}{% endwith %}
 
 {% if not configured %}
-<p class="panel">The agent learns what is ordinary for each site by itself, and needs nothing for that. Suggestions to decide on appear here with the extra learning service. <code>compose.learning.yaml</code> adds it, see the README.</p>
+<p class="panel">OAS WAF learns what is ordinary for each site by itself, and needs nothing for that. Questions for you appear here with the extra learning service. <code>compose.learning.yaml</code> adds it, see the README.</p>
 {% else %}
-{% call closable(messages, 'learning-failed', overview_error) %}Not every host could be checked. {{ overview_error }}{% endcall %}
+{% call closable(messages, 'learning-failed', overview_error) %}Not every site could be asked about. {{ overview_error }}{% endcall %}
 {% if checked %}
 {% if pending %}
-<p class="muted">Rules with open suggestions:</p>
+<p class="muted">Sites with open questions:</p>
 <ul class="overview">
   {% for h in pending %}<li><a href="/tuning?host={{ h|urlencode }}"{% if h == host %} aria-current="page"{% endif %}>{{ 'Default (all other sites)' if h == 'Any' else h }}<span class="count">{{ counts[h] }}</span></a></li>{% endfor %}
 </ul>
 {% else %}
-<p class="muted">No open suggestions on any rule{{ ' that could be checked' if partial }}.</p>
+<p class="muted">No open questions about any site{{ ' that could be asked about' if partial }}.</p>
 {% endif %}
 {% endif %}
 
 <form class="row" method="get" action="/tuning">
-  <label>Rule
+  <label>Settings of
     <select name="host">
       {% for h in hosts %}<option value="{{ h }}"{% if h == host %} selected{% endif %}>{{ 'Default (all other sites)' if h == 'Any' else h }}{% if counts.get(h) %} ({{ counts[h] }} open){% endif %}</option>{% endfor %}
     </select>
@@ -46,17 +46,17 @@
   <dt>Status</dt><dd>{{ stats.status or '–' }}</dd>
 </dl>
 {% else %}
-<p class="muted">No learning data yet for this rule.</p>
+<p class="muted">Nothing learned yet for these settings.</p>
 {% endif %}
 {% endif %}
 
 {% if suggestions_known %}
-<h2>Open suggestions</h2>
-<p class="muted">A decision guides what the agent learns. It takes effect over hours, not at once, and is not an exception: to let a request through now, choose the event on the <a href="/events?open=1">Events</a> page and create one.</p>
+<h2>Open questions</h2>
+<p class="muted">An answer guides what OAS WAF learns. It takes effect over hours, not at once, and is not an exception: to let a request through now, choose the event on the <a href="/events?open=1">Events</a> page and create one.</p>
 {% if suggestions %}
 <div class="list scroll">
 <table class="tb">
-  <thead><tr><th>Suggestion</th><th>Type</th><th>Severity</th><th>Seen</th><th>Attack types</th><th>Decision</th></tr></thead>
+  <thead><tr><th>Question</th><th>Type</th><th>Severity</th><th>Seen</th><th>Attack types</th><th>Answer</th></tr></thead>
   <tbody>
   {% for s in suggestions %}
   <tr>
@@ -65,16 +65,16 @@
     <td data-l="Type">{{ s.eventType }}</td>
     <td data-l="Severity">{{ s.severity }}</td>
     <td data-l="Seen">{% for m in s.metrics or [] %}{{ m.count }} {{ m.metric }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
-    <td data-l="Attack types">{{ (s.attackTypes or [])|join(', ') }}</td>
+    <td data-l="Attack types" title="{{ (s.attackTypes or [])|join(', ') }}">{{ (s.attackTypes or [])|join(', ')|attack_names }}</td>
     <td class="wide">
       {%- if known %}
       <form class="row" method="post" action="/tuning/decide">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ host }}">
         <input type="hidden" name="id" value="{{ s.id }}">
-        <button type="submit" name="decision" value="benign" class="small" title="Legitimate traffic: learn it sooner">Benign</button>
-        <button type="submit" name="decision" value="malicious" class="danger small" title="Attack: do not learn from it">Malicious</button>
-        <button type="submit" name="decision" value="dismiss" class="quiet small" title="Hide this suggestion">Dismiss</button>
+        <button type="submit" name="decision" value="benign" class="small" title="Legitimate traffic: learn it sooner">Harmless</button>
+        <button type="submit" name="decision" value="malicious" class="danger small" title="Attack: do not learn from it">Attack</button>
+        <button type="submit" name="decision" value="dismiss" class="quiet small" title="Hide this question">Hide</button>
       </form>
       {%- endif -%}
     </td>
@@ -84,33 +84,33 @@
 </table>
 </div>
 {% else %}
-<p class="muted">No suggestions yet. The learning service evaluates traffic once a day.</p>
+<p class="muted">No questions yet. The learning service evaluates traffic once a day.</p>
 {% endif %}
 {% endif %}
 
 {% if not error %}
-<h2>Decisions made</h2>
+<h2>Answers given</h2>
 {% if reviewed %}
 <div class="list scroll">
 <table class="tb">
-  <thead><tr><th>Suggestion</th><th>Type</th><th>Severity</th><th>Decision</th><th>Change</th></tr></thead>
+  <thead><tr><th>Question</th><th>Type</th><th>Severity</th><th>Answer</th><th>Change</th></tr></thead>
   <tbody>
   {% for s in reviewed %}
   <tr>
     <td class="wide"><code>{{ s.eventTitle }}</code></td>
     <td data-l="Type">{{ s.eventType }}</td>
     <td data-l="Severity">{{ s.severity }}</td>
-    <td data-l="Decision">{{ labels.get(s.decision, s.decision) }}</td>
+    <td data-l="Answer">{{ labels.get(s.decision, s.decision) }}</td>
     <td class="wide" data-l="Change">
       {%- if s.id is string and s.id %}
       <form class="row" method="post" action="/tuning/change">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="host" value="{{ host }}">
         <input type="hidden" name="id" value="{{ s.id }}">
-        {% if s.decision != 'benign' %}<button type="submit" name="decision" value="benign" class="quiet small" title="Legitimate traffic: learn it sooner">Benign</button>{% endif %}
-        {% if s.decision != 'malicious' %}<button type="submit" name="decision" value="malicious" class="danger quiet small" title="Attack: do not learn from it">Malicious</button>{% endif %}
-        {% if s.decision != 'dismiss' %}<button type="submit" name="decision" value="dismiss" class="quiet small" title="Hide this suggestion">Dismiss</button>{% endif %}
-        <button type="submit" name="decision" value="{{ reopen }}" class="quiet small" title="Undo this decision and move the suggestion back to the open ones">Reopen</button>
+        {% if s.decision != 'benign' %}<button type="submit" name="decision" value="benign" class="quiet small" title="Legitimate traffic: learn it sooner">Harmless</button>{% endif %}
+        {% if s.decision != 'malicious' %}<button type="submit" name="decision" value="malicious" class="danger quiet small" title="Attack: do not learn from it">Attack</button>{% endif %}
+        {% if s.decision != 'dismiss' %}<button type="submit" name="decision" value="dismiss" class="quiet small" title="Hide this question">Hide</button>{% endif %}
+        <button type="submit" name="decision" value="{{ reopen }}" class="quiet small" title="Take this answer back and ask again">Reopen</button>
       </form>
       {%- endif -%}
     </td>
@@ -120,7 +120,7 @@
 </table>
 </div>
 {% else %}
-<p class="muted">No decisions yet.</p>
+<p class="muted">No answers yet.</p>
 {% endif %}
 {% endif %}
 {% endif %}

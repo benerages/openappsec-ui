@@ -40,7 +40,7 @@ def test_a_site_with_its_own_rule_is_one_row(sclient):
     html = sclient.get("/sites").text
     app = row(html, 'data-manual="app.conf"')
     assert "http://127.0.0.1:3003" in app and "Primary School" in app
-    assert '<option value="detect-learn" selected>Detect' in app
+    assert '<option value="detect-learn" selected>Watch only' in app
     assert 'data-host="app.example.com"' not in html
     assert 'data-host="shop.example.com"' not in html  # nginx has no block for this rule
 
@@ -96,7 +96,7 @@ def test_every_open_link_lists_the_events(sclient):
 def test_the_page_works_without_the_policy(sclient, policy):
     policy.write_text("policies: [unclosed\n")
     r = sclient.get("/sites")
-    assert r.status_code == 200 and "Policy file could not be read" in r.text
+    assert r.status_code == 200 and "The protection settings could not be read" in r.text
     assert 'data-manual="git.conf"' in r.text and "/rules/mode" not in r.text
 
 
@@ -298,7 +298,7 @@ def test_events_of_a_file_with_several_names_are_linked_by_name(mixed):
 def test_a_mode_for_a_wildcard_rule_is_confirmed_by_its_name(sclient, policy):
     policy.write_text(policy.read_text().replace('"shop.example.com"', '"*.example.org"'))
     git = re.search(r'data-manual="git.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
-    assert 'data-label="every site of the rule *.example.org"' in git
+    assert 'data-label="every site of the settings *.example.org"' in git
 
 
 def test_a_wildcard_rule_among_the_names_is_confirmed_by_its_name(sclient, policy):
@@ -306,7 +306,7 @@ def test_a_wildcard_rule_among_the_names_is_confirmed_by_its_name(sclient, polic
     with open(f"{sclient.app.state.settings.proxy_extra_conf_dir}/git.conf", "w") as fh:
         fh.write(VHOST.format(names="git.example.org *.example.org"))
     git = re.search(r'data-manual="git.conf">(.*?)</tr>', sclient.get("/sites").text, re.S).group(1)
-    assert 'data-label="every site of the rule *.example.org"' in git
+    assert 'data-label="every site of the settings *.example.org"' in git
 
 
 def test_the_wildcard_row_lists_exactly_its_events(sclient):
@@ -468,10 +468,10 @@ def test_each_row_says_whether_the_site_is_examined(sclient, tmp_path):
     (extra / "git.conf").write_text(on.replace("waf on", "waf off").replace("app.example.com", "git.example.org"))
     html = sclient.get("/sites").text
     app = row(html, 'data-manual="app.conf"')
-    assert "Not examined" not in app and "Not known whether" not in app
-    assert "Not examined: switched off in nginx" in row(html, 'data-manual="git.conf"')
-    assert "Not known whether examined: its nginx file" in row(html, 'data-manual="wild.conf"')
+    assert "Not checked" not in app and "Not known whether" not in app
+    assert "Not checked: switched off in nginx" in row(html, 'data-manual="git.conf"')
+    assert "Not known whether checked: its nginx file" in row(html, 'data-manual="wild.conf"')
     sclient.app.state.store.set_state("agent_running", "stopped")
     html = sclient.get("/sites").text
-    assert "Not examined: OAS WAF is stopped" in row(html, 'data-manual="app.conf"')
-    assert "Not examined: switched off in nginx" in row(html, 'data-manual="git.conf"')
+    assert "Not checked: OAS WAF is stopped" in row(html, 'data-manual="app.conf"')
+    assert "Not checked: switched off in nginx" in row(html, 'data-manual="git.conf"')

@@ -4,22 +4,22 @@
 {% macro shown(rows, total) %}{% if total > rows|length %}<p class="muted">The first {{ rows|length }} of {{ total }}.</p>{% endif %}{% endmacro %}
 {% block title %}{{ stored.site }}{% endblock %}
 {% block content %}
-<a class="back" href="/services">{{ icon('back') }}Services</a>
+<a class="back" href="/services">{{ icon('back') }}Apps</a>
 <div class="head"><h1>{{ stored.site }}</h1>
   <form class="inline push" method="post" action="/services/remove" data-confirm="Remove the profile of {{ stored.site }}? The site itself and its protection stay as they are.">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="site" value="{{ stored.site }}">
     <button type="submit" class="danger quiet">Remove profile</button>
   </form>
 </div>
-<p class="muted">This page only shows what it finds. Only “Allow” for a single field changes the policy.</p>
+<p class="muted">This page only shows what it finds. Only “Allow” for a single field changes the protection settings.</p>
 
 {% if error %}<div class="note error" role="alert">{{ error }}</div>{% endif %}
 {% if broken %}<div class="note warn">The stored answer is no longer valid, so ask the AI again: {{ broken }}</div>{% endif %}
-{% if mismatch %}<div class="note warn">{{ mismatch }} What follows may be wrong for the service you run.</div>{% endif %}
+{% if mismatch %}<div class="note warn">{{ mismatch }} What follows may be wrong for the app you run.</div>{% endif %}
 {% if report_error %}<div class="note warn" role="status">No comparison with the traffic. {{ report_error }}</div>{% endif %}
 
 {% if policy_error %}<div class="note warn">{{ policy_error }}</div>{% endif %}
-{% if allowed and allowed in made|map(attribute='name') %}<div class="note" role="status">Allowed. The agent usually takes the new policy within 10 seconds.</div>{% endif %}
+{% if allowed and allowed in made|map(attribute='name') %}<div class="note" role="status">Allowed. OAS WAF usually loads it within 10 seconds.</div>{% endif %}
 
 {% if profile %}
 <h2>Verdict</h2>
@@ -72,7 +72,7 @@
 
 <h3>Methods a route does not accept</h3>
 {% if report.methods %}
-<p>A rule would have blocked {{ report.methods_requests }} requests.{% if report.methods_answered %} The service answered {{ report.methods_answered }} of them successfully, so the profile is probably wrong there.{% endif %}</p>
+<p>A rule would have blocked {{ report.methods_requests }} requests.{% if report.methods_answered %} The app answered {{ report.methods_answered }} of them successfully, so the profile is probably wrong there.{% endif %}</p>
 <div class="list scroll"><table class="tb"><thead><tr><th>Route</th><th>Method</th><th>Requests</th><th>Answered</th><th>Addresses</th></tr></thead><tbody>
 {% for r in report.methods %}<tr><td class="wide"><code>{{ r.path }}</code></td><td data-l="Method">{{ r.method }}</td><td data-l="Requests">{{ r.requests }}</td><td data-l="Answered">{% if r.answered %}<strong>{{ r.answered }}</strong>{% else %}0{% endif %}</td><td data-l="Addresses">{{ who(r) }}</td></tr>{% endfor %}
 </tbody></table></div>{{ shown(report.methods, report.methods_total) }}
@@ -80,10 +80,10 @@
 
 <h3 id="fields">Free-text fields with events</h3>
 {% if report.fields %}
-<p class="muted">These fields take longer text, and requests to them were flagged. Look at the events before you allow anything: they can be real attacks.</p>
+<p class="muted">These fields take longer text, and something was found in requests to them. Look at the events before you allow anything: they can be real attacks.</p>
 {% if old_fields %}<div class="note">Compare again to review these fields.</div>{% endif %}
-<div class="list scroll"><table class="tb"><thead><tr><th>Field</th><th>Type</th><th>Events</th><th>Attack types</th><th>Sources</th><th>Exception</th></tr></thead><tbody>
-{% for f in report.fields %}<tr><td class="wide"><code>{{ f.param or f.name }}</code><div class="under"><code>{{ f.path }}</code></div></td><td data-l="Type">{{ f.type }}</td><td data-l="Events">{{ f.events }}</td><td data-l="Attack types">{{ f.attack_types|join(', ') or '–' }}</td><td data-l="Sources">{% if f.examples %}{{ who(f) }}{% else %}–{% endif %}</td>
+<div class="list scroll"><table class="tb"><thead><tr><th>Field</th><th>Type</th><th>Events</th><th>Attack types</th><th>Addresses</th><th>Exception</th></tr></thead><tbody>
+{% for f in report.fields %}<tr><td class="wide"><code>{{ f.param or f.name }}</code><div class="under"><code>{{ f.path }}</code></div></td><td data-l="Type">{{ f.type }}</td><td data-l="Events">{{ f.events }}</td><td data-l="Attack types">{{ f.attack_types|join(', ')|attack_names or '–' }}</td><td data-l="Addresses">{% if f.examples %}{{ who(f) }}{% else %}–{% endif %}</td>
   <td data-l="Exception">{% if loop.index0 in active %}Active <a href="/exceptions/edit?name={{ active[loop.index0]|urlencode }}">Open</a>{% elif f.refused %}<span class="muted small-text">{{ f.refused }}</span>{% elif 'urls' in f and not policy_error %}<a href="/services/field?site={{ stored.site|urlencode }}&amp;route={{ f.path|urlencode }}&amp;param={{ f.param|urlencode }}">Review</a>{% else %}–{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{{ shown(report.fields, report.fields_total) }}
 {% else %}<p class="muted">No event at any of the {{ report.fields_waiting }} free-text fields.</p>{% endif %}
@@ -92,7 +92,7 @@
 
 {% if made %}
 <h2>Exceptions from this profile</h2>
-<ul>{% for x in made %}<li><code>{{ x.param }}</code>{% if x.comment %}: {{ x.comment }}{% endif %} <a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.name }}</a>{% if x.gone %} <strong>No longer in the profile.</strong> Delete it if the service has no such field any more.{% endif %}</li>{% endfor %}</ul>
+<ul>{% for x in made %}<li><code>{{ x.param }}</code>{% if x.comment %}: {{ x.comment }}{% endif %} <a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.name }}</a>{% if x.gone %} <strong>No longer in the profile.</strong> Delete it if the app has no such field any more.{% endif %}</li>{% endfor %}</ul>
 {% endif %}
 
 <h2>{{ 'Ask again' if profile else 'Ask an AI' }}</h2>
@@ -110,7 +110,7 @@
   <div class="actions"><button type="submit">Check and compare</button></div>
 </form>
 
-<h2>Service source</h2>
+<h2>Source code of the app</h2>
 {% if source_error %}<div class="note error" role="alert">{{ source_error }}</div>{% endif %}
 <form method="post" action="/services">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="site" value="{{ stored.site }}"><input type="hidden" name="change" value="1">

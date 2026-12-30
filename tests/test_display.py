@@ -1,6 +1,7 @@
 import pytest
 
-from oas_waf_control.web.display import attack_types, learning, readable, short_path
+from oas_waf_control.attack_names import attack_types
+from oas_waf_control.web.display import learning, readable, short_path
 
 
 def test_short_path_unchanged_when_short():

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.request import pathname2url
 
+from .attack_names import NAMES, searched
 from .events import GEO_FILTER, NOT_AN_ATTACK, RATE_LIMIT, Event, country_of, exception_ids, is_check, rule_id
 from .log_secrets import line_for_storage, path_for_storage, query_for_storage
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
@@ -527,11 +528,15 @@ _ATTACK = (
 )
 WINDOW_MINUTES = 10  # of usual_events
 # the orders of single events; the newest first among equal ones
+# by the names that the page shows
+_TYPE_NAME = "incident_type"  # can have several types
+for _word, _names in NAMES.items():
+    _TYPE_NAME = f"replace({_TYPE_NAME}, '{_word}', '{_names[0]}')"
 EVENT_ORDERS = {
     "time": "event_time",
     "site": "site",
     "source": "source_ip",
-    "type": "incident_type",
+    "type": _TYPE_NAME,
     "severity": "CASE severity WHEN 'Critical' THEN 5 WHEN 'High' THEN 4 WHEN 'Medium' THEN 3 WHEN 'Low' THEN 2 "
     "WHEN 'Info' THEN 1 ELSE 0 END",
     "result": "action",
@@ -568,8 +573,9 @@ def _where(f: EventFilter) -> tuple[str, list]:
     if f.without_checks:
         where.append(f"NOT {_CHECK}")
     if f.incident:
-        where.append("instr(lower(incident_type), lower(?)) > 0")
-        params.append(f.incident)
+        wanted = searched(f.incident)
+        where.append(f"({' OR '.join(['instr(lower(incident_type), lower(?)) > 0'] * len(wanted))})")
+        params.extend(wanted)
     if f.found:
         where.append(f"({FOUND_BY[f.found]})")
     if f.upto_id is not None:

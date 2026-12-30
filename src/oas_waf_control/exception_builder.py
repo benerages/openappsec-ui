@@ -19,6 +19,7 @@ from urllib.parse import unquote
 
 import regex
 
+from .attack_names import attack_names
 from .events import Event
 from .field_names import REPLACED, hidden_sign, is_cut, normalised_name, normalised_path, why_not_offered
 from .log_secrets import MASKED
@@ -38,10 +39,10 @@ from .policy import (
 # also an attack in another parameter; drop: every matching request is blocked.
 OFFERED_ACTIONS = ("skip", "accept", "suppressLog", "drop")
 ACTION_LABELS = {
-    "skip": "Skip inspection",
-    "accept": "Allow",
-    "suppressLog": "Stop logging only",
-    "drop": "Drop",
+    "skip": "Allow only the finding",
+    "accept": "Allow whole request",
+    "suppressLog": "Do not record",
+    "drop": "Always block",
 }
 PARAM_KEYS: frozenset[str] = frozenset({"paramName", "paramValue"})
 NARROW_KEYS = PARAM_KEYS | {"protectionName"}  # with one of these, Skip leaves the rest of the request inspected
@@ -76,7 +77,7 @@ FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
     ("paramName", "Parameter", lambda e: e.matched_parameter),
     ("paramValue", "Value", sent_value),
     ("protectionName", "Rule", lambda e: e.signature),
-    ("sourceIp", "Source address", lambda e: e.source_ip),
+    ("sourceIp", "Address", lambda e: e.source_ip),
     ("countryCode", "Country", lambda e: e.country),
 ]
 
@@ -231,7 +232,7 @@ def build_exception(
         if overrides is not None and key in overrides:
             lines = [v for v in overrides[key] if v.strip()]
             if not lines:
-                raise ValueError(f"{labels[key]} is checked but has no value.")
+                raise ValueError(f"{labels[key]} is ticked but has no value.")
             raw_conditions[key] = overrides[key]
             continue
         text = default_condition_text(e, key)
@@ -595,7 +596,7 @@ def _similarity_context(e: Event) -> str:
     if e.matched_parameter:
         return f"on {site} with parameter {e.matched_parameter}"
     if e.incident_type:
-        return f"on {site} with attack type {e.incident_type}"
+        return f"on {site} with attack type {attack_names(e.incident_type)}"
     return f"on {site}"
 
 
@@ -643,7 +644,7 @@ def _build_segment_suggestion(
     explanation = (
         f"Matches {human_path} — keeps the fixed parts of the URL and allows any changing segment "
         f"in the placeholder{'s' if varying > 1 else ''}. "
-        f"Covers {n_paths} similar paths ({n_events} {'event' if n_events == 1 else 'events'}) {ctx}."
+        f"Counts for {n_paths} similar paths ({n_events} {'event' if n_events == 1 else 'events'}) {ctx}."
     )
     if broad:
         explanation += " Broad pattern: only the first path segment stays fixed."
@@ -743,10 +744,10 @@ def suggest_url_patterns(
         broad = prefix_len == 1
         explanation = (
             f"Matches any URL under {prefix_display} (at any depth), instead of only this single file or path. "
-            f"Covers {n_paths} similar paths ({n_events} {'event' if n_events == 1 else 'events'}) {ctx}."
+            f"Counts for {n_paths} similar paths ({n_events} {'event' if n_events == 1 else 'events'}) {ctx}."
         )
         if broad:
-            explanation += f" Broad pattern: covers everything under {prefix_display}."
+            explanation += f" Broad pattern: counts for everything under {prefix_display}."
         candidates.append(
             (
                 ConditionSuggestion(
@@ -811,7 +812,7 @@ def suggest_param_patterns(
             summary=f"All {len(ordered)} parameters seen on this path",
             explanation=(
                 f"Matches any of these exact parameter names ({names}) on {e.path} — one regex per line. "
-                f"Covers {len(ordered)} parameters ({n_events} {'event' if n_events == 1 else 'events'}) on {site}."
+                f"Counts for {len(ordered)} parameters ({n_events} {'event' if n_events == 1 else 'events'}) on {site}."
             ),
             matched_count=len(ordered),
             event_count=n_events,

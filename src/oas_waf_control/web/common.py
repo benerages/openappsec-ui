@@ -22,6 +22,7 @@ from .. import features
 from ..access import admits_everybody, effective_allow
 from ..agents import AgentState
 from ..app_state import AppState, state
+from ..attack_names import attack_names, attack_types
 from ..auth import SESSION_COOKIE, SESSION_SECONDS
 from ..closed_messages import ALARM, MESSAGES, OPEN, Closed, mark
 from ..config import Settings
@@ -36,7 +37,7 @@ from ..threads import in_thread
 from ..timefmt import fmt_agent_time, parse_agent_time
 from ..traffic import site_of
 from .countries import place
-from .display import attack_types, short_path
+from .display import short_path
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "templates"
@@ -59,7 +60,7 @@ NAV = (
     NavItem("/events?open=1", "Events", "events", ("/events",)),
     NavItem("/sites", "Sites", "sites", ("/sites", "/nginx", "/tuning", "/hosts", "/rules", "/services")),
     NavItem("/exceptions", "Exceptions", "exceptions", ("/exceptions",)),
-    NavItem("/agent", "Agent", "agent", ("/agent",)),
+    NavItem("/agent", "Status", "agent", ("/agent",)),
     NavItem("/settings", "Settings", "settings", ("/settings", "/account")),
 )
 BAR_ITEMS = 4  # so many items are in the bar at the bottom of a phone, the rest is under More
@@ -75,7 +76,7 @@ def asset(name: str) -> str:
 
 CONFIRM_TIMEOUT_SECONDS = 30  # the agent looks at the file every 5 s; API documents and rules take longer to load
 # what the pages promise about a policy change
-LOAD_HINT = "The agent usually loads it within 10 seconds; the policy status in the menu says when it has."
+LOAD_HINT = "OAS WAF usually loads it within 10 seconds; the menu says when it has."
 
 
 def _refusal(agent: AgentState, refused_at: str) -> dict[str, Any]:
@@ -171,6 +172,7 @@ def make_templates(tz: str) -> Jinja2Templates:
     templates.env.filters["short_path"] = short_path
     templates.env.filters["visible"] = visible
     templates.env.filters["attack_types"] = attack_types
+    templates.env.filters["attack_names"] = attack_names
     templates.env.globals["asset"] = asset
     templates.env.globals["load_hint"] = LOAD_HINT
     templates.env.globals["place"] = place
@@ -183,9 +185,9 @@ def site_tabs(app: AppState) -> list[tuple[str, str, str]]:
     files = app.proxy_files
     tabs = [
         ("sites", "Sites", "/sites"),
-        *([("learning", "Learning", "/tuning")] if app.tuning.configured else []),
+        *([("learning", "Learning questions", "/tuning")] if app.tuning.configured else []),
         *([("access", "Access lists", "/nginx/access")] if files is not None and files.access_dir else []),
-        *([("services", "Services", "/services")] if features.SERVICES else []),
+        *([("services", "Apps", "/services")] if features.SERVICES else []),
     ]
     return tabs if len(tabs) > 1 else []
 
@@ -243,7 +245,7 @@ def policy_hosts(request: Request) -> tuple[list[str], str]:
     try:
         hosts = [rule.host for rule in policy_file(request).read().rules if not rule.own]
     except Exception as exc:  # noqa: BLE001 - show the reason, keep the page usable
-        return [DEFAULT_HOST], f"Policy file could not be read: {exc}"
+        return [DEFAULT_HOST], f"The protection settings could not be read: {exc}"
     return hosts or [DEFAULT_HOST], ""
 
 

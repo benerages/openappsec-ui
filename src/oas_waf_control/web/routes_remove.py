@@ -15,6 +15,7 @@ from .nginx_changes import required_files
 from .site_removal import Going, ask, forget_names, only_of, policy_refused
 from .site_rows import nginx_sites
 from .sites_view import sites_page
+from .unused_rules import fits
 
 router = APIRouter()
 
@@ -24,13 +25,12 @@ UNUSED = "/rules/unused/remove"
 def _unused(request: Request, hosts: list[str]) -> Going:
     """PolicyInvalid if one of them is no rule, or has a site."""
     sites = nginx_sites(required_files(request))
-    present = {name.lower() for site in sites for name in site.names}
     snapshot = policy_file(request).read()
     rules = [rule for rule in snapshot.rules if rule.host in hosts and not rule.own]
     if not hosts or len(rules) != len(set(hosts)):
-        raise PolicyInvalid("The policy has no such settings any more.")
+        raise PolicyInvalid("There are no such protection settings any more.")
     for rule in rules:
-        if rule.host == DEFAULT_HOST or RulePlace.of(rule.host).name in present:
+        if rule.host == DEFAULT_HOST or fits(rule.host, sites):
             raise PolicyInvalid(f"{rule.host} has a site in nginx. Remove the site, or use the default for it.")
     names = {RulePlace.of(rule.host).name for rule in rules}
     return Going(rules, only_of(snapshot, rules), names, snapshot.sha256)
@@ -53,7 +53,7 @@ async def remove_unused(
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file
-        return await sites_page(request, 500, message=f"Policy file could not be read: {exc}")
+        return await sites_page(request, 500, message=f"The protection settings could not be read: {exc}")
     if not confirmed or going.sha256 != sha256:
         what = host[0] if len(host) == 1 else f"{len(host)} names"
         return await ask(request, what, UNUSED, [("host", one) for one in host], going, bool(confirmed), kind="")

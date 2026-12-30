@@ -36,11 +36,11 @@ def exc(name="ui-test", action="accept", **conditions):
 
 def test_modes_labels():
     assert MODES == {
-        "prevent-learn": "Prevent",
-        "detect-learn": "Detect",
-        "prevent": "Prevent",
-        "detect": "Detect",
-        "inactive": "Inactive",
+        "prevent-learn": "Block attacks",
+        "detect-learn": "Watch only",
+        "prevent": "Block attacks",
+        "detect": "Watch only",
+        "inactive": "Off",
     }
 
 
@@ -542,7 +542,7 @@ def test_exceptions_in_the_form_v1beta2(pf):
 def test_a_version_the_agent_does_not_read(pf):
     path = Path(pf.path)
     path.write_text("apiVersion: v1\n" + path.read_text())
-    with pytest.raises(PolicyInvalid, match="version v1, which the agent does not read"):
+    with pytest.raises(PolicyInvalid, match="version v1, which OAS WAF does not read"):
         pf.add_exception("app.example.com", exc(), pf.sha256())
 
 

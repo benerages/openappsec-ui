@@ -69,11 +69,11 @@ def test_numbers(make_client, policy, tmp_path):
         {},
     )
     t = text(client.get("/events/numbers").text)
-    assert "In the last 24 hours, 1.5K requests reached 2 sites. 1 was blocked and 1 only reported." in t
+    assert "In the last 24 hours, 1.5K requests reached 2 sites. 1 was blocked and 1 found, not blocked." in t
     assert "1.5K from 2 addresses" in t
-    assert "1 blocked" in t and "1 reported only" in t and "1 let through by an exception" in t
+    assert "1 blocked" in t and "1 found, not blocked" in t and "1 let through by an exception" in t
     t7 = text(client.get("/events/numbers?range=7d").text)
-    assert "In the last 7 days, 1.5K requests reached 2 sites. 1 was blocked and 2 only reported." in t7
+    assert "In the last 7 days, 1.5K requests reached 2 sites. 1 was blocked and 2 found, not blocked." in t7
 
 
 def test_sites_table_and_links(make_client, policy, tmp_path):
@@ -83,7 +83,7 @@ def test_sites_table_and_links(make_client, policy, tmp_path):
     html = client.get("/events/numbers").text
     rows = {m.group(1): m.group(2) for m in re.finditer(r'<tr data-site="([^"]+)">(.*?)</tr>', html, re.S)}
     assert set(rows) == {"app.example.com", "www.example.org", "quiet.example.org"}
-    assert "blocked" not in text(rows["app.example.com"].split('data-l="Protection"')[1].split("</td>")[0])
+    assert ">blocked<" not in rows["app.example.com"].split('data-l="Protection"')[1].split("</td>")[0]
     assert "same as the default" in rows["www.example.org"] and "same as the" not in rows["app.example.com"]
     assert "site=www.example.org" in html_unescape(rows["www.example.org"])
     assert "ip=192.0.2.7" in html_unescape(html)
@@ -207,7 +207,7 @@ def test_unreadable_traffic_does_not_break_the_dashboard(make_client, tmp_path, 
     t = text(r.text)
     assert (
         "cannot read the traffic counts: database disk image is malformed" in t
-        and "In the last 24 hours, 1 request was only reported" in t
+        and "In the last 24 hours, 1 request was found, not blocked" in t
     )
     # unavailable, not zero: no request numbers, chart or columns
     assert "0 requests" not in t and "Requests over time" not in r.text and ">Requests</th>" not in r.text
@@ -223,7 +223,7 @@ def test_empty_sites_do_not_claim_zero_requests_when_counts_are_missing(make_cli
 
     monkeypatch.setattr(client.app.state.store, "traffic_summary", broken)
     t = text(client.get("/events/numbers").text)
-    assert "0 requests" not in t and "Nothing was blocked or reported in this period" in t
+    assert "0 requests" not in t and "Nothing suspicious was found in this period" in t
 
 
 def test_learning_without_the_tuning_service_is_not_no_data(client, policy):
@@ -236,7 +236,7 @@ def test_learning_without_the_tuning_service_is_not_no_data(client, policy):
 
 def test_every_site_only_detects_needs_a_detecting_mode(client, policy):
     add(client, event())
-    assert "Nothing was blocked, because every site only reports." in text(client.get("/events/numbers").text)
+    assert "Nothing was blocked, because every site is set to “Watch only”." in text(client.get("/events/numbers").text)
     policy.write_text(policy.read_text().replace("mode: detect-learn", "mode: inactive", 1))
     t = text(client.get("/events/numbers").text)
     assert "Nothing was blocked." in t and "only reports" not in t

@@ -670,7 +670,7 @@ def test_answer_is_compared_with_logs_and_events(site, policy):
     page = site.get(PAGE).text
     assert "<strong>1 of 2</strong>" in page and "Below 80 %" in page
     assert "/secret&lt;b&gt;" in page and "&lt;script&gt;" in page and "<script>" not in page
-    assert "Free-text fields with events" in page and "SQL Injection" in page
+    assert "Free-text fields with events" in page and "Database attack" in page
     report = json.loads(site.app.state.store.service_profile("app.example.com").report)
     assert [(f["param"], f["events"]) for f in report["fields"]] == [("body", 1)] and report["fields_waiting"] == 1
     for url in ("/services", PAGE):  # its fields are only read

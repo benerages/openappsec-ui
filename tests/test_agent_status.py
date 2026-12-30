@@ -220,7 +220,7 @@ def test_assess_health_docker_states_and_verdicts():
         ),
     )
     v_ok, checks_ok = run(healthy)
-    assert v_ok.level == "ok" and v_ok.headline == "Agent is running normally" and v_ok.issues == []
+    assert v_ok.level == "ok" and v_ok.headline == "OAS WAF is running normally" and v_ok.issues == []
     assert container_badge(healthy, NOW) == ("ok", "Running")
     assert all(c.level == "ok" for c in checks_ok)
 
@@ -241,7 +241,7 @@ def test_assess_health_docker_states_and_verdicts():
     # Crash loop (Docker sets Running=true while Restarting=true) -> bad
     crash = ContainerInfo(id="a", short_id="a", status="restarting", running=True, restarting=True, restart_count=5)
     v_crash, _ = run(crash)
-    assert v_crash.level == "bad" and v_crash.headline == "Agent needs attention"
+    assert v_crash.level == "bad" and v_crash.headline == "OAS WAF needs attention"
     assert container_badge(crash, NOW) == ("bad", "Restarting")
     assert any("restart loop" in msg for lvl, msg in v_crash.issues if lvl == "bad")
 
@@ -263,17 +263,17 @@ def test_assess_health_docker_states_and_verdicts():
     )
     v_oomr, _ = run(oom_run)
     assert v_oomr.level == "bad" and container_badge(oom_run, NOW) == ("bad", "OOM event")
-    assert any("process inside the agent container" in msg for lvl, msg in v_oomr.issues if lvl == "bad")
+    assert any("process inside the container of OAS WAF" in msg for lvl, msg in v_oomr.issues if lvl == "bad")
 
     # 404 Not Found -> bad
     missing = ContainerInfo(not_found=True, error="Container 'oas-agent' was not found")
     v_404, _ = run(missing)
     assert v_404.level == "bad" and container_badge(missing, NOW) == ("bad", "Not found")
 
-    # Docker unreachable -> warn with neutral headline ("Agent status is unknown")
+    # Docker unreachable -> warn with neutral headline ("The status of OAS WAF is unknown")
     unreach = ContainerInfo(error="connection refused")
     v_unreach, _ = run(unreach)
-    assert v_unreach.level == "warn" and v_unreach.headline == "Agent status is unknown"
+    assert v_unreach.level == "warn" and v_unreach.headline == "The status of OAS WAF is unknown"
     assert container_badge(unreach, NOW) == ("warn", "Unavailable")
 
     # Siblings error surfaced as warning
@@ -539,7 +539,11 @@ def test_a_refusal_shows_at_once(agent):
     ("output", "level", "said"),
     [
         ("ready: policy 1f2e3d4c of 2026-12-27 10:00 UTC, 2 prevent", "ok", []),
-        ("degraded (policy, geo): refused at x: y; policy 1f", "warn", ["refused the policy file", "countries"]),
+        (
+            "degraded (policy, geo): refused at x: y; policy 1f",
+            "warn",
+            ["refused the protection settings", "countries"],
+        ),
         ("degraded (new_word): policy 1f", "warn", ["new_word"]),
         ("something else", None, []),
     ],
@@ -549,7 +553,7 @@ def test_what_the_agent_says_about_itself(output, level, said):
     verdict, checks = assess_health(
         info, [], None, PolicySummary(True), {"state": "loaded"}, "connected", AgentLogSummary(), 0
     )
-    assert {c.name: c.level for c in checks}.get("What the agent says") == level
+    assert {c.name: c.level for c in checks}.get("What OAS WAF says") == level
     assert "Learning service" not in {c.name for c in checks}
     assert len(verdict.issues) == len(said)
     for (issue_level, text), word in zip(verdict.issues, said, strict=True):

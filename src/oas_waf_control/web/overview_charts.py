@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import Request
 
+from ..attack_names import attack_name, attack_types
 from ..geoip import GeoIP
-from .display import attack_types, compact
+from .display import compact
 
 FEW = 20  # below it a share says nothing, so the number of the period before stands there
 SAME = 5  # percent that count as no change
@@ -65,6 +66,7 @@ class Bar:
     pct: float
     href: str = ""
     code: str = ""  # of the country
+    title: str = ""  # the technical word of an attack type
 
 
 def _bars(counts: Mapping[tuple[str, str], int], href: Callable[[str], str]) -> tuple[list[Bar], int]:
@@ -81,7 +83,8 @@ def kinds_chart(kinds: Mapping[str, int], period: list[tuple[str, str]]) -> tupl
     for text, n in kinds.items():
         for name in dict.fromkeys(attack_types(text)):
             counts[(name, "")] = counts.get((name, ""), 0) + n
-    return _bars(counts, lambda name: "/events?" + urlencode([("view", "list"), ("type", name), *period]))
+    bars, more = _bars(counts, lambda name: "/events?" + urlencode([("view", "list"), ("type", name), *period]))
+    return [replace(b, label=attack_name(b.label), title=b.label) for b in bars], more
 
 
 def countries_chart(addresses: Iterable[tuple[str, int]], geoip: GeoIP) -> tuple[list[Bar], int]:

@@ -12,11 +12,11 @@ from ..policy import PolicyWriteError
 from ..timefmt import to_agent_ts
 
 WRITE_TAKES = timedelta(seconds=5)  # at most, from the file to the note of it
-CONFLICT = "The policy was changed in the meantime. Reload the page."
+CONFLICT = "The protection settings were changed in the meantime. Reload the page."
 
 
 def write_error(exc: PolicyWriteError) -> str:
-    return f"Could not write the policy: {exc}. Check that UID 10001 can create files in the policy directory."
+    return f"Could not write the protection settings: {exc}. Check that UID 10001 can create files in their directory."
 
 
 def mark_written(request: Request) -> None:

@@ -32,7 +32,7 @@ def test_list_filters_and_labels(client):
     )
     html = client.get("/events?view=list").text
     assert rows(html) == 2
-    assert ">blocked<" in html and ">reported<" in html
+    assert ">blocked<" in html and ">not blocked<" in html
     assert rows(client.get("/events?view=list&action=blocked").text) == 1
     assert "/detected" in client.get("/events?view=list&action=detected").text
     assert rows(client.get("/events?view=list&host=shop.example.com").text) == 1
@@ -208,7 +208,7 @@ def test_detail_404(client):
 
 def test_events_page_shows_saved_notice(client):
     html = client.get("/events?saved=ui-x").text
-    assert "Exception ui-x saved. The agent usually loads it within 10 seconds" in html
+    assert "Exception ui-x saved. OAS WAF usually loads it within 10 seconds" in html
 
 
 def test_event_links_carry_back(client):
@@ -357,9 +357,9 @@ def test_host_section_links_single_events(client):
 def test_group_shows_two_types_and_more(client):
     add(client, ev(incident_type="Cross Site Scripting, Evasion Techniques, SQL Injection, Path Traversal"))
     html = client.get("/events").text
-    assert 'title="Only this attack type">Cross Site Scripting</a>' in html
+    assert 'title="Only this attack type">Script attack <small class="tech">Cross Site Scripting</small></a>' in html
     assert 'title="Only this attack type">Evasion Techniques</a>' in html
-    assert '<span class="tag more" title="SQL Injection, Path Traversal">+2 more</span>' in html
+    assert '<span class="tag more" title="Database attack, File access">+2 more</span>' in html
 
 
 def test_empty_type_shows_unknown(client):
@@ -487,12 +487,12 @@ def test_older_requests_without_a_finding_do_not_count_as_older_events(client):
 def test_event_pane_hints_at_patterns_without_working_them_out(client, policy, monkeypatch):
     ids = add(client, ev(path="/api/one"))
     pane = client.get(f"/events/{ids[0]}/pane").text
-    assert "Cover them together" not in pane
+    assert "Create one for all of them" not in pane
     ids = add(client, ev(path="/api/two", ref_id="r-2"))
     store = client.app.state.store
     monkeypatch.setattr(store, "similar_paths", lambda *a, **k: pytest.fail("the pane works out no patterns"))
     pane = client.get(f"/events/{ids[0]}/pane").text
-    assert "Cover them together" in pane
+    assert "Create one for all of them" in pane
 
 
 def test_extreme_dates_and_pages_do_not_fail(client):
@@ -567,8 +567,8 @@ def test_no_exception_is_suggested_for_a_country_or_a_limit(client, policy):
     # where the UI has the setting itself, the page leads there
     by_type = {t: page for t in types for page in pages if t in page}
     assert '<a href="/sites/protection?host=app.example.com#countries">countries</a>' in by_type["Geo Filter"]
-    assert '<a href="/sites/protection?host=app.example.com#limits">limits</a>' in by_type["Request Rate Limit"]
-    assert "limit in the policy file" in by_type["Inspection limit"]
+    assert '<a href="/sites/protection?host=app.example.com#limits">request limit</a>' in by_type["Request Rate Limit"]
+    assert "limit in the file with the protection settings" in by_type["Inspection limit"]
     other = add(
         client,
         ev(host="gone.example.com", http_host="gone.example.com", incident_type="Geo Filter", matched_parameter=""),
@@ -661,7 +661,7 @@ def test_an_event_of_a_long_text_leads_to_the_setting(make_client, policy, tmp_p
         policy.write_text(policy.read_text().replace(line, f"{line}      inspection-limit-kb: {limit}\n"))
         html = client.get(f"/events/{add(client, ev(host=shop, http_host=shop, **LONGER))[0]}").text
         assert f'href="/sites/protection?host={shop}&amp;up_to={wanted}#texts">This site needs longer texts</a>' in html
-        assert "False alarm?" not in html and "limit in the policy file" not in html
+        assert "False alarm?" not in html and "limit in the file with the protection settings" not in html
         assert "The reason is only its length, not an attack." in html  # nobody saw the rest of it
     policy.write_text(policy.read_text().replace("inspection-limit-kb: 8192", "inspection-limit-kb: 16384"))
     html = client.get(f"/events/{add(client, ev(host=shop, http_host=shop, **LONGER))[0]}").text
@@ -680,7 +680,7 @@ def test_an_event_of_too_little_memory_says_so(client, policy):
     html = client.get(f"/events/{add(client, event)[0]}").text
     assert "The reason is only its size, not an attack." in html
     assert "did not have the memory" in html and 'href="/sites/protection?host=app.example.com#texts"' in html
-    assert "limit in the policy file" not in html and "False alarm?" not in html
+    assert "limit in the file with the protection settings" not in html and "False alarm?" not in html
 
 
 # --- our own checks --------------------------------------------------------------------------
@@ -691,17 +691,17 @@ def test_a_check_from_this_server_is_called_one(client, policy):
     pages = {(e.path, e.action): client.get(f"/events/{i}").text for i in ids if (e := store.get_event(i)).is_check}
     assert len(pages) == 3
     for (path, action), html in pages.items():
-        assert re.search(r"<h1>Check on ", html), path
-        said = "It was found and blocked." if action == "Prevent" else "The settings of this site only report it"
-        assert "A check from this server." in html and said in html
-        assert "False alarm?" not in html and "Hide this source" not in html
+        assert re.search(r"<h1>Self-test on ", html), path
+        said = "It was found and blocked." if action == "Prevent" else "This site is set to “Watch only”"
+        assert "A self-test from this server." in html and said in html
+        assert "False alarm?" not in html and "Hide this address" not in html
         assert re.search(r'<details[^>]*><summary>More options</summary>.*?href="/exceptions/new\?', html, re.S)
     for address in ("/events", "/events?open=1"):
         html = client.get(address).text
-        assert "/attack" in html and "/.env" not in html and "3 checks from this server" in html
-    link = html_unescape(re.search(r'<a href="([^"]+)">Show the checks</a>', html)[1])
+        assert "/attack" in html and "/.env" not in html and "3 self-tests from this server" in html
+    link = html_unescape(re.search(r'<a href="([^"]+)">Show the self-tests</a>', html)[1])
     html = client.get(link).text
-    assert rows(html) == 3 and html.count(">Check</a>") == 3 and "/attack" not in html
+    assert rows(html) == 3 and html.count(">Self-test</a>") == 3 and "/attack" not in html
     assert rows(client.get("/events?view=list").text) == 4
 
 
@@ -711,7 +711,7 @@ def test_a_check_is_not_an_attack_on_the_overview(client, policy, told):
     assert "Nothing open" in html and "<li data-todo" not in html
     add(client, ev(path="/attack"))
     html = client.get("/dashboard").text
-    assert html.count("<li data-todo") == 1 and "Scanning" not in html
+    assert html.count("<li data-todo") == 1 and "Scanning" not in html and "Search for weaknesses" not in html
 
 
 # --- refused by nginx itself -------------------------------------------------------------------

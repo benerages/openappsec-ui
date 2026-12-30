@@ -31,11 +31,11 @@ log = logging.getLogger(__name__)
 
 # The agent takes the words with and without "-learn" for the same: it always learns.
 MODES: dict[str, str] = {
-    "prevent-learn": "Prevent",
-    "detect-learn": "Detect",
-    "prevent": "Prevent",
-    "detect": "Detect",
-    "inactive": "Inactive",
+    "prevent-learn": "Block attacks",
+    "detect-learn": "Watch only",
+    "prevent": "Block attacks",
+    "detect": "Watch only",
+    "inactive": "Off",
 }
 OFFERED_MODES = ("prevent-learn", "detect-learn", "inactive")
 
@@ -50,7 +50,7 @@ ACTIONS = ("skip", "accept", "drop", "suppressLog")
 DEFAULT_HOST = "Any"
 # The rule for this interface is known by the practices that it names, see own_site.py.
 OWN_NAME = "oas-waf-control"
-OWN_REFUSED = "OAS WAF Control is never examined, so that you cannot lock yourself out. Its site stays as it is"
+OWN_REFUSED = "OAS WAF Control is never checked, so that you cannot lock yourself out. Its site stays as it is"
 KEEP_BACKUPS = 30
 HOST_TIMEOUT_SECONDS = 0.05  # for one pattern of a host condition
 _BACKUP_PREFIX = "local_policy.yaml."
@@ -58,7 +58,7 @@ _BACKUP_RE = re.compile(r"^local_policy\.yaml\.\d{8}-\d{6}(-\d+)?$")
 _EXCEPTION_FIELDS = ("name", "action", "comment")
 # what ruamel.yaml drops: comments above a "---", and that line itself
 _HEAD_RE = re.compile(r"\ufeff?(?:[ \t]*(?:#[^\n]*)?\r?\n)*---[ \t]*(?:#[^\n]*)?\r?\n")
-UNREADABLE = "Policy file could not be read"
+UNREADABLE = "The protection settings could not be read"
 
 
 class PolicyConflict(Exception):
@@ -355,8 +355,8 @@ def delete_key(mapping: CommentedMap, key: str, extra: tuple[str, Any] = ("", No
         del mapping[key]
     except KeyError:  # ruamel.yaml cannot take out what a mapping has from another one, or gives to it
         raise PolicyInvalid(
-            f"{key} is taken over from one part of the policy to another (<<) and cannot be taken out here; "
-            "change it in the policy file"
+            f"{key} is taken over from one part of the file to another (<<) and cannot be taken out here; "
+            "change it in the file with the protection settings"
         ) from None
     position = keys.index(key)
     if position > 0:
@@ -547,7 +547,7 @@ class PolicyFile:
     def _policies(doc: CommentedMap) -> CommentedMap:
         policies = doc.get("policies")
         if not isinstance(policies, CommentedMap):  # a round-trip load makes every mapping one
-            raise PolicyInvalid("policy has no 'policies' section")
+            raise PolicyInvalid("the file with the protection settings has no 'policies' section")
         return policies
 
     @classmethod
@@ -695,7 +695,7 @@ class PolicyFile:
             try:
                 old_text = self.text()
                 if sha256_of(old_text) != expected_sha256:
-                    raise PolicyConflict("the policy file changed since it was loaded")
+                    raise PolicyConflict("the protection settings changed since they were loaded")
                 doc = self.load_document(old_text)
             except (OSError, UnicodeDecodeError, YAMLError) as exc:
                 raise PolicyInvalid(f"{UNREADABLE}: {exc}") from exc
@@ -732,7 +732,7 @@ class PolicyFile:
         form = form_of(doc)
         if form is None:
             raise PolicyInvalid(
-                f"the policy has the version {version_of(doc)}, which the agent does not read; it reads v1beta1 and v1beta2"
+                f"the file with the protection settings has the version {version_of(doc)}, which OAS WAF does not read; it reads v1beta1 and v1beta2"
             )
         return form
 
@@ -929,8 +929,8 @@ class PolicyFile:
                 dropped.append("comment")
             if kept := [k for k in dropped if item.get(k) is not None]:
                 raise PolicyInvalid(
-                    f"{', '.join(kept)} of this exception comes from another part of the policy (<<) and cannot be "
-                    "taken out here; change it in the policy file"
+                    f"{', '.join(kept)} of this exception comes from another part of the file (<<) and cannot be "
+                    "taken out here; change it in the file with the protection settings"
                 )
             for key, values in conditions.items():
                 if key not in item:
@@ -1045,7 +1045,7 @@ class PolicyFile:
             except OSError as exc:
                 raise PolicyWriteError(f"{exc.strerror or exc} ({self.path})") from exc
             if (hashlib.sha256(old).hexdigest() if old is not None else "") != expected_sha256:
-                raise PolicyConflict("the policy file changed since it was loaded")
+                raise PolicyConflict("the protection settings changed since they were loaded")
             if content == old:
                 return expected_sha256
             return self._write(text, old)

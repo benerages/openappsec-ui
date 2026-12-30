@@ -13,7 +13,9 @@ PLAIN_PATH = r"(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*(?://|[;#\\]|%2[eEfF35]|%5[cC]|%3
 MAX_LENGTH = 4096
 MAX_REPEAT = 1000
 
-_LOOKS = "it looks ahead or back, which the agent cannot do. Write what may stand there, such as [^/]+ for one part of a path"
+_LOOKS = (
+    "it looks ahead or back, which OAS WAF cannot do. Write what may stand there, such as [^/]+ for one part of a path"
+)
 _CLASS_ESCAPES = frozenset("dDsSwWpP")
 _POSITIONS = frozenset("AzbB<>")  # they stand between signs, so not in square brackets
 _ESCAPES = _CLASS_ESCAPES | _POSITIONS | frozenset("aftnrvxuU")
@@ -142,14 +144,14 @@ def _escape(text: str, at: int) -> tuple[int, str]:
             return len(found[0]), ""
         return (
             2,
-            f"the agent does not know the property “{text[at : at + 12]}”. Write one such as \\p{{L}}, \\p{{Greek}}",
+            f"OAS WAF does not know the property “{text[at : at + 12]}”. Write one such as \\p{{L}}, \\p{{Greek}}",
         )
     if found := _IN_BRACES.match(text, at):
         return len(found[0]), ""
     if sign.isdigit():
-        return 2, "it refers to a group, which the agent cannot do. Write each text that is meant, such as aa|bb"
+        return 2, "it refers to a group, which OAS WAF cannot do. Write each text that is meant, such as aa|bb"
     if sign and (not sign.isascii() or (sign.isalpha() and sign not in _ESCAPES)):
-        return 2, f"the agent does not know \\{sign}"
+        return 2, f"OAS WAF does not know \\{sign}"
     return 2, ""
 
 
@@ -164,10 +166,10 @@ def _group(text: str, at: int) -> str:
     if text.startswith(("(?=", "(?!", "(?<=", "(?<!"), at):
         return _LOOKS
     if text.startswith("(?>", at):
-        return "the agent does not know “(?>”. Write (?: instead"
+        return "OAS WAF does not know “(?>”. Write (?: instead"
     if re.match(r"\(\?[a-zA-Z-]*x[a-zA-Z-]*[:)]", text[at:]):
         return "the mode x, which leaves out blanks and comments, cannot be used here"
-    return "" if _GROUP.match(text, at) else f"the agent does not know “{text[at : at + 4]}”"
+    return "" if _GROUP.match(text, at) else f"OAS WAF does not know “{text[at : at + 4]}”"
 
 
 def _brackets(text: str, at: int) -> tuple[int, str]:

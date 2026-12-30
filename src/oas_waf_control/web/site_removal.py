@@ -36,7 +36,7 @@ from .unused_rules import forget, going_with, names_gone
 
 log = logging.getLogger(__name__)
 
-ASK_AGAIN = "The policy was changed in the meantime. Nothing was removed yet: look again at what goes."
+ASK_AGAIN = "The protection settings were changed in the meantime. Nothing was removed yet: look again at what goes."
 
 
 @dataclass

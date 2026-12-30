@@ -186,7 +186,7 @@ def test_known_bad_paths_that_block_say_for_which_sites_in_detect(client, policy
     assert "No trusted address is entered" in r.text and "/exceptions?trust=192.0.2.10" in r.text
     said = words(r.text)
     assert r.status_code == 200 and policy.read_text() == before
-    assert "although" in said and "Detect" in said and "/backup.sql" in said and "base-sql-dumps" in said
+    assert "although" in said and "“Watch only”" in said and "/backup.sql" in said and "base-sql-dumps" in said
     assert confirm(client, r).status_code == 303
     assert "base: prevent" in policy.read_text().split("name: strict")[0]
 
@@ -196,7 +196,7 @@ def test_all_sites_to_detect_with_one_question(client, policy):
     assert 'action="/rules/modes"' in client.get("/sites").text
     r = csrf_post(client, "/rules/modes", {"all": "1", "mode": "detect-learn", "sha256": sha(client)})
     assert r.status_code == 200 and "app.example.com" in words(r.text)
-    assert ". All sites without settings of their own, shop.example.com, app.example.com block known" in words(r.text)
+    assert ". All sites without settings of their own, shop.example.com, app.example.com block private" in words(r.text)
     assert confirm(client, r).status_code == 303
     now = does(PolicyFile(str(policy), ""))
     assert all("prevent" not in (d.attacks, d.known, d.limits) for d in now.values())
@@ -223,7 +223,7 @@ def test_the_way_back_to_the_default_is_a_question_too(client, policy):
     assert "/rules/remove" in page and "/rules/remove" not in client.get("/sites/protection").text
     r = csrf_post(client, "/rules/remove", {"host": SHOP, "sha256": sha(client)})
     said = words(r.text)
-    assert r.status_code == 200 and "skip /b" in said and "skip /a" not in said
+    assert r.status_code == 200 and "allow only the finding on /b" in said and "finding on /a" not in said
     assert confirm(client, r).status_code == 303
     assert "shop.example.com" not in policy.read_text()
 
@@ -270,14 +270,14 @@ def test_after_a_switch_the_page_says_what_happens_now(client, policy):
     policy.write_text(POLICY)
     data = {"host": SHOP, "mode": "detect-learn", "sha256": sha(client)}
     r = csrf_post(client, "/rules/mode", {**data, "mode": "inactive"})
-    assert "shop.example.com is not examined" in words(client.get(r.headers["location"]).text)
+    assert "shop.example.com is not checked" in words(client.get(r.headers["location"]).text)
     r = csrf_post(client, "/rules/mode", {**data, "sha256": sha(client)})
     r = r if r.status_code == 303 else confirm(client, r)
-    assert "shop.example.com only reports attacks" in words(client.get(r.headers["location"]).text)
+    assert "shop.example.com is set to “Watch only”" in words(client.get(r.headers["location"]).text)
     r = confirm(client, csrf_post(client, "/rules/mode", {**data, "mode": "prevent-learn", "sha256": sha(client)}))
     assert "shop.example.com blocks attacks" in words(client.get(r.headers["location"]).text)
     r = confirm(client, csrf_post(client, "/rules/modes", {"all": "1", "mode": "detect-learn", "sha256": sha(client)}))
-    assert "All sites only report attacks" in words(client.get(r.headers["location"]).text)
+    assert "All sites are set to “Watch only”" in words(client.get(r.headers["location"]).text)
     assert "Send money" not in client.get("/sites?now=inactive&host=Send+money+to+me.+It").text
 
 

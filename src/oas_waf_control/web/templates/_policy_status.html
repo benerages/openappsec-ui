@@ -1,13 +1,13 @@
 <span id="policy-status"{% if policy.state == 'waiting' %} hx-get="/_status" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
 {%- if policy.state == 'loaded' -%}
-<span class="dot ok"></span>Policy loaded {{ policy.loaded_at|agenttime }}
+<span class="dot ok"></span>Protection settings loaded {{ policy.loaded_at|agenttime }}
 {%- elif policy.state == 'refused' -%}
-<span class="dot bad"></span><strong>The policy was refused.</strong> <a href="/agent#policy-problems">Why</a>
+<span class="dot bad"></span><strong>New protection settings refused.</strong> <a href="/agent#policy-problems">Why</a>
 {%- elif policy.state == 'waiting' -%}
-<span class="dot"></span>Waiting for the agent …
+<span class="dot"></span>Waiting for OAS WAF …
 {%- elif policy.state == 'unconfirmed' -%}
-<span class="dot bad"></span>The agent has not confirmed the policy. See whether it runs on the <a href="/agent">Agent</a> page, or <a href="/settings/backups">restore a backup</a>.
+<span class="dot bad"></span>OAS WAF has not confirmed the protection settings. The page <a href="/agent">Status</a> says whether it runs. If they are wrong, <a href="/settings/backups">restore a backup</a>.
 {%- else -%}
-<span class="dot"></span>No policy load seen yet
+<span class="dot"></span>Protection settings not seen yet
 {%- endif -%}
 </span>

@@ -25,17 +25,17 @@ ROW = {"uri": ["/login", "/*", ""], "limit": ["10", "300", ""], "unit": ["minute
 
 
 def test_base_rules_and_confidence(client, policy):
-    assert ">Rules, limits, countries</a>" in client.get("/sites").text
+    assert ">Protection settings</a>" in client.get("/sites").text
     r = save(client, policy, "rules", confirmed="1", base="prevent", confidence="medium")
     assert r.status_code == 303, r.text
     done = client.get(r.headers["location"]).text
-    assert "Known bad paths and confidence saved." in done and '<option value="prevent" selected>Block</option>' in done
+    assert ">Saved." in done and '<option value="prevent" selected>Block</option>' in done
     assert client.app.state.store.get_state("policy_written_at")
     row = client.get("/sites").text.split('data-host="app.example.com"')[1].split("</tr>")[0]
-    assert re.search("Known bad paths.*blocked", row, re.S) and re.search("Attacks.*reported only", row, re.S)
+    assert re.search("Private files.*>blocked<", row, re.S) and re.search("Attacks.*>not blocked<", row, re.S)
     text = policy.read_text()
     assert "- name: webapp-default-practice-app-example-com" in text and "base: prevent" in text
-    assert '<option value="" selected>As the mode says (reported only)</option>' in page(client, "shop.example.com")
+    assert '<option value="" selected>As the site (Watch only)</option>' in page(client, "shop.example.com")
 
 
 def test_entries_of_the_file_are_shown(client, policy):
@@ -45,14 +45,14 @@ def test_entries_of_the_file_are_shown(client, policy):
             "      minimum-confidence: high\n      rule-modes: {base-logs: detect}\n",
         )
     )
-    assert "<code>base-logs</code> only write events" in page(client)
+    assert "<code>base-logs</code> watch only" in page(client)
 
 
 def test_limits(client, policy):
     r = save(client, policy, "limits", mode="", count=["failed-auth", "requests", "requests"], **ROW)
     assert r.status_code == 303, r.text
     assert "{uri: /login, limit: 10, unit: minute, count: failed-auth}" in policy.read_text()
-    assert ">2 limits</span>" in client.get("/sites").text and 'value="/login"' in page(client)
+    assert ">2 request limits</span>" in client.get("/sites").text and 'value="/login"' in page(client)
     before = policy.read_text()
     r = save(client, policy, "limits", mode="", count=["requests"] * 3, **{**ROW, "limit": ["many", "3", ""]})
     assert r.status_code == 400 and "how many requests are allowed for /login" in r.text
@@ -74,7 +74,7 @@ def test_long_texts(client, policy):
     assert r.status_code == 303, r.text
     done = client.get(r.headers["location"]).text
     assert "Long texts saved." in done and '<option value="8192" selected>' in done
-    assert "Examine only the start and let it pass</option>" in done
+    assert "Check only the start and let it pass</option>" in done
     assert "inspection-limit-kb: 8192" in policy.read_text()
     before = policy.read_text()
     assert save(client, policy, "texts", up_to="many", longer="files").status_code == 400
@@ -118,7 +118,7 @@ def test_countries_and_sources(client, policy):
     assert save(client, policy, "sources", sources="192.0.2.10\n192.0.2.11", min_sources="2").status_code == 303
     assert "192.0.2.10\n192.0.2.11</textarea>" in page(client)
     r = save(client, policy, "sources", sources="192.0.2.10", min_sources="x")
-    assert r.status_code == 400 and "how many different sources" in r.text
+    assert r.status_code == 400 and "how many different addresses" in r.text
 
 
 def test_the_default_rule_says_who_goes_with_it(client, policy):
@@ -139,7 +139,7 @@ def test_conflict_token_and_unknown_rule(client, policy):
 
 def test_a_rule_of_its_own_for_a_site(client, policy):
     r = csrf_post(client, "/rules/new", {"host": "New.example.com", "sha256": sha(policy)})
-    assert r.status_code == 303 and "The site has a rule of its own now" in unescape(
+    assert r.status_code == 303 and "The site has protection settings of its own now" in unescape(
         client.get(r.headers["location"]).text
     )
     assert "    - host: new.example.com\n      mode: detect-learn\n" in policy.read_text()
@@ -176,7 +176,7 @@ def test_sites_on_the_default_say_what_it_does(client, policy):
     row = (
         page.split("the default, for every site")[0].rsplit("<tr", 1)[1] + page.split("the default, for every site")[1]
     )
-    assert re.search("Known bad paths.*blocked", row.split("</tr>")[0], re.S)
+    assert re.search("Private files.*>blocked<", row.split("</tr>")[0], re.S)
 
 
 def test_a_rule_with_an_unknown_mode(client, policy):
@@ -187,7 +187,7 @@ def test_a_rule_with_an_unknown_mode(client, policy):
 def test_the_page_starts_with_what_happens_at_the_site(client, policy):
     save(client, policy, "rules", confirmed="1", base="prevent", confidence="high")
     top = page(client).split('id="rules"')[0]
-    assert re.search("Attacks.*reported only.*Known bad paths.*blocked", top, re.S)
+    assert re.search("Attacks.*>not blocked<.*Private files.*>blocked<", top, re.S)
 
 
 # --- what was entered stays ------------------------------------------------------------------

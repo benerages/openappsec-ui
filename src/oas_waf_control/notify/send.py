@@ -164,11 +164,11 @@ def send_mail(
     except smtplib.SMTPAuthenticationError as exc:
         raise Failed(f"The mail server refused the user or the password ({exc.smtp_code}).") from exc
     except smtplib.SMTPResponseException as exc:
-        raise Failed(f"The mail server refused the message ({exc.smtp_code}).") from exc
+        raise Failed(f"The mail server refused the notification ({exc.smtp_code}).") from exc
     except smtplib.SMTPNotSupportedError as exc:
         raise Failed("The mail server does not offer what is set, for example no encryption with STARTTLS.") from exc
     except smtplib.SMTPException as exc:
-        raise Failed("The mail server did not take the message.") from exc
+        raise Failed("The mail server did not take the notification.") from exc
     finally:
         if server is not None:
             server.close()

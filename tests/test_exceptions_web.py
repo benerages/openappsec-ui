@@ -215,7 +215,7 @@ def test_conflict_message(client, policy):
         client, "/exceptions", {"event": eid, "fields": ["url"], "action": "accept", "comment": "", "sha256": old}
     )
     assert r.status_code == 409
-    assert "The policy was changed in the meantime. Reload the page." in r.text
+    assert "The protection settings were changed in the meantime. Reload the page." in r.text
     assert "ui-" not in policy.read_text()
 
 
@@ -297,7 +297,7 @@ def test_create_write_error_shows_reason(client, policy):
     finally:
         os.chmod(policy.parent, 0o755)
     assert r.status_code == 500
-    assert "Could not write the policy" in r.text
+    assert "Could not write the protection settings" in r.text
 
 
 def test_create_redirects_back_with_filters(client, policy):
@@ -405,7 +405,7 @@ def test_edit_saves_regex(client, policy):
     assert "      - ^/api/containers/[0-9a-f]+/logs/stream$\n" in text
     assert "paramName" not in text.split(f"name: {name}")[1]
     html = client.get(r.headers["location"]).text
-    assert "Exception saved: " in html and "The agent usually loads it within 10 seconds" in html
+    assert "Exception saved: " in html and "OAS WAF usually loads it within 10 seconds" in html
 
 
 def test_edit_bad_regex_400_keeps_input(client, policy):
@@ -538,10 +538,10 @@ def _save(client, eid, fields=("url", "paramName")):
 
 def test_form_warns_when_already_covered(client, policy):
     eid = add_event(client)
-    assert "already matches" not in client.get(f"/exceptions/new?event={eid}").text
+    assert "There is an exception for this event already" not in client.get(f"/exceptions/new?event={eid}").text
     name = _save(client, eid)
     html = client.get(f"/exceptions/new?event={eid}").text
-    assert "already matches" in html and name in html
+    assert "There is an exception for this event already" in html and name in html
 
 
 def test_events_mark_covered_groups(client, policy):
@@ -556,7 +556,7 @@ def test_events_mark_covered_groups(client, policy):
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
     assert "Create exception" in html and "Add another exception" not in html
     pane = client.get(f"/events/{eid}/pane").text
-    assert "Covered by an exception" in pane and "Add another exception" in pane and name in pane
+    assert "With an exception" in pane and "Add another exception" in pane and name in pane
 
 
 def test_events_fold_long_paths(client, policy):
@@ -598,11 +598,11 @@ def test_marker_and_warning_name_action_and_scope(client, policy):
     text = policy.read_text().replace("    action: accept\n", "    action: suppressLog\n", 1)
     policy.write_text(text)
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert "✓ Stop logging only" in html
+    assert "✓ Do not record" in html
     assert "Whether they are blocked does not change" in html
     assert "still blocked" not in html
     form = client.get(f"/exceptions/new?event={eid}").text
-    assert "Stop logging only" in form and "app.example.com" in form
+    assert "Do not record" in form and "app.example.com" in form
 
 
 def test_events_page_matching_is_bounded(client, policy):
@@ -628,7 +628,7 @@ def test_events_page_matching_is_bounded(client, policy):
     r = client.get("/events?from=2026-12-01&to=2026-12-31&view=list")
     assert r.status_code == 200
     assert time.monotonic() - started < 3
-    assert "Not every event on this page was checked against the exceptions" in r.text
+    assert "Not every event on this page was compared with the exceptions" in r.text
 
 
 def test_exception_form_says_when_matching_was_cut_short(client, policy, monkeypatch):
@@ -639,8 +639,8 @@ def test_exception_form_says_when_matching_was_cut_short(client, policy, monkeyp
     _save(client, eid)
     monkeypatch.setattr(routes_exceptions, "MatchBudget", lambda: MatchBudget(0))
     form = client.get(f"/exceptions/new?event={eid}").text
-    assert "already matches an exception" not in form
-    assert "Not every exception in the policy was checked against this event" in form
+    assert "There is an exception for this event already" not in form
+    assert "Not every exception was compared with this event" in form
 
 
 def test_events_page_warns_when_one_pattern_times_out(client, policy):
@@ -654,14 +654,14 @@ def test_events_page_warns_when_one_pattern_times_out(client, policy):
         + "\nexceptions:\n  - name: slow\n    action: accept\n    url:\n      - ^/(a|aa)+$\n"
     )
     html = client.get("/events?from=2026-12-01&to=2026-12-31&view=list").text
-    assert "Not every event on this page was checked against the exceptions" in html
+    assert "Not every event on this page was compared with the exceptions" in html
 
 
 def test_events_page_says_when_policy_could_not_be_read(client, policy):
     add_event(client)
     policy.write_text("rules: [unclosed\n")
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert "were not checked against its exceptions" in html
+    assert "were not compared with the exceptions" in html
 
 
 def test_new_form_defaults_allow_without_parameter(client, policy):
@@ -674,9 +674,9 @@ def test_new_form_defaults_allow_without_parameter(client, policy):
 def test_new_form_explains_actions(client, policy):
     eid = add_event(client)
     html = client.get(f"/exceptions/new?event={eid}").text
-    assert "what is found in the named parameter, or by the named rule, is ignored" in html
-    assert "the whole request passes, even an attack in another parameter" in html
-    assert "matching requests are always blocked, also harmless ones" in html
+    assert "only what is found in this place passes" in html
+    assert "everything in the request passes, so an attack in any other place gets through too" in html
+    assert "every such request is blocked, also a harmless one" in html
 
 
 def test_create_skip_exception_writes_action_skip(client, policy):
@@ -695,7 +695,7 @@ def test_edit_offers_four_actions(client, policy):
     html = client.get(f"/exceptions/edit?name={name}").text
     for action in ("skip", "accept", "suppressLog", "drop"):
         assert f'name="action" value="{action}"' in html
-    assert "(set in the policy file)" not in html
+    assert "(set in the file)" not in html
 
 
 def test_list_and_edit_warn_on_allow_with_parameter(client, policy):
@@ -723,7 +723,7 @@ def test_marker_effect_for_skip_parameter(client, policy):
     )
     assert r.status_code == 303
     html = client.get("/events?from=2026-12-01&to=2026-12-31").text
-    assert "Whatever is sent as id to /search.php on app.example.com is not examined any more" in html
+    assert "Whatever is sent as id to /search.php on app.example.com is not checked any more" in html
 
 
 # --- only without exception (v0.5) ------------------------------------------------------------
@@ -734,7 +734,9 @@ def test_open_filter_hides_covered_groups(client, policy):
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 1 and "/other" in html and "has-exception" not in html
     assert re.search(r'aria-current="page">Open <span class="n">1</span>', html)
-    assert re.search(r'">Covered <span class="n">1</span>', html) and re.search(r'">All <span class="n">2</span>', html)
+    assert re.search(r'">With exception <span class="n">1</span>', html) and re.search(
+        r'">All <span class="n">2</span>', html
+    )
     assert "1 group, 1 event" in html
     assert client.get("/events?from=2026-12-01&to=2026-12-31").text.count('<div class="grp') == 2
 
@@ -765,7 +767,7 @@ def test_open_filter_budget_exhausted_keeps_groups_and_warns(client, policy, mon
     monkeypatch.setattr(open_groups, "OPEN_BUDGET_SECONDS", 0)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert html.count('<div class="grp') == 2
-    assert "Not every event on this page was checked" in html
+    assert "Not every event on this page was compared" in html
 
 
 def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
@@ -775,7 +777,7 @@ def test_open_filter_says_when_scan_was_capped(client, policy, monkeypatch):
     add_event(client, path="/other", event_time="2026-12-14T08:13:00.000")
     monkeypatch.setattr(open_groups, "OPEN_SCAN_LIMIT", 1)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
-    assert "Only the newest 1 groups were checked for exceptions" in html
+    assert "Only the newest 1 groups were compared with the exceptions" in html
     assert html.count('<div class="grp') == 2  # the unchecked group stays visible
 
 
@@ -872,7 +874,7 @@ def test_edit_unoffered_action_keeps_its_own_radio(client, policy):
     handwritten(policy)
     policy.write_text(policy.read_text().replace("    action: skip\n", "    action: block-it\n", 1))
     html = client.get("/exceptions/edit?name=allow-office").text
-    assert 'value="block-it" checked' in html and "block-it (set in the policy file)" in html
+    assert 'value="block-it" checked' in html and "block-it (set in the file)" in html
 
 
 # --- CodeRabbit round 1 -------------------------------------------------------------------------
@@ -1034,11 +1036,16 @@ def test_open_filter_says_when_the_agent_has_not_loaded_the_policy(client, polic
     add_event(client)
     store = client.app.state.store
     store.set_state("policy_loaded_at", "2026-12-14T08:00:00.000")
-    assert "not loaded the newest policy yet" not in client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    assert (
+        "not loaded the newest protection settings yet"
+        not in client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
+    )
     store.set_state("policy_written_at", "2026-12-14T09:00:00.000")
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
-    assert "not loaded the newest policy yet" in html
-    assert "not loaded the newest policy yet" not in client.get("/events?from=2026-12-01&to=2026-12-31").text
+    assert "not loaded the newest protection settings yet" in html
+    assert (
+        "not loaded the newest protection settings yet" not in client.get("/events?from=2026-12-01&to=2026-12-31").text
+    )
 
 
 def test_open_filter_policy_note_follows_the_agent(client, policy):
@@ -1048,10 +1055,10 @@ def test_open_filter_policy_note_follows_the_agent(client, policy):
     store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC)))
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=1").text
     assert 'id="open-policy-note"' in html and 'hx-get="/_status/open-note"' in html
-    assert "not loaded the newest policy yet" in client.get("/_status/open-note").text
+    assert "not loaded the newest protection settings yet" in client.get("/_status/open-note").text
     store.set_state("policy_loaded_at", to_agent_ts(datetime.now(UTC) + timedelta(seconds=1)))
     fragment = client.get("/_status/open-note").text
-    assert "not loaded the newest policy yet" not in fragment and 'id="open-policy-note"' in fragment
+    assert "not loaded the newest protection settings yet" not in fragment and 'id="open-policy-note"' in fragment
     assert "hx-get" not in fragment
 
 
@@ -1085,7 +1092,7 @@ def test_open_filter_policy_note_keeps_polling_while_unconfirmed(client, policy)
     store.set_state("policy_loaded_at", "2026-12-14T08:00:00.000")
     store.set_state("policy_written_at", to_agent_ts(datetime.now(UTC) - timedelta(minutes=10)))
     fragment = client.get("/_status/open-note").text
-    assert "not loaded the newest policy yet" in fragment and 'hx-get="/_status/open-note"' in fragment
+    assert "not loaded the newest protection settings yet" in fragment and 'hx-get="/_status/open-note"' in fragment
 
 
 def test_open_filter_host_totals_skip_events_of_hidden_groups(client, policy, monkeypatch):
@@ -1177,7 +1184,7 @@ def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, 
         },
     )
     assert r2.status_code == 400
-    assert "Path is checked but has no value" in r2.text
+    assert "Path is ticked but has no value" in r2.text
     assert policy.read_text() == before
 
     # Explicitly cleared textarea sends "" (empty string, not whitespace); must not restore default
@@ -1193,7 +1200,7 @@ def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, 
         },
     )
     assert r3.status_code == 400
-    assert "Path is checked but has no value" in r3.text
+    assert "Path is ticked but has no value" in r3.text
     assert policy.read_text() == before
 
     p3 = csrf_post(
@@ -1207,7 +1214,7 @@ def test_create_rejects_bad_regex_and_empty_checked_field_keeping_input(client, 
         },
     )
     assert p3.status_code == 200
-    assert "Path is checked but has no value" in p3.text
+    assert "Path is ticked but has no value" in p3.text
 
 
 def test_preview_uses_edited_regex_and_warns_when_event_not_matched(client, policy):
@@ -1470,7 +1477,7 @@ def test_covered_segment_lists_only_covered_groups(client, policy):
     _save(client, eid)
     html = client.get("/events?from=2026-12-01&to=2026-12-31&open=0").text
     assert html.count('<div class="grp') == 1 and "/other</code>" not in html and "has-exception" in html
-    assert 'aria-current="page">Covered <span class="n">1</span>' in html
+    assert 'aria-current="page">With exception <span class="n">1</span>' in html
     assert '<input type="hidden" name="open" value="0">' in html
 
 
@@ -1486,7 +1493,7 @@ def test_exception_list_says_it_in_words(client, policy):
     words = " ".join(
         re.sub(r"<[^>]+>", "", re.search(r'<article class="exc">.*?<h2>(.*?)</h2>', html, re.S).group(1)).split()
     )
-    assert words == "Skip parameter id on /search.php"
+    assert words == "Allow only the finding in parameter id on /search.php"
     assert "^/search\\.php$" in html  # the pattern itself is still there
 
 
@@ -1518,9 +1525,9 @@ def test_list_says_which_rule_limits_an_exception(client, policy):
         item.format("broad", r"^.*\.example\.com$"),
     )
     scopes = _scopes(client.get("/exceptions").text)
-    assert "not attached to a site" in scopes["orphan"]
+    assert "of no site" in scopes["orphan"]
     assert scopes["same"] == "app.example.com"
-    assert "only in the rule app.example.com" in scopes["broad"] and r"^.*\.example\.com$" in scopes["broad"]
+    assert "only in the settings of app.example.com" in scopes["broad"] and r"^.*\.example\.com$" in scopes["broad"]
 
 
 def test_short_form_names_the_rule_when_the_site_is_left_out(client, policy):
@@ -1529,7 +1536,7 @@ def test_short_form_names_the_rule_when_the_site_is_left_out(client, policy):
     eid = add_event(client, host="*.wild.example.com", http_host="sub.wild.example.com")
     data = {"event": eid, "fields": ["url", "paramName"], "action": "auto"}
     said = csrf_post(client, "/exceptions/meaning", data).text
-    assert "to <code>/search.php</code> on <code>*.wild.example.com</code> is not examined" in said
+    assert "to <code>/search.php</code> on <code>*.wild.example.com</code> is not checked" in said
 
 
 def test_a_path_with_dots_is_said_before(client, policy):
@@ -1554,7 +1561,7 @@ def test_an_allow_with_three_fields_and_values(client, policy):
     data["cond_url"] = "^/a$\n^/b$\n^/search\\.php$"
     assert "warn" not in csrf_post(client, "/exceptions/preview", data).text
     assert csrf_post(client, "/exceptions", data).status_code == 303
-    assert "Covered by an exception" in client.get(f"/events/{eid}/pane").text
+    assert "With an exception" in client.get(f"/events/{eid}/pane").text
 
 
 def test_an_exception_for_a_rule(client, policy):
@@ -1565,7 +1572,7 @@ def test_an_exception_for_a_rule(client, policy):
     assert csrf_post(client, "/exceptions", data).status_code == 303
     assert "    action: skip\n" in policy.read_text() and "protectionName:\n      - ^base-env$" in policy.read_text()
     page = html_unescape(re.sub(r"<[^>]+>", "", client.get("/exceptions").text))
-    assert "Skip what is found by the rule base-env" in " ".join(page.split())
+    assert "Allow only the finding of the rule base-env" in " ".join(page.split())
 
 
 def test_a_path_with_dots_gets_no_exception(client, policy):
@@ -1589,7 +1596,7 @@ def test_a_drop_exception_is_listed_as_drop():
     from oas_waf_control.web.routes_exceptions import sentence
 
     exc = PolicyException(name="x", action="drop", comment="", hosts=["Any"], conditions={"sourceIp": ["192.0.2.1"]})
-    assert sentence(exc)["verb"] == "Drop"
+    assert sentence(exc)["verb"] == "Always block"
 
 
 def test_a_policy_that_cannot_be_read_is_reported_on_every_page(client, policy):
@@ -1597,15 +1604,15 @@ def test_a_policy_that_cannot_be_read_is_reported_on_every_page(client, policy):
     policy.write_text("policies: [\n")
     form = {"event": eid, "fields": ["url"], "action": "accept", "sha256": before}
     r = csrf_post(client, "/exceptions", form)
-    assert r.status_code == 400 and "Policy file could not be read" in r.text
+    assert r.status_code == 400 and "The protection settings could not be read" in r.text
     r = csrf_post(client, "/exceptions/preview", form)
-    assert r.status_code == 200 and "Policy file could not be read" in r.text
+    assert r.status_code == 200 and "The protection settings could not be read" in r.text
     r = client.get("/exceptions/edit?name=x")
-    assert r.status_code == 500 and "Policy file could not be read" in r.text
+    assert r.status_code == 500 and "The protection settings could not be read" in r.text
     edit = {"name": "x", "action": "skip", "cond_url": "^/a$", "sha256": before}
     r = csrf_post(client, "/exceptions/edit", edit)
-    assert r.status_code == 500 and "Policy file could not be read" in r.text
-    assert "Policy file could not be read" in csrf_post(client, "/exceptions/edit/preview", edit).text
+    assert r.status_code == 500 and "The protection settings could not be read" in r.text
+    assert "The protection settings could not be read" in csrf_post(client, "/exceptions/edit/preview", edit).text
 
 
 @pytest.mark.parametrize("content", [b"policies: [\n", b"policies: \xff\n", None])
@@ -1620,7 +1627,7 @@ def test_a_change_of_a_policy_that_cannot_be_read_says_why(client, policy, conte
         ("/rules/mode", {"host": "Any", "mode": "prevent-learn", "sha256": sha256}),
     ):
         r = csrf_post(client, url, form)
-        assert r.status_code == 400 and "Policy file could not be read" in r.text, url
+        assert r.status_code == 400 and "The protection settings could not be read" in r.text, url
 
 
 def test_a_policy_that_breaks_while_an_exception_is_saved(client, policy, monkeypatch):
@@ -1635,7 +1642,7 @@ def test_a_policy_that_breaks_while_an_exception_is_saved(client, policy, monkey
     monkeypatch.setattr(PolicyFile, "update_exception", breaks)
     form = {"name": "h", "action": "skip", "cond_url": "^/b$", "sha256": sha(policy)}
     r = csrf_post(client, "/exceptions/edit", form)
-    assert r.status_code == 409 and "Policy file could not be read" in r.text
+    assert r.status_code == 409 and "The protection settings could not be read" in r.text
 
 
 def test_the_exceptions_of_an_unknown_rule_are_those_of_all(client, policy):
@@ -1704,4 +1711,4 @@ def hashlib_sha(path):
 def test_the_edit_form_names_its_fields_as_they_are_labelled(client, policy):
     said = client.get(f"/exceptions/edit?name={created(client, policy)}").text
     assert "Site, path, parameter, value and rule are regular expressions" in said
-    assert "Source address takes an address" in said and "Source IP" not in said and "Host, URL" not in said
+    assert "Address takes an address" in said and "Source IP" not in said and "Host, URL" not in said
