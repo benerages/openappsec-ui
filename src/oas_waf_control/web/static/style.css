@@ -202,7 +202,7 @@ form.inline { display: inline; }
 .row { display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: end; }
 label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--muted); font-size: 0.92rem; }
 input[type="text"], input[type="password"], input[type="search"], input[type="email"],
-input[type="number"], input[type="date"], input[type="time"], input:not([type]), select, textarea {
+input[type="number"], input[type="date"], input[type="time"], input[type="datetime-local"], input:not([type]), select, textarea {
   font: inherit;
   max-width: 100%;
   min-height: 2.4rem;
@@ -545,6 +545,13 @@ label.comment { max-width: 38rem; }
 .doubts { padding: 0.3rem 0.8rem; border-left: 3px solid var(--detect); border-radius: 3px; background: color-mix(in srgb, var(--detect) 9%, transparent); }
 .cond-row { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 0.3rem 1rem; padding: 0.6rem 0; border-top: 1px solid var(--line); }
 .event-val { margin-top: 0.2rem; font-size: 0.9rem; }
+/* the place, the method and the end of an exception */
+.pick-row { display: flex; flex-wrap: wrap; gap: 0.1rem 1.2rem; } .pick-row label.check { margin: 0.2rem 0; } .picks p { margin: 0.2rem 0 0; }
+.how-long { display: flex; flex-wrap: wrap; gap: 0.6rem 1.2rem; } .how-long label { min-width: 11rem; } .how-long + p { margin: 0.6rem 0 0; }
+.quick .how-long label { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; color: var(--ink); } .conds .how-long { margin-top: 0.5rem; }
+.form-stack + .picks { margin-top: 1rem; } .older form { display: block; margin: 0.4rem 0; }
+.older ul { margin: 0.4rem 0 0.8rem; padding-left: 1.3rem; }
+.how-long:not(:has(option[value="until"]:checked)) .until { display: none; }
 .suggestion-list { display: grid; gap: 0.9rem; margin: 0.6rem 0 0; padding: 0; list-style: none; }
 .suggestion + .suggestion { padding-top: 0.9rem; border-top: 1px solid var(--line); }
 .suggestion-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; } .suggestion-head button { margin-left: auto; }

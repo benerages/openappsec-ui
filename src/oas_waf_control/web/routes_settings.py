@@ -19,11 +19,13 @@ from ..admin_followers import sync_followers
 from ..app_state import state
 from ..csrf import verify_csrf
 from ..db import AuditLine
+from ..exception_limits import LIMIT_KEYS, LIMIT_WORDS, and_so_on, unknown_keys
 from ..policy import KEEP_BACKUPS, PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
 from ..policy_changes import what_changed
 from ..site_asker import asked_from, door, is_on, set_on
 from . import settings_texts as t
 from .common import open_to_everybody, policy_file, serialized
+from .limit_form import known
 from .listing import Column, Facet, Listing, remember
 from .own_rule import write_own_site
 from .policy_writes import CONFLICT, mark_written, write_error
@@ -282,6 +284,22 @@ def _what_came_after(pf: PolicyFile, names: list[str]) -> list[list[str]]:
     return said
 
 
+def _not_read(request: Request, pf: PolicyFile, names: list[str]) -> dict[str, str]:
+    """The copies that the running OAS WAF would refuse because of an exception, and why."""
+    reads = known(request)
+    if reads is None or reads >= set(LIMIT_KEYS):
+        return {}
+    found = {}
+    for name in names:
+        try:
+            exceptions = pf.read_text(pf.backup_text(name)).exceptions
+        except Exception:  # noqa: BLE001 - whatever is wrong with a copy, this is not about it
+            continue
+        if keys := {key for some in unknown_keys(exceptions, reads).values() for key in some}:
+            found[name] = t.cannot_read(and_so_on([LIMIT_WORDS[key] for key in LIMIT_KEYS if key in keys]))
+    return found
+
+
 Copy = tuple[str, datetime | None, list[str]]  # file, when, and what was changed then
 COPIES = [
     Column[Copy]("time", t.CHANGED_AT, lambda c: c[0], falling=True),
@@ -318,6 +336,7 @@ def _backups_page(
         {
             "backups": listed.rows,
             "listed": listed,
+            "not_read": _not_read(request, pf, names),
             "keep": KEEP_BACKUPS,
             "sha256": sha256,
             "backup_error": state(request).backup_error,
@@ -339,8 +358,11 @@ def restore_backup(
     request: Request, name: str = Form(""), sha256: str = Form(""), csrf: str | None = Form(None)
 ) -> Response:
     verify_csrf(request, csrf)
+    pf = policy_file(request)
     try:
-        new_sha256 = policy_file(request).restore(name, sha256)
+        if why := _not_read(request, pf, [name] if name in pf.backups() else []).get(name):
+            raise PolicyInvalid(why)
+        new_sha256 = pf.restore(name, sha256)
     except PolicyConflict:
         return _backups_page(request, CONFLICT, 409)
     except PolicyInvalid as exc:

@@ -29,6 +29,7 @@ from ..closed_messages import ALARM, MESSAGES, OPEN, Closed, mark
 from ..config import Settings
 from ..csrf import csrf_token, set_csrf_cookie
 from ..db import Store
+from ..exception_limits import shown_time
 from ..field_names import visible
 from ..policy import DEFAULT_HOST, HostRule, PolicyFile
 from ..protection import Effective, ProtectionFile, effective
@@ -183,6 +184,7 @@ def _way_back(request: Request) -> str:
 def make_templates(tz: str) -> Jinja2Templates:
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
     templates.env.filters["agenttime"] = lambda value: fmt_agent_time(value, tz)
+    templates.env.filters["endtime"] = lambda value: shown_time(value, tz)
     templates.env.filters["epochtime"] = lambda value: datetime.fromtimestamp(value, ZoneInfo(tz)).strftime(
         "%d.%m.%Y %H:%M"
     )

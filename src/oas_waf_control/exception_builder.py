@@ -21,6 +21,7 @@ import regex
 
 from .attack_names import attack_names
 from .events import Event
+from .exception_limits import END, METHOD, PLACE, check_limits, has_ended, place_of
 from .field_names import REPLACED, hidden_sign, is_cut, normalised_name, normalised_path, why_not_offered
 from .log_secrets import MASKED
 from .pattern import problem
@@ -45,7 +46,7 @@ ACTION_LABELS = {
     "drop": "Always block",
 }
 PARAM_KEYS: frozenset[str] = frozenset({"paramName", "paramValue"})
-NARROW_KEYS = PARAM_KEYS | {"protectionName"}  # with one of these, Skip leaves the rest of the request inspected
+NARROW_KEYS = PARAM_KEYS | {"protectionName", PLACE}  # with one of these, Skip leaves the rest of the request inspected
 
 
 def sent_value(e: Event) -> str:
@@ -80,6 +81,14 @@ FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
     ("sourceIp", "Address", lambda e: e.source_ip),
     ("countryCode", "Country", lambda e: e.country),
 ]
+# the keys that not every version of OAS WAF reads, see exception_limits.py; an end is not in an event
+LIMIT_FIELDS: list[tuple[str, str, Callable[[Event], str]]] = [
+    (METHOD, "Method", lambda e: e.method),
+    (PLACE, "Place", place_of),
+    (END, "End", lambda e: ""),
+]
+ALL_FIELDS = [*FIELDS, *LIMIT_FIELDS]
+_GETTERS = {key: getter for key, _label, getter in ALL_FIELDS}
 
 REGEX_KEYS: frozenset[str] = frozenset({"hostName", "url", "paramName", "paramValue", "protectionName"})
 # ISO 3166-1, and XK for Kosovo as in the databases. The agent refuses any other code.
@@ -135,15 +144,15 @@ def _slug(text: str, limit: int) -> str:
     return slug or "event"
 
 
-def default_condition_text(e: Event, key: str) -> str:
-    """Default form text for one condition key derived from the event, one value per line."""
-    getters = {k: getter for k, _label, getter in FIELDS}
-    getter = getters.get(key)
+def default_condition_text(e: Event, key: str, *, placed: bool = False) -> str:
+    """Default form text for one condition key derived from the event, one value per line. `placed`: the exception names
+    the place too, so a body without names needs no name."""
+    getter = _GETTERS.get(key)
     if getter is None:
         raise ValueError(f"unknown field: {key}")
     value = getter(e)
     if key == "paramName":
-        value = "" if why_not_offered(value) else value or name_of_body(e)
+        value = "" if why_not_offered(value) else value or ("" if placed else name_of_body(e))
     if not value or key == "paramValue" and is_cut(e.matched_sample):
         return ""
     if key not in REGEX_KEYS:
@@ -167,6 +176,13 @@ _ANY_SPELLING_END = r"\.?(:[0-9]*)?$"
 def every_spelling(site: str) -> str:
     """The pattern for every way to write this host name in a request."""
     return ANY_CASE + "^" + regex_literal(site) + _ANY_SPELLING_END
+
+
+def any_name_of(rule: str) -> str:
+    """The pattern for the names of the sites that a rule is for."""
+    name = RulePlace.of(rule).name
+    any_below = r"(.*\.)?" if name.startswith(".") else ""
+    return every_spelling(name.removeprefix(".")).replace(r"\*", ".*").replace("^", "^" + any_below, 1)
 
 
 def one_spelling(pattern: str) -> str:
@@ -215,9 +231,8 @@ def build_exception(
     taken: Collection[str] = (),
     overrides: Mapping[str, list[str]] | None = None,
 ) -> PolicyException:
-    getters = {key: getter for key, _label, getter in FIELDS}
-    labels = {key: label for key, label, _getter in FIELDS}
-    unknown = set(selected) - set(getters)
+    labels = {key: label for key, label, _getter in ALL_FIELDS}
+    unknown = set(selected) - set(labels)
     if unknown:
         raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
     if action not in OFFERED_ACTIONS:
@@ -226,7 +241,7 @@ def build_exception(
         raise ValueError("select at least one field")
 
     raw_conditions: dict[str, list[str]] = {}
-    for key, _label, _getter in FIELDS:
+    for key in labels:
         if key not in selected:
             continue
         if overrides is not None and key in overrides:
@@ -235,7 +250,7 @@ def build_exception(
                 raise ValueError(f"{labels[key]} is ticked but has no value.")
             raw_conditions[key] = overrides[key]
             continue
-        text = default_condition_text(e, key)
+        text = default_condition_text(e, key, placed=PLACE in selected)
         if text:
             raw_conditions[key] = text.split("\n")
         elif key == "paramName" and (why := why_not_offered(e.matched_parameter)):
@@ -253,9 +268,11 @@ def build_exception(
 
 
 def default_action(e: Event, selected: Collection[str]) -> str:
-    """Skip when the exception names the event's parameter, its value or the rule that was found, so only that is
-    ignored; Allow otherwise, since there is nothing to skip."""
-    used = {key for key, _label, getter in FIELDS if key in selected and (getter(e) or default_condition_text(e, key))}
+    """Skip when the exception names the event's parameter, its value, its place or the rule that was found, so only that
+    is ignored; Allow otherwise, since there is nothing to skip."""
+    used = {
+        key for key, _label, getter in ALL_FIELDS if key in selected and (getter(e) or default_condition_text(e, key))
+    }
     return "skip" if used & NARROW_KEYS else "accept"
 
 
@@ -303,7 +320,7 @@ def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]
     Raises ValueError for unknown keys, when no value is left, and for a value that the agent refuses: it
     would refuse the whole policy with it.
     """
-    known = [key for key, _label, _getter in FIELDS]
+    known = [key for key, _label, _getter in ALL_FIELDS]
     unknown = sorted(set(conditions) - set(known))
     if unknown:
         raise ValueError(f"unknown condition(s): {', '.join(unknown)}")
@@ -338,6 +355,7 @@ def validate_conditions(conditions: dict[str, list[str]]) -> dict[str, list[str]
             cleaned[key] = values
     if not cleaned:
         raise ValueError("Enter at least one value.")
+    check_limits(cleaned)
     return cleaned
 
 
@@ -413,6 +431,8 @@ def _value_matches(key: str, pattern: str, value: str, budget: MatchBudget) -> b
             return pattern.strip() == value.strip()
     if key == "countryCode":
         return pattern.upper() == value.upper()
+    if key in (METHOD, PLACE):
+        return bool(value) and pattern == value
     compiled = _compiled(pattern)
     timeout = min(MATCH_TIMEOUT_SECONDS, budget.remaining())  # compiling may have used time too
     if compiled is None or timeout <= 0:
@@ -437,7 +457,7 @@ def path_matches(pattern: str, path: str, budget: MatchBudget) -> bool:
     return _value_matches("url", pattern, path, budget)
 
 
-_OF_A_GROUP = frozenset({"hostName", "url", "paramName"})
+_OF_A_GROUP = frozenset({"hostName", "url", "paramName", PLACE})
 
 
 class Matcher:
@@ -466,11 +486,10 @@ class Matcher:
 
     @staticmethod
     def _conditions(exc: PolicyException) -> list[tuple[str, Callable[[Event], str], tuple[str, ...]]] | None:
-        """What must match, None if nothing can."""
-        getters = {key: getter for key, _label, getter in FIELDS}
-        if not exc.conditions or not getters.keys() >= exc.conditions.keys():
+        """What must match, None if nothing can. An exception that has ended is one of those."""
+        if not exc.conditions or not _GETTERS.keys() >= exc.conditions.keys() or has_ended(exc):
             return None
-        return [(key, getters[key], tuple(values)) for key, values in exc.conditions.items()]
+        return [(key, _GETTERS[key], tuple(values)) for key, values in exc.conditions.items() if key != END]
 
     def _for(self, host: str) -> list:
         return self._by_host.get(host, []) if host in self._own else self._default
@@ -487,7 +506,8 @@ class Matcher:
         self, exc: PolicyException, key: str, patterns: tuple[str, ...], get: Callable[[Event], str], e: Event
     ) -> bool:
         if key == "paramName":
-            return any(self._matches(key, patterns, name) for name in dict.fromkeys(_names(e)))
+            names = (e.matched_parameter,) if PLACE in exc.conditions else dict.fromkeys(_names(e))
+            return any(self._matches(key, patterns, name) for name in names)
         return self._condition(exc, key, patterns, get(e))
 
     def _matches(self, key: str, patterns: tuple[str, ...], value: str) -> bool:

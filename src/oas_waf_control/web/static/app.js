@@ -448,7 +448,7 @@ document.addEventListener("click", function (event) {
   }
 });
 
-// New exception: the suggested effect follows the checkboxes (Skip with Parameter, Value or Rule, Allow
+// New exception: the suggested effect follows the checkboxes (Skip with Parameter, Value, Rule or Place, Allow
 // otherwise) until the user picks an effect themselves.
 document.addEventListener("change", function (event) {
   var target = event.target;
@@ -461,8 +461,8 @@ document.addEventListener("change", function (event) {
     stopAuto(effect);
     return;
   }
-  if (target.name === "fields") {
-    var named = form.querySelector('input[name="fields"]:is([value="paramName"], [value="paramValue"], [value="protectionName"]):checked');
+  if (target.name === "fields" || target.name === "cond_paramLocation") {
+    var named = form.querySelector('input[name="fields"]:is([value="paramName"], [value="paramValue"], [value="protectionName"]):checked, input[name="cond_paramLocation"]:checked');
     var choice = effect.querySelector('input[name="action"][value="' + (named ? "skip" : "accept") + '"]');
     if (choice) {
       choice.checked = true;

@@ -367,6 +367,16 @@ def restored(at: str, hint: str) -> str:
     )
 
 
+NOT_READ = "This version of OAS WAF cannot read these settings."
+
+
+def cannot_read(names: str) -> str:
+    return (
+        f"This version of OAS WAF cannot read these settings and would refuse them: an exception there has {names}. "
+        "They can be restored after an update of OAS WAF."
+    )
+
+
 def restore(at: str) -> str:
     return f"Undo the change of {at}, and every change after it?"
 

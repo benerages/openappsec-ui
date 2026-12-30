@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from .exception_builder import every_spelling, exception_name, has_netmask
+from .exception_limits import END, end_of, has_ended
 from .policy import DEFAULT_HOST, PolicyException, rules_left_out
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -86,13 +87,13 @@ def written(network: Network) -> str:
 
 
 def trusts(exceptions: Iterable[PolicyException], address: str) -> bool:
-    """Whether an entry of the list has this address, for whichever site."""
+    """Whether an entry of the list that counts now has this address, for whichever site."""
     try:
         one = ipaddress.ip_network(address)
     except ValueError:
         return False
     for exc in exceptions:
-        for value in exc.conditions.get("sourceIp", []) if is_trusted(exc) else []:
+        for value in exc.conditions.get("sourceIp", []) if is_trusted(exc) and not has_ended(exc) else []:
             try:
                 if _within(one, ipaddress.ip_network(value.strip(), strict=False)):
                     return True
@@ -102,7 +103,7 @@ def trusts(exceptions: Iterable[PolicyException], address: str) -> bool:
 
 
 def is_trusted(exc: PolicyException) -> bool:
-    """Whether the exception is an entry of the list: in force, and nothing but addresses and hosts."""
+    """Whether the exception is an entry of the list: nothing but addresses and hosts, and maybe an end."""
     values = [value for found in exc.conditions.values() for value in found]
     return (
         exc.action == "accept"
@@ -111,7 +112,7 @@ def is_trusted(exc: PolicyException) -> bool:
         and not any(has_netmask(value) for value in exc.conditions.get("sourceIp", []))  # the agent cannot read it
         and bool(exc.hosts)
         and bool(exc.conditions.get("sourceIp"))
-        and set(exc.conditions) <= {"sourceIp", "hostName"}
+        and set(exc.conditions) <= {"sourceIp", "hostName", END}
     )
 
 
@@ -121,7 +122,13 @@ def _own_rule(site: str, rule_names: Iterable[str]) -> str | None:
 
 
 def build_trusted(
-    network: Network, site: str, comment: str, rule_names: Collection[str], now: datetime, taken: Collection[str] = ()
+    network: Network,
+    site: str,
+    comment: str,
+    rule_names: Collection[str],
+    now: datetime,
+    taken: Collection[str] = (),
+    end: str = "",
 ) -> PolicyException:
     """The entry for one address or network. A site's own rule takes it if there is one; a site without
     one gets an exception on the default rule, limited to its name."""
@@ -133,6 +140,8 @@ def build_trusted(
             host = own
         else:
             conditions = {"hostName": [every_spelling(site)], **conditions}
+    if end:
+        conditions[END] = [end]
     return PolicyException(
         name=exception_name(f"trusted {address}", now, taken),
         action="accept",
@@ -140,6 +149,11 @@ def build_trusted(
         conditions=conditions,
         hosts=[host],
     )
+
+
+def _ends_before(exc: PolicyException, new: PolicyException) -> bool:
+    end, wanted = end_of(exc), end_of(new)
+    return end is not None and (wanted is None or end < wanted)
 
 
 def covered_by(new: PolicyException, existing: Collection[PolicyException]) -> PolicyException | None:
@@ -151,7 +165,7 @@ def covered_by(new: PolicyException, existing: Collection[PolicyException]) -> P
         wanted = set(new.hosts)
     network = ipaddress.ip_network(new.conditions["sourceIp"][0])
     for exc in existing:
-        if not is_trusted(exc):
+        if not is_trusted(exc) or _ends_before(exc, new):
             continue
         hosts = exc.conditions.get("hostName")
         if DEFAULT_HOST in exc.hosts:

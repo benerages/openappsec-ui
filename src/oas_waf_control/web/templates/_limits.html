@@ -1,0 +1,12 @@
+{# the place, the method and the end of an exception, see limit_form.py: `f` has the choices #}
+{% macro picks(name, legend, choices, help) %}{% if choices %}<div class="cond-row picks" role="group" aria-labelledby="picks-{{ name }}">
+  <span id="picks-{{ name }}">{{ legend }}</span>
+  <div><div class="pick-row">{% for value, text, on in choices %}<label class="check"><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if on %} checked{% endif %}> {{ text }}</label>{% endfor %}</div>
+  <p class="muted small-text">{{ help }}</p></div>
+</div>{% endif %}{% endmacro %}
+{% macro how_long(f) %}{% if f.lasts %}<div class="how-long">
+  <label>How long <select name="lasts">{% for value, text, on in f.lasts %}<option value="{{ value }}"{% if on %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
+  <label class="until">Until <input type="datetime-local" name="until" value="{{ f.until }}"> <span class="muted small-text">Time zone {{ f.tz }}</span></label>
+</div>{% endif %}{% endmacro %}
+{% macro why_not(f) %}{% if f.why_not %}<p class="muted small-text">{{ f.why_not }}</p>{% endif %}{% endmacro %}
+{% macro time_help() %}<p class="muted small-text">An exception with an end has to name a site or an address. At the end it stops by itself.</p>{% endmacro %}

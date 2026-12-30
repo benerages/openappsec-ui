@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_limits.html" import how_long, picks, time_help, why_not %}
 {% block title %}New exception{% endblock %}
 {% block content %}
 <a class="back" href="/events/{{ event.id }}?{% if n %}n={{ n }}&amp;{% endif %}back={{ back_q }}">{{ icon('back') }}Event</a>
@@ -65,7 +66,14 @@ Edit that exception instead of adding another, unless you need a different one. 
         </div>
       </div>
       {% endfor %}
+      {{ picks('cond_paramLocation', 'Place', limits.places, 'Where the finding has to stand. Nothing ticked: it counts in every place.') }}
+      {{ picks('cond_method', 'Method', limits.methods, 'This request had the method ' ~ method ~ '. Nothing ticked: every method.' if method else 'Nothing ticked: every method.') }}
+      {{ why_not(limits) }}
   </fieldset>
+  {% if limits.lasts %}<fieldset>
+    <legend>End</legend>
+    {{ how_long(limits) }}{{ time_help() }}
+  </fieldset>{% endif %}
 
   <fieldset class="effect"{% if auto_action %} data-auto="1"{% endif %}>
     <legend>Effect</legend>

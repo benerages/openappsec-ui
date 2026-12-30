@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from starlette.requests import Request
 
 from ..app_state import AppState, state
+from ..exception_limits import has_ended
 from ..policy import PolicySnapshot
 from ..protection import Effective
 from ..trusted import is_trusted
@@ -58,7 +59,7 @@ def first_steps(
         log.exception("could not look for sites")
         has_site = True
     user, ip = getattr(request.state, "user", ""), str(getattr(request.state, "client_ip", ""))
-    trusted = policy is not None and any(is_trusted(exc) for exc in policy.exceptions)
+    trusted = policy is not None and any(is_trusted(exc) and not has_ended(exc) for exc in policy.exceptions)
     form = app.proxy_files is not None
     steps = [
         Step(

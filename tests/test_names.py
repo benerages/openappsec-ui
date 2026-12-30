@@ -185,8 +185,8 @@ def test_two_types_are_found_and_sorted_by_the_names_that_the_page_shows(tmp_pat
 
 
 def test_the_help_of_allow_only_the_finding_says_when_nothing_is_checked():
-    # without a parameter, a value or a rule, `skip` leaves out everything that is sent, see exception_width.py
-    assert "Without a parameter, a value or a rule, nothing" in ACTION_CHOICES["skip"]
+    # without a parameter, a value, a place or a rule, `skip` leaves out everything that is sent, see exception_width.py
+    assert "Without a parameter, a value, a place or a rule, nothing" in ACTION_CHOICES["skip"]
 
 
 @pytest.mark.parametrize(("why", "title"), [("", "App offline"), (SITE_OFFLINE, "Site offline")])

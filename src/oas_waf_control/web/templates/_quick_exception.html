@@ -1,4 +1,5 @@
 {% from "_macros.html" import said, who_said %}
+{% from "_limits.html" import how_long %}
 {% set e = pane.event %}
 {% if e.is_check %}
 <p>A self-test from this server. {% if e.action == 'Prevent' %}It was found and blocked.{% else %}OAS WAF has found it, so requests are checked. This site is set to “Watch only”, so it was not blocked.{% endif %}</p>
@@ -49,14 +50,19 @@
   {% if pane.without_name %}{% with event = e, without_name = pane.without_name %}{% include "_without_name.html" %}{% endwith %}{% endif %}
   <div class="conds" hx-post="/exceptions/meaning" hx-trigger="change, input delay:400ms" hx-include="closest form" hx-target="#exception-meaning">
   {% for r in pane.rows %}
-  <div class="cond">
+  {% if r.is_choice %}<div class="cond">
+    <input type="checkbox" name="cond_{{ r.key }}" value="{{ r.text }}" id="f-{{ r.key }}"{% if r.checked %} checked{% endif %}>
+    <label for="f-{{ r.key }}">{{ r.label }}</label>
+    <span>{{ r.plain }}</span>
+  </div>{% else %}<div class="cond">
     <input type="checkbox" name="fields" value="{{ r.key }}" id="f-{{ r.key }}"{% if r.checked %} checked{% endif %}>
     <label for="f-{{ r.key }}">{{ r.label }}</label>
     <code class="plain">{{ r.plain|visible }}</code>
     {% if '\n' in r.text %}<textarea name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono" spellcheck="false"{% if r.key == 'countryCode' %} data-countries{% endif %} aria-label="{{ r.label }} patterns">{{ r.text }}</textarea>
     {% else %}<input name="cond_{{ r.key }}" value="{{ r.text }}" class="mono" spellcheck="false" autocomplete="off"{% if r.key == 'countryCode' %} data-countries{% endif %} aria-label="{{ r.label }} pattern">{% endif %}
-  </div>
+  </div>{% endif %}
   {% endfor %}
+  {{ how_long(pane.limits) }}
   <label class="check small-text as-patterns"><input type="checkbox"> Edit as patterns</label>
   </div>
   <div id="exception-meaning" aria-live="polite">{% with meaning = pane.meaning %}{% include "_exception_meaning.html" %}{% endwith %}</div>

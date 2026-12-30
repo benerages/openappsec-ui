@@ -969,7 +969,25 @@ class PolicyFile:
         """Unified diff of what update_exception would change; writes nothing."""
         return self._preview(self._update_mutation(name, action, comment, conditions))
 
+    def change_exceptions(
+        self, changed: Iterable[PolicyException], removed: Iterable[str], expected_sha256: str
+    ) -> str:
+        """Change some and remove others in one write."""
+        mutations = [
+            *(self._update_mutation(e.name, e.action, e.comment, e.conditions) for e in changed),
+            *map(self._removal, removed),
+        ]
+
+        def mutate(doc: CommentedMap) -> None:
+            for mutation in mutations:
+                mutation(doc)
+
+        return self.change(expected_sha256, mutate)
+
     def remove_exception(self, name: str, expected_sha256: str) -> str:
+        return self.change(expected_sha256, self._removal(name))
+
+    def _removal(self, name: str) -> Callable[[CommentedMap], None]:
         def mutate(doc: CommentedMap) -> None:
             self.form(doc)
             items = doc.get("exceptions")
@@ -998,7 +1016,7 @@ class PolicyFile:
                 elif refs is not None and not isinstance(refs, list) and str(refs) == name:
                     delete_key(rule, "exceptions")
 
-        return self.change(expected_sha256, mutate)
+        return mutate
 
     # --- backups -------------------------------------------------------------------------
     def backups(self) -> list[str]:

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_limits.html" import how_long, picks, time_help, why_not %}
 {% block title %}New exception{% endblock %}
 {% block content %}
 <a class="back" href="/exceptions">{{ icon('back') }}Exceptions</a>
@@ -19,7 +20,14 @@
     <label>Rule, if one finds it <input name="rule" value="{{ form.rule }}" class="mono" size="30" autocomplete="off" spellcheck="false" placeholder="e.g. base-env"></label>
     <label>Addresses or networks <textarea name="address" class="mono" rows="2" autocomplete="off" spellcheck="false" placeholder="e.g. 192.0.2.10">{{ form.address }}</textarea></label>
     </div>
+    {{ picks('place', 'Place', limits.places, 'Where it stands in the request. Nothing ticked: every place.') }}
+    {{ picks('method', 'Method', limits.methods, 'Nothing ticked: every method.') }}
+    {{ why_not(limits) }}
   </fieldset>
+  {% if limits.lasts %}<fieldset>
+    <legend>End</legend>
+    {{ how_long(limits) }}{{ time_help() }}
+  </fieldset>{% endif %}
   <fieldset>
     <legend>Effect</legend>
     {% for value, text in choices.items() %}<label class="check"><input type="radio" name="action" value="{{ value }}"{% if value == form.action %} checked{% endif %}> {{ text }}</label>

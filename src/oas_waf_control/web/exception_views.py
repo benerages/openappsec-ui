@@ -3,7 +3,7 @@ new one, and the way back to the event list. Shared by the event and exception p
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -28,6 +28,7 @@ from ..exception_builder import (
     rules_of_event,
     suggest_url_patterns,
 )
+from ..exception_limits import METHOD, PLACE, PLACES, place_of
 from ..exception_width import NAMELESS, Seen, Width, plain, width
 from ..field_names import normalised_path, why_not_offered
 from ..policy import DEFAULT_HOST, PolicyException, asset_of, rules_left_out
@@ -35,18 +36,25 @@ from ..policy_changes import exception_title
 from ..protection import ProtectionFile, longer_texts, size
 from .common import known_sites, policy_file, ui_host
 from .display import readable
+from .limit_form import known, limit_fields
 
 PRESELECTED = ("hostName", "url", "paramName", "protectionName")
 FOR_ONE_SOURCE = ("hostName", "sourceIp")  # if the country or a limit was the reason
 
 
-def preselected(event: Event) -> tuple[str, ...]:
-    """What is filled in at first: as little as covers the finding."""
+def preselected(event: Event, reads: Collection[str] | None = None) -> tuple[str, ...]:
+    """What is filled in at first: as little as covers the finding. `reads`: the keys of exception_limits.py that OAS WAF
+    knows; the place then comes by itself, as it only leaves out what the finding is not about."""
     if event.by_country_or_limit:
         return FOR_ONE_SOURCE
-    if event.signature or event.harmless or default_condition_text(event, "paramName"):
-        return tuple(key for key in PRESELECTED if default_condition_text(event, key))
-    return ("hostName", "url", "paramValue" if has_whole_value(event) else "sourceIp")
+    place = place_of(event) if PLACE in (reads or ()) else ""
+    placed = (PLACE,) if place else ()
+    if event.signature or event.harmless or default_condition_text(event, "paramName", placed=bool(place)):
+        keys = [key for key in PRESELECTED if default_condition_text(event, key, placed=bool(place))]
+        return (*keys, *placed)
+    if place and not event.matched_parameter:  # the path, the referer or a body without fields: that is narrow enough
+        return ("hostName", "url", PLACE)
+    return ("hostName", "url", "paramValue" if has_whole_value(event) else "sourceIp", *placed)
 
 
 def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, Any]:
@@ -122,6 +130,8 @@ QUICK_FIELDS = (
     ("paramValue", "Value"),
     ("protectionName", "Rule"),
     ("sourceIp", "Address"),
+    (PLACE, "Place"),
+    (METHOD, "Method"),
 )
 
 
@@ -137,7 +147,7 @@ def meaning_of(request: Request, exc: PolicyException, event: Event | None = Non
     return width(exc, event, Seen(*state(request).store.seen_elsewhere(event)) if event else None)
 
 
-def similar_paths(request: Request, event: Event) -> list[tuple[str, int]]:
+def similar_paths(request: Request, event: Event, *, placed: bool = False) -> list[tuple[str, int]]:
     """Paths of events like this one, that the rest of the conditions fits too."""
     if (
         not (event.matched_parameter or event.signature) and event.matched_location == "url"
@@ -146,13 +156,13 @@ def similar_paths(request: Request, event: Event) -> list[tuple[str, int]]:
     paths = state(request).store.similar_paths(
         event.host, event.http_host, event.matched_parameter, event.incident_type, event_time=event.event_time
     )
-    name = name_of_body(event)
+    name = "" if placed else name_of_body(event)
     return [(path, count) for path, count in paths if not name or normalised_path(path) == name]
 
 
-def _has_similar(request: Request, event: Event) -> bool:
+def _has_similar(request: Request, event: Event, *, placed: bool) -> bool:
     if not event.matched_parameter and event.matched_location in ("url", "body"):
-        return bool(suggest_url_patterns(event, similar_paths(request, event)))
+        return bool(suggest_url_patterns(event, similar_paths(request, event, placed=placed)))
     return state(request).store.has_similar(event)
 
 
@@ -190,7 +200,9 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         sha256, hosts, existing, incomplete, policy_error = "", [], [], False, str(exc)
     rules = rules_of_event(event, hosts)
     rule = rules[0]
-    checked = preselected(event)
+    reads = known(request)
+    checked = preselected(event, reads)
+    placed = PLACE in checked
     why = without_name(event)
     offered = not why or bool(event.signature)  # else what is left is not as narrow as it looks
     rows = [
@@ -200,11 +212,16 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
             "text": text,
             "plain": NAMELESS
             if key == "paramName" and not event.matched_parameter
+            else PLACES[text][0]
+            if key == PLACE
             else " or ".join(map(readable, text.split("\n"))),
             "checked": key in checked,
+            "is_choice": key in (PLACE, METHOD),  # the box itself has the value
         }
         for key, label in QUICK_FIELDS
-        if (text := default_condition_text(event, key)) and (key != "paramValue" or key in checked)
+        if (text := default_condition_text(event, key, placed=placed))
+        and (key != "paramValue" or key in checked)
+        and (key not in (PLACE, METHOD) or key in (reads or ()))
     ]
     texts = _longer_texts(request, event, rule) if event.is_long_text and not policy_error else None
     meaning = None
@@ -227,7 +244,8 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         "incomplete": incomplete,
         "policy_error": policy_error,
         # only whether to hint at the full form, which works the patterns out
-        "patterns": _has_similar(request, event),
+        "patterns": _has_similar(request, event, placed=placed),
+        "limits": limit_fields(request),
         "default_rule": rule == DEFAULT_HOST,
         "texts": texts,
         "protection_url": "/sites/protection?" + urlencode({"host": rule}, safe="*"),
@@ -239,8 +257,8 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
 
 ACTION_CHOICES = {
     "skip": "Allow only the finding: only what is found in this place passes, and the rest of the request is still "
-    "checked. But an attack in the same place gets through too. Without a parameter, a value or a rule, nothing that is "
-    "sent is checked for attacks.",
+    "checked. But an attack in the same place gets through too. Without a parameter, a value, a place or a rule, nothing that "
+    "is sent is checked for attacks.",
     "accept": "Allow whole request: everything in the request passes, so an attack in any other place gets through too.",
     "suppressLog": "Do not record: the request is no longer in the events; whether it is blocked does not change.",
     "drop": "Always block: every such request is blocked, also a harmless one.",

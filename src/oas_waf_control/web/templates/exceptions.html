@@ -5,6 +5,28 @@
 {% macro used(e) %}{% set n = uses[e.name] %}{% if e.action == 'suppressLog' %}Its use is not recorded{% else %}<a class="only" href="{{ listed.only('used', 'yes' if n else 'no') }}">{% if n %}Used by {{ n }} {{ 'request' if n == 1 else 'requests' }}{% else %}Not used{% endif %}</a>{% endif %}{% endmacro %}
 {% macro texts(items, word='or') %}{% for i in items %}<code title="{{ i.pattern }}">{{ i.text }}</code>{% if not loop.last %}{{ ', ' if not loop.revindex == 2 else ' ' ~ word ~ ' ' }}{% endif %}{% endfor %}{% endmacro %}
 {% macro then(name) %}{% for rule, others in (comes_back or {}).get(name, {}).items() %} {{ rule }} then has none of its own, so those of the default count there: {{ others|join(', ') }}.{% endfor %}{% endmacro %}
+{% from "_limits.html" import how_long, why_not %}
+{# the end of an exception, and the button for it #}
+{% macro is_over(e) %}{% if (ends or {}).get(e.name, {}).over %}1{% endif %}{% endmacro %}
+{% macro end_of(e) %}{% set x = (ends or {}).get(e.name) %}{% if x %}{% if x.over %}<strong class="small-text">Ended, has no effect</strong> <span class="muted small-text">since {{ x.at|endtime }}</span>{% else %}<span class="pill wait">Ends in {{ x.left }}</span> <span class="muted small-text">at {{ x.at|endtime }}</span>{% endif %}{% endif %}{% endmacro %}
+{% macro end_button(e, title, class) %}{% set x = (ends or {}).get(e.name) %}{% if x and not x.over %}<form class="inline" method="post" action="/exceptions/end" data-confirm="End the exception “{{ title }}” now? Such requests are checked again.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="sha256" value="{{ sha256 }}">
+      <input type="hidden" name="name" value="{{ e.name }}">
+      <input type="hidden" name="host" value="{{ host }}">
+      <button type="submit" class="{{ class }}">End now<span class="sr-only">: {{ title }}</span></button>
+    </form>{% endif %}{% endmacro %}
+{% macro not_read(e) %}{% if e.name in (cannot_read or {}) %}<p class="warn-text">This version of OAS WAF cannot read its {{ cannot_read[e.name] }}.</p>{% endif %}{% endmacro %}
+{% macro ready_for_older() %}
+  {% if for_older.changed %}<p>These keep the name of the field and lose the place, so they count in every place of a request:</p><ul>{% for x in for_older.changed %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+  {% if for_older.removed %}<p>These are deleted, because without the place, the method or the end they would let more through:</p><ul>{% for x in for_older.removed %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+  <form class="inline" method="post" action="/exceptions/older" data-confirm="Change {{ for_older.changed|length }} and delete {{ for_older.removed|length }} exceptions?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="sha256" value="{{ sha256 }}">
+    <button type="submit" class="quiet">Make them readable for an older version</button>
+  </form>
+  <p class="muted small-text">The settings from before stay under <a href="/settings/backups">Backups</a>, for the time after the next update.</p>
+{% endmacro %}
 {% block title %}Exceptions{% endblock %}
 {% block content %}
 <div class="head">
@@ -14,6 +36,12 @@
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if updated %}<div class="note ok" role="status">Exception saved: {{ updated_title }}. {{ load_hint }}</div>{% endif %}
+{% if ended_title %}<div class="note ok" role="status">Exception ended: {{ ended_title }}. {{ load_hint }}</div>{% endif %}
+{% if older %}<div class="note ok" role="status">Done. An older version of OAS WAF can read these exceptions now. {{ load_hint }}</div>{% endif %}
+{% if cannot_read %}<div class="note error older" role="alert">
+  <p><strong>This version of OAS WAF cannot read {{ 'one exception' if cannot_read|length == 1 else cannot_read|length ~ ' exceptions' }}.</strong> It refuses all protection settings because of that, so no change counts. Update OAS WAF, or do this:</p>
+  {{ ready_for_older() }}
+</div>{% endif %}
 {% if deleted and not (came_back and of_default) %}<div class="note ok" role="status">Exception deleted. Such requests are checked again. {{ load_hint }}</div>{% endif %}
 {% if added %}<div class="note ok" role="status">Everything from {% for a in added %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %} is let through now, without being checked. {{ load_hint }}</div>{% endif %}
 {% if came_back and of_default %}<div class="note warn" role="status">Deleted. {{ came_back|join(', ') }} {{ 'has' if came_back|length == 1 else 'have' }} no exceptions of {{ 'its' if came_back|length == 1 else 'their' }} own any more, so those of the default count there now: {% for name in of_default %}“{{ name }}”{{ ', ' if not loop.last }}{% endfor %}.</div>{% endif %}
@@ -44,12 +72,14 @@
   <tr data-address="{{ e.conditions.sourceIp|join(' ') }}">
     <td data-l="Address">{{ texts(x.sources, 'and') }}</td>
     <td data-l="For">{% if x.sites %}{{ texts(x.sites, 'and') }}{% if x.rules %}, only in the settings of {{ x.rules|join(', ') }}{% endif %}{% elif x.every_site %}every site{% else %}{{ e.hosts|join(', ') }}{% endif %}
+      {% if ends[e.name] %}<div>{{ end_of(e) }}</div>{% endif %}{{ not_read(e) }}
       {% if left_out[e.name] %}<div class="warn-text">Not in force on {{ left_out[e.name]|join(', ') }}</div>{% endif %}</td>
     <td data-l="Comment">{{ e.comment }}</td>
     <td data-l="Used">{{ used(e) }}</td>
     <td><div class="links">
       <a href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
-      <form class="inline" method="post" action="/exceptions/delete" data-confirm="Stop trusting {{ e.conditions.sourceIp|join(' and ') }}? Attacks from there are blocked again.{{ then(e.name) }}">
+      {{ end_button(e, title(e), 'link') }}
+      <form class="inline" method="post" action="/exceptions/delete" data-confirm="Stop trusting {{ e.conditions.sourceIp|join(' and ') }}?{% if not is_over(e) %} Attacks from there are blocked again.{% endif %}{{ then(e.name) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
         <input type="hidden" name="name" value="{{ e.name }}">
@@ -74,6 +104,7 @@
       <option value="">All sites</option>
       {% for s in sites %}<option value="{{ s }}"{% if form and form.site == s %} selected{% endif %}>{{ s }}</option>{% endfor %}
     </select></label>
+    {{ how_long(limits) }}{{ why_not(limits) }}
     <label>Comment <input name="comment" value="{{ form.comment if form else '' }}" maxlength="200" placeholder="Admin at home"></label>
     <p class="muted">Everyone behind an address gets through, also malware on a device there. Do not trust the address of a proxy or CDN in front of your sites, nor one that changes hands. Addresses from which OAS WAF should only learn are in the protection settings of each site.</p>
     <p class="muted">If CrowdSec reads the log of OAS WAF, it can still ban an address for an attack in it. Add the addresses to a CrowdSec allowlist too.</p>
@@ -94,15 +125,19 @@
       {%- if x.skips_parameter and x.body %} {{ x.body }}
       {%- elif x.skips_parameter and x.params %} parameter {{ texts(x.params) }}
       {%- elif x.params %} with parameter {{ texts(x.params) }}{% endif %}
+      {%- if x.places %} {{ 'with something ' if not x.skips_parameter and not x.params and e.action != 'skip' }}{{ x.places }}{% endif %}
       {%- if x.param_values %} {{ 'if the value is' if x.params or not x.skips_parameter else 'in parameters with the value' }} {{ texts(x.param_values) }}{% endif %}
       {%- if x.paths %} on {{ texts(x.paths) }}{% endif %}
+      {%- if x.methods %} with {{ x.methods|join(' or ') }}{% endif %}
       {%- if x.sources %} from {{ texts(x.sources) }}{% endif %}
       {%- if x.countries %} from the {{ 'country' if x.countries|length == 1 else 'countries' }} {% for i in x.countries %}{{ named(place(i.text)) }}{% if not loop.last %}{{ ', ' if not loop.revindex == 2 else ' or ' }}{% endif %}{% endfor %}{% endif %}</h2>
+    {% if ends[e.name] %}<p>{{ end_of(e) }}</p>{% endif %}
     <p class="muted">{% if not e.hosts %}of no site, so it has no effect{% elif x.sites %}{{ texts(x.sites) }}{% if x.rules %}, only in the settings of {{ x.rules|join(', ') }}{% endif %}{% elif x.every_site %}every site{% else %}{% for h in e.hosts %}{{ 'the default' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% if e.comment %}. {{ e.comment }}{% endif %}</p>
     {% for key, values in x.other.items() %}<p>{{ key }}: {% for v in values %}<code>{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
     {# an attack in another parameter passes as well #}
-    <p class="{{ 'warn-text' if e.name in broad else 'small-text' }}">{{ said(x.meaning.passes) }} {{ who_said(x.meaning.who) }}</p>
+    <p class="{{ 'warn-text' if e.name in broad else 'small-text' }}">{% if is_over(e) %}Before that: {{ said(x.meaning.passes) }}{% else %}{{ said(x.meaning.passes) }} {{ who_said(x.meaning.who) }}{% endif %}</p>
     {% for n in x.meaning.notes %}<p class="warn-text">{{ said(n) }}</p>{% endfor %}
+    {{ not_read(e) }}
     {% if left_out[e.name] %}<p class="warn-text">Not in force on {{ left_out[e.name]|join(', ') }}</p>{% endif %}
     <p class="small-text">{{ used(e) }}{% if listed.only('effect', e.action) %}, <a class="only" href="{{ listed.only('effect', e.action) }}">{{ labels[e.action] }}</a>{% endif %}</p>
     <details><summary>Name and patterns</summary>
@@ -112,7 +147,8 @@
   </div>
   <div class="actions">
     <a class="button quiet" href="/exceptions/edit?name={{ e.name|urlencode }}">Edit</a>
-    <form class="inline" method="post" action="/exceptions/delete" data-confirm="Delete the exception “{{ title(e) }}”? Such requests are checked again.{{ then(e.name) }}">
+    {{ end_button(e, title(e), 'quiet') }}
+    <form class="inline" method="post" action="/exceptions/delete" data-confirm="Delete the exception “{{ title(e) }}”?{% if not is_over(e) %} Such requests are checked again.{% endif %}{{ then(e.name) }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="sha256" value="{{ sha256 }}">
       <input type="hidden" name="name" value="{{ e.name }}">
@@ -125,5 +161,12 @@
 </div>
 {% elif not (listed and listed.query.is_narrowed) %}
 <p class="panel">No {{ 'other ' if trusted }}exceptions yet. Create one from an event, which fills everything in, or with “New exception”. <a href="/events?open=1">Open events</a></p>
+{% endif %}
+{% if sha256 and not cannot_read and (for_older.changed or for_older.removed) %}
+<details class="more older"><summary>Going back to an older version of OAS WAF</summary>
+<div class="advanced-body">
+  <p>An older version may not know the place, the method and the end of an exception. It would then refuse all protection settings. Do this first, and then change the version.</p>
+  {{ ready_for_older() }}
+</div></details>
 {% endif %}
 {% endblock %}

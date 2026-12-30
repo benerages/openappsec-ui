@@ -3,6 +3,7 @@ changes by hand, and nothing about a change has to be kept beside the copies."""
 
 from __future__ import annotations
 
+from .exception_limits import END, METHOD, PLACE, in_places
 from .exception_width import NAMELESS, is_body
 from .field_names import visible
 from .policy import DEFAULT_HOST, MODES, PolicyException, PolicyFile, PolicySnapshot
@@ -38,13 +39,24 @@ def exception_title(exc: PolicyException) -> str:
         names = exc.conditions["paramName"]
         place = NAMELESS if all(is_body(name, exc) for name in names) else f"parameter {values('paramName')}"
         words.append(f"{'in' if exc.action == 'skip' else 'with'} {place}")
+    if PLACE in exc.conditions:
+        something = "" if exc.action == "skip" or "paramName" in exc.conditions else "with something "
+        words.append(something + in_places(exc.conditions[PLACE], short=True))
     if "url" in exc.conditions:
         words.append(f"on {values('url')}")
+    if METHOD in exc.conditions:
+        words.append(f"with {values(METHOD)}")
     if "sourceIp" in exc.conditions:
         words.append(f"from {values('sourceIp')}")
     if len(words) == 1:
-        words.append(" and ".join(f"{key} {values(key)}" for key in exc.conditions))
+        words += filter(None, [" and ".join(f"{key} {values(key)}" for key in exc.conditions if key != END)])
+    if END in exc.conditions:  # as it stands in the file: this is said without knowing the time zone of the pages
+        words.append(_until(exc).strip())
     return " ".join(words)
+
+
+def _until(exc: PolicyException) -> str:
+    return f" until {exc.conditions[END][0][:16].replace('T', ' ')}" if exc.conditions.get(END) else ""
 
 
 def _place(host: str) -> str:
@@ -58,7 +70,7 @@ def _exceptions(old: PolicySnapshot, new: PolicySnapshot) -> list[str]:
         was = before.get(name)
         if was is None:
             said.append(
-                f"{', '.join(exc.conditions['sourceIp'])} trusted"
+                f"{', '.join(exc.conditions['sourceIp'])} trusted{_until(exc)}"
                 if is_trusted(exc)
                 else f"exception added: {exception_title(exc)}"
             )

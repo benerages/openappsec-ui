@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% from "_limits.html" import how_long, picks, time_help, why_not %}
 {% block title %}Edit exception{% endblock %}
 {% block content %}
 <a class="back" href="/exceptions">{{ icon('back') }}Exceptions</a>
 <h1>Edit exception <code>{{ exc.name }}</code></h1>
 <p class="muted">It belongs to
 {% for h in exc.hosts %}{{ 'the default' if h == 'Any' else h }}{% if not loop.last %}, {% endif %}{% else %}no site{% endfor %}.
-Its name and place stay as they are.</p>
+Its name and these sites stay as they are.</p>
 
 {% if message %}<div class="note error" role="alert">{{ message }}</div>{% endif %}
 {% if extra %}<div class="note">This exception also uses {{ extra|join(', ') }}. That stays as it is; change it in the file with the protection settings.</div>{% endif %}
@@ -30,8 +31,15 @@ Its name and place stay as they are.</p>
         <textarea id="cond_{{ r.key }}" name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono cond-input" spellcheck="false"{% if r.key == 'countryCode' %} data-countries{% endif %}>{{ r.text }}</textarea>
       </div>
     {% endfor %}
+    {{ picks('cond_paramLocation', 'Place', limits.places, 'Where the finding has to stand. Nothing ticked: it counts in every place.') }}
+    {{ picks('cond_method', 'Method', limits.methods, 'Nothing ticked: every method.') }}
     </div>
+    {{ why_not(limits) }}
   </fieldset>
+  {% if limits.lasts %}<fieldset>
+    <legend>End</legend>
+    {{ how_long(limits) }}{{ time_help() }}
+  </fieldset>{% endif %}
 
   <fieldset>
     <legend>Effect</legend>

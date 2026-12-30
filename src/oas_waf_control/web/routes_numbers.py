@@ -19,6 +19,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from ..app_state import state
+from ..exception_limits import has_ended
 from ..policy import DEFAULT_HOST, PolicySnapshot, rule_for_host
 from ..protection import Effective
 from ..threads import in_thread
@@ -210,7 +211,7 @@ def _trusted_networks(policy: PolicySnapshot | None) -> list[Network]:
     """The addresses that are trusted, somewhere at least."""
     found: list[Network] = []
     for exc in policy.exceptions if policy is not None else ():
-        for value in exc.conditions["sourceIp"] if is_trusted(exc) else ():
+        for value in exc.conditions["sourceIp"] if is_trusted(exc) and not has_ended(exc) else ():
             with contextlib.suppress(ValueError):  # written by hand
                 found.append(ipaddress.ip_network(value.strip(), strict=False))
     return found

@@ -39,6 +39,7 @@ class Numbers:
     blocked: int = 0
     not_judged: int = 0  # not examined to their end
     events_lost: int = 0
+    exception_keys: frozenset[str] = frozenset()  # what it reads in an exception; an older version does not say it
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ def read_numbers(at: str, line: str) -> Numbers | None:
             _count(decisions.get("blocked")),
             sum(map(_count, not_judged.values())),
             _count(data.get("events_lost")),
+            frozenset(map(str, data.get("exception_keys") or ())),
         )
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return None
@@ -203,13 +205,18 @@ def _whole(agent: AgentState, numbers: Numbers | None, now: datetime) -> tuple[s
     return EXAMINED, "", None
 
 
-def inspection(store: Store, now: datetime | None = None) -> Inspection:
-    now = now or datetime.now(UTC)
+def numbers_now(store: Store) -> Numbers | None:
+    """What the agent wrote since it was started last; None before its first numbers."""
     agent = AgentState(store)
     found = agent.stats()
     numbers = read_numbers(*found) if found else None
-    if numbers is not None and numbers.at < (agent.get("agent_started_at") or ""):
-        numbers = None  # they are from before it was started again
+    return None if numbers is not None and numbers.at < (agent.get("agent_started_at") or "") else numbers
+
+
+def inspection(store: Store, now: datetime | None = None) -> Inspection:
+    now = now or datetime.now(UTC)
+    agent = AgentState(store)
+    numbers = numbers_now(store)
     state, why, alarm = _whole(agent, numbers, now)
     alarms = [alarm] if alarm else []
     if agent.refused_at:

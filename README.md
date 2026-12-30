@@ -73,7 +73,10 @@ An exception has one of four effects:
 All filled-in fields must match, each with one of its values. There can be as many fields and values as you need. [exceptions.md](https://github.com/oas-waf/oas-waf/blob/main/docs/behaviour/exceptions.md) of the agent describes the fields.
 
 - Patterns are regular expressions for the whole value. The agent looks neither ahead nor back and refers to no group. It would refuse the whole policy with a pattern that it cannot use, so the UI does not save one.
-- An exception has no condition for the method or for the place, so `paramName` counts for the address, the body, headers and cookies alike. A name like a path also counts for the path itself and for a body without parameter names, and `_num` in a name for every number there. The UI offers no exception for such a name from an event, and asks if you enter one.
+- **Place and method.** `paramLocation` says where a finding has to stand: in the URL parameters, the fields of the body, a body without fields, a cookie, a header, the referer or the path. `method` limits an exception to some methods. An exception from an event gets its place by itself. The path and a body without fields have no name, so a parameter cannot stand beside them.
+- **End.** An exception can last 1, 4 or 24 hours, or until a day and a time in the time zone of the UI (`expires`). It then has to name some sites or addresses, not all. At its end it stops by itself and stays in the file without an effect; the list says so, and has "End now" for one that still runs. Events that only such an exception covered are open again.
+- The UI offers these three only if the running OAS WAF says that it reads them (`exception_keys` in its numbers, about a minute after its start). An older version refuses the whole policy because of them. Before you go back to one, open "Going back to an older version of OAS WAF" at the end of the Exceptions page: it says which exceptions lose their place and which ones are deleted, and does both in one step. Backups with such exceptions are not restored as long as an older version runs.
+- Without a place, `paramName` counts for the address, the body, headers and cookies alike. A name like a path then also counts for the path itself and for a body without parameter names, and `_num` in a name for every number there. The UI offers no exception for such a name from an event, and asks if you enter one.
 - A path with a segment `.` or `..` stands for another place than its text says. The agent applies no exception with a URL to it, except "Always block", and the preview says so. For a path with `;`, also as `%3b`, the form suggests two patterns, because servers read it in two ways.
 - Where the path of an event has a credential, the event shows `***` instead. The form then suggests `[^/]*` at that place, which matches anything up to the next slash.
 
@@ -99,7 +102,8 @@ if ($names !~* "^(h3 [^ ]+ |(h3)? ([^ ]+) \3\.?(:[0-9]*)?)$") {
 
 Work as an admin can look like an attack. On the Exceptions page, "Add address" under "Trusted addresses" takes one or more addresses or networks and a site, or all sites. Each becomes an entry of its own. OAS WAF then lets everything from there through without checking it, and writes an event for each request. The events count as let through by an exception.
 
-- An entry is an ordinary exception "Allow whole request" with only an address in `local_policy.yaml`; for a site without a rule of its own also with the host. There is no second list, and an exception of that form you wrote by hand appears here too.
+- An entry can have an end too, for a guest or a device that is there for some hours.
+- An entry is an ordinary exception "Allow whole request" with only an address, and maybe an end, in `local_policy.yaml`; for a site without a rule of its own also with the host. There is no second list, and an exception of that form you wrote by hand appears here too.
 - The agent uses the default rule's exceptions for a site only while the site's rule has none of its own. So an entry for all sites is attached to the default rule and to every rule that has exceptions. If earlier entries are missing somewhere, the Exceptions page says where and offers "Apply them there too".
 - Everyone behind the address gets through. Keep networks small; the UI refuses more than a /16 (IPv4) or /32 (IPv6) unless they are private. Remove an address that no longer belongs to you.
 - The agent has to see the real client address. If your sites stand behind a proxy or CDN and NGINX does not restore it, you would trust everyone who comes through that proxy.
@@ -277,7 +281,7 @@ To block or allow countries, the agent needs such a file too, in its own variabl
 
 The list of sites and the single events sort by a click on the title of a column, a second click turns the order round. On a phone there is "Sort by" instead. Filters can be combined, and a value in a row, such as a state or an attack type, is a filter too. What is set stands above the list with a cross, and the list of sites says how many are left. The choice is in the address, so it can be kept as a bookmark, comes back after a site was switched, and works without JavaScript. The last order is kept for each user.
 
-The exceptions, the access lists, the copies of the policy and the log of the agent work the same way. The exceptions say how many requests used them, as far as events are kept, and can be filtered by site, effect and whether they were ever used.
+The exceptions, the access lists, the copies of the policy and the log of the agent work the same way. The exceptions say how many requests used them, as far as events are kept, and can be filtered by site, effect, end and whether they were ever used.
 
 "Set the chosen sites to" changes only sites that are listed and ticked, and the question names them. "Watch only everywhere" means every site, whatever the list shows.
 
