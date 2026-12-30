@@ -142,7 +142,8 @@ def test_a_temporary_exception_has_its_own_button_beside_the_lasting_one(knowing
     event = one(knowing)
     page = knowing.get(f"/events/{event}").text
     actions = page[page.index("Create exception</button>") :].split("</form>")[0]
-    assert "Temporary exception" in actions.split("More options")[0] and "How long" not in page
+    assert "Temporary</summary>" in actions.split("More options")[0]
+    assert "How long should the exception be valid?" in actions and '<select name="lasts"' not in page
     buttons = re.findall(r'<button type="submit" name="lasts" value="(\w+)"', actions)
     assert buttons == ["1", "4", "24", "until"] and "lasts" not in fields_of(page)
     sent = fields_of(page)

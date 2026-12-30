@@ -4,6 +4,7 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 from html import unescape
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -18,7 +19,8 @@ MODEL = {"name": "oas-ml-1.0", "signs": 559, "pairs": 3935, "sha256": "5f936b23c
 
 
 def ago(**kw):
-    return datetime.now(UTC) - timedelta(**kw)
+    """In the time zone of the pages: around midnight, its day is not the one of UTC."""
+    return datetime.now(ZoneInfo("Europe/Zurich")) - timedelta(**kw)
 
 
 def plain(html):

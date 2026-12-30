@@ -13,11 +13,11 @@
 {# beside the button for an exception that stays. Each button sends its end; the first button of the form sends none, and
    with a day entered that is refused, so Enter in the field for the day makes no exception that stays #}
 {% macro temporary(f) %}{% if f.lasts %}<details class="temporary">
-  <summary class="button quiet">Temporary exception</summary>
+  <summary class="button quiet">Temporary</summary>
   <div>
-    <p id="ends-after">It ends by itself after</p>
+    <p id="ends-after">How long should the exception be valid?</p>
     <div class="ends" role="group" aria-labelledby="ends-after">{% for value, text in f.hours %}<button type="submit" name="lasts" value="{{ value }}" class="quiet">{{ text }}</button>{% endfor %}</div>
-    <label for="ends-at">or at a day and time <span class="small-text">({{ f.tz }})</span></label>
+    <label for="ends-at">Or until a day and time <span class="small-text">({{ f.tz }})</span></label>
     <div class="ends"><input type="datetime-local" name="until" id="ends-at" value="{{ f.until }}"><button type="submit" name="lasts" value="until" class="quiet">Create</button></div>
   </div>
 </details>{% endif %}{% endmacro %}
