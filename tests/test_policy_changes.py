@@ -6,12 +6,16 @@ from dataclasses import replace
 from html import unescape
 
 import pytest
+from jinja2 import Undefined
 
 from conftest import csrf_post
+from oas_waf_control.attack_names import attack_names, attack_types
 from oas_waf_control.own_site import ensure
 from oas_waf_control.policy import PolicyException, PolicyFile
 from oas_waf_control.policy_changes import what_changed
 from oas_waf_control.protection import Limit, ProtectionFile
+from oas_waf_control.timefmt import fmt_agent_time
+from oas_waf_control.web.own_rule import keep_own_site
 
 APP = "app.example.com"
 
@@ -99,3 +103,18 @@ def test_the_backups_say_what_came_after_them(client, policy, file):
     r = csrf_post(client, "/settings/backups/restore", {"name": oldest, "sha256": file.sha256()})
     page = client.get(r.headers["location"]).text
     assert "and every later one were undone" in page
+
+
+def test_restoring_what_is_there_already_says_so(client, file):
+    client.portal.call(keep_own_site, client.app)  # as a moment after the start
+    file.set_mode(APP, "prevent", file.sha256())
+    before = file.backups()[0]
+    csrf_post(client, "/settings/backups/restore", {"name": before, "sha256": file.sha256()})
+    r = csrf_post(client, "/settings/backups/restore", {"name": before, "sha256": file.sha256()})
+    page = client.get(r.headers["location"]).text
+    assert "Nothing was changed" in page and "were undone" not in page
+
+
+def test_words_for_what_is_missing():
+    for nothing in (None, "", Undefined()):
+        assert attack_types(nothing) == [] and attack_names(nothing) == "" == fmt_agent_time(nothing, "UTC")

@@ -70,7 +70,7 @@ def now_so(mode: str, hosts: str) -> str:
         return ""
     many = not hosts or "," in hosts
     what = ", ".join(site_label(host) for host in hosts.split(","))
-    what = what[:1].upper() + what[1:] if hosts == DEFAULT_HOST else what
+    what = what[:1].upper() + what[1:] if hosts.split(",")[0] == DEFAULT_HOST else what
     said = {
         "prevent": f"block{'' if many else 's'} attacks",
         "detect": f"{'are' if many else 'is'} set to “{MODES['detect']}”",
@@ -207,10 +207,20 @@ def facets_of(rows: list[Site], labels: Mapping[str, str]) -> tuple[Facet[Site],
     )
 
 
+def _is_default(row: Site) -> bool:
+    """The default itself, no site."""
+    return row.rule == DEFAULT_HOST and not row.kind
+
+
 def _text(row: Site) -> str:
     """What the search looks at."""
     r = row.entry
-    parts = [*row.names, row.rule, *(getattr(r, "upstreams", None) or [getattr(r, "upstream", "")])]
+    parts = [
+        DEFAULT_LABEL if _is_default(row) else "",
+        *row.names,
+        row.rule,
+        *(getattr(r, "upstreams", None) or [getattr(r, "upstream", "")]),
+    ]
     return " ".join([*parts, getattr(r, "cert", ""), getattr(r, "filename", "")])
 
 
@@ -226,7 +236,7 @@ def _has_default(row: Site) -> bool:
 
 def _pinned(row: Site) -> int:
     """This interface stays on top, the block for any other name and the default at the end."""
-    return -1 if row.own else 2 if row.name == DEFAULT_HOST else 1 if row.name == "_" else 0
+    return -1 if row.own else 2 if _is_default(row) else 1 if row.name == "_" else 0
 
 
 async def nginx_context(request: Request) -> tuple[list[Site], dict]:

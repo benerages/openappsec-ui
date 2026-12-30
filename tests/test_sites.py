@@ -63,6 +63,15 @@ def test_the_default_stands_apart_and_says_for_how_many_sites_it_is(sclient, pol
         assert "Applies to sites without their own settings: currently 2" in page
 
 
+def test_the_default_is_found_by_its_name_and_is_alone_then(sclient):
+    def table(query):
+        return sclient.get(f"/sites?q={query}").text.split('id="site-table"')[1].split("</table>")[0]
+
+    alone, without = table("for+new"), table("git")
+    assert alone.count("<tbody") == 1 and '<tbody class="apart">' in alone and 'data-host="Any"' in alone
+    assert without.count("<tbody") == without.count("</tbody>") == 1 and "apart" not in without
+
+
 def test_the_default_says_that_it_is_for_no_site_now(sclient):
     extra = Path(sclient.app.state.settings.proxy_extra_conf_dir)
     for name in ("git", "wild"):
@@ -84,6 +93,8 @@ def test_the_note_after_a_switch_names_the_default(sclient):
         assert f"The default for new sites {said}." in sclient.get(f"/sites?now={mode}&host=Any").text
     html = sclient.get("/sites?now=prevent-learn&host=app.example.com,Any").text
     assert "app.example.com, the default for new sites block attacks." in html
+    html = sclient.get("/sites?now=prevent-learn&host=Any,app.example.com").text
+    assert "The default for new sites, app.example.com block attacks." in html
 
 
 def test_open_events_are_counted_for_the_right_row(sclient):

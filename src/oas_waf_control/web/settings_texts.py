@@ -269,6 +269,7 @@ RESTORE = "Restore"
 CHANGED_AT, WHAT_CHANGED = "When", "What was changed"
 NO_COPIES = "Nothing was changed yet."
 NO_CHANGE = "nothing"
+ALREADY_SO = "The protection settings are already like this. Nothing was changed."
 CHANGES_SHOWN = 3  # of one change at several places; the others are behind a click
 
 # --- learning questions

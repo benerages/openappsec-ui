@@ -164,7 +164,12 @@ def send_mail(
     except smtplib.SMTPAuthenticationError as exc:
         raise Failed(f"The mail server refused the user or the password ({exc.smtp_code}).") from exc
     except smtplib.SMTPSenderRefused as exc:
-        why = "Check the user, the password and the sender." if user and password else "No password is set."
+        if user and password:
+            why = "Check the user, the password and the sender."
+        elif user or password:
+            why = f"No {'password' if user else 'user'} is set."
+        else:
+            why = "Check the sender. The server may also want a user and a password."
         raise Failed(f"The mail server does not take mail from this sender ({exc.smtp_code}). {why}") from exc
     except smtplib.SMTPResponseException as exc:
         raise Failed(f"The mail server refused the notification ({exc.smtp_code}).") from exc

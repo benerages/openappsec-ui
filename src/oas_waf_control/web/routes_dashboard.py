@@ -116,7 +116,7 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
     return (
         Overview(
             overview_texts.clock(now.astimezone(ZoneInfo(settings.tz))),
-            overview.tiles_of(first, slots, is_counted, waiting.total),
+            overview.tiles_of(first, slots, is_counted, None if waiting.error else waiting.total),
             shown,
             more,
             chart("requests", overview_texts.requests_chart(total), slots, (passed, blocked)) if is_counted else None,

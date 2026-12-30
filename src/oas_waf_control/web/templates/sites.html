@@ -90,13 +90,12 @@
 <div class="list scroll">
 <table class="tb sites" id="site-table">
   <thead><tr>{{ list_head(listed, 'name') }}{{ list_head(listed, 'state') }}{{ list_head(listed, 'protection') }}{% if has_learning %}<th>Learning</th>{% endif %}{% if enabled %}{{ list_head(listed, 'access') }}{% endif %}{{ list_head(listed, 'open') }}{% if enabled %}<th></th>{% endif %}</tr></thead>
-  <tbody>
   {% for s in rows %}
   {% set r = s.entry %}
   {% set is_default = s.rule == default and not s.kind %}
   {% set label = default_label if is_default else s.name %}
   {# the default is no site: it stands apart, below them #}
-  {% if is_default %}</tbody><tbody class="apart">{% endif %}
+  {% if is_default %}{% if not loop.first %}</tbody>{% endif %}<tbody class="apart">{% elif loop.first %}<tbody>{% endif %}
   {% set scope = 'the default for new sites' if is_default else label if s.rule == default or (s.rule in s.names and '*' not in s.rule) or not s.kind else 'every site of the settings ' ~ s.rule %}
   <tr class="host"{% if s.kind != 'file' %} data-host="{{ s.name }}"{% else %} data-manual="{{ r.filename }}"{% endif %}>
     <td class="wide" id="site-{{ s.name }}">

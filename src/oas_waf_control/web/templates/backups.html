@@ -4,6 +4,7 @@
 {% from "_settings.html" import head with context %}
 {% block topic %}
 {% call closable(messages, 'backup-failed', backup_error) %}{{ t.copy_failed(backup_error) }}{% endcall %}
+{% if same %}<div class="note" role="status">{{ t.ALREADY_SO }}</div>{% endif %}
 {% if restored %}<div class="note ok" role="status">{{ t.restored(restored|localtime, load_hint) }}</div>{% endif %}
 <section class="box" aria-labelledby="backups">
 {% call head(t.BACKUPS, t.BACKUPS_HELP, 'backups') %}<span class="small">{{ t.newest_kept(keep) }}</span>{% endcall %}

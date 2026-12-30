@@ -368,7 +368,7 @@ def _dates(slots: Sequence[Slot]) -> list[tuple[str, str]]:
     return [("from", slots[0].start.date().isoformat()), ("to", slots[-1].start.date().isoformat())]
 
 
-def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, open_events: int) -> list[Tile]:
+def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, open_events: int | None) -> list[Tile]:
     requests, blocked = sum(s.requests for s in slots), sum(s.blocked for s in slots)
     share = f"{100 * blocked / requests:.1f} %" if is_counted and requests >= blocked > 0 else ""
     url = "/events?" + urlencode([("view", "list"), ("action", "blocked"), *_dates(slots)])
@@ -388,9 +388,9 @@ def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, open_events: 
             "open",
             "calm",
             t.OPEN_EVENTS,
-            f"{open_events:,}",
+            "–" if open_events is None else f"{open_events:,}",
             "open",
-            t.SHOW_OPEN if open_events else t.NOTHING_OPEN,
+            t.OPEN_UNKNOWN if open_events is None else t.SHOW_OPEN if open_events else t.NOTHING_OPEN,
             "/events?open=1",
         ),
     ]
@@ -401,8 +401,9 @@ def tiles_of(first: Tile, slots: Sequence[Slot], is_counted: bool, open_events: 
 
 def lines_of(problems: Sequence[Todo], groups: Sequence[EventGroup], open_events: int) -> tuple[list[Todo], list[Todo]]:
     """The first few, problems before events, and a link for the rest of each, so that every number says what it counts."""
-    shown = list(problems[:SHOWN])
-    events = [group_line(g) for g in groups[: SHOWN - len(shown)]]
+    # the page of the sites has the others about a site; any other problem would be nowhere
+    shown = [p for n, p in enumerate(problems) if n < SHOWN or not p.href.startswith("/sites")]
+    events = [group_line(g) for g in groups[: max(0, SHOWN - len(shown))]]
     more = []
     if len(problems) > len(shown):
         more.append(Todo("", "", t.more_problems(len(problems) - len(shown)), "/sites"))

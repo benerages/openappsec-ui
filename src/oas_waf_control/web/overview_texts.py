@@ -17,6 +17,7 @@ ALL_NUMBERS = "Statistics"
 SHOW_BLOCKED = "Show blocked"
 SHOW_OPEN = "Show open"
 NOTHING_OPEN = "Nothing open"
+OPEN_UNKNOWN = "Not known"
 NOT_COUNTED = "Not counted"
 
 NO_SITE = "No site yet"

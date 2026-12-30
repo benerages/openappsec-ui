@@ -254,8 +254,10 @@ COPIES = [
 ]
 
 
-def _backups_page(request: Request, message: str = "", status_code: int = 200, *, restored: str = "") -> Response:
-    """`restored`: the copy that has just been restored."""
+def _backups_page(
+    request: Request, message: str = "", status_code: int = 200, *, restored: str = "", same: bool = False
+) -> Response:
+    """`restored`: the copy that has just been restored. `same`: it was no other than the present settings."""
     pf = policy_file(request)
     try:
         sha256 = pf.sha256()
@@ -285,6 +287,7 @@ def _backups_page(request: Request, message: str = "", status_code: int = 200, *
             "sha256": sha256,
             "backup_error": state(request).backup_error,
             "restored": pf.backup_time(restored) if restored in names else None,
+            "same": same,
         },
         status_code,
         message=message,
@@ -292,8 +295,8 @@ def _backups_page(request: Request, message: str = "", status_code: int = 200, *
 
 
 @router.get(BACKUPS)
-def backups_page(request: Request, restored: str = "") -> Response:
-    return _backups_page(request, restored=restored)
+def backups_page(request: Request, restored: str = "", same: str = "") -> Response:
+    return _backups_page(request, restored=restored, same=bool(same))
 
 
 @router.post(f"{BACKUPS}/restore")
@@ -309,7 +312,8 @@ def restore_backup(
         return _backups_page(request, f"Not restored: {exc}", 400)
     except PolicyWriteError as exc:
         return _backups_page(request, write_error(exc), 500)
-    if new_sha256 != sha256:  # identical content: the agent will not reload, keep the status
-        mark_written(request)
-        write_own_site(state(request))  # an older copy may not have it
+    if new_sha256 == sha256:  # nothing was written, and the agent will not reload: keep the status
+        return RedirectResponse(f"{BACKUPS}?same=1", status_code=303)
+    mark_written(request)
+    write_own_site(state(request))  # an older copy may not have it
     return RedirectResponse(f"{BACKUPS}?{urlencode({'restored': name})}", status_code=303)
