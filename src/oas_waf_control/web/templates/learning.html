@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_learning.html" import told, way, words with context %}
+{% from "_learning.html" import field, told, way, words with context %}
 {% from "_listing.html" import list_bar, list_chips, list_head, none_left %}
 {% from "_signs.html" import chevron %}
 {% set symbols = {
@@ -13,7 +13,7 @@
 <div class="ov-head"><h1>{{ t.TITLE }}</h1><span class="small">{{ now }}</span></div>
 <p class="lead">{{ t.LEAD }}{% if has_questions %} <a href="/tuning">{{ t.QUESTIONS }}</a>{% endif %}</p>
 {% if found.error %}<div class="note error" role="alert">{{ found.error }}</div>{% endif %}
-{{ told(model, found.said) }}
+{{ told(model, found.said, found.silent_since) }}
 <div class="tiles three">
 {% for x in tiles %}
 <a class="ov-tile {{ x.css }}" data-tile="{{ x.key }}" href="{{ x.href }}"><span class="lab">{{ x.label }}</span>
@@ -31,9 +31,9 @@
     <tbody>
     {% for row in listed.rows %}<tr data-site="{{ row.name }}"><td><a class="to" href="/learning/site?host={{ row.asset|urlencode }}">{{ row.name|visible }}</a>{% if row.note %}<span class="under">{{ row.note }}</span>{% endif %}</td>
       <td class="how">{{ way(row) }}</td>
-      <td class="num">{% if row.site %}{{ t.number(row.site.visitors) }}{{ '+' if row.site.visitors_full }}{% else %}{{ t.NOTHING }}{% endif %}</td>
+      <td class="num">{% if row.visitors is not none %}{{ t.number(row.visitors) }}{{ '+' if row.site.visitors_full }}{% else %}{{ t.NOTHING }}{% endif %}</td>
       <td class="num">{{ t.number(row.site.learned) if row.site else t.NOTHING }}</td>
-      <td class="num">{{ t.number(row.site.new) if row.site else t.NOTHING }}</td>
+      <td class="num">{{ t.NOTHING if row.new is none else t.number(row.new) }}</td>
       <td class="end">{{ chevron() }}</td></tr>
     {% endfor %}
     </tbody>
@@ -46,7 +46,7 @@
   <div class="box-head"><h2 id="last-title">{{ t.LAST }}</h2><a class="small" href="/learning/words">{{ t.ALL }}</a></div>
   {% if last %}<ul class="feed">
   {% for x in last %}<li><span class="muted">{{ x.at }}</span><a href="/learning/site?host={{ x.asset|urlencode }}">{{ x.name|visible }}</a>
-    <span>{{ t.sentence(x.kinds) }} <code>{{ x.field|visible }}</code>{% if x.words %}: {{ words(x) }}{% endif %}</span></li>
+    <span>{{ t.sentence(x.kinds, x.is_all_html) }} {{ field(x) }}{% if x.words %}: {{ words(x) }}{% endif %}</span></li>
   {% endfor %}</ul>
   {% else %}<p class="set-said">{{ t.NOTHING_NEW }} <a href="/learning/words">{{ t.WORDS_PAGE }}</a>.</p>{% endif %}
 </section>

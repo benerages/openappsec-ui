@@ -796,18 +796,15 @@ class Store:
 
     def _take_learned(self) -> None:
         """A version before kept the lines about the learning in the log of the agent."""
-        lines = self._db.execute(
-            "SELECT id, raw FROM agent_log WHERE kind = 'system' AND name = '' "
-            f'AND raw LIKE \'{{"kind":"{learned.KIND}"%\' ORDER BY log_time, id'
-        ).fetchall()
-        if not lines:
+        if not self._db.execute(f"SELECT 1 FROM agent_log WHERE {learned.IN_THE_LOG} LIMIT 1").fetchone():
             return
+        now = datetime.now(UTC)
         with self.change() as db:
-            for line in lines:
-                said = read_line(line["raw"])[1]
+            for row in learned.lines_to_take(db, now):
+                said = read_line(db.execute("SELECT raw FROM agent_log WHERE id = ?", (row,)).fetchone()["raw"])[1]
                 if isinstance(said, learned.LearnedLine) and said.said is not None:
-                    learned.take(db, said.said, to_agent_ts(datetime.now(UTC)))
-            db.executemany("DELETE FROM agent_log WHERE id = ?", [(line["id"],) for line in lines])
+                    learned.take(db, said.said, to_agent_ts(now))
+            db.execute(f"DELETE FROM agent_log WHERE {learned.IN_THE_LOG}")
 
     def _mask_credentials(self) -> bool:
         """Versions before 0.27.1 stored the headers with sessions and tokens. Rows are looked at once; those an older

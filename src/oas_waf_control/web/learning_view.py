@@ -28,6 +28,7 @@ RANK = {FEW: 0, UNKNOWN: 1, STARTED: 2, LEARNING: 3, KNOWN_WELL: 4}
 BARS = {FEW: 1, UNKNOWN: 0, STARTED: 1, LEARNING: 2, KNOWN_WELL: 3}  # of three
 NAMED = 20  # sites that are off
 SHOWN_WORDS = 40  # of one entry
+SILENT = timedelta(days=1)  # the agent says its numbers once a minute
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,15 @@ class Row:
     state: str
     site: learned.Site | None
     note: str = ""
+    as_of: str = ""  # the day of the numbers, if they are of before
+
+    @property
+    def visitors(self) -> int | None:
+        return self.site.visitors if self.site and not self.as_of else None
+
+    @property
+    def new(self) -> int | None:
+        return self.site.new if self.site and not self.as_of else None
 
     @property
     def word(self) -> str:
@@ -59,6 +69,7 @@ class Sites:
     has_own: bool  # a rule for this interface
     error: str
     said: bool  # whether the agent has told anything
+    silent_since: str = ""  # the day of the last numbers of an agent that has stopped
 
     @property
     def assets(self) -> list[str] | None:
@@ -82,6 +93,7 @@ class Entry:
     state: int
     seen: str
     word: str  # for the state
+    is_all_html: bool  # it stands for every field with HTML, so `field` is no name
 
 
 @dataclass(frozen=True)
@@ -128,7 +140,20 @@ def label(asset: str) -> str:
     return DEFAULT_LABEL if asset == DEFAULT_HOST else asset
 
 
-def _note(site: learned.Site | None, how: str, at: Clock) -> str:
+def _last_word(request: Request, now: datetime) -> tuple[bool, str]:
+    """Whether what the agent told about the sites is of before, and since when it has said nothing at all. The age of
+    a line about a site does not tell: without anything new there is none."""
+    stats = AgentState(state(request).store).stats()
+    then = parse_agent_time(stats[0]) if stats else None
+    if stats and then and now - then > SILENT:
+        return True, stats[0]
+    used = model(request)
+    return used is not None and used.is_older, ""
+
+
+def _note(site: learned.Site | None, how: str, at: Clock, as_of: str) -> str:
+    if as_of:
+        return t.as_of(as_of)
     if site is not None and how == FEW:
         return t.too_few(site.visitors)
     return t.started(at.day(site.since, learned.FIRST_DAYS)) if site is not None and how == STARTED else ""
@@ -165,12 +190,14 @@ def sites(request: Request, at: Clock) -> Sites:
         if others and not (default and (default.visitors or default.learned)):
             places.pop(DEFAULT_HOST, None)  # every site has settings of its own
     rows = []
+    is_past, silent_since = _last_word(request, at.now)
     for asset, host in places.items():
         site = known.get(asset)
-        how = learned.state_of(site, at.now)
-        rows.append(Row(asset, label(asset), host, how, site, _note(site, how, at)))
+        how = learned.state_of(site, at.now, not is_past)
+        as_of = at.day(max(site.at, silent_since)) if site and is_past else ""
+        rows.append(Row(asset, label(asset), host, how, site, _note(site, how, at, as_of), as_of))
     off = sorted(set(off) - {row.name for row in rows}, key=str.lower)
-    return Sites(rows, off, has_own, error, bool(known))
+    return Sites(rows, off, has_own, error, bool(known), at.day(silent_since) if silent_since else "")
 
 
 def kinds_of(group: Group) -> list[str]:
@@ -194,19 +221,21 @@ def entry(group: Group, rules: Mapping[str, str], at: Clock, *, since_first: boo
     if group.state == WAITING:
         seen, word = t.waits_for(group.sources, group.days)
     place = group.place.replace("_", " ").lower()
+    is_all_html = place == t.ALL_HTML and not group.name
     return Entry(
         at.day(group.at) if since_first else at.moment(group.at),
         label(group.asset),
         rules.get(group.asset, ""),
         group.asset,
-        group.name or t.NO_NAME,
-        t.PLACES.get(place, group.place),
+        t.ALL_HTML_FIELDS if is_all_html else group.name or t.NO_NAME,
+        "" if is_all_html else t.PLACES.get(place, group.place),
         [(plain_word(word), word) for word in group.words[:SHOWN_WORDS]],
         max(0, len(group.words) - SHOWN_WORDS),
         kinds_of(group),
         group.state,
         seen,
         word,
+        is_all_html,
     )
 
 
@@ -265,9 +294,12 @@ def tiles(found: Sites, used: Model | None) -> list[Tile]:
         first = Tile("known", "calm", t.KNOWN, t.NOTHING, t.NOT_TOLD if total else t.NO_SITE, "/learning#sites")
         second = Tile("words", "requests", t.WORDS, t.NOTHING, t.NOT_TOLD, "/learning/words")
     else:
-        foot = t.still_learning(rest) if rest else t.ALL_KNOWN
         waiting = sum(site.waiting for site in told)
-        first = Tile("known", "ok" if well else "calm", t.KNOWN, str(well), foot, "/learning#sites", f"/ {total}")
+        if any(row.as_of for row in found.rows):
+            first = Tile("known", "calm", t.KNOWN, t.NOTHING, t.NOT_NOW, "/learning#sites")
+        else:
+            foot = t.still_learning(rest) if rest else t.ALL_KNOWN
+            first = Tile("known", "ok" if well else "calm", t.KNOWN, str(well), foot, "/learning#sites", f"/ {total}")
         number = t.number(sum(site.learned for site in told))
         foot = t.still_wait(waiting) if waiting else t.NOTHING_WAITS
         second = Tile("words", "requests", t.WORDS, number, foot, "/learning/words")

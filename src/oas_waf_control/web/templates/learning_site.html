@@ -1,17 +1,17 @@
 {% extends "base.html" %}
-{% from "_learning.html" import state_tag, told, way, words with context %}
+{% from "_learning.html" import field, state_tag, told, way, words with context %}
 {% block title %}{{ row.name }}{% endblock %}
 {% block content %}
 <div class="ov learning">
 <a class="back" href="/learning">{{ icon('back') }}{{ t.TITLE }}</a>
 <div class="ov-head"><h1>{{ row.name|visible }}</h1>{% if since %}<span class="small">{{ since }}</span>{% endif %}</div>
-{{ told(model, row.site) }}
+{{ told(model, row.site, found.silent_since) }}
 <section class="box" aria-label="{{ row.word }}">
   <div class="whole">{{ way(row) }}</div>
   <div class="steps3">
     {% if row.site %}
-    <div><strong>{{ t.visitors(row.site.visitors, row.site.visitors_full) }}</strong><span class="under">{{ t.IN_7_DAYS }}</span></div>
-    <div><strong>{{ t.number(row.site.learned) }} {{ t.LEARNED|lower }}</strong><span class="under">{{ new }}</span></div>
+    {% if not row.as_of %}<div><strong>{{ t.visitors(row.site.visitors, row.site.visitors_full) }}</strong><span class="under">{{ t.IN_7_DAYS }}</span></div>{% endif %}
+    <div><strong>{{ t.number(row.site.learned) }} {{ t.LEARNED|lower }}</strong>{% if new %}<span class="under">{{ new }}</span>{% endif %}</div>
     {% endif %}
     <div><strong>{{ ahead[0] }}</strong><span class="under">{{ ahead[1] }}</span></div>
   </div>
@@ -22,7 +22,7 @@
   <table class="lt fields-known">
     <thead><tr><th>{{ t.FIELD }}</th><th>{{ t.MAY_HOLD }}</th><th>{{ t.KIND_OF_CONTENT }}</th><th>{{ t.SEEN_FROM }}</th><th>{{ t.STATE }}</th></tr></thead>
     <tbody>
-    {% for x in fields %}<tr><td><strong><code>{{ x.field|visible }}</code></strong><span class="under">{{ x.place }}</span></td>
+    {% for x in fields %}<tr><td><strong>{{ field(x) }}</strong>{% if x.place %}<span class="under">{{ x.place }}</span>{% endif %}</td>
       <td>{{ words(x) }}</td>
       <td>{{ x.kinds|join(', ') }}</td>
       <td>{{ x.seen }}</td>
@@ -32,6 +32,7 @@
   </table>
   {% else %}<p class="set-said">{{ t.NO_WORDS }}</p>{% endif %}
   {% if row.site and row.site.left_out %}<p class="set-said small">{{ t.left_out(row.site.left_out) }}</p>{% endif %}
+  {% if no_place %}<p class="set-said small">{{ no_place }}</p>{% endif %}
 </section>
 <section class="box" aria-labelledby="faster">
   <div class="box-head"><h2 id="faster">{{ t.FASTER }}</h2></div>

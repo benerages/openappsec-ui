@@ -22,6 +22,10 @@ TOO_OLD = (
     "This version of OAS WAF does not tell yet what it learned. It learns all the same. After an update to 1.0.0-rc.7 "
     "or later, it stands here."
 )
+TOLD_BEFORE = (
+    "This version of OAS WAF does not tell what it learned. It learns all the same. What stands here is from before, "
+    "when a later version told it."
+)
 NOTHING_SAID = (
     "OAS WAF has not told anything yet. It does so a short time after its start, and then whenever it has learned "
     "something."
@@ -40,6 +44,7 @@ WORDS = "Learned as ordinary"
 MODEL = "Model"
 NOTHING = "–"
 NOT_TOLD = "Not told yet"
+NOT_NOW = "Not told now"
 NOTHING_WAITS = "Nothing waits"
 ALL_KNOWN = "All of them"
 NO_SITE = "No site yet"
@@ -116,6 +121,8 @@ WORD_KINDS = {
 }
 
 NO_NAME = "(without a name)"
+ALL_HTML = "html input"  # this place has no name: what is ordinary in every field with HTML
+ALL_HTML_FIELDS = "all fields with HTML"
 
 MODEL_LEAD = (
     "The model knows what attacks look like. It is the same for all sites, and comes with each version. What is "
@@ -225,8 +232,29 @@ def left_out(n: int) -> str:
     return f"{number(n)} more field{'' if n == 1 else 's'} had no place in this list."
 
 
+def no_place(n: int) -> str:
+    said = "word is ordinary, but has" if n == 1 else "words are ordinary, but have"
+    return f"{number(n)} more {said} no place in this list."
+
+
+def as_of(when: str) -> str:
+    return f"as of {when}"
+
+
+def silent_since(when: str) -> str:
+    return f"OAS WAF has not said anything since {when}. The numbers here are from then."
+
+
+def of_before(when: str) -> tuple[str, str]:
+    """What comes next, if the numbers are of before."""
+    return f"As of {when}", "How it is now is not known"
+
+
 def waits_for(sources: int, days: int) -> tuple[str, str]:
-    """From how many visitors, on how many days, and what is missing: three of each are enough."""
+    """From how many visitors, on how many days, and what is missing: three of each are enough. No days: the agent does
+    not know them, as with a learning service."""
+    if days == 0:
+        return f"{sources} of 3 visitors" if sources < 3 else f"{sources} visitors", WORD_STATES[WAITING]
     if sources < 3:
         said, missing = f"{sources} of 3 visitors", ["one more visitor" if sources == 2 else "more visitors"]
     else:
@@ -241,15 +269,16 @@ def _is_many(kind: str) -> bool:
     return kind.split(" with ")[0].split(" of ")[0].split(" in ")[0].endswith("s")
 
 
-def sentence(kinds: list[str]) -> str:
-    """What is ordinary, before the name of the field."""
+def sentence(kinds: list[str], everywhere: bool = False) -> str:
+    """What is ordinary, before the name of the field, or before ALL_HTML_FIELDS."""
+    where = "in" if everywhere else "in the field"
     if not kinds:
-        return "New ordinary words in the field"
+        return f"New ordinary words {where}"
     if len(kinds) > 3:
         kinds = [*kinds[:2], "other content"]
     what = kinds[0] if len(kinds) == 1 else f"{', '.join(kinds[:-1])} and {kinds[-1]}"
     is_one = len(kinds) == 1 and not _is_many(kinds[0])
-    return f"{what[:1].upper()}{what[1:]} {'is' if is_one else 'are'} ordinary in the field"
+    return f"{what[:1].upper()}{what[1:]} {'is' if is_one else 'are'} ordinary {where}"
 
 
 def signs(signs: int, pairs: int) -> str:

@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from .. import learned
 from ..app_state import state
-from ..learned import WELL_DAYS, Group
+from ..learned import IN_FORCE, WELL_DAYS, Group
 from ..timefmt import parse_agent_time
 from . import learning_texts as t
 from . import learning_view as view
@@ -27,9 +27,9 @@ WORDS = "/learning/words"
 SITE_COLUMNS = [
     Column[Row]("name", t.SITE, lambda row: row.name.lower()),
     Column[Row]("state", t.TITLE, lambda row: row.rank),
-    Column[Row]("visitors", t.VISITORS, lambda row: row.site.visitors if row.site else -1, falling=True),
+    Column[Row]("visitors", t.VISITORS, lambda row: -1 if row.visitors is None else row.visitors, falling=True),
     Column[Row]("learned", t.LEARNED, lambda row: row.site.learned if row.site else -1, falling=True),
-    Column[Row]("new", t.NEW, lambda row: row.site.new if row.site else -1, falling=True),
+    Column[Row]("new", t.NEW, lambda row: -1 if row.new is None else row.new, falling=True),
 ]
 SITE_FACETS = [Facet[Row]("state", t.STATE, t.STATES, lambda row: (row.state,))]
 WORD_COLUMNS = [
@@ -85,16 +85,21 @@ def one_site(request: Request, host: str = "") -> Response:
     if begin is not None:
         days = -((at.now - begin - WELL_DAYS) // timedelta(days=1))
     first_words = at.day(site.since, learned.FIRST_DAYS) if site else ""
+    known = learned.fields(state(request).store, row.asset)
+    listed = sum(len(group.words) + len(group.types) for group in known if group.state == IN_FORCE)
+    missing = site.learned - listed if site else 0
     much = site is not None and site.new > max(learned.WELL_NEW, learned.WELL_SHARE * site.learned)
     return _page(
         request,
         "learning_site.html",
         {
+            "found": found,
             "row": row,
             "since": t.learns_since(at.day(site.since), site.is_least) if site else "",
-            "new": t.of_this_week(site.new, much) if site else "",
-            "ahead": t.ahead(row.state, days, first_words),
-            "fields": view.entries(learned.fields(state(request).store, row.asset), found, at, since_first=True),
+            "new": t.of_this_week(site.new, much) if site and not row.as_of else "",
+            "ahead": t.of_before(row.as_of) if row.as_of else t.ahead(row.state, days, first_words),
+            "no_place": t.no_place(missing) if missing > 0 else "",
+            "fields": view.entries(known, found, at, since_first=True),
         },
     )
 

@@ -8,6 +8,7 @@ from html import unescape
 import pytest
 
 from oas_waf_control.timefmt import to_agent_ts
+from oas_waf_control.web.learning_texts import waits_for
 from oas_waf_control.web.own_rule import keep_own_site
 from support import add_learned, field
 
@@ -199,6 +200,32 @@ def test_an_agent_that_does_not_tell_yet(client, store):
     assert tile(html, "known").startswith("Know their site well – ")
 
 
+def test_numbers_of_before_an_older_version_say_from_when_they_are(client, full):
+    model(client, {"sha256": "5f936b23c131b170", "from": "program"}, "1.0.0-rc.6")
+    html = main(client, "/learning")
+    found = rows(html)
+    assert f"as of {ago(days=20):%d.%m.%Y}" in found[APP] and "Learning – 100 –" in found[APP]
+    assert "Too few" not in html and "Knows it well" not in html
+    assert tile(html, "known") == "Know their site well – Not told now"
+    assert "What stands here is from before" in plain(html) and "it stands here" not in html
+    text = plain(main(client, f"/learning/site?host={APP}"))
+    assert f"As of {ago(days=20):%d.%m.%Y}" in text and "visitors" not in text.split("What is ordinary")[0]
+
+
+def test_numbers_of_an_agent_that_says_nothing_any_more_say_from_when_they_are(client, full):
+    def silent(**kw):
+        _at, _, line = full.get_state("agent_stats").partition(" ")
+        full.set_state("agent_stats", f"{to_agent_ts(ago(**kw))} {line}")
+
+    silent(hours=23)  # a site where nothing changes has an old line all the same
+    assert "Knows it well 63 100 0" in rows(main(client, "/learning"))[APP]
+    silent(days=3)
+    html = main(client, "/learning")
+    assert f"as of {ago(days=3):%d.%m.%Y}" in rows(html)[APP] and "Knows it well" not in html
+    assert f"has not said anything since {ago(days=3):%d.%m.%Y}" in plain(html)
+    assert f"since {ago(days=3):%d.%m.%Y}" in plain(main(client, f"/learning/site?host={APP}"))
+
+
 def test_unreadable_protection_settings_leave_the_page_there(client, policy, full):
     policy.write_text("policies: [")
     html = main(client, "/learning")
@@ -244,6 +271,41 @@ def test_a_site_says_how_much_was_left_out(client, store):
     add_learned(store, at=ago(days=1), asset=APP, left_out=1234, visitors=1000, visitors_full=True)
     text = plain(main(client, f"/learning/site?host={APP}"))
     assert "1,234 more fields" in text and "more than 1,000 visitors" in text
+
+
+def test_words_that_have_no_place_in_the_list_are_counted(client, store):
+    known = [field("a", [f"w{n:02}" for n in range(20)]), field("b", ["or"], waits=(2, 1))]
+    add_learned(store, at=ago(days=1), asset=APP, learned=1025, fields=known)
+    assert "1,005 more words are ordinary, but have no place in this list" in plain(
+        main(client, f"/learning/site?host={APP}")
+    )
+    add_learned(store, at=ago(hours=1), asset=APP, learned=20, fields=known)
+    assert "no place in this list" not in plain(main(client, f"/learning/site?host={APP}"))
+
+
+def test_what_is_ordinary_in_all_fields_with_html_says_so(client, store):
+    add_learned(store, at=ago(days=2), asset=APP)
+    add_learned(store, at=ago(days=1), asset=APP, fields=[field("", [], ["html_input"], place="html_input")])
+    text = plain(main(client, f"/learning/site?host={APP}"))
+    assert "all fields with HTML HTML enough visitors ordinary" in text
+    text += plain(main(client, "/learning/words")) + plain(main(client, "/learning"))
+    assert "HTML is ordinary in all fields with HTML" in text
+    assert "without a name" not in text and "html_input" not in text
+
+
+@pytest.mark.parametrize(
+    ("sources", "days", "said"),
+    [
+        (2, 3, ("2 of 3 visitors", "one more visitor")),
+        (2, 1, ("2 of 3 visitors, 1 of 3 days", "still waits")),
+        (4, 1, ("4 visitors, 1 of 3 days", "2 more days")),
+        (4, 3, ("4 visitors", "still waits")),
+        (4, 0, ("4 visitors", "still waits")),  # with a learning service the agent does not know the days
+        (2, 0, ("2 of 3 visitors", "still waits")),
+    ],
+)
+def test_what_is_missing(sources, days, said):
+    assert waits_for(sources, days) == said
 
 
 @pytest.mark.parametrize("host", ["", "gone.example.net", "appsec.example.com", "<script>"])

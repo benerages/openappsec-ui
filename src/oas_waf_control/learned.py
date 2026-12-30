@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from .db import Store
 
 KIND = "learned"
+# such lines in the log of the agent, where a version before this one kept them
+IN_THE_LOG = f"""kind = 'system' AND name = '' AND raw LIKE '{{"kind":"{KIND}"%'"""
 WORD, TYPE = "w", "t"
 WAITING, IN_FORCE, GONE = 0, 1, 2
 
@@ -32,7 +34,7 @@ ASSET_LENGTH, PLACE_LENGTH, NAME_LENGTH, WORD_LENGTH = 2000, 40, 100, 100
 # and what is kept
 MOST_SITES = 5000
 MOST_WORDS = 20_000  # of one site
-SHORTENED = 20  # with so many words of a field in the list, the agent may have left out others
+SHORTENED = 20  # the agent names so many words and so many types of a field, the first ones by the alphabet
 
 WEEK = timedelta(days=7)
 FIRST_DAYS = timedelta(days=3)  # a word needs so many before it is ordinary
@@ -147,7 +149,9 @@ def read(doc: dict[str, Any]) -> LearnedLine:
 
 def create_tables(db: sqlite3.Connection) -> None:
     """`whole_at`: the time of the first list that was there in all its parts. What it names was known before.
-    `changed_at`: since when a word is ordinary or waits, or when it went."""
+    `cut_after`: the last field of a list that had no place for all the ordinary ones, as JSON, or empty.
+    `changed_at`: since when a word is ordinary or waits, or when it went.
+    `was_hidden`: it may have been ordinary before that already, without a place in the list."""
     db.execute(
         """CREATE TABLE IF NOT EXISTS learned_sites (
             id INTEGER PRIMARY KEY,
@@ -161,7 +165,8 @@ def create_tables(db: sqlite3.Connection) -> None:
             visitors_full INTEGER NOT NULL,
             learned INTEGER NOT NULL,
             waiting INTEGER NOT NULL,
-            left_out INTEGER NOT NULL
+            left_out INTEGER NOT NULL,
+            cut_after TEXT NOT NULL DEFAULT ''
         )"""
     )
     db.execute(
@@ -176,6 +181,7 @@ def create_tables(db: sqlite3.Connection) -> None:
             said_at TEXT NOT NULL,
             sources INTEGER NOT NULL,
             days INTEGER NOT NULL,
+            was_hidden INTEGER NOT NULL,
             PRIMARY KEY (site, place, name, kind, word)
         ) WITHOUT ROWID"""
     )
@@ -186,11 +192,13 @@ def create_tables(db: sqlite3.Connection) -> None:
 def take(db: sqlite3.Connection, said: Learned, horizon: str) -> None:
     """Keep what a line says; the caller has begun a transaction. One that was read before changes nothing, and neither
     does an older one, unless the one that is kept is from after `horizon`: then a clock was wrong."""
-    row = db.execute("SELECT id, at, parts, whole_at FROM learned_sites WHERE asset = ?", (said.asset,)).fetchone()
+    row = db.execute(
+        "SELECT id, at, parts, whole_at, cut_after FROM learned_sites WHERE asset = ?", (said.asset,)
+    ).fetchone()
     parts: set[int] = set()
-    whole_at = ""
+    whole_at = cut_after = ""
     if row is not None:
-        site, at, seen, whole_at = row
+        site, at, seen, whole_at, cut_after = row
         parts = {int(n) for n in seen.split()} if at == said.time else set()
         if said.part in parts or (said.time < at <= horizon):
             return
@@ -226,55 +234,136 @@ def take(db: sqlite3.Connection, said: Learned, horizon: str) -> None:
             site,
         ),
     )
-    _add_words(db, site, said)
+    _add_words(db, site, said, cut_after)
     if len(parts) >= said.parts:
         _note_gone(db, site, said)
         if not whole_at:
             db.execute("UPDATE learned_sites SET whole_at = ? WHERE id = ?", (said.time, site))
+    _keep_the_limit(db, site)
 
 
-def _add_words(db: sqlite3.Connection, site: int, said: Learned) -> None:
-    room = MOST_WORDS - db.execute("SELECT count(*) FROM learned_words WHERE site = ?", (site,)).fetchone()[0]
-    entries = said.entries
-    if len(entries) > room:  # only those that are there already, and as many others as have a place
-        there = {
-            tuple(r) for r in db.execute("SELECT place, name, kind, word FROM learned_words WHERE site = ?", (site,))
-        }
-        others = [e for e in entries if (e.place, e.name, e.kind, e.word) not in there]
-        dropped = set(others[max(0, room) :])
-        entries = tuple(e for e in entries if e not in dropped)
-    # one that is in the same list in force and as waiting is in force
+def _add_words(db: sqlite3.Connection, site: int, said: Learned, cut_after: str) -> None:
+    """`cut_after`: see create_tables(), of the complete list before."""
+    last_field = tuple(json.loads(cut_after)) if cut_after else None
+    last_words = _last_words(db, site, said.time)
+
+    def was_hidden(e: Entry) -> bool:
+        field = (e.place, e.name)
+        last_word = last_words.get((*field, e.kind))
+        if last_word is not None:
+            return e.word > last_word
+        return last_field is not None and field > last_field and (*field, e.kind) not in last_words
+
+    # one that is in the same list in force and as waiting is in force; one that waited was not ordinary
     db.executemany(
-        """INSERT INTO learned_words (site, place, name, kind, word, state, changed_at, said_at, sources, days)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        f"""INSERT INTO learned_words (site, place, name, kind, word, state, changed_at, said_at, sources, days,
+                                       was_hidden)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT DO UPDATE SET
-             changed_at = CASE WHEN state = excluded.state OR (said_at = excluded.said_at AND state = 1)
+             changed_at = CASE WHEN state = excluded.state OR (said_at = excluded.said_at AND state = {IN_FORCE})
                                THEN changed_at ELSE excluded.changed_at END,
+             was_hidden = CASE state WHEN {IN_FORCE} THEN was_hidden WHEN {WAITING} THEN 0
+                               ELSE excluded.was_hidden END,
              state = CASE WHEN said_at = excluded.said_at THEN max(state, excluded.state) ELSE excluded.state END,
              said_at = excluded.said_at, sources = excluded.sources, days = excluded.days""",
         [
-            (site, e.place, e.name, e.kind, e.word, int(e.in_force), said.time, said.time, e.sources, e.days)
-            for e in entries
+            (
+                *(site, e.place, e.name, e.kind, e.word, int(e.in_force), said.time, said.time, e.sources, e.days),
+                e.in_force and was_hidden(e),
+            )
+            for e in said.entries
         ],
     )
 
 
-_NOT_NAMED = f"""site = ? AND said_at != ?
-    AND (SELECT count(*) FROM learned_words o WHERE o.site = learned_words.site AND o.place = learned_words.place
-         AND o.name = learned_words.name AND o.kind = learned_words.kind AND o.said_at = ?) < {SHORTENED}
-    AND (? = 0 OR EXISTS (SELECT 1 FROM learned_words o WHERE o.site = learned_words.site
-         AND o.place = learned_words.place AND o.name = learned_words.name AND o.said_at = ?))"""
+def _last_words(db: sqlite3.Connection, site: int, now: str) -> dict[tuple[str, str, str], str | None]:
+    """Place, name and kind of what was ordinary -> the last word that the list before `now` named, None if it named all of
+    them."""
+    rows = db.execute(
+        f"""SELECT place, name, kind, said_at, count(*), max(word) FROM learned_words
+            WHERE site = ? AND state = {IN_FORCE} AND said_at != ? GROUP BY place, name, kind, said_at
+            ORDER BY said_at""",
+        (site, now),
+    )
+    return {(r[0], r[1], r[2]): r[5] if r[4] >= SHORTENED else None for r in rows}
 
 
 def _note_gone(db: sqlite3.Connection, site: int, said: Learned) -> None:
-    """The list is complete. What it does not name is gone, but for what may only have had no place in it. One that
+    """The list is complete. What it does not name is gone, but for what may only have had no place in it. What is
+    ordinary comes first, by the alphabet, so what stands before the last one named would have had a place. One that
     waited was never ordinary, so nothing is kept about it."""
-    params = (site, said.time, said.time, said.left_out, said.time)
-    db.execute(f"DELETE FROM learned_words WHERE state = {WAITING} AND {_NOT_NAMED}", params)
-    db.execute(
-        f"UPDATE learned_words SET state = {GONE}, changed_at = ? WHERE state = {IN_FORCE} AND {_NOT_NAMED}",
-        (said.time, *params),
+    db.execute(f"DELETE FROM learned_words WHERE site = ? AND state = {WAITING} AND said_at != ?", (site, said.time))
+    named = {
+        (r[0], r[1], r[2]): r[4] if r[3] >= SHORTENED else None
+        for r in db.execute(
+            f"""SELECT place, name, kind, count(*), max(word) FROM learned_words
+                WHERE site = ? AND state = {IN_FORCE} AND said_at = ? GROUP BY place, name, kind""",
+            (site, said.time),
+        )
+    }
+    is_cut = (
+        said.left_out > 0
+        and not db.execute(
+            f"SELECT 1 FROM learned_words WHERE site = ? AND state = {WAITING} LIMIT 1", (site,)
+        ).fetchone()
     )
+    fields = {key[:2] for key in named}
+    last_field = max(fields) if is_cut and fields else None
+    db.execute(
+        "UPDATE learned_sites SET cut_after = ? WHERE id = ?", (json.dumps(last_field) if last_field else "", site)
+    )
+
+    def is_gone(place: str, name: str, kind: str, word: str) -> bool:
+        if (place, name) in fields:
+            last_word = named.get((place, name, kind))
+            return last_word is None or word < last_word
+        return last_field is None or (place, name) < last_field
+
+    missing = db.execute(
+        f"SELECT place, name, kind, word FROM learned_words WHERE site = ? AND state = {IN_FORCE} AND said_at != ?",
+        (site, said.time),
+    ).fetchall()
+    db.executemany(
+        f"""UPDATE learned_words SET state = {GONE}, changed_at = ?
+            WHERE site = ? AND place = ? AND name = ? AND kind = ? AND word = ?""",
+        [(said.time, site, *key) for key in missing if is_gone(*key)],
+    )
+
+
+def _keep_the_limit(db: sqlite3.Connection, site: int) -> None:
+    """What waits leaves first, then what is gone, then what was not named for the longest time."""
+    count = db.execute("SELECT count(*) FROM learned_words WHERE site = ?", (site,)).fetchone()[0]
+    if count > MOST_WORDS:
+        db.execute(
+            f"""DELETE FROM learned_words WHERE site = ? AND (place, name, kind, word) IN (
+                SELECT place, name, kind, word FROM learned_words WHERE site = ?
+                ORDER BY CASE state WHEN {WAITING} THEN 0 WHEN {GONE} THEN 1 ELSE 2 END, said_at LIMIT ?)""",
+            (site, site, count - MOST_WORDS),
+        )
+
+
+def lines_to_take(db: sqlite3.Connection, now: datetime) -> list[int]:
+    """Of the lines that a version before kept in the log of the agent, those that are enough, the oldest first: of
+    each site the first complete list, the last one of each of the last days, and the last one before them."""
+    first_day = to_agent_ts(now - WEEK)[:10]
+    lists: dict[str, dict[str, tuple[int, list[int]]]] = {}  # asset -> time -> parts, rows
+    for row in db.execute(
+        f"""SELECT id, json_extract(raw, '$.asset', '$.time', '$.parts') FROM agent_log
+            WHERE {IN_THE_LOG} AND CASE WHEN json_valid(raw) THEN
+                json_type(raw, '$.asset') = 'text' AND json_type(raw, '$.time') = 'text'
+                AND json_type(raw, '$.parts') = 'integer' END"""
+    ):
+        asset, at, parts = json.loads(row[1])
+        lists.setdefault(asset, {}).setdefault(at, (parts, []))[1].append(row[0])
+    wanted: list[tuple[str, int]] = []
+    for of_asset in lists.values():
+        times = sorted(of_asset)
+        whole = [at for at in times if len(of_asset[at][1]) >= of_asset[at][0]]
+        chosen = {at[:10] if at >= first_day else "": at for at in whole}  # the last one of each
+        # the other parts of the newest one may still come
+        for at in {*whole[:1], *chosen.values(), times[-1]}:
+            wanted += [(at, row) for row in of_asset[at][1]]
+    return [row for _at, row in sorted(wanted)]
 
 
 def purge(store: Store, days: int, now: datetime | None = None) -> int:
@@ -307,21 +396,24 @@ def sites(store: Store, now: datetime | None = None) -> dict[str, Site]:
         f"""SELECT asset, at, CASE since WHEN '' THEN first_at ELSE since END, since = '', visitors, visitors_full,
                    learned, waiting, left_out,
                    (SELECT count(*) FROM learned_words w WHERE w.site = s.id AND w.state = {IN_FORCE}
-                    AND w.changed_at > max(s.whole_at, ?) AND s.whole_at != '')
+                    AND w.changed_at > max(s.whole_at, ?) AND s.whole_at != '' AND NOT w.was_hidden)
             FROM learned_sites s""",
         (cutoff,),
     )
     return {r[0]: Site(r[0], r[1], r[2], bool(r[3]), r[4], bool(r[5]), *r[6:]) for r in rows}
 
 
-def state_of(site: Site | None, now: datetime) -> str:
-    """How well the agent knows a site."""
+def state_of(site: Site | None, now: datetime, is_current: bool = True) -> str:
+    """How well the agent knows a site. Not `is_current`: the numbers are of before, so nobody knows how many visit it
+    now, and what is new."""
     if site is None:
         return UNKNOWN
     begin = parse_agent_time(site.since) or now
     age = now - begin
     if age < FIRST_DAYS:
         return LEARNING if site.learned else STARTED
+    if not is_current:
+        return LEARNING
     if site.visitors < LEAST_VISITORS:
         return FEW
     is_quiet = site.new <= max(WELL_NEW, WELL_SHARE * site.learned)
@@ -344,12 +436,11 @@ class Group:
     types: tuple[str, ...]
     sources: int
     days: int
-    is_new: bool  # not among what was known in the first list
 
 
 ORDERS = {"time": "w.changed_at", "site": "lower(s.asset)", "field": "lower(w.name)"}
-_GROUPS = f"""SELECT w.changed_at, s.asset, w.place, w.name, w.state, json_group_array(w.kind || w.word), max(w.sources),
-    max(w.days), w.changed_at > s.whole_at AND s.whole_at != '' AND w.state = {IN_FORCE}
+_GROUPS = """SELECT w.changed_at, s.asset, w.place, w.name, w.state, json_group_array(w.kind || w.word), max(w.sources),
+    max(w.days)
     FROM learned_words w JOIN learned_sites s ON s.id = w.site WHERE """
 _BY = " GROUP BY w.changed_at, w.site, w.place, w.name, w.state"
 
@@ -358,7 +449,7 @@ def _group(row: Sequence[Any]) -> Group:
     said = sorted(json.loads(row[5]))
     words, types = (tuple(x[1:] for x in said if x[0] == kind) for kind in (WORD, TYPE))
     at, asset, place, name, state = row[:5]
-    return Group(at, asset, place, name, state, words, types, row[6], row[7], bool(row[8]))
+    return Group(at, asset, place, name, state, words, types, row[6], row[7])
 
 
 def _only(assets: Collection[str] | None) -> tuple[str, list[Any]]:
@@ -374,7 +465,8 @@ def newest(store: Store, assets: Collection[str] | None, limit: int) -> list[Gro
     """What was learned last."""
     where, params = _only(assets)
     rows = store.longer(
-        f"{_GROUPS} w.state = {IN_FORCE} AND w.changed_at > s.whole_at AND s.whole_at != '' AND {where} {_BY} "
+        f"{_GROUPS} w.state = {IN_FORCE} AND w.changed_at > s.whole_at AND s.whole_at != '' "
+        f"AND NOT w.was_hidden AND {where} {_BY} "
         "ORDER BY w.changed_at DESC, w.site DESC, w.place DESC, w.name DESC LIMIT ?",
         (*params, limit),
     )
@@ -430,7 +522,7 @@ def fields(store: Store, asset: str) -> list[Group]:
     """Each field of a site with all that is ordinary there, then what still waits."""
     rows = store.longer(
         f"""SELECT min(w.changed_at), s.asset, w.place, w.name, w.state, json_group_array(w.kind || w.word),
-                   max(w.sources), max(w.days), max(w.changed_at) > s.whole_at AND s.whole_at != '' AND w.state = 1
+                   max(w.sources), max(w.days)
             FROM learned_words w JOIN learned_sites s ON s.id = w.site WHERE s.asset = ? AND w.state != {GONE}
             GROUP BY w.state, w.place, w.name ORDER BY w.state DESC, lower(w.name), w.place""",
         (asset,),

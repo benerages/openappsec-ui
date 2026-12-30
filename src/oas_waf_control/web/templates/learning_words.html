@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "_learning.html" import state_tag, told, words with context %}
+{% from "_learning.html" import field, state_tag, told, words with context %}
 {% from "_listing.html" import list_bar, list_chips, list_head %}
 {% block title %}{{ t.WORDS_PAGE }}{% endblock %}
 {% block content %}
 <div class="ov learning">
 <h1>{{ t.WORDS_PAGE }}</h1>
 {% if found.error %}<div class="note error" role="alert">{{ found.error }}</div>{% endif %}
-{{ told(model, found.said) }}
+{{ told(model, found.said, found.silent_since) }}
 <section class="box" aria-labelledby="all">
   <div class="box-head"><h2 id="all">{{ t.ALL }}</h2><span class="small">{{ t.KINDS_ONLY }}</span></div>
   {% if listed.total or listed.query.is_narrowed %}<div class="box-body set-list">{{ list_bar(listed, t.SEARCH) }}{{ list_chips(listed) }}</div>{% endif %}
@@ -16,7 +16,7 @@
     <tbody>
     {% for x in entries %}<tr data-word><td class="muted" data-l="{{ t.SINCE }}">{{ x.at }}</td>
       <td data-l="{{ t.SITE }}"><a href="/learning/site?host={{ x.asset|urlencode }}">{{ x.name|visible }}</a></td>
-      <td data-l="{{ t.FIELD }}"><code>{{ x.field|visible }}</code><span class="under">{{ x.place }}</span></td>
+      <td data-l="{{ t.FIELD }}">{{ field(x) }}{% if x.place %}<span class="under">{{ x.place }}</span>{% endif %}</td>
       <td data-l="{{ t.ORDINARY }}">{{ x.kinds|join(', ') }}{% if x.kinds and x.words %}: {% endif %}{{ words(x) }}</td>
       <td data-l="{{ t.STATE }}">{{ state_tag(x) }}</td></tr>
     {% endfor %}
