@@ -286,9 +286,9 @@ def test_the_list_says_what_ends_and_what_has_ended(knowing, policy):
     assert "in the path on /c with GET" in said
     ends = re.findall(r'action="/exceptions/end".*?</form>', page, re.S)
     assert len(ends) == 1 and 'value="runs"' in ends[0]
-    for value, shown in (("later", "runs"), ("ended", "over"), ("no", "stays")):
+    for value, shown in (("yes", ["runs", "over"]), ("no", ["stays"])):
         only = knowing.get(f"/exceptions?ends={value}").text
-        assert [n for n in ("runs", "over", "stays") if f"<code>{n}</code>" in only] == [shown]
+        assert [n for n in ("runs", "over", "stays") if f"<code>{n}</code>" in only] == shown
     order = re.findall(r"<code>(runs|over|stays)</code>", knowing.get("/exceptions?sort=ends").text)
     assert order == ["over", "runs", "stays"]
 
@@ -299,10 +299,9 @@ def test_end_now(knowing, policy):
     r = csrf_post(knowing, "/exceptions/end", {"name": "runs", "sha256": sha(knowing)})
     assert r.status_code == 303
     after = knowing.get(r.headers["location"]).text
-    assert "Exception ended" in words(after) and "Ended, has no effect" in words(after)
-    runs = exceptions(knowing)[0]
-    assert datetime.fromisoformat(runs.conditions["expires"][0]) <= datetime.now(UTC)
-    for name, why in (("runs", "has ended already"), ("stays", "has no end"), ("none", "no exception")):
+    assert "Exception ended and deleted: allow only the finding on /a." in words(after)
+    assert [e.name for e in exceptions(knowing)] == ["stays"]
+    for name, why in (("runs", "no exception"), ("stays", "has no end")):
         r = csrf_post(knowing, "/exceptions/end", {"name": name, "sha256": sha(knowing)})
         assert r.status_code == 400 and why in r.text
     assert knowing.post("/exceptions/end", data={"name": "runs"}, follow_redirects=False).status_code == 403

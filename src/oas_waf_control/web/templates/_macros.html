@@ -1,6 +1,9 @@
 {# the words of exception_width.py #}
 {% macro said(words) %}{% for w in words %}{% if w is string %}{{ w }}{% elif w.is_time %}{{ w.text|endtime }}{% else %}<code>{{ w.text }}</code>{% endif %}{% endfor %}{% endmacro %}
 
+{# an exception that is not in the settings any more: `x` from exception_views.applied #}
+{% macro gone(x) %}{% if x.deleted %}A temporary exception: {{ x.title }}. {% if x.end %}It ended {{ x.end|endtime }} and is deleted.{% else %}It was ended and deleted {{ x.deleted|agenttime }}.{% endif %}{% else %}{{ x.label }}: {{ x.effect }}{% endif %}{% endmacro %}
+
 {% macro learn(l) %}{% if l and l.name %}<span class="learn"{% if l.tip %} title="{{ l.tip }}"{% endif %}>{% if l.level %}<span class="ladder" role="img" aria-label="Level {{ l.level }} of 5:">{% for i in range(1, 6) %}<i{% if i <= l.level %} class="on"{% endif %}></i>{% endfor %}</span>{% endif %}<span>{{ l.name }}</span></span>{% else %}<span class="muted">No data yet</span>{% endif %}{% endmacro %}
 
 {# what happens to a request at a site: "prevent", "detect", "inactive" #}

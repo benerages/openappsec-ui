@@ -141,6 +141,15 @@ class AppState:
         self._raw.own_site_error = value
 
     @property
+    def ended_error(self) -> str:
+        """Why the ended exceptions could not be deleted, "" if they were."""
+        return self._raw.ended_error
+
+    @ended_error.setter
+    def ended_error(self, value: str) -> None:
+        self._raw.ended_error = value
+
+    @property
     def backup_error(self) -> str:
         """Why the last daily copy of the database failed, "" if it did not."""
         return self._raw.backup_error

@@ -80,6 +80,9 @@ def in_places(places: Iterable[str], *, short: bool = False) -> str:
 
 
 # --- the end -------------------------------------------------------------------------------------
+GRACE = timedelta(minutes=1)  # from the end of an exception until it is deleted
+
+
 def _parsed(value: str) -> datetime | None:
     if not _HAS_ZONE.fullmatch(value):
         return None
@@ -101,6 +104,19 @@ def end_of(exc: PolicyException) -> datetime | None:
 def has_ended(exc: PolicyException, now: datetime | None = None) -> bool:
     end = end_of(exc)
     return end is not None and end <= (now or datetime.now(UTC))
+
+
+def end_is_unreadable(exc: PolicyException) -> bool:
+    return end_of(exc) == datetime.min.replace(tzinfo=UTC)
+
+
+def is_over(exc: PolicyException, now: datetime | None = None, *, grace: bool = True) -> bool:
+    """Whether to delete it. Not one with an end that cannot be read: that is a mistake by hand, not over. `grace`: a
+    little later, so that a clock that is put right by some seconds deletes nothing too early."""
+    end = end_of(exc)
+    if end is None or end_is_unreadable(exc):
+        return False
+    return end <= (now or datetime.now(UTC)) - (GRACE if grace else timedelta(0))
 
 
 def end_text(exc: PolicyException, tz: str) -> str:

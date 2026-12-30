@@ -35,6 +35,8 @@ from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
 log = logging.getLogger(__name__)
 
+ENDED_EXCEPTION = "ended-exception:"  # begins the state about a deleted temporary exception; its id follows
+
 # The columns of the events table that hold an Event, in the order of its fields. Written out, not
 # derived from the dataclass: a new field needs a migration step (see _MIGRATIONS), and a test
 # checks that both agree.
@@ -1742,6 +1744,15 @@ class Store:
             source.execute("VACUUM INTO ?", (target,))
         finally:
             source.close()
+
+    def purge_ended_exceptions_older_than(self, days: int, now: datetime | None = None) -> int:
+        """What is kept about deleted temporary exceptions; the values begin with the time of that."""
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        return self._purge(
+            f"DELETE FROM state WHERE key IN (SELECT key FROM state WHERE key GLOB '{ENDED_EXCEPTION}*' "
+            "AND value < ? LIMIT ?)",
+            cutoff,
+        )
 
     def get_state(self, key: str) -> str | None:
         rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))

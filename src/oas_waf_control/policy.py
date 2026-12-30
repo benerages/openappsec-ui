@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import difflib
 import hashlib
@@ -644,8 +645,13 @@ class PolicyFile:
             n += 1
             name = f"{_BACKUP_PREFIX}{stamp}-{n}"
         path = os.path.join(self.backup_dir, name)
-        with open(path, "wb") as fh:
-            fh.write(content)
+        try:
+            with open(path, "wb") as fh:
+                fh.write(content)
+        except OSError:  # a full disk: a part of a copy is none, and each try would leave one
+            with contextlib.suppress(OSError):
+                os.remove(path)
+            raise
         return path
 
     def _prune_backups(self) -> None:
