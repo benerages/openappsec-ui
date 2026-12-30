@@ -27,7 +27,7 @@ from ..policy import name_matches
 from ..protection_state import EXAMINED, inspection
 from ..threads import run_in
 from . import send
-from .outbox import DAY, Outbox, Row
+from .outbox import DAY, Outbox, Row, begin_of
 from .prefs import (
     CHANNELS,
     LIFE,
@@ -65,6 +65,7 @@ MOST_SEEN = 1000
 PRIORITY = {
     ("gone", "begin"): 5,
     ("attack", "begin"): 4,
+    ("attack", "news"): 4,
     ("own", "news"): 4,
     ("site", "begin"): 4,
     ("summary", "news"): 2,
@@ -207,8 +208,8 @@ class Notifier:
             for message in messages:
                 for account, (prefs, ready) in people.items():
                     channels = set(prefs.ticks[message.occasion]) & ready
-                    if message.state == "end":
-                        channels &= self.outbox.has(db, account, message.key.removesuffix(":end") + ":begin")
+                    if (begin := begin_of(message.key)) is not None:
+                        channels &= self.outbox.has(db, account, begin)
                     if channels and self._concerns(prefs, message):
                         self._queue(db, account, prefs, channels, message, now)
             if state is not None:

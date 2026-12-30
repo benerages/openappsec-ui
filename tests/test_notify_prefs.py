@@ -118,6 +118,7 @@ def every_message():
     now = at("2026-12-29T14:03")
     for occasion, state in [
         *[(o, s) for o in ("gone", "attack", "site") for s in ("begin", "end")],
+        ("attack", "news"),
         *[(o, "news") for o in ("own", "certificate", "version", "summary", "test", "limit")],
     ]:
         for why in {"gone": ("stopped", "refused", "log", "other"), "own": ("trusted", "signed-in", "regular")}.get(

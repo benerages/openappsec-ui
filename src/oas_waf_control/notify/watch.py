@@ -29,6 +29,9 @@ LASTS = 60  # seconds until the protection counts as gone
 WINDOW = timedelta(minutes=WINDOW_MINUTES)
 HISTORY = timedelta(days=14)
 PAUSE = 30 * 60  # seconds without a new reason until an attack is over
+AGAIN = 30 * 60  # seconds at least between two messages about the same attack
+AGAIN_ANYWAY = 24 * 3600
+GROWN = 10  # times as many blocked requests as in the window that was told last
 USUAL_FOR = 3600  # seconds that "usual" is not counted again
 
 OWN_AGAIN = 24 * 3600  # the same address at the same site
@@ -73,7 +76,8 @@ class _Told:
     """What was announced and is not over, or must not be said again."""
 
     gone: dict[str, dict[str, Any]] = field(default_factory=dict)  # down or refused -> since, why
-    attack: dict[str, Any] = field(default_factory=dict)  # start, last, sites
+    # start, last, sites; of the last message: told (when), blocked, named (sites)
+    attack: dict[str, Any] = field(default_factory=dict)
     own: dict[str, float] = field(default_factory=dict)  # "site address" -> when
     own_sites: dict[str, float] = field(default_factory=dict)
     sites: dict[str, float] = field(default_factory=dict)  # site -> since when it does not answer
@@ -87,7 +91,10 @@ class _Told:
         except (ValueError, RecursionError):
             data = {}
         attack = _dict(data.get("attack"))
-        if not (isinstance(attack.get("sites"), list) and {"start", "last"} <= _times(attack).keys()):
+        if attack:  # an earlier version did not store what was told last
+            attack = {"told": attack.get("start"), "blocked": 0, "named": attack.get("sites")} | attack
+        lists = all(isinstance(attack.get(k), list) for k in ("sites", "named"))
+        if not (lists and {"start", "last", "told", "blocked"} <= _times(attack).keys()):
             attack = {}
         return cls(
             {k: _dict(v) for k, v in _dict(data.get("gone")).items() if "since" in _times(v)},
@@ -205,18 +212,29 @@ class Watcher:
             first = min(r[5] for site in hit for r in by_site[site])
             began = parse_agent_time(first)
             before = set(attack.get("sites", ()))
-            told.attack = {
-                "start": attack.get("start", began.timestamp() if began else at),
-                "last": at,
-                "sites": sorted(before | set(hit)),
-            }
-            if set(hit) - before:
-                rows = [r for site in hit for r in by_site[site]]
+            sites = sorted(before | set(hit))
+            rows = [r for site in hit for r in by_site[site]]
+            blocked = sum(r[4] for r in rows)
+            now_told = {"told": at, "blocked": blocked, "named": sites}
+            start = attack.get("start", began.timestamp() if began else at)
+            told.attack = now_told | attack | {"start": start, "last": at, "sites": sites}
+            again = bool(attack) and self._is_worth_more(attack, set(hit), blocked, at)
+            if again:
+                told.attack |= now_told
+                yield self._about(rows, told.attack, "news", at)
+            if again or set(hit) - before:  # the queue leaves out those who have it
                 yield self._about(rows, told.attack, "begin", at)
         elif attack and at - attack["last"] >= PAUSE:
             told.attack = {}
             rows = self._store.attack_counts(_utc(attack["start"]), _utc(attack["last"]))
             yield self._about([r for r in rows if named(r[0]) in attack["sites"]], attack, "end", at)
+
+    @staticmethod
+    def _is_worth_more(attack: Mapping[str, Any], hit: set[str], blocked: int, at: float) -> bool:
+        """Whether an attack that goes on is worth one more message."""
+        since = at - attack["told"]
+        grown = blocked >= GROWN * max(FLOOR, attack["blocked"])
+        return since >= AGAIN and (grown or bool(hit - set(attack["named"])) or since >= AGAIN_ANYWAY)
 
     @staticmethod
     def _about(rows: list[tuple], attack: Mapping[str, Any], state: str, at: float) -> Message:
@@ -230,7 +248,7 @@ class Watcher:
         return Message(
             "attack",
             state,
-            f"attack:{int(attack['start'])}:{state}",
+            f"attack:{int(attack['start'])}:{state}" + (f"-{int(at)}" if state == "news" else ""),
             at,
             "/events?" + urlencode([("view", "list"), *(chosen if len(chosen) == len(sites) else [])]),
             sites=sites,

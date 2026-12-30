@@ -51,6 +51,7 @@ def account_page_view(
     notify: dict[str, Any] | None = None,
 ) -> Response:
     users: UserFile | None = state(request).users
+    notify = notify or notify_context(request)
     names, version = users.snapshot() if users else ([], "")
     return render(
         request,
@@ -62,9 +63,10 @@ def account_page_view(
             "names": names,
             "version": version,  # of the same read as the names offered for removal
             "message": message,
+            "n_gap": notifications.summary_gap(notify["n"]) if done == "notify" else "",
             "done": DONE.get(done, ""),
             "unsynced": unsynced,
-            **(notify or notify_context(request)),
+            **notify,
         },
         status_code=status_code,
     )

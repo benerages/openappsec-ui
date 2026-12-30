@@ -29,7 +29,7 @@ from .site_rows import nginx_sites
 NAMES = {"ntfy": "ntfy", "mail": "Mail", "webhook": "Webhook"}
 ABOUT = {
     "gone": ("Protection is gone", "OAS WAF does not answer, requests are not examined, or a new policy was refused"),
-    "attack": ("Larger attack", "once when it begins and once when it is over"),
+    "attack": ("Larger attack", "when it begins, when it grows a lot or goes on for a day, and when it is over"),
     "own": ("Probably somebody of your own is blocked", "a trusted address, a signed-in user, or a regular visitor"),
     "site": ("A site does not answer", "for five minutes, and when it answers again"),
     "certificate": ("A certificate was not renewed", "although its time is nearly over"),
@@ -146,6 +146,14 @@ def channel_rows(notifier: Notifier, account: str, prefs: Prefs) -> list[dict[st
 
 def channel_targets(notifier: Notifier, account: str, prefs: Prefs) -> dict[str, str]:
     return {"ntfy": prefs.topic, "mail": prefs.mail, "webhook": host_of(notifier.webhook(account))}
+
+
+def summary_gap(prefs: Prefs) -> str:
+    """What is missing if only half of a summary was chosen."""
+    if (prefs.summary != "off") == bool(prefs.ticks["summary"]):
+        return ""
+    missing = "choose every day or every week" if prefs.summary == "off" else "tick a channel in its row"
+    return f"No summary will come: {missing}."
 
 
 def way_out() -> bool:
