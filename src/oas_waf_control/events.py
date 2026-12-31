@@ -146,6 +146,18 @@ class Event:
         )
 
     @property
+    def other_rules(self) -> list[tuple[str, bool]]:
+        """The rules that matched too, besides the one that was the reason, and whether each only observes."""
+        doc = _load(self.raw)
+        data = doc.get("eventData") if isinstance(doc, dict) else None
+        data = data if isinstance(data, dict) else {}
+        found, observing = (
+            [rule for one in ids if (rule := rule_id(one))] if isinstance(ids := data.get(key), list) else []
+            for key in ("matchedRules", "matchedRulesInDetect")
+        )
+        return [(rule, rule in observing) for rule in found if rule != self.signature]
+
+    @property
     def is_long_text(self) -> bool:
         """The body was longer than the site examines."""
         return self.incident_type == INSPECTION_LIMIT and "(inspection-limit-kb)" in self.details

@@ -15,6 +15,7 @@
     {%- endif %}</dd>
   {% if e.severity %}<dt>Severity</dt><dd>{{ e.severity }}</dd>{% endif %}
   {% if e.signature %}<dt>Found by</dt><dd>the rule <code>{{ e.signature }}</code></dd>{% endif %}
+  {% with others = e.other_rules %}{% if others %}<dt>Also matched</dt><dd>{% for rule, observes in others %}<code>{{ rule }}</code>{{ ' (only observes)' if observes }}{{ ', ' if not loop.last }}{% endfor %}</dd>{% endif %}{% endwith %}
   {% if e.details and not e.country %}<dt>Reason</dt><dd>{{ e.details }}</dd>{% endif %}
   {% if e.country %}<dt>Country</dt><dd>{{ named(place(e.country)) }}</dd>{% endif %}
   <dt>Settings of</dt><dd>{{ 'the default' if e.host == 'Any' else e.host or '–' }}</dd>
