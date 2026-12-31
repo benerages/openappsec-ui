@@ -6,7 +6,15 @@ import re
 from collections.abc import Collection
 from datetime import datetime
 
-from .exception_builder import OFFERED_ACTIONS, every_spelling, exception_name, regex_literal, validate_conditions
+from .exception_builder import (
+    OFFERED_ACTIONS,
+    any_name_of,
+    every_spelling,
+    exception_name,
+    regex_literal,
+    validate_conditions,
+)
+from .exception_limits import END, METHOD, PLACE
 from .policy import DEFAULT_HOST, PolicyException
 from .switching import HOST_NAME
 
@@ -38,6 +46,9 @@ def build_plain(
     rules: Collection[str],
     now: datetime,
     taken: Collection[str] = (),
+    places: Collection[str] = (),
+    methods: Collection[str] = (),
+    end: str = "",
 ) -> PolicyException:
     """ValueError with what is wrong. A site's own rule takes the exception if there is one; for another site it goes
     to the default rule, limited to its name."""
@@ -53,15 +64,23 @@ def build_plain(
         conditions["protectionName"] = [_text(rule)]
     if addresses := [one for one in re.split(r"[\s,;]+", address) if one]:
         conditions["sourceIp"] = addresses
+    if methods:
+        conditions[METHOD] = list(methods)
+    if places:
+        conditions[PLACE] = list(places)
     if not conditions:
         raise ValueError("enter a path, a parameter or an address, or a rule")
-    conditions = validate_conditions(conditions)
     host = next((rule for rule in rules if rule != DEFAULT_HOST and rule.strip().lower().rstrip(".") == site), "")
     if site and not host:
         if not HOST_NAME.fullmatch(site) or "*" in site:
             raise ValueError(f"not the name of a site: {site}")
         conditions = {"hostName": [every_spelling(site)], **conditions}
-    words = " ".join(filter(None, (path, parameter, rule))) or addresses[0]
+    if end:
+        conditions[END] = [end]
+        if host:  # an end needs the name of the site in the exception too
+            conditions = {"hostName": [any_name_of(host)], **conditions}
+    conditions = validate_conditions(conditions)
+    words = " ".join(filter(None, (path, parameter, rule))) or next(iter([*addresses, *places, *methods]))
     return PolicyException(
         exception_name(words, now, taken), action, " ".join(comment.split()), conditions, [host or DEFAULT_HOST]
     )

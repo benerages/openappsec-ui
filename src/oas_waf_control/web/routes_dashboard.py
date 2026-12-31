@@ -20,6 +20,7 @@ from ..db import OverviewEvents, Unexamined
 from ..policy import HostRule, PolicySnapshot
 from ..protection import Effective
 from ..protection_state import answered_with_503, inspection
+from ..site_problems import NO_START
 from ..threads import in_thread
 from ..traffic import NO_LOGS, READING
 from . import overview, overview_texts
@@ -133,7 +134,8 @@ async def _overview(request: Request) -> tuple[Overview, PolicySnapshot | None, 
     rules = policy.rules if policy else []
     everything = await in_thread(_sites, app, rules, does, by_site, events)
     hidden = await in_thread(hidden_sites, store)
-    found = [site for site in everything if site.name.lower() not in hidden]
+    # a site without its container is not hidden: it keeps nginx from starting, for all sites
+    found = [site for site in everything if site.name.lower() not in hidden or site.health.key in NO_START]
     whole = await in_thread(inspection, store, now)
     is_down = any(row[2] for site in hours.values() for row in site.values())
     closed = frozenset(await in_thread(lambda: answered_with_503(nginx_texts(app))) if gaps and is_down else ())

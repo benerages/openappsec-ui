@@ -55,8 +55,8 @@ GONE = {
         "OAS WAF läuft ohne Schutzeinstellungen. Keine Anfrage wird geprüft.",
     ),
     "no-connection": (
-        "nginx has no connection to OAS WAF. No request is checked.",
-        "nginx hat keine Verbindung zu OAS WAF. Keine Anfrage wird geprüft.",
+        "nginx has no connection to OAS WAF, or is stopped. No request is checked.",
+        "nginx hat keine Verbindung zu OAS WAF oder ist gestoppt. Keine Anfrage wird geprüft.",
     ),
     "log": (
         "The log of OAS WAF cannot be read. It is not known whether requests are checked.",

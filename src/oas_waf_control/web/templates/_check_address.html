@@ -1,0 +1,10 @@
+{# What stands below the field of a check address; `check`: see check_address.py, `hint`: the id of the explanation #}
+<div class="sf-hint" id="{{ hint }}">
+  <p>The path at which OAS WAF Control asks whether the app is online while nobody visits the site, such as <code>/health</code>. Empty: the start page.</p>
+  {% for note in check.notes %}<p{% if note.level %} class="sf-hint {{ note.level }}"{% endif %}>{{ note.text }}{% if note.link %} <a href="{{ note.link[0] }}">{{ note.link[1] }}</a>{% endif %}</p>
+  {% endfor %}
+</div>
+<details class="help"><summary aria-label="Help: check address">?</summary><div>
+  <p>If nginx itself answers the start page, for example with a redirect, that says nothing about the app. Another path can tell more. Many apps have one for this purpose: <code>/health</code>, <code>/healthz</code>, <code>/ping</code> or <code>/api/health</code>. The page of the sign-in, such as <code>/login</code>, works too.</p>
+  <p>Every answer of the app counts as online, also 401 or 404. The path belongs to this site: no host name, and nothing after a “?”.</p>
+  <p>Changing only this does not load nginx again.</p></div></details>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import difflib
 import hashlib
@@ -213,14 +214,14 @@ def rules_left_out(exceptions: Collection[PolicyException]) -> dict[str, list[st
     return left_out
 
 
-def comes_back(exceptions: Collection[PolicyException], name: str) -> dict[str, list[str]]:
-    """The rules for which this is the only exception of their own -> those of the default rule that count there as
-    soon as it is gone."""
+def comes_back(exceptions: Collection[PolicyException], names: Collection[str]) -> dict[str, list[str]]:
+    """The rules that have no exceptions of their own but these -> those of the default rule that count there as soon
+    as these are gone."""
     found = {}
     for rule in sorted(rules_with_own_exceptions(exceptions)):
-        if [exc.name for exc in exceptions if rule in exc.hosts] == [name]:
+        if all(exc.name in names for exc in exceptions if rule in exc.hosts):
             of_default = [
-                e.name for e in exceptions if DEFAULT_HOST in e.hosts and e.name != name and _may_concern(e, rule)
+                e.name for e in exceptions if DEFAULT_HOST in e.hosts and e.name not in names and _may_concern(e, rule)
             ]
             if of_default:
                 found[rule] = of_default
@@ -331,8 +332,24 @@ def _put_before_first(node: CommentedMap | CommentedSeq, rest: str, *, strip_bla
         CommentToken(line.lstrip(" "), CommentMark(len(line) - len(line.lstrip(" "))), None)
         for line in rest.splitlines(keepends=True)
     ]
-    before = node.ca.comment[1] if node.ca.comment and len(node.ca.comment) > 1 and node.ca.comment[1] else []
-    node.ca.comment = [node.ca.comment[0] if node.ca.comment else None, [*before, *lines]]
+    # What stands there already belongs to the key of the node too, and only that is written: add to the same objects.
+    beside, before = ([*node.ca.comment, None, None] if node.ca.comment else [None, None])[:2]
+    if before:
+        before += lines
+    elif beside is not None:
+        beside.value += rest
+    else:
+        node.ca.comment = [None, lines]
+
+
+def _take_heading(node: CommentedSeq) -> str:
+    """Detach the comment lines before the first entry, without those of the line with the key: see delete_key."""
+    lines = node.ca.comment[1] if node.ca.comment and len(node.ca.comment) > 1 else None
+    if not lines:
+        return ""
+    text = "".join(" " * token.start_mark.column + token.value for token in lines)
+    node.ca.comment = None
+    return text
 
 
 def _take_end(node: Any) -> str:
@@ -385,7 +402,7 @@ def seq_delete(seq: CommentedSeq, index: int) -> tuple[str, Any]:
         _put_before_first(seq, rest)
         return "", None
     if not len(seq):
-        rest += _take_end(seq)
+        rest = _take_heading(seq) + rest + _take_end(seq)
     return rest, token
 
 
@@ -644,8 +661,13 @@ class PolicyFile:
             n += 1
             name = f"{_BACKUP_PREFIX}{stamp}-{n}"
         path = os.path.join(self.backup_dir, name)
-        with open(path, "wb") as fh:
-            fh.write(content)
+        try:
+            with open(path, "wb") as fh:
+                fh.write(content)
+        except OSError:  # a full disk: a part of a copy is none, and each try would leave one
+            with contextlib.suppress(OSError):
+                os.remove(path)
+            raise
         return path
 
     def _prune_backups(self) -> None:
@@ -969,7 +991,25 @@ class PolicyFile:
         """Unified diff of what update_exception would change; writes nothing."""
         return self._preview(self._update_mutation(name, action, comment, conditions))
 
+    def change_exceptions(
+        self, changed: Iterable[PolicyException], removed: Iterable[str], expected_sha256: str
+    ) -> str:
+        """Change some and remove others in one write."""
+        mutations = [
+            *(self._update_mutation(e.name, e.action, e.comment, e.conditions) for e in changed),
+            *map(self._removal, removed),
+        ]
+
+        def mutate(doc: CommentedMap) -> None:
+            for mutation in mutations:
+                mutation(doc)
+
+        return self.change(expected_sha256, mutate)
+
     def remove_exception(self, name: str, expected_sha256: str) -> str:
+        return self.change(expected_sha256, self._removal(name))
+
+    def _removal(self, name: str) -> Callable[[CommentedMap], None]:
         def mutate(doc: CommentedMap) -> None:
             self.form(doc)
             items = doc.get("exceptions")
@@ -998,7 +1038,7 @@ class PolicyFile:
                 elif refs is not None and not isinstance(refs, list) and str(refs) == name:
                     delete_key(rule, "exceptions")
 
-        return self.change(expected_sha256, mutate)
+        return mutate
 
     # --- backups -------------------------------------------------------------------------
     def backups(self) -> list[str]:

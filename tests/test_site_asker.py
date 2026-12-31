@@ -10,7 +10,18 @@ from oas_waf_control.app_state import app_state
 from oas_waf_control.config import Settings
 from oas_waf_control.db import Store
 from oas_waf_control.ingest import LogFollower
-from oas_waf_control.site_asker import SiteAsker, door, is_on, note_peer, own_mark, set_on
+from oas_waf_control.site_asker import (
+    Question,
+    SiteAsker,
+    check_paths,
+    door,
+    is_on,
+    keep_check_path,
+    note_peer,
+    own_mark,
+    set_on,
+    wrong_path,
+)
 from oas_waf_control.site_health import NGINX_GONE, PREFIX, Answers, health, stored
 from oas_waf_control.traffic import AccessLogFollower
 from oas_waf_control.web.site_states import askable
@@ -52,7 +63,9 @@ class Stand:
         self.asker = SiteAsker(
             settings,
             store,
-            lambda: {name: name for name in sites},
+            lambda: {
+                name: Question(name, *path) for name, *path in (n if isinstance(n, tuple) else (n,) for n in sites)
+            },
             now=lambda: self.now,
             transport=httpx.MockTransport(handle),
             pause=pause,
@@ -234,8 +247,19 @@ def test_the_questions_are_no_events(store):
             line(5, "172.30.80.3", headers="[user-agent: curl]"),
         ]
     )
+    # the address that a site is asked at counts, also a while after it was changed
+    for path in ("/health", "/ready"):
+        keep_check_path(store, ["a.example.com"], path)
+    mark = f"[host: a; user-agent: {own_mark(store)}]"
+    follower._handle_lines(
+        [
+            line(6, "172.30.80.3", path="/health", headers=mark),
+            line(7, "172.30.80.3", path="/ready"),
+            line(8, "172.30.80.9", path="/ready", headers=mark),
+        ]
+    )
     times = [r[0][-6:-4] for r in store._q("SELECT event_time FROM events ORDER BY id")]
-    assert times == ["03", "04", "05"]
+    assert times == ["03", "04", "05", "08"]
 
 
 def test_only_names_that_nginx_serves_are_asked_and_never_this_interface(hclient, tmp_path):  # noqa: F811
@@ -244,9 +268,9 @@ def test_only_names_that_nginx_serves_are_asked_and_never_this_interface(hclient
     (tmp_path / "logs" / "elsewhere.example.com.access.log").write_text("")
     answered(hclient, "www.app.example.com", (20, 200))  # its log has another name
     assert askable(app_state(hclient.app)) == {
-        "www.app.example.com": "app.example.com",
-        "git.example.org": "git.example.org",
-        "quiet.example.net": "quiet.example.net",
+        "www.app.example.com": Question("app.example.com"),
+        "git.example.org": Question("git.example.org"),
+        "quiet.example.net": Question("quiet.example.net"),
     }
 
 
@@ -273,8 +297,157 @@ def test_only_sites_whose_service_the_question_reaches_are_asked(hclient, tmp_pa
     def asked(address):
         app.store.set_state("nginx_peer", "")
         object.__setattr__(app.settings, "nginx_address", address)
-        return {n.partition(".")[0] for n in askable(app).values()} - {"app", "git", "quiet"}
+        return {q.name.partition(".")[0] for q in askable(app).values()} - {"app", "git", "quiet"}
 
     assert asked("https://oas-nginx") == {"both-ports", "included", "in-an-if", "only-moved"}
     assert asked("http://oas-nginx") == {"plain", "both-ports", "included"}
     assert asked("https://oas-nginx:8443") == {"other-port", "included"}
+
+
+# --- the check address of a site --------------------------------------------------------------------
+
+
+def test_a_site_is_asked_at_its_check_address_with_the_same_care(store):
+    s = Stand(store, httpx.Response(302, headers={"Location": "/login"}), [("app.example.com", "/health")])
+    s.look()
+    (request,) = s.asked
+    assert str(request.url) == "https://oas-nginx/health" and request.headers["host"] == "app.example.com"
+    assert request.headers["user-agent"] == own_mark(store) and "cookie" not in request.headers
+
+
+@pytest.mark.parametrize("text", ["", "/", "/health", "/api/v1/ping.txt", "/a_b~c/(x),y;z=1:@&+$!*'"])
+def test_a_path_on_this_site_is_a_check_address(text):
+    assert wrong_path(text) == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "health",
+        "https://other.example.org/health",
+        "//other.example.org/health",
+        "/a//b",
+        "/../x",
+        "/a/./b",
+        "/health?key=1",
+        "/health#x",
+        "/a b",
+        "/a%2fb",
+        "/a\\b",
+        "/a\r\nX-Other: 1",
+        "/ä",
+        "/" + "a" * 200,
+    ],
+)
+def test_anything_else_is_none(text):
+    assert wrong_path(text).startswith("Check address: ")
+
+
+def test_a_new_check_address_is_tried_soon(store):
+    a = Answers()
+    a.add(datetime(2026, 12, 15, 11, tzinfo=UTC), 200)
+    a.note_asked(datetime(2026, 12, 15, 12, tzinfo=UTC), 403, by_nginx=True)
+    store.set_state(PREFIX + "app.example.com", a.dump())
+    keep_check_path(store, ["App.example.com", "www.app.example.com"], "/health")
+    assert check_paths(store) == {"app.example.com": "/health", "www.app.example.com": "/health"}
+    kept = stored(store)["app.example.com"]
+    assert (kept.asked, kept.refused, kept.answer) == (0, 0, a.answer)
+    keep_check_path(store, ["app.example.com", "www.app.example.com"], "")
+    assert check_paths(store) == {}
+
+
+def test_only_the_place_that_answers_the_check_address_counts(hclient, tmp_path):  # noqa: F811
+    """nginx answers "/" by itself in some, and the check address in others."""
+    passes = "proxy_pass http://a:1;"
+    own_start = f"location = / {{ return 302 /web/; }} location / {{ {passes} }}"
+    for name, body in {
+        "start": own_start,
+        "exact": f"location / {{ {passes} }} location = /health {{ return 200; }}",
+        "longest": f"location / {{ return 404; }} location /he {{ {passes} }}",
+        "pattern": f"location / {{ {passes} }} location ~ ^/health$ {{ return 200; }}",
+        "before-patterns": f"location ^~ /health {{ {passes} }} location ~ health {{ return 200; }}",
+        "own-lines": f"include /etc/nginx/x.conf; location / {{ return 404; }} location /app/ {{ {passes} }}",
+    }.items():
+        host = f"{name}.example.com"
+        (tmp_path / "extra" / f"{name}.conf").write_text(f"server {{ listen 443 ssl; server_name {host}; {body} }}")
+        keep_check_path(hclient.app.state.store, [host], "/health")
+    app = app_state(hclient.app)
+    object.__setattr__(app.settings, "nginx_address", "https://oas-nginx")
+    asked = {q.name.partition(".")[0]: q.path for q in askable(app).values()}
+    assert asked == {
+        **dict.fromkeys(("app", "git", "quiet"), "/"),
+        **dict.fromkeys(("start", "longest", "before-patterns", "own-lines"), "/health"),
+    }
+
+
+def asked_at(hclient, tmp_path, body, path="/health"):  # noqa: F811
+    """What is asked for a file with these server blocks and this check address."""
+    (tmp_path / "extra" / "shop.conf").write_text(body)
+    app = app_state(hclient.app)
+    object.__setattr__(app.settings, "nginx_address", "https://oas-nginx")
+    keep_check_path(app.store, ["shop.example", "www.shop.example"], path)
+    return next(((q.name, q.path) for q in askable(app).values() if "shop" in q.name), None)
+
+
+SHOP = "server {{ listen 443 ssl; server_name shop.example; {} }}\n"
+
+
+@pytest.mark.parametrize("ssl", ["", "include /etc/nginx/ssl.conf; "])
+def test_a_name_that_only_redirects_is_not_asked_beside_one_with_an_app(hclient, tmp_path, ssl):  # noqa: F811
+    www = f"server {{ listen 443 ssl; server_name www.shop.example; {ssl}location / {{ return 301 https://shop.example$uri; }} }}\n"
+    app = "location / { return 302 /start; } location /health { proxy_pass http://a:1; }"
+    assert asked_at(hclient, tmp_path, www + SHOP.format(app)) == ("shop.example", "/health")
+    assert asked_at(hclient, tmp_path, www + SHOP.format(app), "") is None  # nginx answers "/" of both by itself
+    assert asked_at(hclient, tmp_path, www, "") == ("www.shop.example", "/")  # there is nothing else
+
+
+PHP = "location ~ \\.php$ { fastcgi_pass php:9000; }"
+API = "location /api/ { proxy_pass http://a:1; }"
+
+
+@pytest.mark.parametrize(
+    ("body", "is_asked"),
+    [
+        (f"location / {{ root /srv/www; try_files $uri /index.html; }} {API}", False),
+        (f"location / {{ root /srv/www; }} {API}", False),
+        (f"location / {{ root /srv/www; try_files $uri $uri/ =404; }} {API}", False),
+        (f"location / {{ index a.html b.html; try_files $uri $uri/ /x/; }} {API}", False),
+        (f"error_page 404 @lost; location @lost {{ root /srv; }} location / {{ root /srv/www; }} {API}", False),
+        (f"rewrite ^/health$ /api/health last; location / {{ root /srv/www; }} {API}", True),
+        (f"location / {{ root /srv/www; include /etc/nginx/x.conf; }} {API}", True),
+        ("location / { root /srv/www; try_files $uri @app; } location @app { proxy_pass http://a:1; }", True),
+        ("root /srv/www; try_files $uri @app; location @app { proxy_pass http://a:1; }", True),
+        (f"root /srv/www; location / {{ try_files $uri $uri/ /index.php?$args; }} {PHP}", True),
+        ("root /srv/www; location / { error_page 404 = @app; } location @app { proxy_pass http://a:1; }", True),
+        (f"root /srv/www; location / {{ rewrite ^ /api/ last; }} {API}", True),
+        (f"location / {{ content_by_lua_file /x.lua; }} {API}", True),
+        # the nearest location counts, also inside another one
+        ("location /he { return 404; location /health { proxy_pass http://a:1; } } location / { return 404; }", True),
+        ("location / { proxy_pass http://a:1; location = /health { return 200; } }", False),
+        ("location /he { return 404; location ~ th$ { proxy_pass http://a:1; } }", True),
+        ("location ^~ /he { proxy_pass http://a:1; } location ~ health { return 404; }", True),
+        ("location /he { proxy_pass http://a:1; } location ~health { return 404; }", False),
+    ],
+)
+def test_a_check_address_that_nginx_surely_answers_by_itself_is_not_asked(hclient, tmp_path, body, is_asked):  # noqa: F811
+    assert (asked_at(hclient, tmp_path, SHOP.format(body)) is not None) == is_asked
+
+
+@pytest.mark.parametrize(
+    ("body", "is_asked"),
+    [
+        ("location / { try_files /none @go; } location @go { return 301 https://$host/web/; }", False),
+        ("location / { try_files /none =404; }", False),
+        ("location / { try_files $uri @go; } location @go { return 404; }", True),
+        ("location / { try_files /start.html @go; } location @go { return 404; }", True),
+        ("location / { try_files /none @go; } location @go { proxy_pass http://a:1; }", True),
+        ("error_page 404 = @go; location / { try_files /none =404; } location @go { proxy_pass http://a:1; }", True),
+    ],
+)
+def test_a_start_page_with_a_return_behind_try_files_is_not_asked(hclient, tmp_path, body, is_asked):  # noqa: F811
+    assert (asked_at(hclient, tmp_path, SHOP.format(f"{body} {API}"), "") is not None) == is_asked
+
+
+def test_a_start_page_from_files_is_asked_as_before(hclient, tmp_path):  # noqa: F811
+    body = SHOP.format(f"location / {{ root /srv/www; }} {API}")
+    assert asked_at(hclient, tmp_path, body, "") == ("shop.example", "/")

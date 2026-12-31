@@ -1,5 +1,8 @@
 {# the words of exception_width.py #}
-{% macro said(words) %}{% for w in words %}{% if w is string %}{{ w }}{% else %}<code>{{ w.text }}</code>{% endif %}{% endfor %}{% endmacro %}
+{% macro said(words) %}{% for w in words %}{% if w is string %}{{ w }}{% elif w.is_time %}{{ w.text|endtime }}{% else %}<code>{{ w.text }}</code>{% endif %}{% endfor %}{% endmacro %}
+
+{# an exception that is not in the settings any more: `x` from exception_views.applied #}
+{% macro gone(x) %}{% if x.deleted %}A temporary exception: {{ x.title }}. {% if x.end %}It ended {{ x.end|endtime }} and is deleted.{% else %}It was ended and deleted {{ x.deleted|agenttime }}.{% endif %}{% else %}{{ x.label }}: {{ x.effect }}{% endif %}{% endmacro %}
 
 {% macro learn(l) %}{% if l and l.name %}<span class="learn"{% if l.tip %} title="{{ l.tip }}"{% endif %}>{% if l.level %}<span class="ladder" role="img" aria-label="Level {{ l.level }} of 5:">{% for i in range(1, 6) %}<i{% if i <= l.level %} class="on"{% endif %}></i>{% endfor %}</span>{% endif %}<span>{{ l.name }}</span></span>{% else %}<span class="muted">No data yet</span>{% endif %}{% endmacro %}
 
@@ -44,7 +47,7 @@
 {% macro attack_type(t) %}{{ t|attack_names }}{% if t|attack_names != t %} <small class="tech">{{ t }}</small>{% endif %}{% endmacro %}
 
 {# for whom an exception counts: addresses, and countries by their codes #}
-{% macro who_said(words) %}{% for w in words %}{% if w is string %}{{ w }}{% elif place(w.text).flag %}{{ named(place(w.text)) }}{% else %}<code>{{ w.text }}</code>{% endif %}{% endfor %}{% endmacro %}
+{% macro who_said(words) %}{% for w in words %}{% if w is string %}{{ w }}{% elif w.is_time %}{{ w.text|endtime }}{% elif place(w.text).flag %}{{ named(place(w.text)) }}{% else %}<code>{{ w.text }}</code>{% endif %}{% endfor %}{% endmacro %}
 {# a country, see countries.py: the flag, and the flag with the name; without a flag a neutral sign #}
 {% macro flag(c) %}{% if c.flag %}<img class="flag" src="{{ asset(c.flag) }}" alt="" width="20" height="15" loading="lazy" decoding="async">{% else %}<span class="flag none" aria-hidden="true">?</span>{% endif %}{% endmacro %}
 {% macro named(c) %}<span class="cc" tabindex="0" title="{{ c.tip }}">{{ flag(c) }}<span>{{ c.name }}</span></span>{% endmacro %}

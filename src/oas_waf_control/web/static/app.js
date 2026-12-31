@@ -427,6 +427,26 @@ document.addEventListener("input", function (event) {
   }
 });
 
+// The choices of a temporary exception: scroll them into view, and close them with Escape or a click elsewhere.
+document.addEventListener("toggle", function (event) {
+  if (event.target.matches && event.target.matches("details.temporary[open]")) {
+    event.target.querySelector("div").scrollIntoView({ block: "nearest" });
+  }
+}, true);
+document.addEventListener("click", function (event) {
+  var open = document.querySelector("details.temporary[open]");
+  if (open && !open.contains(event.target)) {
+    open.open = false;
+  }
+});
+document.addEventListener("keydown", function (event) {
+  var open = event.key === "Escape" && document.querySelector("details.temporary[open]");
+  if (open) {
+    open.open = false;
+    open.querySelector("summary").focus();
+  }
+});
+
 // New exception: apply a suggested pattern into the matching condition field.
 document.addEventListener("click", function (event) {
   var button = event.target.closest && event.target.closest("button[data-apply-field]");
@@ -448,7 +468,7 @@ document.addEventListener("click", function (event) {
   }
 });
 
-// New exception: the suggested effect follows the checkboxes (Skip with Parameter, Value or Rule, Allow
+// New exception: the suggested effect follows the checkboxes (Skip with Parameter, Value, Rule or Place, Allow
 // otherwise) until the user picks an effect themselves.
 document.addEventListener("change", function (event) {
   var target = event.target;
@@ -461,8 +481,8 @@ document.addEventListener("change", function (event) {
     stopAuto(effect);
     return;
   }
-  if (target.name === "fields") {
-    var named = form.querySelector('input[name="fields"]:is([value="paramName"], [value="paramValue"], [value="protectionName"]):checked');
+  if (target.name === "fields" || target.name === "cond_paramLocation") {
+    var named = form.querySelector('input[name="fields"]:is([value="paramName"], [value="paramValue"], [value="protectionName"]):checked, input[name="cond_paramLocation"]:checked');
     var choice = effect.querySelector('input[name="action"][value="' + (named ? "skip" : "accept") + '"]');
     if (choice) {
       choice.checked = true;
@@ -860,13 +880,23 @@ document.addEventListener("pointermove", function (event) {
   }
 });
 
-// Whether the sites are folded out is kept in a cookie, so that the page comes that way.
+// What is folded out is kept in a cookie, so that the page comes that way and nothing moves while it loads.
+function keepFold(name, isOpen) {
+  document.cookie = name + "=" + (isOpen ? "open" : "closed") + "; path=/; max-age=31536000; samesite=strict" +
+    (location.protocol === "https:" ? "; secure" : "");
+}
 document.addEventListener("toggle", function (event) {
   if (event.target.id === "sites-fold") {
-    document.cookie = "oas_sites=" + (event.target.open ? "open" : "closed") + "; path=/; max-age=31536000; samesite=strict" +
-      (location.protocol === "https:" ? "; secure" : "");
+    keepFold("oas_sites", event.target.open);
   }
 }, true);
+// The pages below an entry of the menu: only what somebody chose counts, not that they are open by themselves there.
+document.addEventListener("click", function (event) {
+  var summary = event.target.closest && event.target.closest(".side .pages > summary");
+  if (summary) {
+    keepFold("oas_menu", !summary.parentElement.open);
+  }
+});
 
 // An open overview is written anew each minute, but not under the hands of somebody who reads a help text or goes
 // through it with the keyboard.

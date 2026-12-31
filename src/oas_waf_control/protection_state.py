@@ -8,7 +8,7 @@ that no request reaches the agent. A log that can be read says nothing of the ki
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -39,6 +39,7 @@ class Numbers:
     blocked: int = 0
     not_judged: int = 0  # not examined to their end
     events_lost: int = 0
+    exception_keys: frozenset[str] = frozenset()  # what it reads in an exception; an older version does not say it
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ def read_numbers(at: str, line: str) -> Numbers | None:
             _count(decisions.get("blocked")),
             sum(map(_count, not_judged.values())),
             _count(data.get("events_lost")),
+            frozenset(map(str, data.get("exception_keys") or ())),
         )
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return None
@@ -203,13 +205,18 @@ def _whole(agent: AgentState, numbers: Numbers | None, now: datetime) -> tuple[s
     return EXAMINED, "", None
 
 
-def inspection(store: Store, now: datetime | None = None) -> Inspection:
-    now = now or datetime.now(UTC)
+def numbers_now(store: Store) -> Numbers | None:
+    """What the agent wrote since it was started last; None before its first numbers."""
     agent = AgentState(store)
     found = agent.stats()
     numbers = read_numbers(*found) if found else None
-    if numbers is not None and numbers.at < (agent.get("agent_started_at") or ""):
-        numbers = None  # they are from before it was started again
+    return None if numbers is not None and numbers.at < (agent.get("agent_started_at") or "") else numbers
+
+
+def inspection(store: Store, now: datetime | None = None) -> Inspection:
+    now = now or datetime.now(UTC)
+    agent = AgentState(store)
+    numbers = numbers_now(store)
     state, why, alarm = _whole(agent, numbers, now)
     alarms = [alarm] if alarm else []
     if agent.refused_at:
@@ -237,7 +244,8 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
             alarms.append(Alarm("warn", "Some requests were not checked", text, key="alarm-alone"))
         elif _is_within(agent.get("unexamined_at") or "", RECENTLY, now):
             text = (
-                "OAS WAF was not there for nginx, for example because it was started again. Now requests are checked."
+                "OAS WAF or nginx was away for a time, for example because it was started again. Now requests are "
+                "checked."
             )
             until = agent.get("unexamined_at") or ""
             alarms.append(Alarm("warn", "Requests were not checked", text, at=until, key="alarm-gap"))
@@ -251,9 +259,16 @@ def inspection(store: Store, now: datetime | None = None) -> Inspection:
 
 
 def site_state(
-    whole: Inspection, waf: str, does: Effective | None, *, own: bool = False, in_nginx: bool = True
+    whole: Inspection,
+    waf: str,
+    does: Effective | None,
+    *,
+    own: bool = False,
+    in_nginx: bool = True,
+    unread: Sequence[str] = (),
 ) -> SiteState:
-    """`waf`: what the file of nginx says, see ManualConfig.waf. `in_nginx`: whether that file is known here."""
+    """`waf`: what the file of nginx says, see ManualConfig.waf. `in_nginx`: whether that file is known here.
+    `unread`: files it includes that cannot be read here."""
     if own:
         return SiteState(NOT_EXAMINED, "OAS WAF Control itself, so that you never lock yourself out")
     if waf == "off":
@@ -264,7 +279,11 @@ def site_state(
         return SiteState(whole.state, whole.why)
     if in_nginx and not waf:
         return SiteState(UNKNOWN, "its nginx file does not say whether it is checked (waf on;)")
-    return SiteState(EXAMINED, "but not a part of it (waf off;)" if waf == "some" else "")
+    if waf == "some":
+        return SiteState(EXAMINED, "but not a part of it (waf off;)")
+    if unread:
+        return SiteState(EXAMINED, f"unless a file says otherwise that cannot be read here: {', '.join(unread)}")
+    return SiteState(EXAMINED)
 
 
 def answered_with_503(texts: Iterable[str]) -> list[str]:

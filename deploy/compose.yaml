@@ -43,6 +43,8 @@ services:
       ["/bin/sh", "-c", "sh /usr/local/bin/nginx-reload-watcher.sh /etc/nginx/sites & exec nginx -g 'daemon off;'"]
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:?set TZ in .env, such as Europe/Zurich}  # the times in its logs
     networks: [default, ui]
     ports:
       - "80:80"
@@ -54,6 +56,7 @@ services:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - ./nginx/sites:/etc/nginx/sites
       - ./nginx/certs:/etc/nginx/certs:ro
+      # - ./nginx/acme:/var/www/acme:ro      # what certbot --webroot writes, see README.md, "Names without a site"
       - ./nginx-reload-watcher.sh:/usr/local/bin/nginx-reload-watcher.sh:ro
       - nginx-logs:/var/log/oas              # one log for each site, for the numbers of the overview
     logging: {driver: json-file, options: {max-size: 50m, max-file: "5"}}
@@ -87,7 +90,7 @@ services:
     pids_limit: 128
     depends_on: [socket-proxy]
     environment:
-      TZ: ${TZ:-Europe/Zurich}
+      TZ: ${TZ:?set TZ in .env, such as Europe/Zurich}
       OAS_CONTROL_BASE_URL: ${OAS_CONTROL_BASE_URL:?set OAS_CONTROL_BASE_URL in .env}
       OAS_CONTROL_ADMIN_ALLOW: ${OAS_CONTROL_ADMIN_ALLOW:?set OAS_CONTROL_ADMIN_ALLOW in .env}
       OAS_CONTROL_ADMIN_ALLOW_OVERRIDE: ${OAS_CONTROL_ADMIN_ALLOW_OVERRIDE:-}

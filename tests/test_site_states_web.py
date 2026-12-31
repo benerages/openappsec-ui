@@ -161,3 +161,72 @@ def test_the_browser_does_not_put_an_old_choice_on_another_site(hclient):
     boxes = re.findall(r'<input type="checkbox" class="choose"[^>]*>', html)
     assert boxes and all('autocomplete="off"' in box for box in boxes)
     assert re.search(r'<form id="several"[^>]* autocomplete="off"', html)
+
+
+def test_an_included_file_of_nginx_says_whether_a_site_is_checked(hclient, tmp_path):
+    from oas_waf_control.proxy_hosts import parse_manual_config
+
+    settings = hclient.app.state.settings  # /etc/nginx/conf.d is the folder "extra", and no other one is known
+
+    def checked(lines, included=None, around="waf on;"):
+        if included is not None:
+            (tmp_path / "extra" / "part.inc").write_text(included)
+        text = f"server {{ server_name a.example.com; {around} location / {{ {lines} proxy_pass http://a:1; }} }}"
+        m = parse_manual_config(text, "a.conf", True, settings)
+        return m.waf, m.waf_unread
+
+    include = "include /etc/nginx/conf.d/part.inc;"
+    assert checked(include, "waf off;") == ("off", [])
+    assert checked(include, "gzip off;") == ("on", [])
+    assert checked(include, "waf on;", around="") == ("on", [])
+    assert checked(include, "waf {") == ("on", ["/etc/nginx/conf.d/part.inc"])  # no nginx text
+    assert checked("include /etc/nginx/other/*.conf;") == ("on", ["/etc/nginx/other/*.conf"])
+    # these come with nginx
+    assert checked("include /etc/nginx/proxy_params; include fastcgi_params;") == ("on", [])
+    # and a file of that name in another folder does not
+    assert checked("include /etc/nginx/custom/proxy_params;") == ("on", ["/etc/nginx/custom/proxy_params"])
+
+
+@pytest.mark.parametrize(
+    ("plain", "said"),
+    [
+        ("location / { return 301 https://$host; }", "off"),
+        ("location / { try_files /none @go; } location @go { return 301 https://$host; }", "off"),
+        ("location / { try_files $uri @go; } location @go { return 301 https://$host; }", "some"),
+    ],
+)
+def test_a_redirect_that_is_examined_is_no_part_of_the_site(settings, plain, said):
+    from oas_waf_control.proxy_hosts.text import manual_waf
+
+    text = f"server {{ listen 80; waf on; {plain} }} server {{ waf off; location / {{ proxy_pass http://a:1; }} }}"
+    assert manual_waf(text, settings, with_files=True) == (said, [])
+
+
+@pytest.mark.parametrize(
+    ("lines", "said", "unread"),
+    [
+        ("waf on; root /srv; location / { try_files $uri =404; }", "on", []),
+        ("waf off; location / { root /srv; }", "off", []),
+        ("waf on; root /srv;", "on", []),
+        ("waf on; root /srv; location /api/ { waf off; proxy_pass http://a:1; }", "some", []),
+        ("waf on; location / { proxy_pass http://a:1; } location /files/ { waf off; root /srv; }", "some", []),
+        ("waf on; root /srv; include other/x.conf;", "on", ["other/x.conf"]),
+        ("root /srv; location / { try_files $uri =404; }", "", []),
+        ("waf on; return 301 https://$host;", "", []),
+        ("waf on; root /srv; return 444;", "", []),
+    ],
+)
+def test_a_site_of_files_says_whether_it_is_checked(settings, lines, said, unread):
+    from oas_waf_control.proxy_hosts import parse_manual_config
+
+    found = parse_manual_config(f"server {{ server_name a.example.com; {lines} }}", "a.conf", True, settings)
+    assert (found.waf, found.waf_unread) == (said, unread)
+
+
+def test_only_what_surely_holds_is_said_about_a_file_that_cannot_be_read(hclient, tmp_path):
+    text = VHOST.format(names="app.example.com", waf="on").replace("location /", "include other/x.conf; location /")
+    (tmp_path / "extra" / "app.conf").write_text(text)
+    answered(hclient, "app.example.com", (5, 200))
+    row = hclient.get("/sites").text.split('data-manual="app.conf"')[1].split("</tr>")[0]
+    assert "Checked, unless a file says otherwise that cannot be read here: other/x.conf" in row
+    assert "Online" in row  # it is no fault of the site

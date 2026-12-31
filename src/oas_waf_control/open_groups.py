@@ -16,6 +16,7 @@ from time import monotonic
 from .db import EventFilter, EventGroup, Hide
 from .events import NOT_AN_ATTACK
 from .exception_builder import MatchBudget, Matcher
+from .exception_limits import has_ended
 from .policy import PolicyException, rules_left_out
 from .threads import in_thread
 from .web.exception_views import applied, describe
@@ -187,7 +188,7 @@ def _scan(checks: dict[Key, GroupCheck], total: int, incomplete: bool, upto: int
 
 @dataclass
 class _Kept:
-    stamp: tuple  # policy, removals of events, limits: what the result depends on besides new events
+    stamp: tuple  # policy, how many exceptions have ended, removals of events, limits: what the result depends on besides new events
     scan: Scan
     until: float | None  # monotonic() after which an incomplete result is checked again
 
@@ -204,7 +205,8 @@ async def cached_scan(
     `cache` (filter -> kept check) and `lock` are the application's; one check runs at a time."""
     async with lock:
         upto, removals = await in_thread(store.events_stamp)
-        stamp = (policy_sha256, removals, OPEN_SCAN_LIMIT, VARIANT_LIMIT, OPEN_BUDGET_SECONDS)
+        ended = sum(map(has_ended, exceptions))  # what these covered is open again
+        stamp = (policy_sha256, ended, removals, OPEN_SCAN_LIMIT, VARIANT_LIMIT, OPEN_BUDGET_SECONDS)
         kept = cache.pop(event_filter, None)
         if kept is not None and (
             kept.stamp != stamp

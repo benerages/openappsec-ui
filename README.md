@@ -26,7 +26,7 @@
 - **Learning:** how well OAS WAF knows each site, what it learned to be ordinary in which field and when, what still waits, and which model it uses. OAS WAF tells this from version 1.0.0-rc.7 on; words that are no longer ordinary stay in the list for 90 days. It also says how many false alarms the learning avoided in the last 7 days; an attack that looks like the ordinary use of the site can be among them.
 - **Begin again:** if OAS WAF learned something wrong, let it forget one field or the whole site. When the address behind a site changes, in the form or in a file by hand, the UI asks once whether another program is there now. With "Yes, begin again" OAS WAF forgets what was ordinary for the old one, and a page shows what else belonged to it: the exceptions for this site only and the addresses to learn from. Another port, or HTTPS instead of HTTP at the same address, asks nothing. The orders stand in `learning.json` beside the policy, and OAS WAF does them within seconds, without a restart. It needs version 1.0.0-rc.7 of the agent, and does not work beside a learning service, which keeps what was learned itself.
 - **Learning questions:** if a learning service (`oas-learnd`) runs beside the agent, say whether what it asks about is harmless or an attack, with an overview of the sites that have open questions. An answer can be changed later, or taken back so that the question is open again.
-- **Audit log (under Settings):** who changed what on these pages and who signed in, also what was refused, with the time and the address. Passwords and tokens are never in it, and nobody can change or delete lines in the UI. Every line is also in the log of the container.
+- **Audit log (under Settings):** who changed what on these pages and who signed in, also what was refused, with the time and the address. It also has the temporary exceptions that the UI deleted at their end. Passwords and tokens are never in it, and nobody can change or delete lines in the UI. Every line is also in the log of the container.
 - **Status:** live status and numbers of the container of OAS WAF (health check, uptime, restarts, CPU, memory, processes), what OAS WAF says about itself, the other containers, problems in the protection settings, recent log errors/warnings, and every line it logged in the last 30 days. Earlier versions of the policy can be restored; each says which change came after it.
 - **Notifications:** each user chooses what to be told, by ntfy, mail or a webhook, for example that the protection is down or that an attack wave began (see [Notifications](#notifications)).
 - **Users:** sign in with your own users. The first one is created on the first start; under Settings, Users, passwords and user names are changed and users added or removed. People can also [sign in through OpenID Connect](#sign-in-with-openid-connect), with Authelia, authentik or Keycloak.
@@ -73,7 +73,10 @@ An exception has one of four effects:
 All filled-in fields must match, each with one of its values. There can be as many fields and values as you need. [exceptions.md](https://github.com/oas-waf/oas-waf/blob/main/docs/behaviour/exceptions.md) of the agent describes the fields.
 
 - Patterns are regular expressions for the whole value. The agent looks neither ahead nor back and refers to no group. It would refuse the whole policy with a pattern that it cannot use, so the UI does not save one.
-- An exception has no condition for the method or for the place, so `paramName` counts for the address, the body, headers and cookies alike. A name like a path also counts for the path itself and for a body without parameter names, and `_num` in a name for every number there. The UI offers no exception for such a name from an event, and asks if you enter one.
+- **Place and method.** `paramLocation` says where a finding has to stand: in the URL parameters, the fields of the body, a body without fields, a cookie, a header, the referer or the path. `method` limits an exception to some methods. An exception from an event gets its place by itself. The path and a body without fields have no name, so a parameter cannot stand beside them. Beside a place, a name counts as it was sent: `_num` stands for no number there. If nothing but a place or a method limits an exception that lets something through, also for one site alone, the UI asks first.
+- **End.** An exception can last 1, 4 or 24 hours, or until a day and a time in the time zone of the UI (`expires`). It then has to name some sites or addresses, not all. At its end it stops by itself, and within about two minutes the UI deletes it from the policy, also a trusted address with an end and one that was written by hand; after a time off, it does so at its start. All that ended go in one write, with one copy under Backups. If the policy cannot be written, the list shows them as ended and the UI tries again every minute. "End now" deletes one at once. The audit log says under the user "OAS WAF Control" what was deleted and when it ended, the event page still says that a temporary exception applied, and events that come back are open again. An exception from a restored backup that has ended goes again too. If it was the last own exception of a site, those of the default count there from then on, as after every deletion. An end that cannot be read, or a name that is there twice, is left for you to correct.
+- The UI offers these three only if the running OAS WAF says that it reads them (`exception_keys` in its numbers, about a minute after its start). An older version refuses the whole policy because of them. Before you go back to one, open "Going back to an older version of OAS WAF" at the end of the Exceptions page: it says which exceptions lose their place (only those that allow a finding in a named parameter), which ones are deleted, what is not blocked any more then, and where the exceptions of the default count again. It does all of it in one step. Backups with such exceptions are not restored as long as an older version runs.
+- Without a place, `paramName` counts for the address, the body, headers and cookies alike. A name like a path then also counts for the path itself and for a body without parameter names, and `_num` in a name for every number there. The UI offers no exception for such a name from an event, and asks if you enter one.
 - A path with a segment `.` or `..` stands for another place than its text says. The agent applies no exception with a URL to it, except "Always block", and the preview says so. For a path with `;`, also as `%3b`, the form suggests two patterns, because servers read it in two ways.
 - Where the path of an event has a credential, the event shows `***` instead. The form then suggests `[^/]*` at that place, which matches anything up to the next slash.
 
@@ -99,7 +102,8 @@ if ($names !~* "^(h3 [^ ]+ |(h3)? ([^ ]+) \3\.?(:[0-9]*)?)$") {
 
 Work as an admin can look like an attack. On the Exceptions page, "Add address" under "Trusted addresses" takes one or more addresses or networks and a site, or all sites. Each becomes an entry of its own. OAS WAF then lets everything from there through without checking it, and writes an event for each request. The events count as let through by an exception.
 
-- An entry is an ordinary exception "Allow whole request" with only an address in `local_policy.yaml`; for a site without a rule of its own also with the host. There is no second list, and an exception of that form you wrote by hand appears here too.
+- An entry can have an end too, for a guest or a device that is there for some hours.
+- An entry is an ordinary exception "Allow whole request" with only an address, and maybe an end, in `local_policy.yaml`; for a site without a rule of its own also with the host. There is no second list, and an exception of that form you wrote by hand appears here too.
 - The agent uses the default rule's exceptions for a site only while the site's rule has none of its own. So an entry for all sites is attached to the default rule and to every rule that has exceptions. If earlier entries are missing somewhere, the Exceptions page says where and offers "Apply them there too".
 - Everyone behind the address gets through. Keep networks small; the UI refuses more than a /16 (IPv4) or /32 (IPv6) unless they are private. Remove an address that no longer belongs to you.
 - The agent has to see the real client address. If your sites stand behind a proxy or CDN and NGINX does not restore it, you would trust everyone who comes through that proxy.
@@ -126,8 +130,8 @@ Work as an admin can look like an attack. On the Exceptions page, "Add address" 
 | [deploy/compose.learning.yaml](deploy/compose.learning.yaml) | `oas-learnd` and its database, for suggestions and for several agents that learn together |
 | [deploy/compose.notify.yaml](deploy/compose.notify.yaml) | a network that leads outside, for the messages of the UI |
 | [deploy/.env.example](deploy/.env.example) | settings to copy to `.env` |
-| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the module, names the socket of the agent and redirects HTTP to HTTPS |
-| [deploy/nginx/conf.d/oas-waf-control.conf](deploy/nginx/conf.d/oas-waf-control.conf) | the UI's server block, and a commented one for an application |
+| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the module, names the socket of the agent and closes requests on port 80 for unknown names |
+| [deploy/nginx/conf.d/oas-waf-control.conf](deploy/nginx/conf.d/oas-waf-control.conf) | the UI's server blocks, and commented ones for an application |
 | [deploy/local_policy.yaml.example](deploy/local_policy.yaml.example) | a policy that only detects at first |
 
 ### New installation
@@ -140,7 +144,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Add address" 
    cp .env.example .env
    ```
 
-2. Edit `.env`: `OAS_VERSION` (one version for all images), `OAS_CONTROL_BASE_URL` (the address as typed in the browser) and `OAS_CONTROL_ADMIN_ALLOW` (your admin addresses or network).
+2. Edit `.env`: `OAS_VERSION` (one version for all images), `OAS_CONTROL_BASE_URL` (the address as typed in the browser), `OAS_CONTROL_ADMIN_ALLOW` (your admin addresses or network) and `TZ` (your time zone, such as `Europe/Zurich`). Compose does not start without them.
 
 3. Let the UI (UID 10001) write the policy and the sites. It writes a temporary file next to the policy and renames it, so it needs the directory. The agent (UID 10002) only reads it:
 
@@ -148,7 +152,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Add address" 
    chown -R 10001 policy nginx/sites && chmod -R a+rX policy nginx/sites
    ```
 
-4. Put the certificate into `nginx/certs/live/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` in `nginx/conf.d/oas-waf-control.conf` with your host name.
+4. Put the certificate into `nginx/certs/live/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` everywhere in `nginx/conf.d/oas-waf-control.conf` with your host name.
 
 5. Start:
 
@@ -177,6 +181,8 @@ docker compose pull
 docker compose run --rm --no-deps oas-nginx nginx -t   # does the new nginx accept your configuration?
 docker compose up -d --wait
 ```
+
+`compose.yaml` needs `TZ` in `.env`, such as `TZ=Europe/Zurich`. Add it before the first command if your `.env` is from a version that did without it: without it, every `docker compose` command stops and names it.
 
 `OAS_VERSION` in `.env` sets the version of all images; the [releases page](https://github.com/oas-waf/oas-waf/releases) lists them. The UI keeps its database, policy backups and users in the volume `oas-waf-control-data`.
 
@@ -277,7 +283,7 @@ To block or allow countries, the agent needs such a file too, in its own variabl
 
 The list of sites and the single events sort by a click on the title of a column, a second click turns the order round. On a phone there is "Sort by" instead. Filters can be combined, and a value in a row, such as a state or an attack type, is a filter too. What is set stands above the list with a cross, and the list of sites says how many are left. The choice is in the address, so it can be kept as a bookmark, comes back after a site was switched, and works without JavaScript. The last order is kept for each user.
 
-The exceptions, the access lists, the copies of the policy and the log of the agent work the same way. The exceptions say how many requests used them, as far as events are kept, and can be filtered by site, effect and whether they were ever used.
+The exceptions, the access lists, the copies of the policy and the log of the agent work the same way. The exceptions say how many requests used them, as far as events are kept, and can be filtered by site, effect, end and whether they were ever used.
 
 "Set the chosen sites to" changes only sites that are listed and ticked, and the question names them. "Watch only everywhere" means every site, whatever the list shows.
 
@@ -309,11 +315,14 @@ The overview and the list of sites say for each site whether it is online, and s
 | App offline | nginx answered with 502, 503 or 504 at least twice, for at least 30 seconds, without a good answer in between. A short restart changes nothing. Also when 80 % of the answers in five minutes are such errors and the last one is. |
 | Offline | nginx itself did not answer OAS WAF Control twice. |
 | Visitors get an error page | The same as "App offline", because OAS WAF is away and the site says `waf_agent_down block;`. |
+| Container missing, or container stopped | nginx still runs, but it would not start again, see [below](#containers-that-are-gone). |
 | Some requests fail, or the last answer was an error | Some of these errors among good answers, or one that nobody has followed up. After a restart of the app this can stay for up to five minutes. |
 | Not checked | The site is online, but its requests are not checked although they should be. |
 | Online, not checked | The same on purpose: `waf off;` in nginx, or its protection is off. That is no problem and stays green, and the overview says how many there are. |
 | Online, but not known whether checked | The app answers, but the numbers of OAS WAF are missing or old, or the nginx file of the site does not say `waf on;`. It does not count as online. |
 | Not known yet | Nobody has visited the site for an hour, and OAS WAF Control could not ask it. |
+
+A `waf off;` in a file that the nginx file of a site includes counts too, if OAS WAF Control has the file: in the folders of `OAS_CONTROL_PROXY_ACCESS_DIR` and `OAS_CONTROL_PROXY_EXTRA_CONF_DIR`. For any other file, the list of sites names it and says that it can say otherwise.
 
 A change shows within about 15 seconds after the visit that proves it, and an open overview asks again every minute. An error 503 that the app sends itself, for example during its own maintenance, cannot be told from one of nginx.
 
@@ -321,13 +330,28 @@ The bars of a site on the overview are its last 24 hours by the same rules: an h
 
 ### Find outages
 
-If nobody has visited a site for 15 minutes, OAS WAF Control asks it itself: `GET /`, at most every 5 minutes for each site and spread over that time. The question goes to your own nginx, with the name of the site, as one of a visitor would. It is never sent to the address that this name has elsewhere, and a redirect is not followed. So it asks only sites whose files of nginx it can read, and only names without a pattern. A site that listens only on another port than the one it asks is left out, and so is one where nginx answers `/` by itself, for example with a redirect, although a service is behind it: the answer would say nothing about that service.
+If nobody has visited a site for 15 minutes, OAS WAF Control asks it itself: `GET /`, at most every 5 minutes for each site and spread over that time. The question goes to your own nginx, with the name of the site, as one of a visitor would. It is never sent to the address that this name has elsewhere, and a redirect is not followed. So it asks only sites whose files of nginx it can read, and only names without a pattern. A site that listens only on another port than the one it asks is left out, and so is one where nginx answers by itself, for example with a redirect, although an app is behind it: the answer would say nothing about that app.
 
+- **Check address:** for such a site you can enter another path on it, such as `/health`: in the form of the site under "Connection to the app", or on the page of its nginx file. OAS WAF Control asks there instead of `/`, in the same way. It has to be a path that nginx passes on to the app, best one without a sign-in, and has no host name and no parameters. If a file of nginx has several names, the first one whose server block passes that path on is asked, so a name that only redirects is left out. The page says what the last question got, and whether something in nginx stands in the way. The check address is kept by OAS WAF Control: it is not in the nginx file, a change of it does not load nginx again, and it goes when the site is removed.
 - **Where nginx is:** the template sets `OAS_CONTROL_NGINX_ADDRESS` to `oas-nginx`. Without it, OAS WAF Control takes the address from which nginx brings the requests to this interface, if it is private and one of `OAS_CONTROL_TRUSTED_PROXIES`. With nginx in the network of the host that is the gateway of the network. It uses the scheme and the port of `OAS_CONTROL_BASE_URL`, and all sites are asked there. The certificate is not checked.
 - **What counts:** any answer of the service, also 301, 401, 403 and 404. 502, 503, 504 and none within 20 seconds do not. If nginx itself refuses the question, for example because of an access list or a limit, the state is "not known", with the time of the last answer: that is no proof for the service, and none against it. Allow the address of OAS WAF Control in that access list if you want to know more. Settings shows it.
 - **What it does not do:** the questions are left out of the numbers of requests and of the events, and OAS WAF does not learn from them. In the access log they have the user agent `OAS-WAF-Control site check` with a mark of your installation.
 
 Settings, Find outages, switches it off. A site that nobody visits is then "not known" after an hour.
+
+<a id="containers-that-are-gone"></a>
+### Containers that are gone
+
+nginx looks for the names in its files when it starts, and does not start if it cannot find one. So if the container of an app was removed, renamed or stopped, a running nginx goes on, but after its next start every site is offline. OAS WAF Control says so at that site and on the overview, also if the site is hidden there, five minutes after the container is gone. Start the container, or change or remove the site.
+
+It looks once a minute, with one question to Docker if all is well. It compares the names in the nginx files that it can read, also in included ones, with the names, compose services and aliases of the containers in the networks of nginx. It says nothing about what it cannot know:
+
+- a name that OAS WAF Control has never seen as one of a container that ran: your name server can know it. A container that is stopped is seen too.
+- a name that nginx has found although the container was gone: it started later, and runs.
+- addresses, names with a dot, such as `host.docker.internal`, and those that nginx has from `extra_hosts`. If a hosts file is mounted into the nginx container, it says nothing at all.
+- addresses with a variable, and servers of an `upstream` block with `resolve`: nginx starts without them.
+- nginx in the network of the host, or in the network `bridge`: it finds no container by its name.
+- if Docker does not answer, or if it is not clear which container is nginx. It is the one with the name, the compose service or the address in `OAS_CONTROL_NGINX_ADDRESS`, or the one that brings the requests to this interface.
 
 ### Notifications
 
@@ -459,10 +483,30 @@ server {
     listen [::]:80 default_server;
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
+    server_name _;
     ssl_reject_handshake on;  # nginx 1.19.4 or later
-    return 444;
+    waf_silent on;            # no answer to what the agent blocks
+    waf_body off;             # the head alone decides, as nothing here reads a body
+    client_max_body_size 0;   # no 413 for a long body, which nobody reads here
+    error_page 301 400 403 404 405 414 494 497 500 501 502 503 504 505 /none;  # what nginx refuses itself
+
+    location / { try_files /none @unknown; }
+    location @unknown { return 444; }
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+        try_files $uri @unknown;
+    }
 }
 ```
+
+- **Examined first.** Scanners ask for the bare address or for made-up names. nginx answers a `return` before it asks the agent, so with `return 444;` alone in the server block there would be no event and nobody to ban. `try_files` comes after the agent. There must be no file `/none`, so every request goes on to `@unknown`, where `return 444;` closes the connection without sending a byte. The agent examines them with the default rule, if `waf on;` holds there.
+- **Blocked requests.** With `waf_silent on;`, the connection is closed for what the agent blocks too, without the page and the number of the policy. This directive and `waf_body` need the nginx module of 1.0.0-rc.8 or later; with an older one, nginx does not start.
+- **Requests with a body.** Nobody reads the body here, so an attack that only the body shows is not found. With `waf_body off;` the agent decides by the address and the headers, so a request for `/.env` and the like gives an event with a body too. Use it only where nothing reads a body.
+- **Known sites** need a server block of their own on port 80 for the redirect. The form writes one, unless "Redirect HTTP to HTTPS" is off; then the connection is closed. For a file of your own and for a moved site, see to it yourself. The redirect itself is not examined; whoever follows it is, on port 443. For a site where that matters, `location / { try_files /none @https; }` and `location @https { return 301 https://$host$request_uri; }` examine it as well.
+- **The first certificate** of a name (HTTP-01, `certbot certonly --webroot`): the form writes a site only with a certificate that is there, so until then the name is unknown, and the last `location` above answers the challenge from `/var/www/acme`. Mount that folder into nginx, as the commented line in [deploy/compose.yaml](deploy/compose.yaml) does. Anything that is not there is closed like the rest.
+- **Renewals.** Once the site is there, its redirect sends the challenge on to port 443, and Let's Encrypt follows it. Put `location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }` into the field for extra `location` blocks inside `server`, or use DNS-01, which needs none of this.
+- **From an earlier version:** the `nginx.conf` of `deploy/` redirected every name on port 80. Before you take over the new one, give each site that has no server block on port 80 its own, also the UI in `conf.d/oas-waf-control.conf`.
 
 **HTTPS upstreams:** nginx does not verify the certificate of an `https://` upstream unless told to, so the connection is encrypted, but the other side is not authenticated. If the way to the upstream is not trusted, set `proxy_ssl_verify on;` and `proxy_ssl_trusted_certificate` (and `proxy_ssl_name` if needed) in the `http` block or in your own template.
 
@@ -698,7 +742,7 @@ The UI does not start with a name of a version before 1.0.0, such as `BASE_URL`,
 | `OAS_CONTROL_UPDATE_CHECK` | `1` | Look for a newer version of OAS WAF on GitHub twice a day; `0` turns it off. See [Updating](#updating). |
 | `OAS_CONTROL_NOTIFY_ALLOW` | empty | Comma-separated networks where messages may go although the UI is in them itself, and private ones where webhooks may go, see [Notifications](#notifications). |
 | `OAS_CONTROL_NGINX_UPDATE_CHECK` | `1` | Look for newer nginx versions on nginx.org twice a day when `OAS_CONTROL_PROXY_CONF_DIR` is set; `0` turns it off. |
-| `TZ` | `Europe/Zurich` | Time zone for displayed times and the periods of the overview. |
+| `TZ` | `Europe/Zurich` | Time zone for displayed times, the end of an exception and the periods of the overview. `compose.yaml` does not start without it. |
 
 ### Users and passwords
 

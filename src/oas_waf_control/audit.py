@@ -74,6 +74,8 @@ ACTIONS: Mapping[str, Action] = {
     "/exceptions": Action("Exception added", ("action", "comment"), policy=True),
     "/exceptions/plain": Action("Exception changed", policy=True),
     "/exceptions/edit": Action("Exception changed", ("name", "action", "comment"), policy=True),
+    "/exceptions/end": Action("Exception ended", ("name",), policy=True),
+    "/exceptions/older": Action("Exceptions changed for an older OAS WAF", policy=True),
     "/exceptions/delete": Action("Exception removed", ("name",), policy=True),
     "/exceptions/apply": Action("Exceptions of the default given to all sites", policy=True),
     "/exceptions/trusted": Action("Address trusted", ("address", "site", "comment"), policy=True),
@@ -90,6 +92,7 @@ ACTIONS: Mapping[str, Action] = {
     "/nginx/edit": Action("Site changed", ("host",)),
     "/nginx/delete": Action("Site removed", ("host",)),
     "/nginx/files/edit": Action("nginx file changed", ("name",)),
+    "/nginx/files/check": Action("Check address of a site changed", ("name",)),
     "/nginx/files/delete": Action("nginx file removed", ("name",)),
     "/nginx/files/move": Action("nginx file moved to the form", ("name",)),
     "/nginx/update": Action("nginx files brought up to date", ("what",)),
@@ -152,7 +155,7 @@ def concerns(request: Request) -> bool:
     return request.method == ("GET" if path == CALLBACK_PATH else "POST") and path in ACTIONS
 
 
-def _clean(text: str) -> str:
+def clean(text: str) -> str:
     text = "".join(c if c.isprintable() else " " for c in text).strip()
     return text if len(text) <= VALUE_MAX else text[: VALUE_MAX - 1] + "…"
 
@@ -164,7 +167,7 @@ def _shown(field: str, value: str) -> str:
         return MODES[value]
     if field == "on":
         return "on" if value else "off"
-    return _clean(value)
+    return clean(value)
 
 
 def details(action: Action, form: Mapping[str, list[str]]) -> list[str]:
@@ -214,7 +217,7 @@ def note(request: Request, status: int, writes: Sequence[tuple[str | None, str]]
     if not result:
         return
     form = getattr(request.state, "audit_form", {})
-    action, user = ACTIONS[path], _clean(_who(request, form))
+    action, user = ACTIONS[path], clean(_who(request, form))
     ip = str(getattr(request.state, "client_ip", "") or "")
     before = 0
     if path in SIGN_INS and result != DONE:
@@ -222,12 +225,12 @@ def note(request: Request, status: int, writes: Sequence[tuple[str | None, str]]
         if before >= REFUSED_AN_HOUR:
             return
     words = list(getattr(request.state, "audit_words", ()))
-    words += [word for old, new in writes if old is not None for word in what_changed(old, new)]
+    words += [word for old, new in writes if old is not None for word in what_changed(old, new, app.settings.tz)]
     # the words are about the protection settings, and a site or an nginx file has a name of its own
     said = details(action, form) if not words or path.startswith("/nginx") else []
     if path.startswith("/account/") and result != DONE:
         said = []  # what was refused as a name can be a password in the wrong field
-    said += [_clean(word) for word in words]
+    said += [clean(word) for word in words]
     if path == LOGIN_PATH and status == 429:
         said.append("too many wrong tries: locked for a while")
     if before == REFUSED_AN_HOUR - 1:

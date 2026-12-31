@@ -11,6 +11,7 @@ from fastapi.responses import Response
 
 from ..app_state import state
 from ..db import Reported
+from ..exception_limits import has_ended
 from ..policy import DEFAULT_HOST, PolicyFile, RulePlace, rule_for_host
 from ..policy_changes import exception_title
 from ..protection import ProtectionFile
@@ -105,9 +106,13 @@ def ask(request: Request, question: Question, status_code: int = 200) -> Respons
             "blocked": blocked[:SHOWN],
             "more_blocked": len(blocked) - SHOWN,
             "days": DAYS,
-            "trusted": any(is_trusted(exc) for exc in snapshot.exceptions),
+            "trusted": any(is_trusted(exc) and not has_ended(exc) for exc in snapshot.exceptions),
             "own_trusted": trusts(snapshot.exceptions, str(getattr(request.state, "client_ip", ""))),
-            "drops": [exception_title(exc) for exc in snapshot.exceptions if exc.action == "drop" and exc.hosts],
+            "drops": [
+                exception_title(exc, state(request).settings.tz)
+                for exc in snapshot.exceptions
+                if exc.action == "drop" and exc.hosts
+            ],
         },
         status_code=status_code,
     )

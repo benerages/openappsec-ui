@@ -35,6 +35,8 @@ from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
 log = logging.getLogger(__name__)
 
+ENDED_EXCEPTION = "ended-exception:"  # begins the state about a deleted temporary exception; its id follows
+
 # The columns of the events table that hold an Event, in the order of its fields. Written out, not
 # derived from the dataclass: a new field needs a migration step (see _MIGRATIONS), and a test
 # checks that both agree.
@@ -1201,8 +1203,8 @@ class Store:
     ) -> dict[tuple[str, str, str, str], tuple[list[int], int]]:
         """For the given groups (site, path, attack type, parameter): the ids of the newest event
         of each variant, newest first, at most `limit`, and the number of variants. A variant is
-        what an exception can tell apart within a group: the source address and the
-        value. Only events of these groups are read, some hundred groups at a time: others can use the
+        what an exception can tell apart within a group: the source address, the value, the place and the
+        method. Only events of these groups are read, some hundred groups at a time: others can use the
         database in between."""
         found: dict[tuple[str, str, str, str], tuple[list[int], int]] = {}
         for start in range(0, len(keys), 500):
@@ -1213,7 +1215,7 @@ class Store:
         self, f: EventFilter, limit: int, keys: list[tuple[str, str, str, str]]
     ) -> dict[tuple[str, str, str, str], tuple[list[int], int]]:
         clause, params = _where(f)
-        variant = f"{_GROUP_KEY}, source_ip, matched_sample"
+        variant = f"{_GROUP_KEY}, source_ip, matched_sample, matched_location, method"
         values = ", ".join(["(?, ?, ?, ?)"] * len(keys))
         rows = self._q(
             f"""
@@ -1742,6 +1744,15 @@ class Store:
             source.execute("VACUUM INTO ?", (target,))
         finally:
             source.close()
+
+    def purge_ended_exceptions_older_than(self, days: int, now: datetime | None = None) -> int:
+        """What is kept about deleted temporary exceptions; the values begin with the time of that."""
+        cutoff = to_agent_ts((now or datetime.now(UTC)) - timedelta(days=days))
+        return self._purge(
+            f"DELETE FROM state WHERE key IN (SELECT key FROM state WHERE key GLOB '{ENDED_EXCEPTION}*' "
+            "AND value < ? LIMIT ?)",
+            cutoff,
+        )
 
     def get_state(self, key: str) -> str | None:
         rows = self._q_small("SELECT value FROM state WHERE key = ?", (key,))

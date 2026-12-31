@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
+from ..app_containers import Gone, app_names
 from ..app_state import AppState
-from ..asked_sites import tell_nothing
+from ..asked_sites import BY_NGINX, ELSEWHERE, asked, servers_of
 from ..policy import DEFAULT_HOST, HostRule, rule_for_host
 from ..protection import Effective
 from ..protection_state import NOT_EXAMINED, Inspection, answered_with_503, inspection, site_state
 from ..proxy_hosts import HOST_RE, nginx_name_matches
-from ..site_asker import door
-from ..site_health import Answers, Health, health, stored
+from ..site_asker import START_PAGE, Question, check_paths, door, is_on, path_of
+from ..site_health import Answers, Health, health, stored, without_container
 from ..traffic import NO_LOGS, READING, site_of
 from .common import nginx_texts
 from .own_rule import own_names
@@ -34,6 +35,24 @@ def _block(row: Site) -> int:
     return id(row.entry if row.entry is not None else row)
 
 
+def logs_of(rows: Sequence[Site], names: Iterable[str]) -> dict[int, list[str]]:
+    """Which of these names, of access logs or of answers, belong to each server block."""
+    # rows with parts of the same server block, for example with a rule each, share its log
+    found: dict[int, list[str]] = {}
+    for name in names:
+        row = find(rows, name)
+        if row is not None:
+            found.setdefault(_block(row), []).append(name)
+    return found
+
+
+def answers_of(app: AppState, names: Sequence[str]) -> dict[str, Answers]:
+    """The answers of the site with these names in nginx, by what they are kept under."""
+    rows, kept = nginx_sites(app.proxy_files) if app.proxy_files is not None else [], stored(app.store)
+    row = next((found for name in names if (found := find(rows, name)) is not None), None)
+    return {key: kept[key] for key in (logs_of(rows, kept).get(_block(row), ()) if row is not None else ())}
+
+
 def traffic_status(app: AppState) -> str:
     """What the follower of the access logs says. The running one knows it also when the database refused to store it."""
     return getattr(app.access_log_follower, "status", None) or app.store.get_state("traffic_status") or ""
@@ -49,6 +68,8 @@ class SiteStates:
     reading: bool  # whether the logs can be read
     closed: frozenset[str]  # sites that answer with 503 now, because the agent is away
     now: datetime
+    asking: bool = False  # whether Control asks sites without visitors
+    gone: Mapping[str, Gone] = field(default_factory=dict)  # name of a site -> the container that is gone behind it
 
     def of(self, row: Site, logs: Iterable[str]) -> Health:
         """`logs`: the names whose access log belongs to the row. One server block writes one, so the newest counts."""
@@ -61,21 +82,34 @@ class SiteStates:
             closed=not self.closed.isdisjoint(row.names),
             log=not self.logs.isdisjoint(logs),
             reading=self.reading,
+            can_ask=self.asking and not row.own and any(HOST_RE.fullmatch(n.lower()) for n in row.names),
         )
 
     def fill(self, rows: list[Site]) -> None:
         """Give every row that is a site its state. A rule of the policy that no site is known for has none."""
-        # rows with parts of the same server block, for example with a rule each, share its log
-        belongs: dict[int, list[str]] = {}
         names = self.logs | self.answers.keys()
-        for name in names:
-            row = find(rows, name)
-            if row is not None:
-                belongs.setdefault(_block(row), []).append(name)
+        belongs = logs_of(rows, names)
         for row in rows:
             if row.kind or row.name in names:
                 row.logs = tuple(sorted(belongs.get(_block(row), [row.name])))
                 row.health = self.of(row, row.logs)
+                gone = next((self.gone[n.lower()] for n in row.names if n != "_" and n.lower() in self.gone), None)
+                if row.kind and gone is not None:
+                    row.health = without_container(row.health, gone.name, gone.is_stopped, gone.since, gone.nginx_runs)
+
+
+def behind_sites(app: AppState) -> dict[str, set[str]]:
+    """Name of a site -> the names behind it that can be those of containers."""
+    return app_names(nginx_texts(app), app.settings)
+
+
+def _without_container(app: AppState) -> dict[str, Gone]:
+    """By the files as they are now, so that a change of the site counts at once."""
+    gone = app.container_watch.gone
+    if not gone:
+        return {}
+    found = {site: [gone[n] for n in sorted(names) if n in gone] for site, names in behind_sites(app).items()}
+    return {site: min(those, key=lambda g: g.is_stopped) for site, those in found.items() if those}
 
 
 def site_states(app: AppState, whole: Inspection | None = None) -> SiteStates:
@@ -88,7 +122,11 @@ def site_states(app: AppState, whole: Inspection | None = None) -> SiteStates:
         except OSError:
             reading = False
     closed = answered_with_503(nginx_texts(app)) if whole.state == NOT_EXAMINED else []
-    return SiteStates(whole, stored(app.store), frozenset(logs), reading, frozenset(closed), datetime.now(UTC))
+    asking = app.proxy_files is not None and is_on(app.store) and door(app.settings, app.store) is not None
+    gone = _without_container(app)
+    return SiteStates(
+        whole, stored(app.store), frozenset(logs), reading, frozenset(closed), datetime.now(UTC), asking, gone
+    )
 
 
 @dataclass
@@ -138,7 +176,9 @@ def tiles(
     found += [r for r in rows_of([Site(n, [n], "log") for n in sorted(names)], rules) if r.kind]
     for row in found:
         row.does = does.get(row.rule)
-        row.examined = site_state(states.whole, row.waf, row.does, own=row.own, in_nginx=row.kind != "log")
+        row.examined = site_state(
+            states.whole, row.waf, row.does, own=row.own, in_nginx=row.kind != "log", unread=row.waf_unread
+        )
     states.fill(found)
     blocks: dict[int, list[Site]] = {}
     for row in found:
@@ -162,8 +202,8 @@ def tiles(
     return sorted(by_name.values(), key=lambda t: (t.health.rank, t.name.lower()))
 
 
-def askable(app: AppState) -> dict[str, str]:
-    """The sites that site_asker.py can ask: what their answers are kept under -> a name of theirs. Only names that
+def askable(app: AppState) -> dict[str, Question]:
+    """The sites that site_asker.py can ask: what their answers are kept under -> what it asks for. Only names that
     nginx has a server block for at the address that is asked: for any other one its default server would answer."""
     files = app.proxy_files
     if files is None:
@@ -171,15 +211,21 @@ def askable(app: AppState) -> dict[str, str]:
     rows = nginx_sites(files)
     own = own_names(app)
     way = door(app.settings, app.store)
-    left_out = tell_nothing(nginx_texts(app), way.url, app.settings) if way is not None else set()
-    newest: dict[int, tuple[int, str]] = {}
-    for key, answers in stored(app.store).items():
-        row = find(rows, key)
-        if row is not None:
-            newest[_block(row)] = max(newest.get(_block(row), (0, "")), (answers.line, key))
+    paths, answers = check_paths(app.store), stored(app.store)
+    servers, logs = servers_of(nginx_texts(app), app.settings), logs_of(rows, answers)
     found = {}
     for row in rows:
-        names = [n for n in row.names if HOST_RE.fullmatch(n.lower()) and n.lower() not in left_out]
-        if names and own.isdisjoint(n.lower() for n in row.names):
-            found[newest.get(_block(row), (0, ""))[1] or names[0]] = names[0]
+        names = plain_names(row.names)
+        if not names or not own.isdisjoint(n.lower() for n in row.names):
+            continue
+        path = path_of(paths, row.names) or START_PAGE
+        name, in_the_way = asked(servers, names, path, way.url) if way is not None else (names[0], "")
+        if in_the_way not in (ELSEWHERE, BY_NGINX):
+            newest = max(logs.get(_block(row), ()), key=lambda key: (answers[key].line, key), default=name)
+            found[newest] = Question(name, path)
     return found
+
+
+def plain_names(names: Iterable[str]) -> list[str]:
+    """Without patterns and the like: a question needs a name."""
+    return [name for name in names if HOST_RE.fullmatch(name.lower())]

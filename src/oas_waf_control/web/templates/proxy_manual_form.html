@@ -34,7 +34,7 @@
   <div class="save-bar">
     <button type="submit">Save and reload nginx</button>
     <a class="cancel" href="/sites">Cancel</a>
-    <p class="save-said"><span class="saving un" role="status"><span data-unsaved{% if request.method != 'POST' %} hidden{% endif %}>Unsaved changes</span></span>
+    <p class="save-said"><span class="saving un" role="status"><span data-unsaved{% if request.method != 'POST' or check_error %} hidden{% endif %}>Unsaved changes</span></span>
       <span>nginx tests the change first. If it then does not confirm the reload, the previous file is restored.</span></p>
     <button type="submit" class="quiet" name="test" value="1">Test only</button>
   </div>
@@ -46,5 +46,23 @@
 <div class="note" role="status">This file is read-only for oas-waf-control (UID 10001). Mount the directory read-write and grant UID 10001 write access to both the directory and the file to edit it here.</div>
 {% endif %}
 <pre class="raw">{{ content }}</pre>
+{% endif %}
+{% if check %}
+<div class="ov check-address"><section class="box" aria-labelledby="check-head">
+  <div class="box-head"><h2 id="check-head">Whether the app is online</h2></div>
+  <form method="post" action="/nginx/files/check">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="name" value="{{ item.filename }}">
+    <div class="sf{{ ' sf-wrong' if check_error }}" id="f-check_path">
+      <label class="sf-n" for="i-check_path">Check address (optional)</label>
+      <div class="sf-c">
+        <input id="i-check_path" name="check_path" value="{{ check.value }}" class="mono" maxlength="200" placeholder="/health" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="{{ 'e-check_path ' if check_error }}h-check_path"{% if check_error %} aria-invalid="true"{% endif %}>
+        {% if check_error %}<p class="sf-error" id="e-check_path" role="alert">{{ check_error }}</p>{% endif %}
+        {% with hint = 'h-check_path' %}{% include "_check_address.html" %}{% endwith %}
+        <div><button type="submit">Save the check address</button></div>
+      </div>
+    </div>
+  </form>
+</section></div>
 {% endif %}
 {% endblock %}

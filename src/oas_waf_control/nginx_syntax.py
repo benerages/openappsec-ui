@@ -63,6 +63,27 @@ def parse(text: str) -> list[Statement]:
     return top
 
 
+# with these a place may do something else than its try_files says, or nobody knows what
+_OTHERWISE = re.compile(r"include|rewrite|if|error_page|.*_pass|.*by_lua.*|js_content|perl")
+
+
+def always_returns(block: Sequence[Statement], server: Sequence[Statement]) -> bool:
+    """Whether a `try_files` finds no file here and leads to a fixed answer, whatever is asked for. A `return` alone
+    comes before nginx asks the agent, and one behind `try_files /none @name;` after it. `server`: the server block with
+    the named locations. A file counts as missing if its name has no variable and no dot, and is no folder."""
+    tries = [s.values[1:] for s in block if s.values[0] == "try_files"]
+    if len(tries) != 1 or len(tries[0]) < 2 or any(_OTHERWISE.fullmatch(s.values[0]) for s in block):
+        return False
+    *files, last = tries[0]
+    if any("$" in file or file.endswith("/") or "." in file.rpartition("/")[2] for file in files):
+        return False
+    if last.startswith("="):
+        return True
+    named = next((s.children for s in server if s.values == ["location", last]), [])
+    words = [s.values[0] for s in named]
+    return last.startswith("@") and "return" in words and not any(map(_OTHERWISE.fullmatch, words))
+
+
 def marks_default(listen: Sequence[str]) -> bool:
     """Whether the words of a listen directive make its server block the default. nginx knows two."""
     return any(word in ("default_server", "default") for word in listen[2:])

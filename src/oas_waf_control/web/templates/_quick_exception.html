@@ -1,4 +1,5 @@
-{% from "_macros.html" import said, who_said %}
+{% from "_macros.html" import gone, said, who_said %}
+{% from "_limits.html" import temporary %}
 {% set e = pane.event %}
 {% if e.is_check %}
 <p>A self-test from this server. {% if e.action == 'Prevent' %}It was found and blocked.{% else %}OAS WAF has found it, so requests are checked. This site is set to “Watch only”, so it was not blocked.{% endif %}</p>
@@ -8,7 +9,7 @@
 {% if pane.existing %}
 <div class="quick">
   <h2>{{ 'Decided by' if e.settled else 'With' }} {{ 'an exception' if pane.existing|length == 1 else pane.existing|length ~ ' exceptions' }}</h2>
-  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.title }}</a>: {{ said(x.meaning.passes) }} {{ who_said(x.meaning.who) }}{% else %}{{ x.label }}: {{ x.effect }}{% endif %}</p>{% endfor %}
+  {% for x in pane.existing %}<p>{% if x.name %}<a href="/exceptions/edit?name={{ x.name|urlencode }}">{{ x.title }}</a>: {{ said(x.meaning.passes) }} {{ who_said(x.meaning.who) }}{% else %}{{ gone(x) }}{% endif %}</p>{% endfor %}
   {% if not e.settled %}<p class="muted small-text">If it was saved a moment ago, OAS WAF may not have loaded it yet.</p>{% endif %}
 </div>
 {% endif %}
@@ -47,15 +48,19 @@
   <input type="hidden" name="auto" value="1">
   <h2>False alarm?</h2>
   {% if pane.without_name %}{% with event = e, without_name = pane.without_name %}{% include "_without_name.html" %}{% endwith %}{% endif %}
-  <div class="conds" hx-post="/exceptions/meaning" hx-trigger="change, input delay:400ms" hx-include="closest form" hx-target="#exception-meaning">
+  <div class="conds" hx-post="/exceptions/meaning" hx-trigger="change, input delay:400ms" hx-include="closest form" hx-target="#exception-meaning" hx-params="not until">
   {% for r in pane.rows %}
-  <div class="cond">
+  {% if r.is_choice %}<div class="cond">
+    <input type="checkbox" name="cond_{{ r.key }}" value="{{ r.text }}" id="f-{{ r.key }}"{% if r.checked %} checked{% endif %}>
+    <label for="f-{{ r.key }}">{{ r.label }}</label>
+    <span>{{ r.plain }}</span>
+  </div>{% else %}<div class="cond">
     <input type="checkbox" name="fields" value="{{ r.key }}" id="f-{{ r.key }}"{% if r.checked %} checked{% endif %}>
     <label for="f-{{ r.key }}">{{ r.label }}</label>
     <code class="plain">{{ r.plain|visible }}</code>
     {% if '\n' in r.text %}<textarea name="cond_{{ r.key }}" rows="{{ r.text.count('\n') + 1 }}" class="mono" spellcheck="false"{% if r.key == 'countryCode' %} data-countries{% endif %} aria-label="{{ r.label }} patterns">{{ r.text }}</textarea>
     {% else %}<input name="cond_{{ r.key }}" value="{{ r.text }}" class="mono" spellcheck="false" autocomplete="off"{% if r.key == 'countryCode' %} data-countries{% endif %} aria-label="{{ r.label }} pattern">{% endif %}
-  </div>
+  </div>{% endif %}
   {% endfor %}
   <label class="check small-text as-patterns"><input type="checkbox"> Edit as patterns</label>
   </div>
@@ -63,6 +68,7 @@
   {% if pane.patterns %}<p class="small-text">There are similar requests. <a href="{{ pane.full_url }}">Create one for all of them</a></p>{% endif %}
   <div class="actions">
     <button type="submit">Create exception</button>
+    {{ temporary(pane.limits) }}
     <a class="button quiet" href="{{ pane.full_url }}">More options</a>
   </div>
 </form>

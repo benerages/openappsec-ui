@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -9,11 +10,14 @@ from pathlib import Path
 import pytest
 
 from conftest import csrf_post
+from oas_waf_control.config import Settings
 from oas_waf_control.proxy_hosts import ProxyHost, file_version
 from oas_waf_control.web.site_form import view
 from support import FakeReloader
+from test_protection_state import working
 
 CERTS = Path(__file__).parent / "fixtures" / "certs"
+SETTINGS = Settings(base_url="https://ui.example.com")
 MOVED = """server {
     listen 443 ssl;
     server_name git.example.com;
@@ -146,6 +150,7 @@ COMMON = {
     "select frame": ["", "DENY", "SAMEORIGIN"],
     "select hsts": ["", "on", "preload"],
     "select waf": ["off", "on"],
+    "text check_path": [""],
     "text host": [""],
     "text max_body": [""],
     "text upstream": [""],
@@ -193,7 +198,7 @@ def host(**kw):
 
 
 def said(h, **kw):
-    return {key: group.said for key, group in view(h, **kw).groups.items()}
+    return {key: group.said for key, group in view(h, SETTINGS, **kw).groups.items()}
 
 
 def test_a_folded_head_says_the_usual():
@@ -243,7 +248,7 @@ def test_the_head_of_the_connection_says_what_differs():
 
 
 def opened(h, **kw):
-    return sorted(key for key, group in view(h, **kw).groups.items() if group.open)
+    return sorted(key for key, group in view(h, SETTINGS, **kw).groups.items() if group.open)
 
 
 def test_groups_are_folded_until_something_calls_for_them():
@@ -257,7 +262,7 @@ def test_a_group_with_an_error_is_open_and_the_error_stands_at_its_field():
         "Address of the app: http:// or https://, a host or address.",
         "nginx did not answer.",
     ]
-    form = view(host(), errors=errors)
+    form = view(host(), SETTINGS, errors=errors)
     assert opened(host(), errors=errors) == ["app", "own"]
     assert form.at["max_body"] == errors[:1] and form.at["custom_server"] == errors[1:2]
     assert form.at["upstream"] == errors[2:3] and form.groups["app"].errors == 1
@@ -303,18 +308,18 @@ def test_a_group_with_an_error_is_open_and_the_error_stands_at_its_field():
     ],
 )
 def test_each_message_of_the_check_finds_its_field(error, field, group):
-    form = view(host(), errors=[error])
+    form = view(host(), SETTINGS, errors=[error])
     assert form.at[field] == [error]
     assert opened(host(), errors=[error]) == ([group] if group else [])
 
 
 def test_a_group_with_a_value_that_is_not_saved_yet_is_open():
     stored = host(hsts="on")
-    assert opened(host(hsts="on"), stored=stored) == [] and not view(host(hsts="on"), stored=stored).unsaved
+    assert opened(host(hsts="on"), stored=stored) == [] and not view(host(hsts="on"), SETTINGS, stored=stored).unsaved
     assert opened(host(hsts="on", max_body="1g", custom_server="a 1;"), stored=stored) == ["app", "own"]
     assert opened(host(hsts="off"), stored=stored) == ["browser"]
     assert opened(host(hsts="on", waf="off"), stored=stored) == ["waf"]
-    changed = view(host(hsts="on", upstream="http://192.0.2.13"), stored=stored)
+    changed = view(host(hsts="on", upstream="http://192.0.2.13"), SETTINGS, stored=stored)
     assert changed.unsaved and not [g for g in changed.groups.values() if g.open]
 
 
@@ -480,7 +485,7 @@ MOVED_WITH_OPTIONS = """server {
 
 
 def fact(h, name, **kw):
-    return next((x.said, x.level) for x in view(h, stored=h, **kw).facts if x.name == name)
+    return next((x.said, x.level) for x in view(h, SETTINGS, stored=h, **kw).facts if x.name == name)
 
 
 def test_the_tile_says_not_checked_when_lines_of_the_site_turn_the_checks_off():
@@ -521,6 +526,85 @@ def test_the_page_of_a_site_with_waf_off_in_its_own_lines_does_not_say_checked(f
     assert facts(html)["Requests"] == "Not checked" and "Checked by OAS WAF</dd>" not in html
     assert heads(html)["waf"][0] == (
         "Checks by OAS WAF Requests are not checked: nginx lines of your own turn the checks off"
+    )
+
+
+def test_a_file_that_the_lines_of_a_site_include_is_read_too(full, dirs):
+    (dirs / "snippets" / "quiet.conf").write_text("location /files/ {\n    waf off;\n    root /srv;\n}\n")
+    include = "include /etc/nginx/snippets/{}.conf;"
+    working(full.app.state.store, datetime.now(UTC))
+    saved(full, dirs, access="public", custom_location="", custom_server=include.format("quiet"))
+    page, row = "/nginx/edit?host=cloud.example.com", 'data-host="cloud.example.com"'
+    assert facts(full.get(page).text)["Requests"] == "Partly not checked: see nginx lines of your own"
+    assert "not a part of it" in full.get("/sites").text.split(row)[1].split("</tr>")[0]
+    (dirs / "snippets" / "quiet.conf").write_text("gzip off;\n")
+    assert facts(full.get(page).text)["Requests"] == "Checked by OAS WAF"
+    assert "cannot be read here" not in full.get("/sites").text.split(row)[1].split("</tr>")[0]
+    (dirs / "snippets" / "quiet.conf").unlink()  # nobody knows what is in it
+    assert facts(full.get(page).text)["Requests"] == (
+        "Checked by OAS WAF, unless nginx lines of your own say otherwise"
+    )
+    said = full.get("/sites").text.split(row)[1].split("</tr>")[0]
+    assert "Checked, unless a file says otherwise that cannot be read here: /etc/nginx/snippets/quiet.conf" in said
+
+
+def listed(c, host):
+    return c.get("/sites").text.split(f'data-host="{host}"')[1].split("</tr>")[0]
+
+
+def test_the_file_behind_the_chosen_access_is_read_too(full, dirs):
+    settings = full.app.state.settings
+    lists = f"Special={settings.proxy_access_path}/special.conf; Other=/etc/nginx/elsewhere/o.conf"
+    object.__setattr__(settings, "proxy_access", lists)
+    (dirs / "snippets" / "special.conf").write_text("allow 192.0.2.0/24;\ndeny all;\nwaf off;\n")
+    working(full.app.state.store, datetime.now(UTC))
+    saved(full, dirs, access="special")
+    html = full.get("/nginx/edit?host=cloud.example.com").text
+    assert facts(html)["Requests"] == "Not checked: an included file or the template turns the checks off"
+    assert "Requests are not checked: an included file or the template turns the checks off" in html
+    assert "waf off" in listed(full, "cloud.example.com")
+
+    assert csrf_post(full, "/nginx", site(host="b.example.com", access="other")).status_code == 303
+    html = full.get("/nginx/edit?host=b.example.com").text
+    unless = "unless /etc/nginx/elsewhere/o.conf says otherwise, which cannot be read here"
+    assert facts(html)["Requests"] == f"Checked by OAS WAF, {unless}"
+    assert f"Requests are checked, {unless}" in html
+    assert "that cannot be read here: /etc/nginx/elsewhere/o.conf" in listed(full, "b.example.com")
+
+    # what is not saved yet goes by the file that would be written
+    r = csrf_post(full, "/nginx", site(host="c.example.com", access="special", test="1"))
+    assert r.status_code == 200 and "an included file or the template turns the checks off" in r.text
+    # and a value that nobody can choose is no fault of the server
+    assert csrf_post(full, "/nginx", site(host="c.example.com", hsts="x", frame='"; }')).status_code == 400
+    # a list of the UI itself is no file that nobody can read
+    assert csrf_post(full, "/nginx", site(host="d.example.com")).status_code == 303
+    assert facts(full.get("/nginx/edit?host=d.example.com").text)["Requests"] == "Checked by OAS WAF"
+
+
+def test_a_template_of_ones_own_is_read_too(full, dirs, tmp_path):
+    template = tmp_path / "own.j2"
+    object.__setattr__(full.app.state.settings, "proxy_template", str(template))
+    text = "server {{ listen 443 ssl; server_name {{{{ host }}}}; {} location / {{ {{{{ access }}}} proxy_pass {{{{ upstream }}}}; }} }}\n"
+
+    def said(line):
+        template.write_text(text.format(line))
+        assert (
+            csrf_post(
+                full, "/nginx", site(host=f"{said.n}.example.com", custom_location="", http3="", hsts="")
+            ).status_code
+            == 303
+        )
+        html = full.get(f"/nginx/edit?host={said.n}.example.com").text
+        said.n += 1
+        return facts(html)["Requests"]
+
+    said.n = 1
+    assert said("{{ server_options }}") == "Checked by OAS WAF"
+    assert said("{{ server_options }} location /a { waf off; proxy_pass http://a:1; }") == (
+        "Partly not checked: see an included file or the template"
+    )
+    assert said("{{ server_options }} include /etc/nginx/ssl/x.conf;") == (
+        "Checked by OAS WAF, unless /etc/nginx/ssl/x.conf says otherwise, which cannot be read here"
     )
 
 

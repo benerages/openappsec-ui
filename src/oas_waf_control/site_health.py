@@ -173,11 +173,16 @@ class Health:
         return ("bad", "warn", "unknown", "ok").index(self.level)
 
 
+# of a container behind the site: nginx would not start without it, see app_containers.py
+MISSING, STOPPED = "container-missing", "container-stopped"
+
 # key -> what a filter calls it, the worst first
 STATES = {
     "nginx-gone": "Offline",
     "unreachable": "App offline",
     "error-page": "Visitors get an error page",
+    MISSING: "Container missing",
+    STOPPED: "Container stopped",
     "failing": "Some requests fail",
     "not-examined": "Not checked",
     "unknown": "Not known yet",
@@ -199,6 +204,12 @@ LET_IN = (
 )
 
 
+CHECK_ADDRESS = (
+    "OAS WAF Control asks the app itself if nginx passes the question on. If nginx answers by itself, a check address "
+    "of the site helps, such as /health."
+)
+
+
 def _at(seconds: int) -> datetime | None:
     return datetime.fromtimestamp(seconds, UTC) if seconds else None
 
@@ -213,7 +224,26 @@ class _Service:
     todo: str = ""
 
 
-def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) -> _Service:
+def _which_error(status: int) -> str:
+    return {NO_ANSWER_IN_TIME: "none in time", NGINX_GONE: "nginx did not answer"}.get(status, str(status))
+
+
+APP_ANSWERED = "the app answered"
+
+
+def said_of(status: int, by_nginx: bool) -> str:
+    """What a question of Control got."""
+    if by_nginx:
+        how = "does not know this name" if status == 1 else f"itself answered ({status})"
+        return f"nginx {how}, which says nothing about the app"
+    if status == NGINX_GONE:
+        return "nginx did not answer"
+    if status in NO_ANSWER or status <= 0:
+        return f"the app did not answer ({_which_error(status)})"
+    return APP_ANSWERED
+
+
+def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool, can_ask: bool) -> _Service:
     def unknown(why: str, todo: str = "") -> _Service:
         return _Service("unknown", "unknown", STATES["unknown"], why, None, todo)
 
@@ -232,7 +262,8 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
         if refused:
             return unknown(refused.strip(), LET_IN)
         if log:
-            return unknown("No visitor has got an answer yet, so nothing is known. The next one tells.")
+            way_out = CHECK_ADDRESS if can_ask else ""
+            return unknown("No visitor has got an answer yet, so nothing is known. The next one tells.", way_out)
         return unknown("There is no access log for this site, so nothing is known about it.", GET_A_LOG)
     seconds = int(now.timestamp())
     is_fresh = seconds - last <= FRESH.total_seconds()
@@ -241,7 +272,7 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
         mostly = failures >= MOST and failures >= MOST_SHARE * (answers + failures)
         since = _at(a.failed_first)
         long_enough = mostly or (a.failed > 1 and seconds - a.failed_first >= SETTLE)
-        status = {NO_ANSWER_IN_TIME: "none in time", NGINX_GONE: "nginx did not answer"}.get(a.status, str(a.status))
+        status = _which_error(a.status)
         if long_enough and is_fresh and a.status == NGINX_GONE:
             why = "nginx did not answer OAS WAF Control, so nobody reaches the site."
             return _Service("bad", "nginx-gone", STATES["nginx-gone"], why, since, "Check that nginx runs.")
@@ -261,7 +292,8 @@ def _service(a: Answers, now: datetime, reading: bool, log: bool, closed: bool) 
         gone = ago(timedelta(seconds=seconds - last))
         if refused:
             return unknown(f"{refused}The last answer came {gone} ago.", LET_IN)
-        return unknown(f"The last visitor came {gone} ago and got an answer. Nobody has asked since.")
+        way_out = CHECK_ADDRESS if can_ask else ""
+        return unknown(f"The last visitor came {gone} ago and got an answer. Nobody has asked since.", way_out)
     if failures >= SOME and failures >= SOME_SHARE * (answers + failures):
         why = (
             f"{failures} of {answers + failures} answers in the last {WINDOW} minutes were errors (502, 503 or 504). "
@@ -296,11 +328,13 @@ def health(
     closed: bool = False,
     log: bool = True,
     reading: bool = True,
+    can_ask: bool = False,
 ) -> Health:
     """`own`: the site of this interface. `closed`: nginx answers with 503 while the agent is away, and it is away.
-    `log`: the site has an access log. `reading`: the logs can be read."""
+    `log`: the site has an access log. `reading`: the logs can be read.
+    `can_ask`: Control asks sites without visitors, and this is one that a check address can be entered for."""
     a = answers or Answers()
-    service = _service(a, now, reading, log, closed)
+    service = _service(a, now, reading, log, closed, can_ask)
     checked = _examined(examined, own)
     is_served = (
         (reading or a.asked > 0)
@@ -329,6 +363,26 @@ def health(
         return Health("unknown", "unknown", "Online, but not known whether checked", why, marks, last=_at(a.answer))
     level = "bad" if service.state == "closed" else service.state
     return Health(service.key, level, service.label, service.why, marks, service.since, service.todo, _at(a.answer))
+
+
+def without_container(
+    h: Health, name: str, is_stopped: bool, since: datetime | None, nginx_runs: bool = True
+) -> Health:
+    """The state of a site whose container nginx would not find any more. It says more than that the app is offline."""
+    if h.key in ("nginx-gone", "error-page"):  # nobody reaches the site now
+        return h
+    key = STOPPED if is_stopped else MISSING
+    what = (
+        f"The container “{name}” is stopped." if is_stopped else f"nginx does not find the container “{name}” any more."
+    )
+    state = (
+        "goes on running, but it would not start again"
+        if nginx_runs
+        else "does not run either, and it would not start like this"
+    )
+    why = f"{what} nginx {state}, for any site."
+    todo = "Start the container, or change or remove the site."
+    return Health(key, "bad" if h.level == "bad" else "warn", STATES[key], why, h.marks, since, todo, h.last)
 
 
 Hours = MutableMapping[str, list[int]]  # "YYYY-MM-DDTHH" in UTC -> answers, failures, and down: 0, 1 or 2 for nginx

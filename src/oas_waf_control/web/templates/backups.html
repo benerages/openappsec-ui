@@ -21,14 +21,15 @@
     <td class="wide" data-l="{{ t.WHAT_CHANGED }}">
       {% for change in changes[:t.CHANGES_SHOWN] %}<div>{{ change }}</div>{% else %}<span class="muted">{{ t.NO_CHANGE }}</span>{% endfor %}
       {% if changes|length > t.CHANGES_SHOWN %}<details><summary>{{ t.more_changes(changes|length - t.CHANGES_SHOWN) }}</summary>{% for change in changes[t.CHANGES_SHOWN:] %}<div>{{ change }}</div>{% endfor %}</details>{% endif %}
+      {% if name in not_read %}<div class="warn-text" title="{{ not_read[name] }}">{{ t.NOT_READ }}</div>{% endif %}
     </td>
     <td class="wide">
-      <form class="inline" method="post" action="/settings/backups/restore" data-confirm="{{ t.restore(saved|localtime if saved else name) }}">
+      {% if name not in not_read %}<form class="inline" method="post" action="/settings/backups/restore" data-confirm="{{ t.restore(saved|localtime if saved else name) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="sha256" value="{{ sha256 }}">
         <input type="hidden" name="name" value="{{ name }}">
         <button type="submit" class="quiet">{{ t.RESTORE }}</button>
-      </form>
+      </form>{% endif %}
     </td>
   </tr>
   {% endfor %}

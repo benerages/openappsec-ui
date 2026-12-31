@@ -20,7 +20,7 @@ from .events import Event, PolicyLoaded, PolicyRefused, Report, Stats, read_line
 from .learned import CLOCK_TOLERANCE, Learned, LearnedLine
 from .log_secrets import line_for_storage
 from .protection_state import STALE, is_gap, not_examined, read_numbers
-from .site_asker import asked_from, is_own_question
+from .site_asker import asked_from, asked_paths, is_own_question
 from .threads import in_thread
 from .timefmt import normalize_ts, parse_agent_time, to_agent_ts
 
@@ -166,7 +166,7 @@ class LogFollower:
         before = numbers.partition(" ")[0]
         started, created = get("agent_started_at") or "", get("agent_created_at") or ""
         gaps: list[tuple[datetime, datetime, bool]] = []
-        own = asked_from(self.store)
+        own, paths = asked_from(self.store), asked_paths(self.store)
         agent_lines: list[tuple[str, str, str, str, str, str, str]] = []
         events: list[tuple[str, str, Event]] = []
         learned: list[Learned] = []
@@ -191,7 +191,7 @@ class LogFollower:
                 if parsed.said is not None:
                     learned.append(parsed.said)
                 continue
-            if isinstance(parsed, Event) and is_own_question(parsed, own):
+            if isinstance(parsed, Event) and is_own_question(parsed, own, paths):
                 continue
             if rest.strip() and log_time >= agent_cutoff:
                 agent_lines.append((docker_ts, line_hash, log_time, kind, name, severity, rest))

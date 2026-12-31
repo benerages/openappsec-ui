@@ -194,6 +194,8 @@ OUTAGES_HELP = (
     "asks your own nginx, never another address, and these questions count neither as visits nor as events.",
     "An access list that refuses the address of the questions leaves the state of its site unknown. Without the "
     "questions, the state is not known if nobody has visited a site for an hour.",
+    "It asks for the start page. Where nginx itself answers that, enter a check address in the form of the site, such as "
+    "/health.",
     Markup("<code>OAS_CONTROL_NGINX_ADDRESS</code> says where nginx is if it is not found."),
 )
 
@@ -273,7 +275,8 @@ CHANGES_SHOWN = 3  # of one change at several places; the others are behind a cl
 # --- audit log
 AUDIT_HELP = (
     "Every change made on these pages, and every sign-in, with the user and the address it came from. What was only "
-    "looked at is not here, nor what was changed by hand in a file.",
+    "looked at is not here, nor what was changed by hand in a file. OAS WAF Control deletes temporary exceptions at "
+    "their end by itself; it stands there as the user then.",
     "Nobody can change or delete lines here. They are also in the output of the container.",
 )
 WHO, FROM_ADDRESS, WHAT, RESULT = "User", "Address", "What", "Result"
@@ -364,6 +367,16 @@ def remove_webhook(host: str) -> str:
 def restored(at: str, hint: str) -> str:
     return (
         f"The change of {at} and every later one were undone. This can be undone too, see the top of the list. {hint}"
+    )
+
+
+NOT_READ = "This version of OAS WAF cannot read these settings."
+
+
+def cannot_read(names: str) -> str:
+    return (
+        f"This version of OAS WAF cannot read these settings and would refuse them: an exception there has {names}. "
+        "They can be restored after an update of OAS WAF."
     )
 
 

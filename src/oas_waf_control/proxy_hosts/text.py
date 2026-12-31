@@ -11,9 +11,9 @@ import regex
 
 from .. import before_1_0
 from ..config import Settings
-from ..nginx_syntax import TOKEN, ParseError, Statement, marks_default, parse
+from ..nginx_syntax import TOKEN, ParseError, Statement, always_returns, marks_default, parse
 from ..policy import name_matches
-from ..site_text import expanded, included_text
+from ..site_text import expanded, included_text, visible_text
 from .model import (
     MARKER,
     MARKER_CONT,
@@ -187,28 +187,59 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
     return CUSTOM_ACCESS if unreadable else "Public"
 
 
-def manual_waf(text: str, *, with_files: bool = False) -> str:
-    """Whether nginx asks the agent about the requests of a hand-written file, as far as the file says so: "on"
-    or "off" for all server blocks that pass requests on, "some" if it differs, "" if one of them does not say.
-    `with_files`: also for the locations that pass nothing on, unless they only have a fixed answer."""
-    try:
-        top = parse(text)
-    except ParseError:
-        return ""
+# files with parameters that come with nginx, where it puts them. In another folder they are somebody's own.
+_OF_NGINX = frozenset(("proxy_params", "fastcgi_params", "uwsgi_params", "scgi_params", "fastcgi.conf", "mime.types"))
 
-    def walk(statements: Sequence[Statement], around: str, block: str = "") -> set[str]:
+
+def _unread(statements: Sequence[Statement], in_server: bool = False, *, every: bool = False) -> list[str]:
+    """The files that are still included in server blocks which pass requests on, or in `every` one."""
+    found = []
+    for s in statements:
+        if s.body is not None:
+            inside = in_server or (
+                s.values[0] == "server" and (every or bool(_names(s.children) & {*_PASS_DIRECTIVES}))
+            )
+            found += _unread(s.children, inside, every=every)
+        elif in_server and s.values[0] == "include" and len(s.values) == 2:
+            found += [s.values[1]] if s.values[1].removeprefix("/etc/nginx/") not in _OF_NGINX else []
+    return list(dict.fromkeys(found))
+
+
+def _hands_out_files(server: Sequence[Statement]) -> bool:
+    """Whether a server block does so itself, for what no location of it is for."""
+    has_root_location = any(s.values[0] == "location" and s.values[1:] in _ROOTS for s in server)
+    return not has_root_location and any(s.values[0] == "root" for s in server)
+
+
+def manual_waf(text: str, settings: Settings, *, with_files: bool = False) -> tuple[str, list[str]]:
+    """Whether nginx asks the agent about the requests of a hand-written file, as far as the file and those that it
+    includes say so: "on" or "off" for all server blocks that pass requests on, "some" if it differs, "" if one of
+    them does not say. And the included files that cannot be read here, so they can say something else.
+    `with_files`: also for what passes nothing on, unless it only has a fixed answer."""
+    try:
+        top = expanded(parse(text), settings, read=visible_text)
+    except ParseError:
+        return "", []
+
+    def walk(
+        statements: Sequence[Statement], around: str, block: str = "", server: Sequence[Statement] = ()
+    ) -> set[str]:
+        server = statements if block == "server" else server
         own = next((s.values[1].lower() for s in statements if s.values[0] == "waf" and len(s.values) == 2), "")
         said = own or around
         counts = any(s.values[0] in _PASS_DIRECTIVES for s in statements)
-        if with_files and said and (block == "location" or (own and block != "server")):
-            counts = counts or not any(s.values[0] in ("return", "internal") for s in statements)
+        is_place = own if block != "server" else _hands_out_files(statements)
+        if with_files and said and (block == "location" or is_place):
+            is_fixed = any(s.values[0] in ("return", "internal") for s in statements)
+            counts = counts or not (is_fixed or always_returns(statements, server))
         found = {said} if counts else set()
-        return found.union(*(walk(s.children, said, s.values[0]) for s in statements if s.body is not None))
+        return found.union(*(walk(s.children, said, s.values[0], server) for s in statements if s.body is not None))
 
     found = walk(top, "")
+    unread = _unread(top, every=with_files and not _names(top) & {*_PASS_DIRECTIVES})
     if not found or "" in found:
-        return ""
-    return found.pop() if len(found) == 1 else "some"
+        return "", unread
+    return found.pop() if len(found) == 1 else "some", unread
 
 
 _NO_SERVERS = (
@@ -253,24 +284,33 @@ def _returns(statements: Sequence[Statement]) -> bool:
 
 
 def _server_may_serve(statements: Sequence[Statement]) -> bool:
-    if _names(statements) & {"error_page", *_PASS_DIRECTIVES}:
+    if _names(statements) & {*_PASS_DIRECTIVES}:
         return True
-    if _returns(statements):
+    # the pages for errors. They are fixed answers too if all locations are, also those that they name
+    pages = [s.values[-1] for s in statements if s.values[0] == "error_page"]
+    if not pages and _returns(statements):
         return False
     if any(s.values[0] in ("include", "rewrite", "if") for s in statements):
         return True
     listens = [s.values for s in statements if s.values[0] == "listen"]
-    if any(s.values == ["ssl_reject_handshake", "on"] for s in statements) and listens:
-        return not all({"ssl", "quic"} & set(listen) for listen in listens)
+    if any(s.values == ["ssl_reject_handshake", "on"] for s in statements) and listens and not pages:
+        if all({"ssl", "quic"} & set(listen) for listen in listens):
+            return False
     places = [s for s in statements if s.values[0] == "location"]
 
     def is_fixed(s: Statement) -> bool:
-        if _names(s.children) & {"include", "location"}:
+        if _names(s.children) & {"include", "location", "error_page"}:
             return False
         is_renewal = s.values[-1].startswith("/.well-known/acme-challenge") and not s.values[1].startswith("~")
-        return is_renewal or _returns(s.children)
+        return is_renewal or _returns(s.children) or always_returns(s.children, statements)
 
-    return not all(map(is_fixed, places)) or not any(s.values[1:] in _ROOTS for s in places)
+    def is_known(page: str) -> bool:
+        if page.startswith("@"):
+            return any(s.values == ["location", page] for s in places)
+        return page.startswith("/") and "$" not in page and not page.startswith("/.well-known/")
+
+    is_whole = always_returns(statements, statements) or any(s.values[1:] in _ROOTS for s in places)
+    return not (is_whole and all(map(is_fixed, places)) and all(map(is_known, pages)))
 
 
 def _names(statements: Sequence[Statement]) -> set[str]:
@@ -307,6 +347,7 @@ def parse_manual_config(
         snippet_labels = {a.lines: a.label for a in access_choices(settings) if a.lines.startswith("include ")}
     access = manual_access(text, settings, snippet_labels, bool(upstreams))
 
+    waf, waf_unread = manual_waf(text, settings, with_files=True)
     return ManualConfig(
         filename=filename,
         server_names=names,
@@ -319,7 +360,8 @@ def parse_manual_config(
         editable_encoding=_is_valid_utf8(text),
         is_default_server=is_default,
         regex_names=rx_names,
-        waf=manual_waf(text),
+        waf=waf,
+        waf_unread=waf_unread,
         serves=bool(upstreams or rx_names) or may_serve(text, settings),
         outdated=outdated(text),
     )
