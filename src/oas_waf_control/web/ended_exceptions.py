@@ -67,9 +67,9 @@ def _note(app: AppState, exc: PolicyException, again: list[str]) -> None:
     remember(app, exc)
 
 
-def _where_the_default_counts(exceptions: list[PolicyException], names: list[str]) -> dict[str, list[str]]:
+def _where_the_default_counts(exceptions: list[PolicyException], names: list[str], tz: str) -> dict[str, list[str]]:
     """Name of one that goes -> what to say about its sites that have no exceptions of their own then."""
-    titles = {exc.name: exception_title(exc) for exc in exceptions}
+    titles = {exc.name: exception_title(exc, tz) for exc in exceptions}
     said: dict[str, list[str]] = {}
     for rule, others in comes_back(exceptions, names).items():
         last = next(exc.name for exc in reversed(exceptions) if exc.name in names and rule in exc.hosts)
@@ -91,7 +91,7 @@ def _delete(app: AppState, now: datetime) -> None:
     names = [exc.name for exc in ended]
     policy.change_exceptions((), names, snapshot.sha256)
     # it is done: whatever fails from here on must not look as if it was not
-    again = _where_the_default_counts(snapshot.exceptions, names)
+    again = _where_the_default_counts(snapshot.exceptions, names, app.settings.tz)
     try:
         note_written(app)
     except Exception:

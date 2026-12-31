@@ -225,7 +225,7 @@ def note(request: Request, status: int, writes: Sequence[tuple[str | None, str]]
         if before >= REFUSED_AN_HOUR:
             return
     words = list(getattr(request.state, "audit_words", ()))
-    words += [word for old, new in writes if old is not None for word in what_changed(old, new)]
+    words += [word for old, new in writes if old is not None for word in what_changed(old, new, app.settings.tz)]
     # the words are about the protection settings, and a site or an nginx file has a name of its own
     said = details(action, form) if not words or path.startswith("/nginx") else []
     if path.startswith("/account/") and result != DONE:

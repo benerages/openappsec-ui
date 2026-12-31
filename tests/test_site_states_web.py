@@ -202,6 +202,27 @@ def test_a_redirect_that_is_examined_is_no_part_of_the_site(settings, plain, sai
     assert manual_waf(text, settings, with_files=True) == (said, [])
 
 
+@pytest.mark.parametrize(
+    ("lines", "said", "unread"),
+    [
+        ("waf on; root /srv; location / { try_files $uri =404; }", "on", []),
+        ("waf off; location / { root /srv; }", "off", []),
+        ("waf on; root /srv;", "on", []),
+        ("waf on; root /srv; location /api/ { waf off; proxy_pass http://a:1; }", "some", []),
+        ("waf on; location / { proxy_pass http://a:1; } location /files/ { waf off; root /srv; }", "some", []),
+        ("waf on; root /srv; include other/x.conf;", "on", ["other/x.conf"]),
+        ("root /srv; location / { try_files $uri =404; }", "", []),
+        ("waf on; return 301 https://$host;", "", []),
+        ("waf on; root /srv; return 444;", "", []),
+    ],
+)
+def test_a_site_of_files_says_whether_it_is_checked(settings, lines, said, unread):
+    from oas_waf_control.proxy_hosts import parse_manual_config
+
+    found = parse_manual_config(f"server {{ server_name a.example.com; {lines} }}", "a.conf", True, settings)
+    assert (found.waf, found.waf_unread) == (said, unread)
+
+
 def test_only_what_surely_holds_is_said_about_a_file_that_cannot_be_read(hclient, tmp_path):
     text = VHOST.format(names="app.example.com", waf="on").replace("location /", "include other/x.conf; location /")
     (tmp_path / "extra" / "app.conf").write_text(text)

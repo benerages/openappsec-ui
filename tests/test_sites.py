@@ -676,3 +676,4 @@ def test_the_example_of_this_interface_has_its_own_redirect():
         assert "listen 80;" in plain and "listen 443 ssl;" in tls
         assert f"server_name {name};" in plain and f"server_name {name};" in tls
         assert "return 301 https://$host$request_uri;" in plain
+        assert "listen [::]:80;" in plain and "listen [::]:443 ssl;" in tls  # else the default server answers over IPv6

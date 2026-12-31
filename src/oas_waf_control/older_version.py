@@ -29,9 +29,10 @@ class WayBack:
 
 
 def _without_place(exc: PolicyException) -> PolicyException | None:
-    """Only a place beside the plain name of a field can go: the exception is then for this name in every place."""
+    """Only a place beside the plain name of a field can go: what is found in this field is then ignored in every place.
+    Not if the exception is for the whole request: for the name of a header, a parameter in the address would do then."""
     names = exc.conditions.get("paramName", ())
-    if limits_in(exc) != [PLACE] or not names:
+    if exc.action != "skip" or limits_in(exc) != [PLACE] or not names:
         return None
     rest = replace(exc, conditions={key: values for key, values in exc.conditions.items() if key != PLACE})
     return rest if all(is_plain_name(name, rest) for name in names) else None

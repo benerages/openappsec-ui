@@ -13,11 +13,10 @@ from dataclasses import replace
 from datetime import datetime
 
 from .exception_builder import every_spelling, exception_name, has_netmask
-from .exception_limits import END, end_of, has_ended
+from .exception_limits import END, MAPPED, end_of, has_ended
 from .policy import DEFAULT_HOST, PolicyException, rules_left_out
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
-_MAPPED = ipaddress.IPv6Network("::ffff:0:0/96")
 
 ALL_SITES = ""
 MAX_AT_ONCE = 50
@@ -50,7 +49,7 @@ def read_network(text: str) -> Network:
     if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
         if mapped := network.network_address.ipv4_mapped:  # the agent takes both forms for the same address
             network = ipaddress.ip_network((mapped, network.prefixlen - 96))
-    holds_ipv4 = _within(_MAPPED, network)  # every IPv4 address in the form of IPv6
+    holds_ipv4 = _within(MAPPED, network)
     if holds_ipv4 or network.prefixlen < MIN_PREFIX[network.version] and not any(_within(network, p) for p in PRIVATE):
         raise ValueError(
             f"{network} is too large to trust: at least /{MIN_PREFIX[4]} for IPv4 and /{MIN_PREFIX[6]} for IPv6, "

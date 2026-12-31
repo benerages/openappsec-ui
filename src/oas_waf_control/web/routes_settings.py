@@ -269,7 +269,7 @@ def audit_page(request: Request) -> Response:
 
 
 # --- backups
-def _what_came_after(pf: PolicyFile, names: list[str]) -> list[list[str]]:
+def _what_came_after(pf: PolicyFile, names: list[str], tz: str) -> list[list[str]]:
     """For each copy, newest first, the changes that it was made for: from it to the next newer version."""
     try:
         with open(pf.path, encoding="utf-8", newline="") as fh:
@@ -279,7 +279,7 @@ def _what_came_after(pf: PolicyFile, names: list[str]) -> list[list[str]]:
     said = []
     for name in names:
         text = pf.backup_text(name)
-        said.append(what_changed(text, newer))
+        said.append(what_changed(text, newer, tz))
         newer = text
     return said
 
@@ -318,7 +318,8 @@ def _backups_page(
         sha256, message = "", message or t.policy_unread(exc)
     names = pf.backups()
     backups = [
-        (name, pf.backup_time(name), change) for name, change in zip(names, _what_came_after(pf, names), strict=True)
+        (name, pf.backup_time(name), change)
+        for name, change in zip(names, _what_came_after(pf, names, state(request).settings.tz), strict=True)
     ]
     listed = Listing(
         BACKUPS,

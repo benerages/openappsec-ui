@@ -351,6 +351,43 @@ def test_edit_keeps_and_changes_them(knowing, policy):
     assert sorted(changed.conditions["paramLocation"]) == ["body", "url"]
 
 
+def test_a_change_of_another_exception_does_not_lose_what_was_entered(knowing, policy):
+    """Control deletes a temporary exception at its end, also while somebody edits another one."""
+    by_hand(policy, item("one", hostName="^app$", url="^/a$"), item("over", hostName="^app$", url="^/b$"))
+    sent = {
+        **fields_of(knowing.get("/exceptions/edit?name=one").text, "/exceptions/edit"),
+        "cond_url": "^/new$",
+        "cond_paramLocation": "body",
+        "comment": "entered",
+        "action": "accept",
+        "lasts": "4",
+    }
+    assert csrf_post(knowing, "/exceptions/delete", {"name": "over", "sha256": sha(knowing)}).status_code == 303
+    before = policy.read_text()
+    r = csrf_post(knowing, "/exceptions/edit", sent)
+    assert r.status_code == 409 and policy.read_text() == before
+    assert "but not this exception. What you entered is still here" in words(r.text)
+    again = fields_of(r.text, "/exceptions/edit")
+    assert again["sha256"] == [sha(knowing)]
+    for key in ("cond_url", "cond_paramLocation", "comment", "action", "lasts"):
+        assert again[key] == [sent[key]]
+    assert "Every request to /new on app" in words(r.text)
+    assert csrf_post(knowing, "/exceptions/edit", again).status_code == 303
+    (changed,) = exceptions(knowing)
+    assert changed.conditions["url"] == ["^/new$"] and changed.comment == "entered"
+
+
+@pytest.mark.parametrize("change", [("^/a$", "^/other$"), ('"action": "skip"', '"action": "drop"'), ("[one, ", "[")])
+def test_a_change_of_the_same_exception_is_not_overwritten(knowing, policy, change):
+    by_hand(policy, item("one", hostName="^app$", url="^/a$"), item("two", hostName="^app$", url="^/b$"))
+    sent = fields_of(knowing.get("/exceptions/edit?name=one").text, "/exceptions/edit")
+    text = policy.read_text()
+    assert change[0] in text
+    policy.write_text(text.replace(*change, 1))
+    r = csrf_post(knowing, "/exceptions/edit", {**sent, "comment": "entered"})
+    assert r.status_code == 409 and "This is the exception as it is now" in r.text and "entered" not in r.text
+
+
 def test_an_end_for_an_exception_of_a_site_names_the_site(knowing, policy):
     by_hand(policy, item("one", url="^/a$"))
     sent = fields_of(knowing.get("/exceptions/edit?name=one").text, "/exceptions/edit")
@@ -452,3 +489,29 @@ def test_a_copy_that_this_version_cannot_read_is_not_restored(knowing, policy):
     assert r.status_code == 400 and "Not restored" in r.text and policy.read_bytes() == before
     tell(knowing)
     assert csrf_post(knowing, "/settings/backups/restore", {"name": name, "sha256": sha(knowing)}).status_code == 303
+
+
+def test_the_way_back_deletes_what_lets_a_whole_request_through_for_a_header(knowing, policy):
+    by_hand(policy, item("app", "accept", paramName="^x-app$", paramLocation="header"))
+    page = knowing.get("/exceptions").text
+    part = page[page.index("Going back to an older version") :]
+    wider = words(re.search(r"<p>These are deleted, because.*?</ul>", part, re.S)[0])
+    assert "count for more requests than they should" in wider and "parameter x-app in a header" in wider
+    assert csrf_post(knowing, "/exceptions/older", {"sha256": sha(knowing)}).status_code == 303
+    assert exceptions(knowing) == []
+
+
+def test_the_pages_show_an_end_in_their_time_zone(knowing, policy):
+    """23:30 in UTC is the next day here."""
+    end = "2098-12-31T23:30:00Z"
+    by_hand(
+        policy, item("one", hostName=r"^app\.example\.com$", url="^/notes/save$", expires=end), item("two", url="^/b$")
+    )
+    event = one(knowing)
+    said = "until 01.01.2099 00:30"
+    assert said in unescape(knowing.get("/exceptions").text)
+    assert said in words(knowing.get(f"/events/{event}/pane").text)
+    sent = fields_of(knowing.get("/exceptions/edit?name=one").text, "/exceptions/edit")
+    assert csrf_post(knowing, "/exceptions/edit", {**sent, "cond_url": "^/c$"}).status_code == 303
+    assert said in words(knowing.get("/settings/audit").text)
+    assert said in words(knowing.get("/settings/backups").text)

@@ -108,7 +108,11 @@ def ask(request: Request, question: Question, status_code: int = 200) -> Respons
             "days": DAYS,
             "trusted": any(is_trusted(exc) and not has_ended(exc) for exc in snapshot.exceptions),
             "own_trusted": trusts(snapshot.exceptions, str(getattr(request.state, "client_ip", ""))),
-            "drops": [exception_title(exc) for exc in snapshot.exceptions if exc.action == "drop" and exc.hosts],
+            "drops": [
+                exception_title(exc, state(request).settings.tz)
+                for exc in snapshot.exceptions
+                if exc.action == "drop" and exc.hosts
+            ],
         },
         status_code=status_code,
     )

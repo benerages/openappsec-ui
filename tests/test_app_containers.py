@@ -19,6 +19,10 @@ START = datetime(2026, 12, 15, 12, tzinfo=UTC)
 LONG = timedelta(minutes=10)
 
 
+def _of(aliases, network):
+    return list(aliases.get(network, ())) if isinstance(aliases, dict) else list(aliases)
+
+
 def box(name, *, service="", state="running", networks=("web",), aliases=(), ip="", finished=START, **inspect):
     """A container, as Docker lists it and as it says more about it alone. The list has no aliases."""
     labels = {"com.docker.compose.service": service} if service else {}
@@ -37,7 +41,7 @@ def box(name, *, service="", state="running", networks=("web",), aliases=(), ip=
                 "StartedAt": "2026-12-01T00:00:00Z",
                 "FinishedAt": finished.isoformat() if state == "exited" else "0001-01-01T00:00:00Z",
             },
-            "NetworkSettings": {"Networks": {n: {"Aliases": list(aliases)} for n in networks}},
+            "NetworkSettings": {"Networks": {n: {"Aliases": _of(aliases, n)} for n in networks}},
             "HostConfig": {},
             "Mounts": [],
             **inspect,
@@ -221,6 +225,20 @@ def test_an_alias_that_moves_to_another_container_is_noticed(stand):
     assert stand.look(box("two", aliases=["app"])) == {}
 
 
+def test_an_alias_counts_only_in_a_network_of_nginx(stand):
+    """Docker answers for an alias only in the network that it belongs to."""
+    both = {"networks": ["web", "inside"]}
+    stand.look(box("first", aliases={"web": ["app"]}, **both))
+    assert stand.look(box("other", aliases={"inside": ["app"]}, **both)) == {"app": False}
+    # the same container, and it is nginx that comes into its other network
+    assert stand.look(box("other", aliases={"inside": ["app"]}, **both), first=nginx(networks=["web", "inside"])) == {}
+
+
+def test_an_alias_that_nginx_cannot_see_is_no_container_of_that_name(stand):
+    away = box("other", state="exited", networks=["web", "inside"], aliases={"inside": ["app"]})
+    assert stand.look(away) == {}  # nothing stopped here that nginx had found
+
+
 def test_a_site_that_comes_back_waits_again(stand):
     stand.look(box("app"))
     assert stand.look() == {"app": False}
@@ -330,7 +348,7 @@ def broken(good, tmp_path):  # noqa: F811
     path = tmp_path / "extra" / "quiet.conf"
     path.write_text(path.read_text().replace("http://127.0.0.1:3003", "http://notes:3003"))
 
-    def make(state=""):
+    def make(state="", nginx_state="running"):
         app = app_state(good.app)
         docker = [nginx(ip="172.30.80.2"), box("notes")]
 
@@ -343,7 +361,7 @@ def broken(good, tmp_path):  # noqa: F811
         watch = app.container_watch
         watch.transport = httpx.MockTransport(answer)
         asyncio.run(watch.look(START))
-        docker[1:] = [box("notes", state=state)] if state else []
+        docker[:] = [nginx(ip="172.30.80.2", state=nginx_state), *([box("notes", state=state)] if state else [])]
         for n in (1, 2):
             asyncio.run(watch.look(START + n * LONG))
         return good
@@ -369,6 +387,13 @@ def test_the_pages_say_it(broken, state, label, why):
     assert "nginx goes on running, but it would not start again, for any site." in said
     assert "Start the container, or change or remove the site." in said
     assert said.count("would not start again") == 1  # only at this site
+
+
+@pytest.mark.parametrize("state", ["exited", "restarting"])
+def test_an_nginx_that_does_not_run_is_not_said_to_go_on(broken, state):
+    said = text(broken("exited", state).get("/sites").text)
+    assert "nginx does not run either, and it would not start like this, for any site." in said
+    assert "goes on running" not in said
 
 
 def test_it_is_said_also_if_the_app_is_offline_or_nothing_is_checked(broken):

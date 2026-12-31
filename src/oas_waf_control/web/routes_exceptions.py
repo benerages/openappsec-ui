@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Collection
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -145,6 +148,12 @@ def sentence(exc: PolicyException) -> dict:
 
 EDIT_CONFLICT = (
     "The protection settings were changed in the meantime. This is the exception as it is now; make your changes again."
+)
+
+
+ELSEWHERE_CHANGED = (
+    "The protection settings were changed in the meantime, but not this exception. What you entered is still here and "
+    "not saved yet: save it again."
 )
 
 
@@ -298,7 +307,9 @@ def _form(
         snapshot = _read(request)
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
         budget = MatchBudget()
-        existing = covering_details(event, snapshot.exceptions, budget, state(request).store)
+        existing = covering_details(
+            event, snapshot.exceptions, budget, state(request).store, state(request).settings.tz
+        )
         match_incomplete = budget.incomplete
     except PolicyInvalid as exc:
         sha256, hosts, existing, match_incomplete = "", [], [], False
@@ -473,12 +484,13 @@ def _listed(
     """All exceptions, those for trusted addresses too: a filter counts for both parts of the page."""
 
     has_any_end = any(END in e.conditions for e in exceptions)
+    tz = state(request).settings.tz
 
     def used(exc: PolicyException) -> int:
         return uses.get(exc.name, 0)
 
     columns = [
-        Column[PolicyException]("name", "What it does", lambda e: exception_title(e).lower()),
+        Column[PolicyException]("name", "What it does", lambda e: exception_title(e, tz).lower()),
         Column[PolicyException]("address", "Address", _sources),
         Column[PolicyException]("site", "For", lambda e: sorted(h.lower() for h in e.hosts)),
         Column[PolicyException]("comment", "Comment", lambda e: e.comment.lower()),
@@ -517,7 +529,7 @@ def _listed(
         query,
         tie=lambda e: 0,  # as in the policy
         text=lambda e: " ".join(
-            [e.name, exception_title(e), e.comment, *(v for c in e.conditions.values() for v in c)]
+            [e.name, exception_title(e, tz), e.comment, *(v for c in e.conditions.values() for v in c)]
         ),
     )
 
@@ -588,7 +600,8 @@ def _list(
     listed = _listed(request, snapshot.exceptions, hosts, uses, host)
     items = listed.rows
     left_out = rules_left_out(snapshot.exceptions)
-    titles = {e.name: exception_title(e) for e in snapshot.exceptions}
+    title = partial(exception_title, tz=state(request).settings.tz)
+    titles = {e.name: title(e) for e in snapshot.exceptions}
     now = datetime.now(UTC)
     entered = form or {}
     return render(
@@ -607,8 +620,8 @@ def _list(
             "labels": ACTION_LABELS,
             "message": message,
             "updated": updated,
-            "updated_title": next((exception_title(e) for e in snapshot.exceptions if e.name == updated), updated),
-            "title": exception_title,
+            "updated_title": titles.get(updated, updated),
+            "title": title,
             "broad": {e.name for e in items if allows_whole_request(e) or is_for_all(e)},
             "ends": {e.name: _end_shown(e, now) for e in items if e.conditions.get(END)},
             "ended_title": next((x["title"] for x in remembered(state(request).store, [exception_id(ended)])), ""),
@@ -865,6 +878,12 @@ def _texts(exc: PolicyException) -> dict[str, str]:
     return {key: "\n".join(exc.conditions.get(key, [])) for key in (*EDIT_KEYS, *CHOICE_KEYS)}
 
 
+def _version(exc: PolicyException) -> str:
+    """Of this exception alone: whether it is still as the form showed it, whatever else changed in the file."""
+    about = json.dumps([exc.name, exc.action, exc.comment, exc.conditions, exc.hosts])
+    return hashlib.sha256(about.encode("utf-8", "replace")).hexdigest()
+
+
 def _multiline(exc: PolicyException) -> list[str]:
     """Condition keys with a value that one line per value in the form cannot keep as it is."""
     return [key for key, values in exc.conditions.items() if any(v and _split_form_lines(v) != [v] for v in values)]
@@ -897,6 +916,7 @@ def _edit_form(
         {
             "exc": exc,
             "sha256": sha256,
+            "was": _version(exc),
             "action": exc.action if action is None else action,
             "comment": exc.comment if comment is None else comment,
             "actions": actions,
@@ -1008,6 +1028,7 @@ def edit_save(
     action: str = Form(""),
     comment: str = Form(""),
     sha256: str = Form(""),
+    was: str = Form(""),
     sure: list[str] = Form(default=[]),
     entered: dict[str, str | None] = Depends(_cond_texts),
     lasts: Lasts = Depends(how_long_as_it_is),
@@ -1030,15 +1051,22 @@ def edit_save(
             return _edit_form(request, exc, sha256, **kept, message=NOT_CONFIRMED, status_code=400)
         new_sha = policy_file(request).update_exception(name, action, comment.strip(), conditions, sha256)
     except PolicyConflict:
-        # show the exception as it is now: the rejected input together with the new checksum
-        # would let a second click overwrite the change made in the meantime
+        # if it changed itself, show it as it is now: the rejected input together with the new
+        # checksum would let a second click overwrite the change made in the meantime
         try:
             current, current_sha = _existing(request, name)
         except HTTPException:
             return _list(request, message=CONFLICT, status_code=409)
         except PolicyInvalid as err:
             return _list(request, message=str(err), status_code=409)
-        return _edit_form(request, current, current_sha, message=EDIT_CONFLICT, status_code=409)
+        if was != _version(current):
+            return _edit_form(request, current, current_sha, message=EDIT_CONFLICT, status_code=409)
+        try:
+            conditions = _check_edit(request, current, action, _entered(request, current, texts, lasts))
+            kept["meaning"] = _change(current, replace(current, action=action, conditions=conditions))
+        except (ValueError, PolicyInvalid):  # said when it is saved again
+            pass
+        return _edit_form(request, current, current_sha, **kept, message=ELSEWHERE_CHANGED, status_code=409)
     except (ValueError, PolicyInvalid) as err:
         return _edit_form(request, exc, sha256, **kept, message=f"Not saved: {err}", status_code=400)
     except PolicyWriteError as err:

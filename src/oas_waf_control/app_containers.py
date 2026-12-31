@@ -97,6 +97,7 @@ class Gone:
     name: str
     is_stopped: bool  # else there is no container with this name where nginx looks for it
     since: datetime | None
+    nginx_runs: bool = True
 
 
 @dataclass
@@ -123,9 +124,11 @@ def _listed(item: dict[str, Any]) -> _Container:
     )
 
 
-def _aliases(data: dict[str, Any]) -> set[str]:
-    networks = ((data.get("NetworkSettings") or {}).get("Networks") or {}).values()
-    return {name.lower() for n in networks for key in ("Aliases", "DNSNames") for name in n.get(key) or []}
+def _aliases(data: dict[str, Any], shared: Collection[str]) -> set[str]:
+    """Those in the networks `shared`: Docker answers for an alias in no other one."""
+    networks = (data.get("NetworkSettings") or {}).get("Networks") or {}
+    found = [n for name, n in networks.items() if name in shared]
+    return {name.lower() for n in found for key in ("Aliases", "DNSNames") for name in n.get(key) or []}
 
 
 def _names_of_its_own(nginx: dict[str, Any]) -> set[str]:
@@ -189,7 +192,7 @@ class ContainerWatch:
         wanted -= nginx.names
         near = [c for c in everything if c.networks & nginx.networks]
         if wanted - {name for c in near if c.state in FOUND for name in c.names}:
-            await self._add_aliases(client, near)
+            await self._add_aliases(client, near, nginx.networks)
 
         seen = {n: at for n, at in (await in_thread(self._seen)).items() if n in wanted}
         found = []
@@ -201,7 +204,7 @@ class ContainerWatch:
                 self._aliases = {}  # another container can have got the name: the next look asks again
                 if now - self._first.setdefault(name, now) >= LASTS:
                     since = await self._ended(client, there) if there else seen[name]
-                    found.append(Gone(name, bool(there), since))
+                    found.append(Gone(name, bool(there), since, nginx.state in FOUND))
                 continue
             self._first.pop(name, None)
         if found:
@@ -227,14 +230,17 @@ class ContainerWatch:
         except (ValueError, TypeError, AttributeError):
             return {}
 
-    async def _add_aliases(self, client: httpx.AsyncClient, containers: Iterable[_Container]) -> None:
-        """The list does not have them. Each container is asked once, and again if its name or its networks change
-        or a name is not found."""
+    async def _add_aliases(
+        self, client: httpx.AsyncClient, containers: Iterable[_Container], of_nginx: frozenset[str]
+    ) -> None:
+        """The list does not have them. Each container is asked once, and again if its name or the networks that it
+        shares with nginx change, or a name is not found."""
         kept = {}
         for c in containers:
-            key = (c.id, frozenset(c.names), c.networks)
+            shared = c.networks & of_nginx
+            key = (c.id, frozenset(c.names), shared)
             if key not in self._aliases:
-                self._aliases[key] = _aliases(await self._get(client, f"/containers/{c.id}/json"))
+                self._aliases[key] = _aliases(await self._get(client, f"/containers/{c.id}/json"), shared)
             kept[key] = self._aliases[key]
             c.names |= kept[key]
         self._aliases = kept

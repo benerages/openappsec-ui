@@ -131,6 +131,8 @@ def test_an_end_in_the_second_of_two_equal_hours(zone):
         ({"sourceIp": ["0.0.0.0/0"], "expires": [LATER]}, "site or an address"),
         ({"sourceIp": ["192.0.2.0/24", "::/0"], "expires": [LATER]}, "site or an address"),
         ({"sourceIp": ["::ffff:0:0/96"], "expires": [LATER]}, "site or an address"),
+        ({"sourceIp": ["::ffff:0:0/80"], "expires": [LATER]}, "site or an address"),
+        ({"sourceIp": ["::/1"], "expires": [LATER]}, "site or an address"),
         ({**HOST, "expires": ["2099-01-01T00:00:00"]}, "zone"),
         ({**HOST, "expires": ["2099-01-01"]}, "zone"),
         ({**HOST, "expires": ["nothing"]}, "zone"),
@@ -143,7 +145,11 @@ def test_what_oas_waf_would_refuse(conditions, why):
 
 
 def test_what_is_taken():
-    for some in (HOST, {"sourceIp": ["192.0.2.0/24"]}, {"hostName": [".*"], "sourceIp": ["2001:db8::/32"]}):
+    for some in (
+        HOST,
+        {"sourceIp": ["192.0.2.0/24"]},
+        {"hostName": [".*"], "sourceIp": ["2001:db8::/32", "::ffff:192.0.2.0/120"]},
+    ):
         assert validate_conditions({**some, "expires": [LATER]})["expires"] == [LATER]
     taken = {"method": ["POST", "PROPFIND"], "paramLocation": ["body", "cookie"], "paramName": ["^a$"]}
     assert validate_conditions(taken) == taken
@@ -279,6 +285,20 @@ def asked(one, event=None):
         (exc("accept", ["Any"], method="GET"), "Only the method limits this, so requests to every site with"),
         (exc("accept", url="^/.*$", method="GET"), "Only the method limits this"),
         (exc("skip", method="GET"), "Only the method limits this"),
+        (
+            exc("skip", paramLocation="cookie", **HOST),
+            "Only the place limits this, so requests to app.example.com are not checked for attacks in a cookie any more.",
+        ),
+        (
+            exc("skip", ["Any"], paramLocation=["url", "body"]),
+            "so requests to every site are not checked for attacks in the URL parameters or in",
+        ),
+        (exc("skip", paramLocation="raw-body", expires=LATER, **HOST), "attacks in a body without fields"),
+        (exc("skip", paramLocation="cookie", paramName="^.*$"), "Only the place limits this"),
+        (
+            exc("skip", paramLocation="cookie", method="GET"),
+            "Only the place and the method limit this, so requests to app.example.com with",
+        ),
     ],
 )
 def test_nothing_but_a_place_or_a_method_has_to_be_confirmed(one, words):
@@ -292,8 +312,12 @@ def test_nothing_but_a_place_or_a_method_has_to_be_confirmed(one, words):
         exc("accept", paramLocation="header", paramName="^x-app$"),
         exc("accept", method="GET", sourceIp="192.0.2.7"),
         exc("accept", method="GET", protectionName="^r$"),
-        exc("skip", method="GET", paramLocation="cookie"),
-        exc("skip", paramLocation="cookie"),
+        exc("skip", paramLocation="cookie", url="^/a$"),
+        exc("skip", paramLocation="cookie", paramName="^a$"),
+        exc("skip", paramLocation="cookie", paramValue="^a$"),
+        exc("skip", paramLocation="cookie", protectionName="^r$"),
+        exc("skip", paramLocation="cookie", sourceIp="192.0.2.7"),
+        exc("skip", paramLocation="cookie", countryCode="CH"),
         exc("accept", **HOST),
         exc("drop", method="TRACE"),
         exc("suppressLog", method="GET"),
@@ -331,7 +355,8 @@ def test_a_confirmation_holds_although_an_end_in_some_hours_moves_on():
 
 def test_the_title_names_them():
     title = exception_title(exc(paramName="^a$", paramLocation="body", url="^/n$", method="POST", expires=LATER))
-    assert title == "allow only the finding in parameter a in the body on /n with POST until 2099-01-01 00:00"
+    assert title == "allow only the finding in parameter a in the body on /n with POST until 2099-01-01 00:00:00+01:00"
+    assert exception_title(exc(url="^/n$", expires="2026-12-31T23:30:00Z"), ZURICH).endswith("until 01.01.2027 00:30")
     assert exception_title(exc(paramLocation="path", url="^/n$")) == "allow only the finding in the path on /n"
 
 
@@ -365,8 +390,8 @@ def test_an_end_by_hand_is_read_and_stays_as_it_is(tmp_path):
 
 
 def test_a_change_of_the_end_is_named():
-    said = what_changed(V1, V1.replace("2030-01-31T18", "2030-01-31T12"))
-    assert said == ["exception changed: allow only the finding hostName app until 2030-01-31 12:00"]
+    said = what_changed(V1, V1.replace("2030-01-31T18:00:00+01:00", "2030-01-31T12:00:00Z"), ZURICH)
+    assert said == ["exception changed: allow only the finding hostName app until 31.01.2030 13:00"]
 
 
 # --- plain words ---------------------------------------------------------------------------------
@@ -422,9 +447,8 @@ def test_the_keys_that_oas_waf_knows():
 
 # --- the way back to an older version ------------------------------------------------------------
 @pytest.mark.parametrize("name", ["^a$", "a", "^user\\.name$", "^items\\[\\]$"])
-@pytest.mark.parametrize("action", ["skip", "accept", "drop"])
-def test_only_the_place_beside_a_plain_name_goes(name, action):
-    back = way_back([exc(action, paramName=name, paramLocation="cookie")])
+def test_only_the_place_beside_a_plain_name_goes(name):
+    back = way_back([exc(paramName=name, paramLocation="cookie")])
     assert [e.conditions for e in back.changed] == [{"paramName": [name]}] and not back.gone
 
 
@@ -443,6 +467,14 @@ def test_what_would_count_for_more_goes_as_a_whole(conditions):
     one = exc(**conditions)
     back = way_back([one, exc(url="^/a$")])
     assert back.wider == [one] and back.gone == {"one"} and not back.changed
+
+
+@pytest.mark.parametrize(("action", "part"), [("accept", "wider"), ("suppressLog", "wider"), ("drop", "blocks")])
+def test_what_is_for_the_whole_request_does_not_lose_its_place(action, part):
+    """The name of a header would then count for a parameter in the address too, which anybody can add."""
+    one = exc(action, paramName="^x-app$", paramLocation="header")
+    back = way_back([one])
+    assert getattr(back, part) == [one] and back.gone == {"one"} and not back.changed
 
 
 def test_blocks_and_what_has_ended_stand_apart():

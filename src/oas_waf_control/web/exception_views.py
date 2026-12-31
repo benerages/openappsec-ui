@@ -58,7 +58,7 @@ def preselected(event: Event, reads: Collection[str] | None = None) -> tuple[str
     return ("hostName", "url", "paramValue" if has_whole_value(event) else "sourceIp", *placed)
 
 
-def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, Any]:
+def describe(exc: PolicyException, left_out: Sequence[str] = (), tz: str = "") -> dict[str, Any]:
     """What an exception does and where it applies, for markers and warnings. `left_out`: the rules an
     exception of the default rule does not reach, see rules_left_out."""
     if DEFAULT_HOST in exc.hosts:
@@ -73,7 +73,7 @@ def describe(exc: PolicyException, left_out: Sequence[str] = ()) -> dict[str, An
         "effect": plain(meaning.passes),
         "meaning": meaning,
         "scope": scope,
-        "title": exception_title(exc),
+        "title": exception_title(exc, tz),
     }
 
 
@@ -89,12 +89,14 @@ def _temporary(one: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def applied(event: Event, exceptions: Sequence[PolicyException], store: Store | None = None) -> list[dict[str, Any]]:
+def applied(
+    event: Event, exceptions: Sequence[PolicyException], store: Store | None = None, tz: str = ""
+) -> list[dict[str, Any]]:
     """The exceptions that the agent names in the event. They decided then, also if they are not there any more or say
     something else now. `store`: to look up the temporary ones that were deleted."""
     ids = set(event.exceptions.split())
     left_out = rules_left_out(exceptions)
-    found = [describe(exc, left_out.get(exc.name, ())) for exc in exceptions if exception_id(exc.name) in ids]
+    found = [describe(exc, left_out.get(exc.name, ()), tz) for exc in exceptions if exception_id(exc.name) in ids]
     if store is not None:
         found += map(_temporary, remembered(store, sorted(ids - {exception_id(exc.name) for exc in exceptions})))
     gone = {"name": "", "action": "", "label": "Exception", "effect": "It is not there any more.", "scope": ""}
@@ -102,12 +104,16 @@ def applied(event: Event, exceptions: Sequence[PolicyException], store: Store | 
 
 
 def covering_details(
-    event: Event, exceptions: list[PolicyException], budget: MatchBudget | None = None, store: Store | None = None
+    event: Event,
+    exceptions: list[PolicyException],
+    budget: MatchBudget | None = None,
+    store: Store | None = None,
+    tz: str = "",
 ) -> list[dict[str, Any]]:
     left_out = rules_left_out(exceptions)
     found = Matcher(exceptions, budget or MatchBudget()).covering(event)
-    details = [describe(exc, left_out.get(exc.name, ())) for exc in found]
-    return details or applied(event, exceptions, store) if event.settled else details
+    details = [describe(exc, left_out.get(exc.name, ()), tz) for exc in found]
+    return details or applied(event, exceptions, store, tz) if event.settled else details
 
 
 EVENTS = "/events"
@@ -209,7 +215,9 @@ def quick_form(request: Request, event: StoredEvent, n: int, back: str) -> dict:
         snapshot = policy_file(request).read()
         sha256, hosts = snapshot.sha256, [r.host for r in snapshot.rules]
         budget = MatchBudget()
-        existing = covering_details(event, snapshot.exceptions, budget, state(request).store)
+        existing = covering_details(
+            event, snapshot.exceptions, budget, state(request).store, state(request).settings.tz
+        )
         incomplete = budget.incomplete
     except Exception as exc:  # noqa: BLE001 - show the event and the reason
         sha256, hosts, existing, incomplete, policy_error = "", [], [], False, str(exc)

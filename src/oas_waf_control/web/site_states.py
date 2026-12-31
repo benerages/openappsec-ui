@@ -95,7 +95,7 @@ class SiteStates:
                 row.health = self.of(row, row.logs)
                 gone = next((self.gone[n.lower()] for n in row.names if n != "_" and n.lower() in self.gone), None)
                 if row.kind and gone is not None:
-                    row.health = without_container(row.health, gone.name, gone.is_stopped, gone.since)
+                    row.health = without_container(row.health, gone.name, gone.is_stopped, gone.since, gone.nginx_runs)
 
 
 def behind_sites(app: AppState) -> dict[str, set[str]]:

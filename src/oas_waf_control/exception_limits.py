@@ -201,11 +201,14 @@ def _is_for_some_hosts(patterns: Sequence[str]) -> bool:
         return False  # cannot tell
 
 
+MAPPED = ipaddress.IPv6Network("::ffff:0:0/96")  # every IPv4 address in the form of IPv6
+
+
 def _is_for_some_addresses(networks: Sequence[str]) -> bool:
     def is_all(text: str) -> bool:
         network = ipaddress.ip_network(text, strict=False)
-        mapped = network.network_address.ipv4_mapped if isinstance(network, ipaddress.IPv6Network) else None
-        return network.prefixlen == 0 or (mapped is not None and network.prefixlen <= 96)
+        # OAS WAF takes a wider one than MAPPED, but whoever writes that means everybody; see read_network in trusted.py
+        return network.prefixlen == 0 or (isinstance(network, ipaddress.IPv6Network) and MAPPED.subnet_of(network))
 
     try:
         return bool(networks) and not any(map(is_all, networks))
@@ -214,7 +217,7 @@ def _is_for_some_addresses(networks: Sequence[str]) -> bool:
 
 
 def check_limits(conditions: Mapping[str, Sequence[str]]) -> None:
-    """Raises ValueError for what would make OAS WAF refuse the whole policy."""
+    """Raises ValueError for what would make OAS WAF refuse the whole policy, and for an end for nearly everybody."""
     for place in conditions.get(PLACE, ()):
         if place not in PLACES:
             raise ValueError(f"not a place in a request: {place}")

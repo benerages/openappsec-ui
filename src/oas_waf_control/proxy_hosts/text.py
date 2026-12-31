@@ -191,23 +191,31 @@ def manual_access(text: str, settings: Settings, snippet_labels: dict[str, str],
 _OF_NGINX = frozenset(("proxy_params", "fastcgi_params", "uwsgi_params", "scgi_params", "fastcgi.conf", "mime.types"))
 
 
-def _unread(statements: Sequence[Statement], in_server: bool = False) -> list[str]:
-    """The files that are still included in server blocks which pass requests on."""
+def _unread(statements: Sequence[Statement], in_server: bool = False, *, every: bool = False) -> list[str]:
+    """The files that are still included in server blocks which pass requests on, or in `every` one."""
     found = []
     for s in statements:
         if s.body is not None:
-            inside = in_server or (s.values[0] == "server" and bool(_names(s.children) & {*_PASS_DIRECTIVES}))
-            found += _unread(s.children, inside)
+            inside = in_server or (
+                s.values[0] == "server" and (every or bool(_names(s.children) & {*_PASS_DIRECTIVES}))
+            )
+            found += _unread(s.children, inside, every=every)
         elif in_server and s.values[0] == "include" and len(s.values) == 2:
             found += [s.values[1]] if s.values[1].removeprefix("/etc/nginx/") not in _OF_NGINX else []
     return list(dict.fromkeys(found))
+
+
+def _hands_out_files(server: Sequence[Statement]) -> bool:
+    """Whether a server block does so itself, for what no location of it is for."""
+    has_root_location = any(s.values[0] == "location" and s.values[1:] in _ROOTS for s in server)
+    return not has_root_location and any(s.values[0] == "root" for s in server)
 
 
 def manual_waf(text: str, settings: Settings, *, with_files: bool = False) -> tuple[str, list[str]]:
     """Whether nginx asks the agent about the requests of a hand-written file, as far as the file and those that it
     includes say so: "on" or "off" for all server blocks that pass requests on, "some" if it differs, "" if one of
     them does not say. And the included files that cannot be read here, so they can say something else.
-    `with_files`: also for the locations that pass nothing on, unless they only have a fixed answer."""
+    `with_files`: also for what passes nothing on, unless it only has a fixed answer."""
     try:
         top = expanded(parse(text), settings, read=visible_text)
     except ParseError:
@@ -220,13 +228,15 @@ def manual_waf(text: str, settings: Settings, *, with_files: bool = False) -> tu
         own = next((s.values[1].lower() for s in statements if s.values[0] == "waf" and len(s.values) == 2), "")
         said = own or around
         counts = any(s.values[0] in _PASS_DIRECTIVES for s in statements)
-        if with_files and said and (block == "location" or (own and block != "server")):
+        is_place = own if block != "server" else _hands_out_files(statements)
+        if with_files and said and (block == "location" or is_place):
             is_fixed = any(s.values[0] in ("return", "internal") for s in statements)
             counts = counts or not (is_fixed or always_returns(statements, server))
         found = {said} if counts else set()
         return found.union(*(walk(s.children, said, s.values[0], server) for s in statements if s.body is not None))
 
-    found, unread = walk(top, ""), _unread(top)
+    found = walk(top, "")
+    unread = _unread(top, every=with_files and not _names(top) & {*_PASS_DIRECTIVES})
     if not found or "" in found:
         return "", unread
     return found.pop() if len(found) == 1 else "some", unread
@@ -337,7 +347,7 @@ def parse_manual_config(
         snippet_labels = {a.lines: a.label for a in access_choices(settings) if a.lines.startswith("include ")}
     access = manual_access(text, settings, snippet_labels, bool(upstreams))
 
-    waf, waf_unread = manual_waf(text, settings)
+    waf, waf_unread = manual_waf(text, settings, with_files=True)
     return ManualConfig(
         filename=filename,
         server_names=names,

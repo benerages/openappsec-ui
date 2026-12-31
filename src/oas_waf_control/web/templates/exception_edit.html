@@ -16,6 +16,7 @@ Its name and these sites stay as they are.</p>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="name" value="{{ exc.name }}">
   <input type="hidden" name="sha256" value="{{ sha256 }}">
+  <input type="hidden" name="was" value="{{ was }}">
 
   <div hx-post="/exceptions/edit/meaning" hx-trigger="change, input delay:400ms" hx-include="#exception-form" hx-target="#exception-meaning">
   <fieldset>

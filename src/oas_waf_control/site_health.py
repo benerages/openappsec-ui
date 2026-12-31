@@ -365,7 +365,9 @@ def health(
     return Health(service.key, level, service.label, service.why, marks, service.since, service.todo, _at(a.answer))
 
 
-def without_container(h: Health, name: str, is_stopped: bool, since: datetime | None) -> Health:
+def without_container(
+    h: Health, name: str, is_stopped: bool, since: datetime | None, nginx_runs: bool = True
+) -> Health:
     """The state of a site whose container nginx would not find any more. It says more than that the app is offline."""
     if h.key in ("nginx-gone", "error-page"):  # nobody reaches the site now
         return h
@@ -373,7 +375,12 @@ def without_container(h: Health, name: str, is_stopped: bool, since: datetime | 
     what = (
         f"The container “{name}” is stopped." if is_stopped else f"nginx does not find the container “{name}” any more."
     )
-    why = f"{what} nginx goes on running, but it would not start again, for any site."
+    state = (
+        "goes on running, but it would not start again"
+        if nginx_runs
+        else "does not run either, and it would not start like this"
+    )
+    why = f"{what} nginx {state}, for any site."
     todo = "Start the container, or change or remove the site."
     return Health(key, "bad" if h.level == "bad" else "warn", STATES[key], why, h.marks, since, todo, h.last)
 

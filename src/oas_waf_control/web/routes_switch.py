@@ -10,6 +10,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 from ruamel.yaml.comments import CommentedMap
 
+from ..app_state import state
 from ..csrf import verify_csrf
 from ..policy import MODES, PolicyConflict, PolicyFile, PolicyInvalid, PolicyWriteError
 from ..policy_changes import exception_title
@@ -143,7 +144,7 @@ async def remove_rule(
         if confirmed:
             return None
         exceptions = policy_file(request).read().exceptions
-        gone = tuple(exception_title(exc) for exc in exceptions if exc.hosts == [host])
+        gone = tuple(exception_title(exc, state(request).settings.tz) for exc in exceptions if exc.hosts == [host])
         fields = [("host", host), ("sha256", sha256), ("confirmed", "1")]
         title = f"Use the default for {host}?"
         return Question(title, "Use the default", "/rules/remove", fields, plan, gone=gone)

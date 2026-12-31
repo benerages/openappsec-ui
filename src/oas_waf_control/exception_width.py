@@ -192,15 +192,19 @@ _ALWAYS_THERE = {"header": "headers", "path": "a path"}
 
 
 def _hardly_limited(exc: PolicyException) -> Words | None:
-    """Why an exception that has only a place or a method switches the examination off; the site alone is no limit."""
+    """Why an exception that has only a place or a method switches the examination off, or that of a part of each request;
+    the site and an end are no limit."""
     known = {*_LIMITING, "hostName", PLACE, METHOD, END}
     is_limited = any(
         key not in known or (key in _LIMITING and not any(map(_FOR_ANY.fullmatch, values)))
         for key, values in exc.conditions.items()
     )
     places = exc.conditions.get(PLACE, ())
-    if is_limited or exc.action not in ("skip", "accept") or (exc.action == "skip" and places):
+    if is_limited or exc.action not in ("skip", "accept"):
         return None
+    if places and exc.action == "skip":
+        only = "Only the place and the method limit this" if METHOD in exc.conditions else "Only the place limits this"
+        return (f"{only}, so requests", *_place(exc), f" are not checked for attacks {in_places(places)} any more.")
     if always := next((_ALWAYS_THERE[place] for place in places if place in _ALWAYS_THERE), ""):
         why = f"Every request has {always}"
     elif places:

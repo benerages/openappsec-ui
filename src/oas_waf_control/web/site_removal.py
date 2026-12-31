@@ -52,6 +52,7 @@ class Going:
     names: set[str] = field(default_factory=set)
     sha256: str = ""
     unread: str = ""  # why the policy could not be read
+    tz: str = ""  # of the pages
 
     @property
     def hosts(self) -> list[str]:
@@ -59,7 +60,7 @@ class Going:
 
     @property
     def titles(self) -> list[str]:
-        return [exception_title(exc) for exc in self.exceptions]
+        return [exception_title(exc, self.tz) for exc in self.exceptions]
 
 
 def only_of(snapshot: PolicySnapshot, rules: list[HostRule]) -> list[PolicyException]:
@@ -80,7 +81,7 @@ def _going_with_site(request: Request, kind: str, name: str) -> Going:
     rest = [one for one in sites if one is not site]
     gone = names_gone(site, rest)
     logs = {n.lower() for n in stored(app.store) if find(sites, n) is site and find(rest, n) is None}
-    going = Going(names=gone | logs)
+    going = Going(names=gone | logs, tz=app.settings.tz)
     try:
         snapshot = policy_file(request).read()
     except Exception as exc:  # noqa: BLE001 - the site can go without it

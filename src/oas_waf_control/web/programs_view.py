@@ -256,5 +256,6 @@ def belongings(request: Request, names: Collection[str]) -> Belongings:
         for name in names
         for host in dict.fromkeys([rule_for_host(rules, name), *rules_for_host(rules, name)])
     ]
-    own = [Exempt(exc.name, exception_title(exc), exc.comment) for exc in only_for(snapshot, names)]
+    tz = state(request).settings.tz
+    own = [Exempt(exc.name, exception_title(exc, tz), exc.comment) for exc in only_for(snapshot, names)]
     return Belongings(list(names), assets_of(snapshot, names), own, parts, snapshot.sha256)
