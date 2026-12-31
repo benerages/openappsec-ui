@@ -130,8 +130,8 @@ Work as an admin can look like an attack. On the Exceptions page, "Add address" 
 | [deploy/compose.learning.yaml](deploy/compose.learning.yaml) | `oas-learnd` and its database, for suggestions and for several agents that learn together |
 | [deploy/compose.notify.yaml](deploy/compose.notify.yaml) | a network that leads outside, for the messages of the UI |
 | [deploy/.env.example](deploy/.env.example) | settings to copy to `.env` |
-| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the module, names the socket of the agent and redirects HTTP to HTTPS |
-| [deploy/nginx/conf.d/oas-waf-control.conf](deploy/nginx/conf.d/oas-waf-control.conf) | the UI's server block, and a commented one for an application |
+| [deploy/nginx/nginx.conf](deploy/nginx/nginx.conf) | loads the module, names the socket of the agent and closes requests on port 80 for unknown names |
+| [deploy/nginx/conf.d/oas-waf-control.conf](deploy/nginx/conf.d/oas-waf-control.conf) | the UI's server blocks, and commented ones for an application |
 | [deploy/local_policy.yaml.example](deploy/local_policy.yaml.example) | a policy that only detects at first |
 
 ### New installation
@@ -152,7 +152,7 @@ Work as an admin can look like an attack. On the Exceptions page, "Add address" 
    chown -R 10001 policy nginx/sites && chmod -R a+rX policy nginx/sites
    ```
 
-4. Put the certificate into `nginx/certs/live/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` in `nginx/conf.d/oas-waf-control.conf` with your host name.
+4. Put the certificate into `nginx/certs/live/<host>/fullchain.pem` and `privkey.pem`, and replace `appsec.example.com` everywhere in `nginx/conf.d/oas-waf-control.conf` with your host name.
 
 5. Start:
 
@@ -481,10 +481,29 @@ server {
     listen [::]:80 default_server;
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
+    server_name _;
     ssl_reject_handshake on;  # nginx 1.19.4 or later
-    return 444;
+    waf_silent on;            # no answer to what the agent blocks
+    client_max_body_size 0;   # no 413 for a long body, which nobody reads here
+    error_page 400 403 404 405 414 494 497 500 501 502 503 504 505 /none;  # what nginx refuses itself
+
+    location / { try_files /none @unknown; }
+    location @unknown { return 444; }
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+        try_files $uri @unknown;
+    }
 }
 ```
+
+- **Examined first.** Scanners ask for the bare address or for made-up names. nginx answers a `return` before it asks the agent, so with `return 444;` alone in the server block there would be no event and nobody to ban. `try_files` comes after the agent. There must be no file `/none`, so every request goes on to `@unknown`, where `return 444;` closes the connection without sending a byte. The agent examines them with the default rule, if `waf on;` holds there.
+- **Blocked requests.** With `waf_silent on;`, the connection is closed for what the agent blocks too, without the page and the number of the policy. The directive needs the nginx module of 1.0.0-rc.8 or later; with an older one, nginx does not start.
+- **Requests with a body.** Nobody reads the body here, so an attack in it is not found, and while the default only watches, such a request gives no event at all. If the base rules block for the default (`ruleModes: {base: prevent}` in the policy), a request for `/.env` and the like gives one with a body too.
+- **Known sites** need a server block of their own on port 80 for the redirect. The form writes one, unless "Redirect HTTP to HTTPS" is off; then the connection is closed. For a file of your own and for a moved site, see to it yourself. The redirect itself is not examined; whoever follows it is, on port 443. For a site where that matters, `location / { try_files /none @https; }` and `location @https { return 301 https://$host$request_uri; }` examine it as well.
+- **The first certificate** of a name (HTTP-01, `certbot certonly --webroot`): the form writes a site only with a certificate that is there, so until then the name is unknown, and the last `location` above answers the challenge from `/var/www/acme`. Mount that folder into nginx, as the commented line in [deploy/compose.yaml](deploy/compose.yaml) does. Anything that is not there is closed like the rest.
+- **Renewals.** Once the site is there, its redirect sends the challenge on to port 443, and Let's Encrypt follows it. Put `location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }` into the field for extra `location` blocks inside `server`, or use DNS-01, which needs none of this.
+- **From an earlier version:** the `nginx.conf` of `deploy/` redirected every name on port 80. Before you take over the new one, give each site that has no server block on port 80 its own, also the UI in `conf.d/oas-waf-control.conf`.
 
 **HTTPS upstreams:** nginx does not verify the certificate of an `https://` upstream unless told to, so the connection is encrypted, but the other side is not authenticated. If the way to the upstream is not trusted, set `proxy_ssl_verify on;` and `proxy_ssl_trusted_certificate` (and `proxy_ssl_name` if needed) in the `http` block or in your own template.
 
