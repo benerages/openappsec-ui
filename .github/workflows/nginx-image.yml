@@ -32,7 +32,7 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=appsec.example.com \
             -keyout certs/live/appsec.example.com/privkey.pem -out certs/live/appsec.example.com/fullchain.pem
           cp -r deploy/nginx test
-          sed -i -E '/^load_module .*ngx_http_oas_module/d; /^ *waf(_agent_[a-z]+)? /d' test/nginx.conf test/conf.d/*.conf
+          sed -i -E '/^load_module .*ngx_http_oas_module/d; /^ *waf(_[a-z]+)* /d' test/nginx.conf test/conf.d/*.conf
           docker run --rm -v "$PWD/test/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$PWD/sites:/etc/nginx/sites:ro" \
             -v "$PWD/test/conf.d:/etc/nginx/conf.d:ro" -v "$PWD/certs:/etc/nginx/certs:ro" \
             nginx-image:test nginx -t

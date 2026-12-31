@@ -274,26 +274,33 @@ def _returns(statements: Sequence[Statement]) -> bool:
 
 
 def _server_may_serve(statements: Sequence[Statement]) -> bool:
-    if _names(statements) & {"error_page", *_PASS_DIRECTIVES}:
+    if _names(statements) & {*_PASS_DIRECTIVES}:
         return True
-    if _returns(statements):
+    # the pages for errors. They are fixed answers too if all locations are, also those that they name
+    pages = [s.values[-1] for s in statements if s.values[0] == "error_page"]
+    if not pages and _returns(statements):
         return False
     if any(s.values[0] in ("include", "rewrite", "if") for s in statements):
         return True
     listens = [s.values for s in statements if s.values[0] == "listen"]
-    if any(s.values == ["ssl_reject_handshake", "on"] for s in statements) and listens:
+    if any(s.values == ["ssl_reject_handshake", "on"] for s in statements) and listens and not pages:
         if all({"ssl", "quic"} & set(listen) for listen in listens):
             return False
     places = [s for s in statements if s.values[0] == "location"]
 
     def is_fixed(s: Statement) -> bool:
-        if _names(s.children) & {"include", "location"}:
+        if _names(s.children) & {"include", "location", "error_page"}:
             return False
         is_renewal = s.values[-1].startswith("/.well-known/acme-challenge") and not s.values[1].startswith("~")
         return is_renewal or _returns(s.children) or always_returns(s.children, statements)
 
+    def is_known(page: str) -> bool:
+        if page.startswith("@"):
+            return any(s.values == ["location", page] for s in places)
+        return page.startswith("/") and "$" not in page and not page.startswith("/.well-known/")
+
     is_whole = always_returns(statements, statements) or any(s.values[1:] in _ROOTS for s in places)
-    return not all(map(is_fixed, places)) or not is_whole
+    return not (is_whole and all(map(is_fixed, places)) and all(map(is_known, pages)))
 
 
 def _names(statements: Sequence[Statement]) -> set[str]:

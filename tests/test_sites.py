@@ -569,7 +569,12 @@ LISTEN = "listen 443 ssl default_server; server_name _;"
         f"server {{ {LISTEN} location / {{ try_files /none @no; }} location @no {{ root /srv; }} }}",
         f"server {{ {LISTEN} location / {{ try_files /none @no; }} location @no {{ if ($a) {{ }} return 444; }} }}",
         f"server {{ {LISTEN} location / {{ rewrite ^ /b; try_files /none @no; }} location @no {{ return 444; }} }}",
-        f"server {{ {LISTEN} location / {{ try_files /none =404; }} error_page 404 /a.html; }}",
+        f"server {{ {LISTEN} location / {{ try_files /none =404; }} error_page 404 /a.html; location = /a.html {{ root /srv; }} }}",
+        f"server {{ {LISTEN} location / {{ return 404; }} error_page 404 @a; }}",
+        f"server {{ {LISTEN} location / {{ return 404; }} error_page 404 $page; }}",
+        f"server {{ {LISTEN} location / {{ return 404; error_page 404 /a; }} }}",
+        f"server {{ {LISTEN} error_page 404 /.well-known/acme-challenge/a; location / {{ return 404; }} "
+        "location /.well-known/acme-challenge/ { root /srv; } }",
         f"server {{ {LISTEN} location /a {{ try_files /none =404; }} }}",
         "include /etc/nginx/more/*.conf;",
         "stream { server { listen 1; proxy_pass a:1; } }",
@@ -613,6 +618,9 @@ def test_a_link_may_be_a_site(sclient, tmp_path):
         "server { listen 80; try_files /none @unknown; location @unknown { return 444; } }",
         """server { listen 80 default_server; listen 443 ssl default_server; ssl_reject_handshake on;
             location / { try_files /none @unknown; } location @unknown { return 444; } }""",
+        # what nginx refuses itself goes the same way
+        """server { listen 80 default_server; error_page 400 405 /none; error_page 404 =444 @unknown;
+            location / { try_files /none @unknown; } location @unknown { return 444; } }""",
     ],
 )
 def test_a_file_that_serves_nothing_is_no_site(sclient, text):
@@ -652,6 +660,9 @@ def test_the_examples_examine_unknown_names_and_close_the_connection(settings):
         assert "return" not in [words[0] for words in said]  # that comes before the agent is asked
         inside = {s.values[-1]: [i.values for i in s.children] for s in server.children if s.values[0] == "location"}
         assert inside["/"] == [["try_files", "/none", "@unknown"]] and inside["@unknown"] == [["return", "444"]]
+        assert ["waf_silent", "on"] in said  # also what the agent blocks
+        refused = [words for words in said if words[0] == "error_page"]  # and what nginx refuses by itself
+        assert len(refused) == 1 and {"400", "405", "414", "494"} < set(refused[0]) and refused[0][-1] == "/none"
         assert not may_serve(text, settings)
 
 
