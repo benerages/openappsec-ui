@@ -484,8 +484,9 @@ server {
     server_name _;
     ssl_reject_handshake on;  # nginx 1.19.4 or later
     waf_silent on;            # no answer to what the agent blocks
+    waf_body off;             # the head alone decides, as nothing here reads a body
     client_max_body_size 0;   # no 413 for a long body, which nobody reads here
-    error_page 400 403 404 405 414 494 497 500 501 502 503 504 505 /none;  # what nginx refuses itself
+    error_page 301 400 403 404 405 414 494 497 500 501 502 503 504 505 /none;  # what nginx refuses itself
 
     location / { try_files /none @unknown; }
     location @unknown { return 444; }
@@ -498,8 +499,8 @@ server {
 ```
 
 - **Examined first.** Scanners ask for the bare address or for made-up names. nginx answers a `return` before it asks the agent, so with `return 444;` alone in the server block there would be no event and nobody to ban. `try_files` comes after the agent. There must be no file `/none`, so every request goes on to `@unknown`, where `return 444;` closes the connection without sending a byte. The agent examines them with the default rule, if `waf on;` holds there.
-- **Blocked requests.** With `waf_silent on;`, the connection is closed for what the agent blocks too, without the page and the number of the policy. The directive needs the nginx module of 1.0.0-rc.8 or later; with an older one, nginx does not start.
-- **Requests with a body.** Nobody reads the body here, so an attack in it is not found, and while the default only watches, such a request gives no event at all. If the base rules block for the default (`ruleModes: {base: prevent}` in the policy), a request for `/.env` and the like gives one with a body too.
+- **Blocked requests.** With `waf_silent on;`, the connection is closed for what the agent blocks too, without the page and the number of the policy. This directive and `waf_body` need the nginx module of 1.0.0-rc.8 or later; with an older one, nginx does not start.
+- **Requests with a body.** Nobody reads the body here, so an attack that only the body shows is not found. With `waf_body off;` the agent decides by the address and the headers, so a request for `/.env` and the like gives an event with a body too. Use it only where nothing reads a body.
 - **Known sites** need a server block of their own on port 80 for the redirect. The form writes one, unless "Redirect HTTP to HTTPS" is off; then the connection is closed. For a file of your own and for a moved site, see to it yourself. The redirect itself is not examined; whoever follows it is, on port 443. For a site where that matters, `location / { try_files /none @https; }` and `location @https { return 301 https://$host$request_uri; }` examine it as well.
 - **The first certificate** of a name (HTTP-01, `certbot certonly --webroot`): the form writes a site only with a certificate that is there, so until then the name is unknown, and the last `location` above answers the challenge from `/var/www/acme`. Mount that folder into nginx, as the commented line in [deploy/compose.yaml](deploy/compose.yaml) does. Anything that is not there is closed like the rest.
 - **Renewals.** Once the site is there, its redirect sends the challenge on to port 443, and Let's Encrypt follows it. Put `location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }` into the field for extra `location` blocks inside `server`, or use DNS-01, which needs none of this.
